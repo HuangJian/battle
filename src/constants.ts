@@ -122,7 +122,12 @@ export const FENCE_STEEL_COUNT = 12
 /** Boat power-up: amphibious movement duration (ms) */
 export const BOAT_DURATION_MS = 20000
 
-/** EMP power-up: enemy silence duration (ms) — enemies can move but not fire */
+/**
+ * EMP power-up: enemy silence duration (ms) — enemies can move but not fire
+ * TODO (2026-12-21, 用户拍板)：正确口径为 20s；当前刻意保留 8s —— 现阶段仍需用
+ * x222 人类录像逐拍诊断/优化 Rule AI，20s 会让 59/215 局终局翻转（满池虽 1840→1866）。
+ * 待 Rule AI 成熟后改 20000 并重走新纪元三件套（60-seed 基线 + golden）。
+ */
 export const EMP_DURATION_MS = 8000
 
 /** Mine power-up: arming delay (ms) before the mine becomes live */

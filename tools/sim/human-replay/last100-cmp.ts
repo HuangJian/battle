@@ -1,20 +1,25 @@
 /**
- * last100-cmp.ts — 每局**倒数 100 拍**接管对照面板（x202）。
+ * last100-cmp.ts — 每局**倒数 100 拍**接管对照面板（录像集大小由 `--games` 指定，缺省 = 全文件）。
  *
  * 用法（**默认 AOT**：由根目录 bunfig.toml 的顶层 preload 拦截后经 `tools/aot-run.ts`
  * 编译执行；`NO_AOT=1` 强制 JIT。前提：从仓库根目录运行，见 AGENTS §5）：
- *   bun tools/sim/human-replay/last100-cmp.ts --games 202 --jobs 8 --out tmp/last100
+ *   bun tools/sim/human-replay/last100-cmp.ts --games 222 --jobs 8 --out tmp/last100-x222 \
+ *     nn-demo/human-classic35-hard-x222.ndjson
+ *   （`--games` 也接受 202 等任意正数，上限自动夹到录像文件行数。
+ *    `--labels` 缺省按录像文件名 `-xNNN` 推断：`x222` → `tmp/human-goal-labels-x222`。）
  *
  * 批量导出「接管转负」局的规则臂录像（--replay-out 给**目录**时启用）：
- *   bun tools/sim/human-replay/last100-cmp.ts --games 202 --jobs 8 --tail 2000 \
- *     --out tmp/replays --replay-out reports/replays [--replay-filter worse]
+ *   bun tools/sim/human-replay/last100-cmp.ts --games 222 --jobs 8 --tail 2000 \
+ *     --out tmp/replays --replay-out reports/replays [--replay-filter worse] \
+ *     nn-demo/human-classic35-hard-x222.ndjson
  *   命中的局导出为 `reports/replays/g<game>-t<tail>-rule-takeoff.replay`，
  *   筛选口径缺省 `worse`（人类赢、规则没赢），可选 `better` / `all`。
  *
  * 单局导出（精确路径，需配 `--trace-game`）：
  *   GAME_ID=165 TAIL=2000 bun tools/sim/human-replay/last100-cmp.ts \
- *     --games 202 --jobs 1 --tail $TAIL --out tmp/replays --trace-game $GAME_ID \
- *     --replay-out reports/replays/g165-t$TAIL-rule-takeoff.replay
+ *     --games 222 --jobs 1 --tail $TAIL --out tmp/replays --trace-game $GAME_ID \
+ *     --replay-out reports/replays/g165-t$TAIL-rule-takeoff.replay \
+ *     nn-demo/human-classic35-hard-x222.ndjson
  *
  * 人类臂产物缓存：录像确定 ⇒ 同一 (line, labels, tail) 的人类臂读数恒定，首次运行后落盘
  * `tmp/last100-human-cache/<game>.json`（含接管点快照），二次运行直接复用、跳过人类臂仿真；
@@ -23,11 +28,107 @@
  * 产出 `rows.ndjson` + `report.md`，并打印摘要。逐阶段读数（拍 / 击杀 / 基地掉血 / 玩家掉血 /
  * 开火 / dBase）按目标集签名汇总；两臂的阶段序列、切换计数与逐 tick 一致率同表。
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+  existsSync,
+  createReadStream,
+  createWriteStream,
+} from 'node:fs'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { once } from 'node:events'
 import { defaultWorkerCount, WorkerPool } from '../../lib/worker-pool'
+import { bunInterpreter } from '../../lib/bun-runtime'
 import { parseReplayFile } from '../../../src/replay/file'
 import type { Last100Row, Last100Task, Phase, ReplayFilter } from './last100-cmp-run'
+import {
+  defaultLabelDir,
+  defaultReplaysPath,
+  parseGameCount,
+  replaySetTag,
+  requestedGameCount,
+} from './last100-cmp-config'
+
+/** `export-goal-labels-v2` 只产整份 labels.ndjson；last100 的 worker 读每局 `<g>.ndjson`。 */
+async function ensurePerGameLabels(dir: string, rawLabels: string, games: number): Promise<void> {
+  mkdirSync(dir, { recursive: true })
+  const manifest = join(dir, 'manifest.json')
+  const ready = (): boolean => {
+    try {
+      const m = JSON.parse(readFileSync(manifest, 'utf8')) as { source?: string; games?: number }
+      return (
+        m.source === rawLabels &&
+        (m.games ?? 0) >= games &&
+        Array.from({ length: games }, (_, g) => existsSync(join(dir, `${g}.ndjson`))).every(Boolean)
+      )
+    } catch {
+      return false
+    }
+  }
+  if (ready()) return
+  process.stderr.write(`[last100-cmp] 切分人类标签：${rawLabels} → ${dir}/<game>.ndjson\n`)
+  const rl = createInterface({ input: createReadStream(rawLabels, 'utf8'), crlfDelay: Infinity })
+  let cur = -1
+  let out: ReturnType<typeof createWriteStream> | null = null
+  for await (const line of rl) {
+    const m = /^\{"game":(\d+),/.exec(line)
+    if (!m) continue
+    const g = Number(m[1])
+    if (g >= games) break
+    if (g !== cur) {
+      if (out) {
+        const closing = out
+        out = null
+        closing.end()
+        await once(closing, 'finish')
+      }
+      cur = g
+      out = createWriteStream(join(dir, `${g}.ndjson`))
+    }
+    const stream = out!
+    if (!stream.write(line + '\n')) await once(stream, 'drain')
+  }
+  if (out) {
+    const closing = out
+    out = null
+    closing.end()
+    await once(closing, 'finish')
+  }
+  writeFileSync(manifest, JSON.stringify({ source: rawLabels, games }, null, 2) + '\n', 'utf8')
+  if (!ready()) {
+    throw new Error(
+      `[last100-cmp] 人类标签不足 ${games} 局（源 ${rawLabels}），请检查录像集/导出器`,
+    )
+  }
+}
+
+/** 缺省标签目录缺失时自动跑 export-goal-labels-v2（含 AOT 独立可执行下的真 bun 解释器）。 */
+function ensureRawLabels(rawDir: string, rawLabels: string, replays: string, games: number): void {
+  if (existsSync(rawLabels)) return
+  process.stderr.write(`[last100-cmp] 自动生成人类标签：${replays} → ${rawLabels}\n`)
+  mkdirSync(rawDir, { recursive: true })
+  const r = Bun.spawnSync({
+    cmd: [
+      bunInterpreter(),
+      'tools/nn/export-goal-labels-v2.ts',
+      replays,
+      '--out',
+      rawDir,
+      '--limit',
+      String(games),
+    ],
+    cwd: process.cwd(),
+    stdin: 'inherit',
+    stdout: 'inherit',
+    stderr: 'inherit',
+    windowsHide: true,
+  })
+  if (r.exitCode !== 0) {
+    throw new Error(`[last100-cmp] 人类标签导出失败（exit ${r.exitCode}）`)
+  }
+}
 
 const argv = process.argv.slice(2)
 const argNum = (flag: string, dflt: number): number => {
@@ -37,7 +138,20 @@ const argNum = (flag: string, dflt: number): number => {
   return Number.isFinite(v) ? v : dflt
 }
 const jobs = Math.max(1, Math.floor(argNum('--jobs', defaultWorkerCount())))
-const games = Math.max(1, Math.floor(argNum('--games', 202)))
+const requestedGames = requestedGameCount(argv)
+const explicitReplay = argv.find((a) => a.endsWith('.ndjson'))
+const REPLAYS = explicitReplay ?? defaultReplaysPath(requestedGames)
+if (!existsSync(REPLAYS)) {
+  throw new Error(
+    `[last100-cmp] 录像文件不存在: ${REPLAYS}；请显式传 ndjson 路径，或让 --games 与录像集一致`,
+  )
+}
+const lines = readFileSync(REPLAYS, 'utf8')
+  .split(/\r?\n/)
+  .filter((l) => l.trim())
+// 任意录像集大小：`--games` 可指定任意正数，缺省 = 全文件，超过行数自动夹住。
+const games = parseGameCount(argv, lines.length)
+const SET_TAG = replaySetTag(REPLAYS) || `x${lines.length}`
 const tail = Math.max(1, Math.floor(argNum('--tail', 100)))
 const every = Math.max(1, Math.floor(argNum('--every', 12)))
 const outDir = argv.includes('--out') ? argv[argv.indexOf('--out') + 1]! : 'tmp/last100'
@@ -62,7 +176,7 @@ const replayFilter: ReplayFilter =
   filterRaw === 'better' || filterRaw === 'all' ? filterRaw : 'worse'
 const LABELS = argv.includes('--labels')
   ? argv[argv.indexOf('--labels') + 1]!
-  : 'tmp/human-goal-labels-x202'
+  : defaultLabelDir(REPLAYS, lines.length)
 // 人类臂产物缓存目录：录像确定 ⇒ 同 (line, labels, tail) 的人类臂读数恒定，二次运行直接复用。
 // `--no-human-cache` 关闭；缺省 tmp/last100-human-cache。
 const HUMAN_CACHE = argv.includes('--no-human-cache')
@@ -70,12 +184,15 @@ const HUMAN_CACHE = argv.includes('--no-human-cache')
   : argv.includes('--human-cache')
     ? argv[argv.indexOf('--human-cache') + 1]!
     : 'tmp/last100-human-cache'
-const REPLAYS =
-  argv.find((a) => a.endsWith('.ndjson')) ?? 'nn-demo/human-classic35-hard-x202.ndjson'
 
-const lines = readFileSync(REPLAYS, 'utf8')
-  .split(/\r?\n/)
-  .filter((l) => l.trim())
+// 缺省标签 = 按录像集自动派生；缺失就跑 exporter + 切分，命令直接可用。
+if (!argv.includes('--labels')) {
+  const rawDir = `tmp/goal-labels-v2-${SET_TAG}`
+  const rawLabels = join(rawDir, 'labels.ndjson')
+  ensureRawLabels(rawDir, rawLabels, REPLAYS, games)
+  await ensurePerGameLabels(LABELS, rawLabels, games)
+}
+
 const tasks: Last100Task[] = []
 // **逐拍对比必须用 `--every 12`（缺省）**：`every` 不是 trace 粒度，而是规则臂的**目标重算间隔**
 // （`last100-cmp-run.ts` 的 `k - lastDecision >= every`）—— 改成 6 会改轨迹本身：
@@ -312,7 +429,7 @@ const kept = rows.filter((r) => r.injectedKept).length
 const injHas = rows.filter((r) => r.injectedSig !== 'HOLD').length
 
 const L: string[] = []
-L.push(`# 倒数 ${tail} 拍接管 → 终局（${n} 局 · x202）`)
+L.push(`# 倒数 ${tail} 拍接管 → 终局（${n} 局 · ${SET_TAG}）`)
 L.push('')
 L.push(
   `- 接管时：活敌 ${f1(mean(rows.map((r) => r.aliveAtStart)))} · 未刷出 ${f1(mean(rows.map((r) => r.enemiesLeftAtStart)))} · 基地血 ${mean(rows.map((r) => r.baseHpAtStart)).toFixed(0)} · 玩家血 ${mean(rows.map((r) => r.playerHpAtStart)).toFixed(0)} · 玩家 dBase ${f1(mean(rows.map((r) => r.playerDBaseAtStart)))}`,
