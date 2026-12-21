@@ -8,8 +8,9 @@ import path from 'node:path'
 import { REPO_ROOT } from '../codehash-files'
 import { LOCK_NAME } from '../single-instance'
 
-/** 首启 authKey 文件：仍是 `sampler/agent.auth`（节点上是 gitignored 的秘密文件）。 */
-export const AGENT_AUTH_PATH = path.join(import.meta.dir, '..', 'agent.auth')
+/** 首启 authKey 文件：仍是 `sampler/agent.auth`（节点上是 gitignored 的秘密文件）。
+ *  用 REPO_ROOT 而不是 import.meta.dir：AOT 独立可执行里后者在只读虚拟盘上，写不了。 */
+export const AGENT_AUTH_PATH = path.join(REPO_ROOT, 'sampler', 'agent.auth')
 
 /** 迁移前的位置（一次性兼容；下个版本删，plan/sampler-subproject.plan.md §5-B1-2）。 */
 export const LEGACY_AGENT_AUTH_PATH = path.join(REPO_ROOT, 'tools', 'agent', 'agent.auth')

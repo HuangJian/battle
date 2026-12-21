@@ -11,9 +11,18 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { repoRootFromModule } from '../tools/lib/repo-root'
 
-export const REPO_ROOT = path.resolve(import.meta.dir, '..')
-export const CODE_HASH_MANIFEST = path.join(import.meta.dir, 'codehash-files.txt')
+export const REPO_ROOT = repoRootFromModule(import.meta.dir)
+/**
+ * 清单文件：优先模块旁（源码/JIT）；AOT 独立可执行里 `import.meta.dir` 在只读虚拟盘上，
+ * 改读仓库根下的那份（由 `repoRootFromModule` 解析，见 tools/lib/repo-root.ts）。
+ */
+export const CODE_HASH_MANIFEST =
+  [
+    path.join(import.meta.dir, 'codehash-files.txt'),
+    path.join(REPO_ROOT, 'sampler', 'codehash-files.txt'),
+  ].find((p) => fs.existsSync(p)) ?? path.join(REPO_ROOT, 'sampler', 'codehash-files.txt')
 
 // ---------------- F3 噪声过滤（契约写死在 codehash-files.txt 头部注释） ----------------
 /** 目录递归时的跳过规则（F3）：任一路径段以 '.' 开头（隐藏项 .git/.DS_Store/.venv）

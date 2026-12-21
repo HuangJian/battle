@@ -89,6 +89,10 @@ async function main(): Promise<void> {
   const child = Bun.spawn([out, ...args], {
     cwd: ROOT,
     stdio: ['inherit', 'inherit', 'inherit'],
+    // 告知编译产物两件事（见 tools/lib/repo-root.ts / bun-runtime.ts）：
+    // ① 真实仓库根——其 import.meta.dir 在只读虚拟盘上；
+    // ② 真正的 bun 解释器——产物还要再拉子进程（serve worker / 探针 / bun build）。
+    env: { ...process.env, BUN_AOT_REPO_ROOT: ROOT, BUN_EXEC_PATH: process.execPath },
     windowsHide: true,
   })
   process.exit(await child.exited)

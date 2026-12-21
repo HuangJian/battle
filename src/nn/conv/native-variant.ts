@@ -28,6 +28,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { blobFloats, SP, workspaceFloats, type ConvShape } from './conv-shape'
 import type { NativeVariant } from './native-prebuilt'
+import { bunInterpreter } from '../../../tools/lib/bun-runtime'
 
 /**
  * 探针形状：只要求合法、能真跑一遍内核（board 必须 26，这是编译期常量）。
@@ -121,21 +122,6 @@ function probeScript(abi: number): string {
  *
  * `libPath` 为空（矩阵里没有这个变体 / 文件缺失）⇒ false，不探测。
  */
-/**
- * 探针子进程用哪个解释器。
- *
- * 独立可执行（Bun 1.5 AOT）里 `process.execPath` 是编译出的 `.exe`，**不支持 `-e`**——
- * 它会把 `-e <脚本>` 当普通参数、转而执行本入口自己的 main（实测直接跑到参数校验退出）。
- * 因此 AOT 下必须退回真正的 bun：优先 `BUN_EXEC_PATH`，否则 PATH 上的 `bun`。
- * JIT 路径不受影响（`Bun.isStandaloneExecutable === false`）。
- */
-function probeInterpreter(): string {
-  if (!Bun.isStandaloneExecutable) return process.execPath
-  const behind = process.env.BUN_EXEC_PATH
-  if (behind && behind.trim()) return behind
-  return 'bun'
-}
-
 export function variantKernelRuns(
   libPath: string,
   opts: { abi: number; noCache?: boolean },
@@ -146,7 +132,8 @@ export function variantKernelRuns(
   const hit = cache.entries?.[key]
   if (hit) return hit.ok
 
-  const r = spawnSync(probeInterpreter(), ['-e', probeScript(opts.abi)], {
+  // AOT 独立可执行里 process.execPath 是 .exe（不支持 -e）⇒ 用真正的 bun。
+  const r = spawnSync(bunInterpreter(), ['-e', probeScript(opts.abi)], {
     encoding: 'utf8',
     timeout: PROBE_TIMEOUT_MS,
     windowsHide: true,

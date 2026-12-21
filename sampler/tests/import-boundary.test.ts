@@ -101,7 +101,14 @@ describe('sampler 导入边界', () => {
         const resolved = path.resolve(path.dirname(file), spec)
         if (resolved === SAMPLER || resolved.startsWith(SAMPLER + path.sep)) continue // 自身
         if (resolved.startsWith(path.join(REPO, 'src') + path.sep)) continue // 引擎只读
-        if (resolved === path.join(REPO, 'tools', 'lib', 'cores')) continue
+        // tools/lib 下的纯工具模块（无副作用、不引第三方）：cores 与 AOT 兼容性helper。
+        if (
+          resolved === path.join(REPO, 'tools', 'lib', 'cores') ||
+          resolved === path.join(REPO, 'tools', 'lib', 'repo-root') ||
+          resolved === path.join(REPO, 'tools', 'lib', 'bun-runtime')
+        ) {
+          continue
+        }
         const sim = path.join(REPO, 'tools', 'sim')
         if (resolved.startsWith(sim + path.sep)) {
           const name = path.basename(resolved)
