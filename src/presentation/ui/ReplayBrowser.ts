@@ -3,6 +3,7 @@ import { isReplayFilename, parseReplayFile } from '../../replay/file'
 import { t } from '../../i18n'
 import { formatBytes, formatCreated } from './helpers'
 import { localizedStageName } from '../../config/stages'
+import { allVisibleSelected, pruneSelection, toggleSelectAll } from './replaySelection'
 
 // ================================================================
 // Replay Browser (plan/replay.md §11)
@@ -11,6 +12,10 @@ import { localizedStageName } from '../../config/stages'
 // moments — thumbnail, type, stage, score, kills, play time and
 // creation time — plus PLAY / FAVORITE / DELETE actions. The square
 // thumbnail is the frame captured at the victory/defeat moment.
+//
+// Entries also carry a checkbox for multi-select: the header bulk bar
+// offers Select All + Delete Selected (two-step confirm), so whole
+// sets of recordings can be cleaned up in one go.
 //
 // Pure DOM component: reads replays through a provider callback and
 // reports Play / Delete / Favorite intents back to Game. Never
@@ -24,6 +29,11 @@ export interface ReplayBrowserCallbacks {
   onPlay: (id: ReplayID) => void
   /** Delete a replay. */
   onDelete: (id: ReplayID) => void
+  /**
+   * Delete many replays in one shot (bulk bar). Optional: when absent
+   * the browser falls back to calling onDelete per id.
+   */
+  onDeleteMany?: (ids: ReplayID[]) => void
   /** Toggle favorite. Return value reflects the new state (false = blocked). */
   onToggleFavorite: (id: ReplayID) => boolean
   onClose: () => void
@@ -58,10 +68,18 @@ export class ReplayBrowser {
   readonly screen: HTMLElement
   private listEl: HTMLElement
   private storageEl: HTMLElement | null = null
+  private selectAllBtn: HTMLButtonElement | null = null
+  private deleteSelectedBtn: HTMLButtonElement | null = null
   private callbacks: ReplayBrowserCallbacks | null = null
   private openFlag = false
   /** Entry pending delete confirmation (two-step delete). */
   private confirmingDelete: ReplayID | null = null
+  /** Ids ticked via the per-entry checkboxes (bulk delete bar). */
+  private selected = new Set<ReplayID>()
+  /** Visible ids of the last render — drives the bulk-bar labels. */
+  private visibleIds: ReplayID[] = []
+  /** Bulk-delete button pending confirmation (mirrors confirmingDelete). */
+  private bulkArmed = false
   /** Active list filter (toggle group). */
   private filter: FilterKey = 'all'
 
@@ -75,6 +93,8 @@ export class ReplayBrowser {
           <div class="snap-filters" data-replay="filters"></div>
           <div class="snap-header-right">
             <span class="snap-storage" data-replay="storage"></span>
+            <button class="controls-btn snap-select-all" data-replay="select-all" type="button">Select All</button>
+            <button class="controls-btn snap-delete-selected" data-replay="delete-selected" type="button" disabled>Delete Selected (0)</button>
             <button class="controls-btn snap-export-all" data-replay="export-all" type="button">⇩ <span data-i18n="browser.replay.exportAll">Export All</span></button>
             <button class="controls-btn snap-import" data-replay="import" type="button" data-i18n="browser.replay.import">Import</button>
             <button class="controls-btn snap-close" data-replay="close" type="button">✕ <span data-i18n="browser.replay.close">Close</span> <kbd>Esc</kbd></button>
@@ -95,6 +115,33 @@ export class ReplayBrowser {
     // Export All button — one NDJSON bundle with every stored replay.
     const exportAllBtn = this.screen.querySelector('[data-replay="export-all"]') as HTMLElement
     exportAllBtn.addEventListener('click', () => this.callbacks?.onExportAll?.())
+
+    // Bulk bar — Select All toggle + two-step Delete Selected.
+    this.selectAllBtn = this.screen.querySelector('[data-replay="select-all"]') as HTMLButtonElement
+    this.deleteSelectedBtn = this.screen.querySelector(
+      '[data-replay="delete-selected"]',
+    ) as HTMLButtonElement
+    this.selectAllBtn?.addEventListener('click', () => {
+      this.selected = toggleSelectAll(this.selected, this.visibleIds)
+      this.bulkArmed = false
+      this.refresh()
+    })
+    this.deleteSelectedBtn?.addEventListener('click', () => {
+      const ids = [...this.selected]
+      if (ids.length === 0) return
+      if (!this.bulkArmed) {
+        // Two-step: first click arms, second click confirms.
+        this.bulkArmed = true
+        this.updateBulkControls()
+        return
+      }
+      this.bulkArmed = false
+      this.selected = new Set()
+      if (this.callbacks?.onDeleteMany) this.callbacks.onDeleteMany(ids)
+      else for (const id of ids) this.callbacks?.onDelete(id)
+      this.refresh()
+    })
+    this.updateBulkControls()
 
     // Drag-and-drop overlay
     this.setupDragDrop()
@@ -136,6 +183,8 @@ export class ReplayBrowser {
     if (this.openFlag) return
     this.openFlag = true
     this.confirmingDelete = null
+    this.selected = new Set()
+    this.bulkArmed = false
     this.refresh()
     this.screen.classList.add('active')
   }
@@ -144,6 +193,8 @@ export class ReplayBrowser {
     if (!this.openFlag) return
     this.openFlag = false
     this.confirmingDelete = null
+    this.selected = new Set()
+    this.bulkArmed = false
     this.screen.classList.remove('active')
   }
 
@@ -174,6 +225,12 @@ export class ReplayBrowser {
           : all.filter((r) => r.type === this.filter)
     const total = all.length
     const shown = replays.length
+
+    // Selection only ever covers visible entries: prune after every
+    // re-render so the bulk bar always counts what is on screen.
+    this.visibleIds = replays.map((r) => r.id)
+    this.selected = pruneSelection(this.selected, this.visibleIds)
+    this.updateBulkControls()
 
     // Update tab button labels to show per-type counts.
     const countMap = new Map<string, number>()
@@ -218,6 +275,25 @@ export class ReplayBrowser {
     for (const replay of replays) {
       this.listEl.appendChild(this.buildEntry(replay))
     }
+  }
+
+  /**
+   * Sync the bulk bar with the current selection. Labels are dynamic
+   * (counts / armed state), so they go through `t()` here rather than
+   * the static `data-i18n` pass.
+   */
+  private updateBulkControls(): void {
+    if (!this.selectAllBtn || !this.deleteSelectedBtn) return
+    const clearMode = allVisibleSelected(this.selected, this.visibleIds)
+    this.selectAllBtn.textContent = clearMode
+      ? t('browser.replay.clearSelection')
+      : t('browser.replay.selectAll')
+    const n = this.selected.size
+    this.deleteSelectedBtn.disabled = n === 0
+    this.deleteSelectedBtn.textContent = this.bulkArmed
+      ? t('browser.replay.confirmBulk', { n })
+      : t('browser.replay.deleteSelected', { n })
+    this.deleteSelectedBtn.classList.toggle('snap-delete-arm', this.bulkArmed)
   }
 
   /** Trigger file picker for .replay import. */
@@ -304,6 +380,22 @@ export class ReplayBrowser {
       thumb.classList.add('snap-thumb-empty')
       thumb.textContent = t('browser.replay.noPreview')
     }
+
+    // Multi-select checkbox (bulk delete bar) — overlaid on the thumbnail.
+    const check = document.createElement('input')
+    check.type = 'checkbox'
+    check.className = 'snap-check'
+    check.checked = this.selected.has(replay.id)
+    check.setAttribute('aria-label', t('browser.replay.selectOne'))
+    check.addEventListener('change', () => {
+      if (check.checked) this.selected.add(replay.id)
+      else this.selected.delete(replay.id)
+      entry.classList.toggle('snap-selected', check.checked)
+      this.bulkArmed = false
+      this.updateBulkControls()
+    })
+    thumb.appendChild(check)
+    entry.classList.toggle('snap-selected', check.checked)
 
     const info = document.createElement('div')
     info.className = 'snap-info'

@@ -479,6 +479,11 @@ export class ReplayController {
         this.g.replays.delete(id)
         ui.notify(t('toast.replayDeleted'))
       },
+      onDeleteMany: (ids) => {
+        if (ids.length === 0) return
+        for (const id of ids) this.g.replays.delete(id)
+        ui.notify(t('toast.replayDeletedMany', { n: ids.length }))
+      },
       onToggleFavorite: (id) => {
         const replay = this.g.replays.get(id)
         if (!replay) return false

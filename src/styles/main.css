@@ -1521,6 +1521,36 @@ body.theme-modern .ui-menu {
   border-color: var(--theme-accent-primary);
 }
 
+/* Replay outcome tints — every terminal status reads apart at a glance
+   (CLEAR green / BASE DOWN orange / DIED red / TIMEOUT neutral gray).
+   Scoped to .ui-replays so the Snapshot Browser shares the .snap-entry
+   chrome without inheriting these colors. These outrank :hover above,
+   so the status tint survives hovering; :hover still recolors the border. */
+.ui-replays .snap-entry[data-type='clear'] {
+  background: color-mix(in srgb, var(--theme-success) 16%, var(--theme-button-bg));
+}
+
+.ui-replays .snap-entry[data-type='base'] {
+  background: color-mix(in srgb, var(--theme-accent-secondary) 18%, var(--theme-button-bg));
+}
+
+.ui-replays .snap-entry[data-type='died'] {
+  background: color-mix(in srgb, var(--theme-danger) 16%, var(--theme-button-bg));
+}
+
+.ui-replays .snap-entry[data-type='timeout'] {
+  background: color-mix(in srgb, var(--theme-text-muted) 18%, var(--theme-button-bg));
+}
+
+/* Bulk-selection highlight (checkbox ticked) — later in source order than
+   the outcome tints at equal specificity, so a selected card always shows
+   the accent fill regardless of its terminal status. */
+.ui-replays .snap-entry.snap-selected {
+  background: color-mix(in srgb, var(--theme-accent-primary) 24%, var(--theme-button-bg));
+  border-color: var(--theme-accent-primary);
+  box-shadow: 0 0 0 1px var(--theme-accent-primary);
+}
+
 /* Thumbnail — stored 256×256 square preview (matches the 416×416 playfield
    aspect ratio, never stretched). Shown inline; no separate hover preview. */
 .snap-thumb {
@@ -1683,6 +1713,25 @@ body.theme-modern .ui-menu {
 .snap-delete-arm {
   color: var(--theme-danger);
   border-color: var(--theme-danger);
+}
+
+/* Multi-select checkbox (Replay Browser) — overlaid on the thumbnail so
+   the bulk bar can delete a whole set of recordings. */
+.snap-check {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--theme-accent-primary);
+}
+
+.snap-delete-selected:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 /* ================================================================

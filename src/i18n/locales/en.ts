@@ -138,6 +138,7 @@ export const en: Catalog = {
   'toast.replayEscExit': 'REPLAY — Esc exit',
   'toast.replayFinished': 'Replay finished',
   'toast.replayDeleted': 'Replay deleted',
+  'toast.replayDeletedMany': '{n} replays deleted',
   'toast.favoritesFull': 'Favorites are full — unfavorite some replays first',
   'toast.noReplayExport': 'No replay to export',
   'toast.replayImported': 'Imported: Stage {stage} — {name}',
@@ -207,6 +208,11 @@ export const en: Catalog = {
   'browser.replay.filter.favorite': 'FAV ★',
   'browser.replay.emptyFiltered': 'No {label} replays — pick another filter.',
   'browser.replay.emptyNoMatch': 'No replays match this filter.',
+  'browser.replay.selectAll': 'Select All',
+  'browser.replay.clearSelection': 'Clear Selection',
+  'browser.replay.deleteSelected': 'Delete Selected ({n})',
+  'browser.replay.confirmBulk': 'Delete {n} replays?',
+  'browser.replay.selectOne': 'Select this replay',
 
   // ---- Replay Controller (in-playback video controls) ----
   'replay.ctrl.replayAgain': '↻ REPLAY',

@@ -134,6 +134,7 @@ export const zh: Catalog = {
   'toast.replayEscExit': '回放 —— Esc 退出',
   'toast.replayFinished': '回放结束',
   'toast.replayDeleted': '回放已删除',
+  'toast.replayDeletedMany': '已删除 {n} 个回放',
   'toast.favoritesFull': '收藏已满 —— 请先取消部分收藏',
   'toast.noReplayExport': '没有可导出的回放',
   'toast.replayImported': '已导入：第 {stage} 关 —— {name}',
@@ -203,6 +204,11 @@ export const zh: Catalog = {
   'browser.replay.filter.favorite': '收藏 ★',
   'browser.replay.emptyFiltered': '没有{label}回放 —— 请选择其他筛选。',
   'browser.replay.emptyNoMatch': '没有符合该筛选的回放。',
+  'browser.replay.selectAll': '全选',
+  'browser.replay.clearSelection': '取消全选',
+  'browser.replay.deleteSelected': '删除选中 ({n})',
+  'browser.replay.confirmBulk': '确定删除 {n} 个回放？',
+  'browser.replay.selectOne': '选择该回放',
 
   // ---- Replay Controller (in-playback video controls) ----
   'replay.ctrl.replayAgain': '↻ 重播',
