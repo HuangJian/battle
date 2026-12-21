@@ -568,18 +568,30 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
   if (tracked && tracked.alive) targets.push(tracked)
   // 追击南下直射威胁期间「绝不转头开火」：非跟踪/非基地威胁车只允许沿当前炮口朝向
   // 前向开火（预判解仍走完整误差/提前量模型），禁止为它转向。
-  const southNoTurn =
+  const southReturnStrat =
+    ctl.stanceSelector.state.lastStrategy === 'bottom-row-priority' ||
+    ctl.stanceSelector.state.lastStrategy === 'south-approach-block' ||
+    ctl.stanceSelector.state.lastStrategy === 'south-rush-block' ||
+    ctl.stanceSelector.state.lastStrategy === 'south-column-chase' ||
+    ctl.stanceSelector.state.lastStrategy === 'south-backstab'
+  const southThreatBase =
     goalType === GOAL_HUNT &&
     // 冰冻期敌人不动、无时间压力：赶路去高优先级目标期间允许转头顺手击杀其它冻住的车。
     ctl.world.freezeTimer <= 0 &&
     tracked !== undefined &&
     tracked.alive &&
-    southLanePriorityThreat(ctl.world, tracked) &&
-    ctl.playerEnemyDist(player, tracked) >= SOUTH_CHASE_MIN_DIST
+    southLanePriorityThreat(ctl.world, tracked)
+  // 远距追击（≥ SOUTH_CHASE_MIN_DIST）：任何方向都不为其它无基地威胁的车转头（g0 契约）。
+  const southChaseNoTurn =
+    southThreatBase && ctl.playerEnemyDist(player, tracked) >= SOUTH_CHASE_MIN_DIST
+  // 近距回防（回防策略生效 + 基地已受损 ≤70）：只禁「frozen 兜底枪」转头，真实提前量/当面解
+  // 仍可顺手开火（基地满血时不禁，满池验证：不限基地血量会多出 5 个翻负）。
+  const southReturnNoTurn =
+    southThreatBase && southReturnStrat && ctl.world.baseHp > 0 && ctl.world.baseHp <= 70
+  const otherEnemy = (enemy: Tank): boolean =>
+    (tracked === undefined || enemy.id !== tracked.id) && !isDefendThreat(ctl.world, enemy)
   const noTurnEnemy = (enemy: Tank): boolean =>
-    southNoTurn &&
-    (tracked === undefined || enemy.id !== tracked.id) &&
-    !isDefendThreat(ctl.world, enemy)
+    (southChaseNoTurn || southReturnNoTurn) && otherEnemy(enemy)
   // DEFEND 南下回防底行威胁期间不为无基地威胁的敌人转头（用户 2026-12-17，g19 回放）：
   // 回防路上 `huntAnyTarget` 会把北/侧方无威胁敌车也塞进 targets，玩家于是掉头停步打它
   // （k=190/239/287 三次回头），回防被拖慢、基地/环墙接连挨打。
@@ -615,7 +627,7 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
       const dir = AIM_DIRS[i]!
       if (baseInLine(ctl.world, player, dir)) continue
       if (forwardOnly && dir !== travelDir) continue
-      if (noTurn && dir !== player.dir) continue
+      if (southChaseNoTurn && otherEnemy(enemy) && dir !== player.dir) continue
       // 冰期转向拍引擎会把垂直轴 snap 到 16 倍数（SimulationCombat.updateMovement）：
       // 用 snap 后的假想车体位置判命中，避免「原地算有解、一转向被 snap 进砖列」浪费冷却。
       // g185 0:13（用户口径）：冰面上旧轴惯性仍在时，转向拍不会立刻 snap 垂直轴，且引擎
@@ -666,6 +678,9 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
         if (live > AIM_PREDICT_MAX_TICKS && prob < ctl.leadMinProb) continue
       } else if (frozen >= 0) {
         if (ctl.dodgedShotHitsBase(player, dir, enemy)) continue
+        // 南下回防期（southReturnNoTurn）：低概率冻结兜底枪（无匀速解）不值得为它转头离开
+        // 回防路线（g196 0:10：转头朝 21 格外的 basic 打 0.3 概率空枪 ⇒ 撞格线来回振荡延误回防）。
+        if (noTurn && dir !== player.dir) continue
         // 敌人会走出冻结框、又没有匀速解：仍按当面打（低概率），不白丢这一拍。
         tick = frozen
         prob = 0.3
@@ -1100,14 +1115,21 @@ export function alignedShotExists(
   player: Tank,
   target: Tank,
   dir: Direction,
+  alignedGhost = false,
 ): boolean {
   const col = Math.floor(player.x / CELL)
   const row = Math.floor(player.y / CELL)
   const nx = dir === 'left' ? col * CELL : dir === 'right' ? (col + 1) * CELL : player.x
   const ny = dir === 'up' ? row * CELL : dir === 'down' ? (row + 1) * CELL : player.y
+  // 对齐后的假想车体：自伤基地判定必须用对齐后的像素位置（旧版用对齐前位置，玩家贴在
+  // 底边/环墙附近时 right 会被误判成打自家基地 ⇒ 对齐验证恒 false ⇒ 原地发呆，g196 0:02）。
+  // 只在「移动目标放宽对齐」路径启用（`alignedGhost`）：静止目标路径保持旧口径，
+  // 避免改变既有对齐判定（满池 2100 验证：全量启用会与南下回防门组合出 1 局翻负）。
+  const ghost = { x: nx, y: ny, w: player.w, h: player.h, id: player.id } as Tank
+  const probe = alignedGhost ? ghost : player
   for (let i = 0; i < AIM_DIRS.length; i++) {
     const d = AIM_DIRS[i]!
-    if (baseInLine(ctl.world, player, d)) continue
+    if (baseInLine(ctl.world, probe, d)) continue
     if (
       predictHitTickAt(
         ctl.world,

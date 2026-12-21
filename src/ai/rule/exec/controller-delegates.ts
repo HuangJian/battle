@@ -193,8 +193,8 @@ export class ControllerDelegates extends ControllerState {
     return forwardShotHitsTargetFn(this as unknown as GoalController, player, dir, enemy)
   }
 
-  alignedShotExists(player: Tank, target: Tank, dir: Direction): boolean {
-    return alignedShotExistsFn(this as unknown as GoalController, player, target, dir)
+  alignedShotExists(player: Tank, target: Tank, dir: Direction, alignedGhost = false): boolean {
+    return alignedShotExistsFn(this as unknown as GoalController, player, target, dir, alignedGhost)
   }
 
   drive(player: Tank): BaseMove {

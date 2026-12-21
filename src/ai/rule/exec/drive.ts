@@ -506,14 +506,25 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
       ctl.world.baseHp <= 70 &&
       alignTarget.alive &&
       southLanePriorityThreat(ctl.world, alignTarget))
-  if (ctl.huntPixelAlign && alignTargetStill && goalType === GOAL_HUNT && ctl.noSolRun >= 6) {
+  const c0a = Math.floor(player.x / CELL)
+  const c1a = Math.floor((player.x + player.w - 1) / CELL)
+  const r0a = Math.floor(player.y / CELL)
+  const r1a = Math.floor((player.y + player.h - 1) / CELL)
+  const stA = ctl.stanceCell
+  const coversStanceA =
+    !!stA && stA.col >= c0a && stA.col <= c1a && stA.row >= r0a && stA.row <= r1a
+  // 移动目标放宽只给「长期无解（noSolRun≥20）且足迹已压在站位格上」的僵局
+  // （g196 0:02：玩家贴底边站在站位格里 43 拍打不出去，只因目标在动就拒绝像素对齐）；
+  // 普通追击（noSolRun<20）仍不对移动目标对齐，避免钉住目标/打断追击。
+  if (
+    ctl.huntPixelAlign &&
+    (alignTargetStill || (coversStanceA && ctl.noSolRun >= 20)) &&
+    goalType === GOAL_HUNT &&
+    ctl.noSolRun >= 6
+  ) {
     if (ctl.alignRun < ALIGN_MAX_TICKS) {
       const st = ctl.stanceCell
-      const c0 = Math.floor(player.x / CELL)
-      const c1 = Math.floor((player.x + player.w - 1) / CELL)
-      const r0 = Math.floor(player.y / CELL)
-      const r1 = Math.floor((player.y + player.h - 1) / CELL)
-      const covered = !!st && st.col >= c0 && st.col <= c1 && st.row >= r0 && st.row <= r1
+      const covered = coversStanceA
       const tracked =
         ctl.trackedId !== null ? ctl.world.allTanks.find((t) => t.id === ctl.trackedId) : undefined
       const aimCell = covered
@@ -538,11 +549,45 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
         // 拽去顶墙（首版实测：hunt1 有 4 段从「114 拍完成」变成「480 拍超时」，damage 全是 0）。
         // 两条分支都要求「对齐后真能打通」：只按「已覆盖」就强制对齐会把正常追击的车钉住
         // （2026-12-12 实测：hunt1 有 4 段从 114 拍完成变成 480 拍超时）。
-        const verify = !tracked || !dir || ctl.alignedShotExists(player, tracked, dir)
+        const verify =
+          !tracked || !dir || ctl.alignedShotExists(player, tracked, dir, !alignTargetStill)
+        // 移动目标的放宽只给「对齐后能让某方向脱离自家基地/环墙弹道」这一种僵局
+        // （g196 0:02：玩家贴底边 y=367.2 朝上，right 弹带压着 row 24 自家基地；上移 1-2px
+        // 后弹带离开基地行才打得通。其它移动目标场景仍按旧口径追击，不钉住对齐）。
+        let clearsOwnBaseLine = false
+        if (dir && coversStanceA) {
+          const ax =
+            dir === 'left'
+              ? Math.floor(player.x / CELL) * CELL
+              : dir === 'right'
+                ? (Math.floor(player.x / CELL) + 1) * CELL
+                : player.x
+          const ay =
+            dir === 'up'
+              ? Math.floor(player.y / CELL) * CELL
+              : dir === 'down'
+                ? (Math.floor(player.y / CELL) + 1) * CELL
+                : player.y
+          const ghost = { x: ax, y: ay, w: player.w, h: player.h, id: player.id } as Tank
+          for (let k = 0; k < AIM_DIRS.length; k++) {
+            const ad = AIM_DIRS[k]!
+            if (baseInLine(ctl.world, player, ad) && !baseInLine(ctl.world, ghost, ad)) {
+              clearsOwnBaseLine = true
+              break
+            }
+          }
+        }
+        const sameLaneCell =
+          !!st &&
+          !!tracked &&
+          (tankCell(tracked).row === st.row || tankCell(tracked).col === st.col)
+        const allowAlign =
+          alignTargetStill ||
+          (coversStanceA && ctl.noSolRun >= 20 && clearsOwnBaseLine && sameLaneCell)
         // ⚠ 这里必须用**像素级**判定：`stepStatus` 是整格（32px）探测，
         // x=28.8 向左一步会被判 hard（整格到 −3.2 越界），而引擎实际是 1px/拍移动，
         // 那一小段完全合法 —— 这正是 `hunt-g7-t4624` 里「对齐被自己的整格探测挡掉」的死因。
-        if (dir && verify && !pixelStepBlocked(ctl.world, player, dir)) {
+        if (dir && verify && allowAlign && !pixelStepBlocked(ctl.world, player, dir)) {
           ctl.setMove(dir)
           ctl.stats.alignSteps += 1
           ctl.alignRun += 1
