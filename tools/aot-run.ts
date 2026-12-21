@@ -12,7 +12,16 @@
  * 退出码与被测程序一致；编译失败以 2 退出。
  */
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import type { Dirent } from 'node:fs'
 import { basename, join } from 'node:path'
 
@@ -71,22 +80,45 @@ async function main(): Promise<void> {
   mkdirSync(OUT_DIR, { recursive: true })
 
   const cached = existsSync(out) && existsSync(keyPath) && readFileSync(keyPath, 'utf8') === key
+  let exe = out
   if (!cached) {
+    // 并行测试/多 worker 会同指纹并发编译同一入口：各编各的临时产物再原子换名，
+    // 不直接写 `out`（Windows 上运行中的 exe 不可覆盖，会报 EPERM）。
+    const ext = process.platform === 'win32' ? '.exe' : ''
+    const tmpOut = `${outBase}.${process.pid}.${Date.now()}.tmp${ext}`
     const r = Bun.spawnSync({
-      cmd: [process.execPath, 'compile', '--no-script', '--trim', entry, '--outfile', out],
+      cmd: [process.execPath, 'compile', '--no-script', '--trim', entry, '--outfile', tmpOut],
       cwd: ROOT,
       stdout: 'pipe',
       stderr: 'pipe',
       windowsHide: true,
     })
     if (r.exitCode !== 0) {
+      rmSync(tmpOut, { force: true })
       process.stderr.write(`${r.stdout.toString()}${r.stderr.toString()}`)
       process.exit(2)
     }
-    writeFileSync(keyPath, key, 'utf8')
+    const settled = existsSync(out) && existsSync(keyPath) && readFileSync(keyPath, 'utf8') === key
+    if (settled) {
+      rmSync(tmpOut, { force: true })
+    } else {
+      try {
+        renameSync(tmpOut, out)
+        writeFileSync(keyPath, key, 'utf8')
+      } catch {
+        // 目标 exe 正被其它并发进程执行/替换：本次直接跑临时产物，退出后清理。
+        const reuse =
+          existsSync(out) && existsSync(keyPath) && readFileSync(keyPath, 'utf8') === key
+        if (reuse) {
+          rmSync(tmpOut, { force: true })
+        } else {
+          exe = tmpOut
+        }
+      }
+    }
   }
 
-  const child = Bun.spawn([out, ...args], {
+  const child = Bun.spawn([exe, ...args], {
     cwd: ROOT,
     stdio: ['inherit', 'inherit', 'inherit'],
     // 告知编译产物两件事（见 tools/lib/repo-root.ts / bun-runtime.ts）：
@@ -95,7 +127,9 @@ async function main(): Promise<void> {
     env: { ...process.env, BUN_AOT_REPO_ROOT: ROOT, BUN_EXEC_PATH: process.execPath },
     windowsHide: true,
   })
-  process.exit(await child.exited)
+  const code = await child.exited
+  if (exe !== out) rmSync(exe, { force: true })
+  process.exit(code)
 }
 
 if (import.meta.main) await main()

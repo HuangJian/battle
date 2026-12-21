@@ -40,6 +40,7 @@ import {
   southColumnChaseCell,
   southDashActive,
   southDashCondition,
+  southDeepStrikeThreat,
   southLandingDuelCell,
   southQuickChaseActive,
   southReturnBlockCell,
@@ -979,7 +980,10 @@ export class StanceSelector {
       this.world.baseHp < this.world.baseMaxHp &&
       !southReturnUrgent(player, enemy) &&
       southCanChaseColumn(this.world, player, enemy)
-    if (!dashCond && !quick) return null
+    // g5-t2500 0:07（用户口径 2026-12-21）：敌车纵坐标 ≥ 玩家纵坐标 × 2 ⇒ 立即回防，
+    // 回防路线优先选南向（去基地侧封路格）。
+    const deepDash = southDeepStrikeThreat(this.world, player, enemy)
+    if (!dashCond && !quick && !deepDash) return null
     if (hasOtherDefendThreat(this.world, enemy.id)) return null
     const block = quick
       ? southReturnBlockCell(this.world, player, enemy)

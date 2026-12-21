@@ -56,6 +56,7 @@ import { baseThreatTank } from './goal-base-alert'
 import { bottomRowInterceptCell, defendCell, defendCellLos, nearbyShootCell } from './goal-defend'
 import {
   southDashActive,
+  southDeepStrikeThreat,
   southQuickColumnEnemy,
   southReturnWorthy,
   southRowsToBottom,
@@ -613,6 +614,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   // 紧迫南下威胁：downLaneFiringThreat 且（southLanePriorityThreat 或 基地列走廊 ±5/±6）。
   // 只按任意列 downLaneFiringThreat 会把「地图最北端任意一辆朝下车」都当紧迫威胁（600 局 −17）。
   const southUrgent = (t: Tank): boolean => {
+    if (player && southDeepStrikeThreat(world, player, t)) return true
     if (!downLaneFiringThreat(world, t)) return false
     if (southLanePriorityThreat(world, t)) return true
     const cc = Math.floor((t.x + t.w / 2) / CELL)

@@ -19,6 +19,7 @@ import { centerCell, tankCell } from '../core/grid'
 import { predictEnemyPath } from '../predict/predict'
 import { laneAhead } from '../core/seal'
 import { threatScore } from './goal-threat-score'
+import { southDeepPriorityThreat } from './south-lane'
 
 export type ThreatTier =
   'base_now' | 'defend' | 'base_ahead' | 'south_lane' | 'passer' | 'close' | 'general'
@@ -175,7 +176,8 @@ export function rankTargets(
     const dist = pc ? Math.abs(c.col - pc.col) + Math.abs(c.row - pc.row) : 0
     // g100 0:27：基地列附近无障碍横穿的「路过车」不得压过南下转直击（south_lane），
     // 但也不该掉到 unrelated 的 close/general 之下 ⇒ 单独 passer 层（south_lane 之下、close 之上）。
-    const passer = isHorizontalBaseColumnPasser(world, t)
+    const deepSouth = player ? southDeepPriorityThreat(world, player, t) : false
+    const passer = !deepSouth && isHorizontalBaseColumnPasser(world, t)
     let tier: ThreatTier
     if (passer) {
       tier = 'passer'
@@ -185,7 +187,7 @@ export function rankTargets(
       tier = 'defend'
     } else if (gateAhead && isBaseAheadThreat(world, t, ctx.baseAheadTicks, ctx.baseAheadCells)) {
       tier = 'base_ahead'
-    } else if (southLanePriorityThreat(world, t)) {
+    } else if (southLanePriorityThreat(world, t) || deepSouth) {
       tier = 'south_lane'
     } else if (!ctx.nearBase && pc && dist <= closeRadius) {
       tier = 'close'
@@ -200,7 +202,7 @@ export function rankTargets(
       tank: t,
       tier,
       score,
-      threatensBase: threatensBaseTank(world, t),
+      threatensBase: threatensBaseTank(world, t) || deepSouth,
       defend: isDef,
       dBase,
       dist,

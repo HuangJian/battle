@@ -8,10 +8,12 @@
  *
  * 只读 World、纯函数、零 RNG、热路径零分配（不构造数组/对象）。
  */
-import { BASE_POS, BULLET, CELL, GRID, TICK_MS } from '../../../constants'
+import { BASE_POS, BULLET, CELL, GRID, TICK_MS, type Direction } from '../../../constants'
 import { DIR_VECTORS } from '../../../utils/direction'
 import { isPassable } from '../../../utils/grid-search'
+import { isBaseRingCell, RING_CELLS } from '../../../utils/base-ring'
 import type { World } from '../../../game/World'
+import type { TileMap } from '../../../game/TileMap'
 import type { Tank } from '../../../types'
 import { walkDistField } from '../core/distance-field'
 import { bulletBaseImpactTicks } from '../core/base-intercept'
@@ -46,6 +48,194 @@ export function southStrikeThreat(world: World, t: Tank): boolean {
     return cc >= BASE_POS.col - 5 && cc <= BASE_POS.col + 6
   }
   return bottomRowLaneThreat(world.tileMap, t, world.frame)
+}
+
+/**
+ * 用户口径 2026-12-21（g5-t2500 0:07）：敌车纵坐标 ≥ 玩家纵坐标 × 2（且位于玩家南侧）。
+ */
+export function southDoubleBelow(player: Tank, threat: Tank): boolean {
+  return (
+    player.alive &&
+    threat.alive &&
+    threat.allegiance === 'enemy' &&
+    threat.y > player.y &&
+    threat.y >= player.y * 2
+  )
+}
+
+/**
+ * 可从当前位置南下一路直击基地：当前行可横移到 ±2 格内的某列，沿该列 2×2 足迹
+ * 无阻挡下到底行，且底行向基地/环墙方向无钢。不要求当前朝向为 down（绕钢横移途中同样成立）。
+ */
+function downwardStrikeColumn(world: World, t: Tank): boolean {
+  const tm = world.tileMap
+  const row = tankGridRow(t)
+  const col = tankGridCol(t)
+  if (row >= BASE_POS.row) return false
+  // 只认「向南 / 为绕障碍横向变道」的敌车：朝上、或当前列一路无阻却横移的都不算南下转直击。
+  if (t.dir === 'up') return false
+  if (t.dir === 'left' || t.dir === 'right') {
+    let blockedAhead = false
+    // 横移绕障：本列下方有阻挡才视为「南下途中横向绕障」。
+    for (let r = row + 1; r <= GRID - 2 && !blockedAhead; r++) {
+      if (!isPassable(tm, col, r, false)) blockedAhead = true
+    }
+    if (!blockedAhead) return false
+  }
+  for (let dc = -2; dc <= 2; dc++) {
+    const c = col + dc
+    if (t.dir === 'right' && c < col) continue
+    if (t.dir === 'left' && c > col) continue
+    if (c < 0 || c + 1 >= GRID) continue
+    const lo = Math.min(col, c)
+    const hi = Math.max(col, c)
+    let ok = true
+    for (let cc = lo; cc <= hi; cc++) {
+      if (!isPassable(tm, cc, row, false)) {
+        ok = false
+        break
+      }
+    }
+    if (!ok) continue
+    for (let r = row; r <= GRID - 2; r++) {
+      if (!isPassable(tm, c, r, false)) {
+        ok = false
+        break
+      }
+    }
+    if (!ok) continue
+    const step = c < BASE_POS.col ? 1 : -1
+    for (let x = c + step; x >= 0 && x < GRID; x += step) {
+      const tile = tm.get(x, BASE_POS.row)
+      if (tile === 'steel') break
+      if (tile === 'base' || isBaseRingCell(x, BASE_POS.row)) return true
+    }
+  }
+  return false
+}
+
+// ------------------------------------------------------------------ 直击位转弯数
+// 用户口径 2026-12-21（g5-t2500 负局）：如果敌车需要 ≥3 次转弯才进入「直击基地/环墙」
+// 的位置，就不提升它的 HUNT 优先级（避免玩家从地图上半部为一个远处、暂时被挡的车回防）。
+//
+// 直击位 = 站在该格并朝某方向可直射基地或环墙（与 defend-threat 的 firing positions 同源）。
+// 转弯数 = 沿可通行 2×2 足迹变向的次数；0-1 BFS 只展开 0..2 次转弯，超过即拒绝。
+const TURN_DIRS: readonly Direction[] = ['up', 'down', 'left', 'right']
+let turnMaskTiles: TileMap | null = null
+let turnMaskRev = -1
+let turnMask = new Uint8Array(GRID * GRID)
+const turnDist = new Uint8Array(GRID * GRID * 4)
+const turnDeque = new Int32Array(GRID * GRID * 4 * 8)
+
+function baseRingFiringMask(tm: TileMap): Uint8Array {
+  if (turnMaskTiles === tm && turnMaskRev === tm.revision) return turnMask
+  turnMask.fill(0)
+  const targets: Array<{ col: number; row: number }> = [
+    { col: BASE_POS.col, row: BASE_POS.row },
+    { col: BASE_POS.col + 1, row: BASE_POS.row },
+    { col: BASE_POS.col, row: BASE_POS.row + 1 },
+    { col: BASE_POS.col + 1, row: BASE_POS.row + 1 },
+  ]
+  for (let i = 0; i < RING_CELLS.length; i++) {
+    const c = RING_CELLS[i]!
+    const tile = tm.get(c.col, c.row)
+    if (tile === 'brick' || tile === 'steel') targets.push(c)
+  }
+  for (let i = 0; i < targets.length; i++) {
+    const target = targets[i]!
+    for (let di = 0; di < 4; di++) {
+      const v = DIR_VECTORS[TURN_DIRS[di]!]
+      let col = target.col + v.dx
+      let row = target.row + v.dy
+      const faceBit = 1 << (di ^ 1) // opposite direction index: up<->down, left<->right
+      while (col >= 0 && col < GRID && row >= 0 && row < GRID) {
+        const tile = tm.get(col, row)
+        if (tile === 'brick' || tile === 'steel' || tile === 'base') break
+        turnMask[row * GRID + col]! |= faceBit
+        col += v.dx
+        row += v.dy
+      }
+    }
+  }
+  turnMaskTiles = tm
+  turnMaskRev = tm.revision
+  return turnMask
+}
+
+/** 敌车在 2 次转弯内能否进入并朝向可直击基地/环墙的位置。 */
+function reachFiringWithinTwoTurns(world: World, t: Tank): boolean {
+  const tm = world.tileMap
+  const mask = baseRingFiringMask(tm)
+  const sc = tankGridCol(t)
+  const sr = tankGridRow(t)
+  const sd = TURN_DIRS.indexOf(t.dir)
+  if (sc < 0 || sc + 1 >= GRID || sr < 0 || sr + 1 >= GRID || sd < 0) return false
+  if (mask[sr * GRID + sc] !== 0) return true
+  turnDist.fill(255)
+  const start = ((sr * GRID + sc) << 2) | sd
+  turnDist[start] = 0
+  const half = turnDeque.length >> 1
+  let head = half
+  let tail = half
+  turnDeque[tail++] = start
+  while (head < tail) {
+    const state = turnDeque[head++]!
+    const cost = turnDist[state]!
+    if (cost > 2) continue
+    const d = state & 3
+    const cell = state >> 2
+    const c = cell % GRID
+    const r = (cell / GRID) | 0
+    for (let nd = 0; nd < 4; nd++) {
+      const v = DIR_VECTORS[TURN_DIRS[nd]!]
+      const nc = c + v.dx
+      const nr = r + v.dy
+      if (!isPassable(tm, nc, nr, false)) continue
+      const w = nd === d ? 0 : 1
+      const ncost = cost + w
+      if (ncost > 2) continue
+      const ncell = nr * GRID + nc
+      const ns = (ncell << 2) | nd
+      if (ncost >= turnDist[ns]!) continue
+      if (mask[ncell] !== 0) return true
+      turnDist[ns] = ncost
+      if (w === 0) turnDeque[--head] = ns
+      else turnDeque[tail++] = ns
+    }
+  }
+  return false
+}
+
+/** 「南下转直击」+ 纵坐标 ≥ 玩家两倍（玩家远在北侧）⇒ 立即回防的 HUNT 目标。 */
+export function southDeepStrikeThreat(
+  world: World,
+  player: Tank | null | undefined,
+  t: Tank,
+): boolean {
+  if (!player || !southDoubleBelow(player, t)) return false
+  // 已有南下直击判据能识别的目标保持既有回防口径（满池隔离）；本函数只补盲区：
+  // 敌车对着钢/砖绕行、横移变道或尚未满足原剂量门时，沿当前朝向漏检的南下直击车。
+  if (southStrikeThreat(world, t)) return false
+  if (tankGridRow(t) >= GRID - 2) return false
+  if (!downwardStrikeColumn(world, t)) return false
+  // 用户口径 2026-12-21：需要 ≥3 次转弯才进入直击基地/环墙位置的车不提升优先级。
+  return reachFiringWithinTwoTurns(world, t)
+}
+
+/**
+ * 可升入 south_lane 优先级的深南威胁（g5-t2500）：玩家中心列与敌车中心列距 <3 时
+ * 交给普通近身 HUNT（不占 south_lane tier、不算 threatensBase 补强）。
+ * 回防/冲刺仍用 `southDeepStrikeThreat` 原始判据。
+ */
+export function southDeepPriorityThreat(world: World, player: Tank, t: Tank): boolean {
+  if (!southDeepStrikeThreat(world, player, t)) return false
+  return Math.abs(centerCol(player) - centerCol(t)) >= 3
+}
+
+/** 既有南下/底行直击威胁，或纵坐标 ≥ 玩家两倍的南下直击威胁。 */
+export function southReturnThreat(world: World, player: Tank | null | undefined, t: Tank): boolean {
+  if (southStrikeThreat(world, t)) return true
+  return southDeepStrikeThreat(world, player, t)
 }
 
 /** 最紧迫的南下/底行直击威胁（优先给定目标；否则取离底行最近的一辆）。纯查询、零分配。 */
@@ -546,8 +736,9 @@ function southHasPeerStrike(world: World, t: Tank): boolean {
 
 /** 是否属于「有南下转直击敌车 ⇒ 立即回防」的范围（g5 剂量门；基地受损 + 多辆南下威胁时含 g11 入列开火）。 */
 export function southReturnWorthy(world: World, player: Tank, t: Tank): boolean {
-  if (!t.alive || t.allegiance !== 'enemy' || !southStrikeThreat(world, t)) return false
+  if (!t.alive || t.allegiance !== 'enemy') return false
   if (!player.alive || southRowsToBottom(player) <= 0) return false
+  if (!southStrikeThreat(world, t)) return southDeepStrikeThreat(world, player, t)
   if (southReturnUrgent(player, t)) return true
   if (world.baseHp >= world.baseMaxHp) return false
   if (!southHasPeerStrike(world, t)) return false
@@ -641,17 +832,17 @@ export function southUrgentStrikeTarget(
   player: Tank,
   preferred?: Tank | null,
 ): Tank | null {
-  if (preferred && southStrikeThreat(world, preferred) && southReturnUrgent(player, preferred)) {
-    return preferred
-  }
+  const qualifies = (t: Tank): boolean =>
+    southDeepStrikeThreat(world, player, t) ||
+    (southStrikeThreat(world, t) && southReturnUrgent(player, t))
+  if (preferred && qualifies(preferred)) return preferred
   let best: Tank | null = null
   let bestRows = 999
   const tanks = world.allTanks
   for (let i = 0; i < tanks.length; i++) {
     const t = tanks[i]!
     if (t === preferred) continue
-    if (!southStrikeThreat(world, t)) continue
-    if (!southReturnUrgent(player, t)) continue
+    if (!qualifies(t)) continue
     const r = southRowsToBottom(t)
     if (r < bestRows) {
       bestRows = r
@@ -669,19 +860,15 @@ export function southUrgentStrikeTarget(
  */
 export function southDashActive(world: World, player: Tank, preferred?: Tank | null): boolean {
   if (!player.alive || southRowsToBottom(player) <= 0) return false
-  if (
-    !preferred ||
-    !preferred.alive ||
-    preferred.allegiance !== 'enemy' ||
-    !southStrikeThreat(world, preferred)
-  ) {
-    return false
-  }
+  if (!preferred || !preferred.alive || preferred.allegiance !== 'enemy') return false
+  const deep = southDeepStrikeThreat(world, player, preferred)
+  if (!deep && !southStrikeThreat(world, preferred)) return false
   // 还有其它 DEFEND 目标时优先守家（不为单一南下车放空其它基地威胁）。
   if (hasOtherDefendThreat(world, preferred.id)) return false
-  const pd = southRowsToBottom(player)
   const ed = southRowsToBottom(preferred)
   if (ed === 0) return false
+  if (deep) return true
+  const pd = southRowsToBottom(player)
   return southDashCondition(player, preferred) && (ed >= 2 || pd >= 4)
 }
 
@@ -752,13 +939,22 @@ function southBlockCellCore(
   const er = tankGridRow(threat)
   if (er >= GRID - 2) return null
   if (BASE_POS.row - er > maxWarnRows) return null
-  if (!downLaneFiringThreat(world, threat)) return null
+  // 深南威胁：放开全图封路可达性（远角步行可 >24）。
+  const deepStrike =
+    maxWarnRows > SOUTH_BOTTOM_WARN_ROWS && southDeepStrikeThreat(world, player, threat)
+  if (!downLaneFiringThreat(world, threat) && !deepStrike) return null
   const ec = centerCol(threat)
   const side = ec < BASE_POS.col ? -1 : ec > BASE_POS.col + 1 ? 1 : 0
   if (side === 0) return null
   const eCellCol = tankGridCol(threat)
   const tm = world.tileMap
-  const walk = walkDistField(tm, { col: tankGridCol(player), row: tankGridRow(player) }, 24)
+  // g5-t2500（纵坐标 ≥ 玩家 2 倍的南下威胁）：东北角到基地封路格步行 31 > 旧上限 24
+  // ⇒ 曾返回 null；仅此新口径放开全图可达性，既有南线威胁保持 24 旧口径（满池隔离）。
+  const walk = walkDistField(
+    tm,
+    { col: tankGridCol(player), row: tankGridRow(player) },
+    deepStrike ? GRID * GRID : 24,
+  )
   const coverRow = GRID - 2
   // 先尝试标准候选（避开环墙几何），再退到「环墙该侧已空」的贴基地格。
   for (let pass = 0; pass < 2; pass++) {
