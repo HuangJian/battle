@@ -295,6 +295,21 @@ export function bestPickup(world: World, player: Tank, o: PickupChoice): PickupT
       const restM = Math.abs(o.dest.col - col) + Math.abs(o.dest.row - row)
       if (o.maxDetour <= 0 || d + restM - direct > (o.mediumDetour ?? 3)) continue
     }
+    // DEFEND 期低价值不得借通用近半径离开守位（用户口径 2026-12-21 g183 1:23）：
+    // defend target 优先级远高于低价值拾取。例外只有「贴身（≤lowRadius）」与
+    // 「落点在基地带 ≤8 格（守家顺手）」；其余（含满血基地）一律不捡。
+    if (o.defending && LOW_VALUE_PICKUPS.has(pu.type) && !HIGH_VALUE_PICKUPS.has(pu.type)) {
+      const lrDef = o.lowRadius ?? 0
+      const closeOk = lrDef > 0 && d <= lrDef
+      let baseOk = false
+      const bp = world.tileMap.getBasePos()
+      if (bp) {
+        const bc = Math.floor(bp.x / CELL)
+        const br = Math.floor(bp.y / CELL)
+        baseOk = Math.abs(col - bc) + Math.abs(row - br) <= 8
+      }
+      if (!closeOk && !baseOk) continue
+    }
     let ok = d <= o.near || (high && d <= o.highRadius) || med
     if (!ok && o.maxDetour > 0 && o.far > o.near) {
       const rest = Math.abs(o.dest.col - col) + Math.abs(o.dest.row - row)

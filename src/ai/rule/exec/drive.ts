@@ -8,6 +8,7 @@ import { THREAT_BULLET_PENALTY } from '../predict/threat'
 import { threatAt } from '../predict/threat'
 import { N } from '../contracts/tuning'
 import { THREAT_STEP_MAX_HOLDS } from '../predict/threat'
+import { OPPOSITE, TANK_PIN_ESCAPE_TICKS, TANK_PIN_STALL_TICKS } from '../contracts/tuning'
 import { fireReady } from '../predict/aim'
 import { STOP_FIRE_MAX_RUN } from '../contracts/tuning'
 import { HOLD_FIRE_MIN_PATH_CELLS } from '../contracts/tuning'
@@ -276,6 +277,14 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
   const world = ctl.world
   const goal = ctl.goalCell
   if (!goal) return
+  // 顶死脱困（g183 0:36）：后撤锁定期内只朝反方向走，期满强制重规划（新对齐/新路线）。
+  // 仍受生存层逐拍仲裁（在飞弹/威胁可覆盖它），不绕过物理安全门。
+  if (ctl.tankPinRun > 0 && ctl.tankPinDir !== null) {
+    ctl.tankPinRun -= 1
+    ctl.forceMove(ctl.tankPinDir)
+    if (ctl.tankPinRun === 0) ctl.replanTimer = 0
+    return
+  }
   const cell = tankCell(player)
   const goalType = ctl.goals[ctl.goalIdx]?.type ?? GOAL_NONE
   const curToken = ctl.goals[ctl.goalIdx]
@@ -1166,6 +1175,40 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
         ctl.setMove(side)
         ctl.replanTimer = 0
         return
+      }
+      // 顶死脱困（用户口径 2026-12-21 g183 0:36）：侧移也不可用 + 持续零进展 ⇒
+      // 朝反方向后撤脱困；反方向同样走不了且侧向紧邻砖 ⇒ 开火开墙腾出侧移空间。
+      if (ctl.motionStall >= TANK_PIN_STALL_TICKS && ctl.tankPinRun <= 0) {
+        const back = OPPOSITE[dir]
+        const backOk =
+          stepStatus(world, player, back) === 'free' &&
+          !tankBlockingStep(world, player, back) &&
+          !allyBlockingStep(world, player, back) &&
+          turnWillCommit(world, player, back)
+        if (backOk) {
+          ctl.tankPinDir = back
+          ctl.tankPinRun = TANK_PIN_ESCAPE_TICKS
+          ctl.forceMove(back)
+          return
+        }
+        const perp: [Direction, Direction] =
+          dir === 'up' || dir === 'down' ? ['left', 'right'] : ['up', 'down']
+        for (let pi = 0; pi < perp.length; pi++) {
+          const pd = perp[pi]!
+          if (
+            frontIsBrick(world, player, pd) &&
+            !baseInLine(world, player, pd) &&
+            !ctl.dodgedShotHitsBase(player, pd) &&
+            turnWillCommit(world, player, pd) &&
+            fireReady(world, player)
+          ) {
+            ctl.forceMove(pd)
+            ctl.firing = true
+            ctl.fireAimDir = pd
+            ctl.motionStall = 0
+            return
+          }
+        }
       }
     }
     // 挡路开火方向 = 路径步方向 `dir`（本拍要转向/前进的方向，挡路车就在那一侧）：

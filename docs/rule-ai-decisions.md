@@ -198,6 +198,44 @@ oracle 可达格 **88.2% / 203 拍 / 死 6**；P1d 预测 **77.9% / 3,307 拍 / 
 **证据**：`plan/executor-first-curriculum.plan.md`、`docs/nn/experiments.md §264`、
 `tmp/goal-{oracle-real,layer-real,layer-pe12,layer-pe120}/floor.json`。
 
+## §2026-12-21-g183-freeze-blank-fire-and-defend-priority
+**来源**：`reports/replays/g183-t2500-rule-takeoff.replay`（x222 第 183 局、tail=2500 接管）两处用户指认。
+
+**问题①（0:36，冰冻期放空枪）**：玩家斜顶在敌车右上角（子弹从敌车顶缘上方 0.1px 擦过），
+`drive.ts` 挡路分支的「朝路径方向盲开」每冷却一发，整个冰冻期 13 发全空、原地卡 591 拍
+（`hasShotSolution=false`、侧向是砖，旧链既不开墙也不后撤）。
+**问题②（1:23，DEFEND 期北行捡低价值 decoy）**：底行西侧两辆敌车处于直击位（DEFEND），
+玩家却去 8 格外拿低价值 `decoy`；根因是 `bestPickup` 的通用近半径 `d <= near(8)` 兜底
+对**任何类型**放行，`lowTypes` 只负责「添加」不负责「收口」。
+
+**裁定（用户口径）**：
+1. **瞄敌连续未中 ⇒ 更改对齐站位/目标**：新增 `tracking.trackAimMisses` 账本（纯函数、可单测）：
+   真实开火（`world.fireDone` 增长）后若全场敌车命中计数没涨即记一发未中；
+   **冰冻期**（`freezeTimer>0`）或**站定空放**（`!player.moving`）累计 `FREEZE_AIM_MISS_LIMIT=2` 发
+   ⇒ 清空 `stanceCell/path` 并强制重规划（不弹槽换目标）。命中任意敌车即清零。
+   回归 `tests/nn/rule-ai-g183-fixes.test.ts`（含纯函数用例）。
+2. **顶死脱困**：`drive.ts` 挡路分支在「无射击解 + 侧移不可用 + 零进展 ≥ `TANK_PIN_STALL_TICKS=60`」
+   时朝反方向后撤 `TANK_PIN_ESCAPE_TICKS=12` 拍再强制重规划；反方向也不可用且侧向紧邻砖
+   ⇒ 朝侧墙开火开墙（`frontIsBrick` + 不朝基地 + 冷却就绪）。后撤锁存于 `ControllerState.tankPinDir/Run`。
+3. **DEFEND 期低价值拾取收口**：`bestPickup` 中 `o.defending && LOW_VALUE && !HIGH_VALUE` 时，
+   仅「贴身 ≤ `lowRadius`」或「落点在基地带 ≤8 格」才允许；其余（**含满血基地**）一律不捡。
+   这收紧了 g61 的旧口径（旧测试 `pickup-crit-base-gate.test.ts` 的「满血 + DEFEND 同位置照旧可捡」
+   一并更新为不捡并在该测试注明新口径来源）。
+
+**验收（基线 `dfe1d680` = 1840/2100）**：
+- g183 接管转胜：`timeout k=6098 base=56 kills=16` → **`stageclear` kills=19/20 base=120 lives=4**
+  （`last100-cmp --tail 2500 --trace-game 183`）。
+- 满池 2100（`--seed0 43895720`）：**1840/2100，净 0（6 负 / 6 胜）不倒退**；
+  结果 `tmp/rule-hard-final2.jsonl`。
+- `bun run check` 绿（3504 pass / 9 skip / 0 fail）、`bun run build` 绿。
+
+**被否决（防重开）**：
+- **直接抑制「打不中的挡路盲开火」**（命中预测门 / 仅擦边空枪门 / 加对消·崩砖豁免门都试过）：
+  g183 能转胜，但满池分别 −28 ～ −48（被压掉的子弹含穿车命中、崩砖开线、对消敌弹等隐形价值；
+  且 `firing` 意图参与走位耦合，简单置 false 会翻转 evade/转向语义）。用户口径本身允许
+  「连续两发未中才换」，故改用机制①（两发未中 ⇒ 换对齐站位）达成同一目标，不再抑制开火。
+- **脱困阈值 30/20（拍）**：可用但比 60/12 多 ~5 胜负；满池取 60/12（1840）。
+
 ## §2026-12-10-executor-first-params
 **裁定**（接 `§2026-12-10-executor-first-curriculum`）：
 

@@ -96,6 +96,15 @@ export const OPPOSITE: Record<Direction, Direction> = {
   left: 'right',
   right: 'left',
 }
+/**
+ * 顶死脱困（用户口径 2026-12-21 g183 0:36）：被敌车顶住、这一发又打不中它、
+ * 侧向也无路可绕时，连续这么多拍零进展 ⇒ 朝反方向后撤 `TANK_PIN_ESCAPE_TICKS` 拍再重规划。
+ */
+export const TANK_PIN_STALL_TICKS = 60
+/** 顶死脱困的后撤拍数（≈4 格）：太短脱不开身，太长浪费输出窗口。 */
+export const TANK_PIN_ESCAPE_TICKS = 12
+/** 冰冻期「瞄敌连续未中」上限（用户口径）：达到即更改对齐站位或目标敌人。 */
+export const FREEZE_AIM_MISS_LIMIT = 2
 /** HUNT 站位重算间隔（拍）；敌人格/朝向变化时立即重算。 */
 export const STANCE_REFRESH_TICKS = 10
 

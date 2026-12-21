@@ -288,6 +288,12 @@ export class ControllerState {
   /** 零进展自救：方向被地形/边界挡死时清方向重规划的连续次数（3 次仍无进展 ⇒ 弹槽）。 */
   stallEscapes = 0
   /**
+   * 顶死脱困（用户口径 2026-12-21 g183 0:36）：被敌车顶住、无射击解、侧移也不可用 ⇒
+   * 朝反方向后撤 `tankPinRun` 拍再强制重规划。`null` = 未激活。
+   */
+  tankPinDir: Direction | null = null
+  tankPinRun = 0
+  /**
    * 提前规避（默认开）：下一步落点若与敌弹时间对齐 ⇒ **换一步走**（选仍朝目标、
    * 且落点安全的可行方向），而不是停住或撞上去。用户口径 2026-12-10。
    */
@@ -395,6 +401,14 @@ export class ControllerState {
   /** 命中判定：跟踪目标的 hp / 非致命命中计数（在本目标生命周期内）。 */
   trackedHp = 0
   trackedHitCount = 0
+  /**
+   * 「瞄敌连续未中」账本（用户口径 2026-12-21 g183：冰冻期/站定连续两发射向敌人却没命中
+   * ⇒ 更改对齐站位或目标敌人）。`armed` 条件见 `tracking.checkHit`。
+   */
+  aimMisses = 0
+  aimShotPending = false
+  aimShotSnapshot = 0
+  lastFireDoneSeen = 0
   committedMoveDir: Direction | null = null
   committedMoveSrc: MoveSrc = ''
   /** drive 草稿阶段：moveDir/moveSrc 读写都落在 draft 上；仲裁后由执行器单点提交。 */

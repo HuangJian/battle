@@ -60,6 +60,7 @@ const OPTS = {
   highRadius: 8,
   highTypes: HIGH_VALUE_PICKUPS,
   lowTypes: NO_PICKUPS,
+  lowRadius: 4,
   mediumTypes: NO_PICKUPS,
   defending: true,
 } as const
@@ -108,11 +109,10 @@ describe('DEFEND 期低价值「不离开基地带」（g61）', () => {
     expect(bestPickup(w, w.player!, { ...OPTS })).toBeNull()
   })
 
-  it('基地满血 + DEFEND：同位置照旧可捡（满血期收口实测掉整局胜）', () => {
+  it('基地满血 + DEFEND：低价值也不再离位去捡（g183 1:23 用户口径：defend 远高于低价值拾取）', () => {
     const w = makeWorld(120, 10, 10)
     w.powerUps.push(makePowerUp(16, 10, 'repair'))
-    const got = bestPickup(w, w.player!, { ...OPTS })
-    expect(got?.type).toBe('repair')
+    expect(bestPickup(w, w.player!, { ...OPTS })).toBeNull()
   })
 
   it('基地已受损 + DEFEND：贴身（d≤5）的低价值仍捡', () => {

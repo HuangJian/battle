@@ -11,7 +11,7 @@ import type { Tank } from '../../../types'
 import type { Direction } from '../../../constants'
 import type { Cell } from '../../../utils/pathfind'
 import { unpackMatchKey } from '../contracts/goal-set'
-import { A1_MISMATCH_PATIENCE } from '../contracts/tuning'
+import { A1_MISMATCH_PATIENCE, FREEZE_AIM_MISS_LIMIT } from '../contracts/tuning'
 import { centerCell, decodeCell26, tankCell } from '../core/grid'
 import {
   cellOf,
@@ -61,6 +61,11 @@ export interface TrackingIO {
 
   /** 最近一发是「提前量射击」（非当面命中）；命中时计入 `leadHits` 做标定。 */
   leadPending: boolean
+  /** 「瞄敌连续未中」计数（用户口径 g183：两发不中 ⇒ 换对齐站位/目标）。 */
+  aimMisses: number
+  aimShotPending: boolean
+  aimShotSnapshot: number
+  lastFireDoneSeen: number
   trackedId: number | null
   trackedHp: number
   trackedHitCount: number
@@ -288,6 +293,30 @@ export function checkHit(io: TrackingIO): void {
   const damaged = enemy.hp < io.trackedHp || hits > io.trackedHitCount
   io.trackedHp = enemy.hp
   io.trackedHitCount = hits
+  // 瞄敌连续未中账本（用户口径 2026-12-21 g183）：**冰冻期**连续两发射向敌人却没命中
+  // ⇒ 清空当前对齐站位并强制重规划；不弹槽换目标。
+  // 非冰冻期只在「站定空放」时同样处理（移动中未中多为提前量/目标移动，不该频繁换站位）。
+  const playerMoving = io.world.player?.moving ?? false
+  const armed = io.world.freezeTimer > 0 || !playerMoving
+  if (!armed) {
+    io.aimMisses = 0
+    io.aimShotPending = false
+  } else {
+    const trigger = trackAimMisses(
+      io,
+      io.world.fireDone > io.lastFireDoneSeen,
+      enemyHitTotal(io.world),
+      damaged,
+      FREEZE_AIM_MISS_LIMIT,
+    )
+    io.lastFireDoneSeen = io.world.fireDone
+    if (trigger) {
+      // 更改对齐站位：清掉站位/路径缓存并强制重规划（不弹槽换目标）。
+      io.stanceCell = null
+      io.path = []
+      io.replanTimer = 0
+    }
+  }
   if (!damaged) return
   io.stats.hits += 1
   if (io.leadPending) {
@@ -295,4 +324,55 @@ export function checkHit(io: TrackingIO): void {
     io.leadPending = false
   }
   if ((type === GOAL_HUNT || type === GOAL_ATTACK) && enemy.hp <= 0) completeGoal(io)
+}
+
+/** 「瞄敌连续未中」账本（纯状态，便于单测）。 */
+export interface AimMissState {
+  aimMisses: number
+  aimShotPending: boolean
+  aimShotSnapshot: number
+}
+
+/**
+ * 连续未中记账（用户口径 2026-12-21 g183）：本拍真的开火（`world.fireDone` 增长）后，
+ * 若全场敌车命中计数没有上涨，这一发记为未中；连续 `limit` 发未中返回 true（应更改对齐站位）。
+ * 命中/击杀会清零；纯函数、只读传入计数。
+ */
+export function trackAimMisses(
+  s: AimMissState,
+  firedNow: boolean,
+  totalHits: number,
+  damaged: boolean,
+  limit: number,
+): boolean {
+  if (firedNow) {
+    if (s.aimShotPending) s.aimMisses += 1
+    s.aimShotPending = true
+    s.aimShotSnapshot = totalHits
+  } else if (s.aimShotPending && totalHits > s.aimShotSnapshot) {
+    s.aimShotPending = false
+    s.aimMisses = 0
+  }
+  if (damaged) {
+    s.aimShotPending = false
+    s.aimMisses = 0
+    return false
+  }
+  if (s.aimMisses >= limit) {
+    s.aimMisses = 0
+    s.aimShotPending = false
+    return true
+  }
+  return false
+}
+
+/** 全场敌车命中计数总和（「这一发有没有打中任何敌人」的口径，零分配）。 */
+function enemyHitTotal(world: World): number {
+  let sum = 0
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (t.alive && t.allegiance === 'enemy') sum += t.hitCount ?? 0
+  }
+  return sum
 }
