@@ -14,7 +14,7 @@ import { predictHitTickAt } from '../core/shot-model'
 import { cellShootsBase } from '../core/base-threat'
 import { isRingCell } from '../core/seal'
 import { baseInLine, centerCell, isShielded, tankCell } from '../core/grid'
-import { SHOOT_DIRS, cellCanHit, dBaseOf, northLaneClear } from '../core/goal-geom'
+import { SHOOT_DIRS, cellCanHit, dBaseOf, northLaneKind } from '../core/goal-geom'
 import { laneAhead } from '../core/seal'
 import { enemyLaneCoversBox, laneCoverCountOnBox, singleNonPowerLaneCover } from './threat'
 import { predictEnemyPath } from './predict'
@@ -183,9 +183,17 @@ function laneWalkDist(
       const c = col + dx * k
       const r = row + dy * k
       if (c < 0 || r < 0 || c >= GRID || r >= GRID) break
-      const tile = grid[r]![c]!
-      if (tile === 'steel' || tile === 'base') break
-      if (tile === 'brick') {
+      // 6px 弹带横跨两列/两行：竖射查 col/col+1，横射查 row/row+1。
+      const cA = dx === 0 ? c : c
+      const cB = dx === 0 ? Math.min(GRID - 1, c + 1) : c
+      const rA = r
+      const rB = dy === 0 ? Math.min(GRID - 1, r + 1) : r
+      const tA = grid[rA]![cA]!
+      const tB = grid[rB]![cB]!
+      const steel = tA === 'steel' || tA === 'base' || tB === 'steel' || tB === 'base'
+      if (steel) break
+      const brick = tA === 'brick' || tB === 'brick'
+      if (brick) {
         if (!allowCarve || k > maxCarve) break
         carved = true
       }
@@ -298,6 +306,45 @@ export function expectAtCell(
  *   · 移动成本：`walk` 步数扣分，避免舍近求远。
  * 纯函数、只读 World、零 RNG；返回 25×25 顶点格号 `r*25+c`，无合格格返回 -1。
  */
+/**
+ * 敌人出生后「在顶部走廊横向移动」能到达的列（0..25）：从各出生点 2×2 足迹出发，
+ * 只在顶部 `TOP_CORRIDOR_ROWS` 行内走 4 邻域（砖可凿视为可通，钢/水/基地挡）。
+ * 候选朝北火线（弹带横跨 col/col+1）覆盖出生点，或该火线顶部所在列位落在这个走廊里
+ * ⇒ 敌人出生后横向移动会自己走进火线（用户 2026-12-21 口径）。
+ */
+const TOP_CORRIDOR_ROWS = 3
+
+export function spawnTopReachCols(world: World): Uint8Array {
+  const reach = new Uint8Array(GRID)
+  const spawns = world.enemySpawnPoints
+  if (!spawns || spawns.length === 0) return reach
+  const seen = new Uint8Array(GRID * GRID)
+  const q: number[] = []
+  const push = (c: number, r: number): void => {
+    if (!isPassable(world.tileMap, c, r, false, true)) return
+    const idx = r * GRID + c
+    if (seen[idx]) return
+    seen[idx] = 1
+    q.push(idx)
+  }
+  for (let i = 0; i < spawns.length; i++) {
+    const s = spawns[i]!
+    push(Math.floor(s.x / CELL), Math.floor(s.y / CELL))
+  }
+  for (let head = 0; head < q.length; head++) {
+    const idx = q[head]!
+    const c = idx % GRID
+    const r = (idx / GRID) | 0
+    if (r <= TOP_CORRIDOR_ROWS) {
+      reach[c] = 1
+      push(c + 1, r)
+      push(c - 1, r)
+    }
+    if (r < TOP_CORRIDOR_ROWS) push(c, r + 1)
+  }
+  return reach
+}
+
 export interface StanceContext {
   enemyRefs: Tank[]
   ex: Int16Array
@@ -307,6 +354,8 @@ export interface StanceContext {
   cx: number
   cy: number
   spawnFields: Int16Array[]
+  /** 顶部走廊出生可达列（见 `spawnTopReachCols`）。 */
+  spawnTopReach: Uint8Array
   mark: Uint32Array
   light: Float32Array
   stamp: number
@@ -321,6 +370,8 @@ export interface StanceContext {
   gateW: number
   futureW: number
   muzAllow: number
+  northLaneW: number
+  spawnCoverW: number
 }
 
 export function buildStanceContext(
@@ -336,6 +387,8 @@ export function buildStanceContext(
   gateW = 0.2,
   futureW = 1,
   muzAllow = 0,
+  northLaneW = 0,
+  spawnCoverW = 0,
 ): StanceContext {
   const enemyRefs: Tank[] = []
   const ex = new Int16Array(16)
@@ -404,6 +457,7 @@ export function buildStanceContext(
     cx,
     cy,
     spawnFields,
+    spawnTopReach: spawnCoverW !== 0 ? spawnTopReachCols(world) : new Uint8Array(0),
     mark: new Uint32Array(625),
     light: new Float32Array(625),
     stamp: 0,
@@ -418,6 +472,8 @@ export function buildStanceContext(
     gateW,
     futureW,
     muzAllow,
+    northLaneW,
+    spawnCoverW,
   }
 }
 
@@ -461,17 +517,34 @@ export function futureCoverageAt(
         const cc = col + dx * k
         const rr = row + dy * k
         if (cc < 0 || rr < 0 || cc >= GRID || rr >= GRID) break
-        if (blockedTile(grid[rr]![cc]!)) break
-        // 敌车 2×2 车体覆盖射线格 (cc, rr)：左上角可以是 (cc|cc-1, rr|rr-1)。
+        // 6px 弹带横跨两列/两行：竖射查 col/col+1，横射查 row/row+1；任一格挡弹即断。
+        const c1 = Math.min(GRID - 1, col + 1)
+        const r1 = Math.min(GRID - 1, row + 1)
+        if (dy !== 0) {
+          if (blockedTile(grid[rr]![col]!) || blockedTile(grid[rr]![c1]!)) break
+        } else {
+          if (blockedTile(grid[row]![cc]!) || blockedTile(grid[r1]![cc]!)) break
+        }
+        // 敌车 2×2 车体与弹带相交：竖射 ec∈{col-1,col,col+1}、er∈{rr-1,rr}；
+        // 横射 er∈{row-1,row,row+1}、ec∈{cc-1,cc}。
         let ed = 99
-        for (let dy = 0; dy >= -1; dy--) {
-          const tr = rr + dy
-          if (tr < 0 || tr >= 25) continue
-          for (let dx = 0; dx >= -1; dx--) {
-            const tc = cc + dx
-            if (tc < 0 || tc >= 25) continue
-            const f = field[tr * 25 + tc]!
-            if (f >= 0 && f < ed) ed = f
+        if (dy !== 0) {
+          for (let tr = rr - 1; tr <= rr; tr++) {
+            if (tr < 0 || tr >= 25) continue
+            for (let tc = col - 1; tc <= col + 1; tc++) {
+              if (tc < 0 || tc >= 25) continue
+              const f = field[tr * 25 + tc]!
+              if (f >= 0 && f < ed) ed = f
+            }
+          }
+        } else {
+          for (let tr = row - 1; tr <= row + 1; tr++) {
+            if (tr < 0 || tr >= 25) continue
+            for (let tc = cc - 1; tc <= cc; tc++) {
+              if (tc < 0 || tc >= 25) continue
+              const f = field[tr * 25 + tc]!
+              if (f >= 0 && f < ed) ed = f
+            }
           }
         }
         if (ed === 99) continue
@@ -628,7 +701,23 @@ export function stanceCandidateScore(
       if (laneUse(world, col, row, SHOOT_DIRS[d]!, 4) !== null) usableDirs += 1
     }
   }
-  const north = northLaneClear(world, col, row) ? 1 : 0
+  const laneKind = northLaneKind(world, col, row)
+  // 上半区北向狙击模式（northLaneW/spawnCoverW > 0）：北向弹带被钢/基地挡死的格直接淘汰
+  // ——「龟缩在打不到上半区的格 SHOOT」正是本次 g23 回放要消灭的行为。
+  if ((ctx.northLaneW > 0 || ctx.spawnCoverW > 0) && laneKind === 'steel') return -Infinity
+  const north = laneKind === 'clear' ? 1 : 0
+  const northOpen = laneKind === 'clear' ? 1 : laneKind === 'brick' ? 0.45 : 0
+  let spawnCover = 0
+  if (ctx.spawnCoverW !== 0 && laneKind !== 'steel') {
+    const reach = ctx.spawnTopReach
+    if (
+      (col > 0 && reach[col - 1] === 1) ||
+      reach[col] === 1 ||
+      (col + 1 < reach.length && reach[col + 1] === 1)
+    ) {
+      spawnCover = 1
+    }
+  }
   const closeRisk = near < 4 ? (4 - near) / (1 + eCov) : 0
   let forward = 0
   const pcNow = tankCell(player)
@@ -657,7 +746,9 @@ export function stanceCandidateScore(
     2.5 * muz -
     0.35 * closeRisk +
     ctx.nowW * (nowHits + ctx.futureW * futureHits) +
-    ctx.laneW * usableDirs
+    ctx.laneW * usableDirs +
+    ctx.northLaneW * northOpen +
+    ctx.spawnCoverW * spawnCover
   )
 }
 

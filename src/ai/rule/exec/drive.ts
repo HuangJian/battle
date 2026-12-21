@@ -41,6 +41,7 @@ import { muzzleOf } from '../predict/lead'
 import { GOAL_PICKUP } from '../contracts/types'
 import { GOAL_ATTACK } from '../contracts/types'
 import { GOAL_HUNT } from '../contracts/types'
+import { GOAL_NAVIGATE } from '../contracts/types'
 import type { Cell } from '../../../utils/pathfind'
 import { GRID } from '../../../constants'
 import { DIR_VECTORS } from '../../../utils/direction'
@@ -205,13 +206,15 @@ export function unlockStep(
 
 export function replan(ctl: GoalController, from: Cell, to: Cell, detour = false): boolean {
   ctl.stats.replans += 1
+  const curToken = ctl.goals[ctl.goalIdx]
   const outcome = ctl.navigation.replan(ctl.world, {
     from,
     to,
     detour,
-    cellGoal: (ctl.goals[ctl.goalIdx]?.targetKind ?? 1) === 1,
-    goalType: ctl.goals[ctl.goalIdx]?.type ?? GOAL_NONE,
+    cellGoal: (curToken?.targetKind ?? 1) === 1,
+    goalType: curToken?.type ?? GOAL_NONE,
     shielded: ctl.shielded(ctl.world.player),
+    exactCell: curToken?.exactCell === true,
   })
   ctl.carveCell = outcome.isBrick ? to : null
   const plan = outcome.path
@@ -226,6 +229,31 @@ export function replan(ctl: GoalController, from: Cell, to: Cell, detour = false
   }
   ctl.path = plan
   return true
+}
+
+/**
+ * `exactCell` 精确站位的像素对齐（北向火线只依赖 x：把 x 对到 `goal.col * CELL`）：
+ * 只动 x 不动 y——同格内 y 不影响北向弹带，白挪 12px 会扰动轨迹（g9 满池翻转）；
+ * 路径已空（已在本格但停在格内偏移像素）时也调用，否则 goal-planner 的弹带口径不认到位会活锁
+ * （g25 k1427~1463：NAVIGATE 精确同格 ↔ HUNT 12 拍循环）。
+ */
+function exactStanceAlignDir(
+  ctl: GoalController,
+  player: Tank,
+  goal: { col: number; row: number } | null,
+  exact: boolean,
+): Direction | null {
+  if (!exact || !goal || goal.col < 0) return null
+  // 北向弹带覆盖的列必须正好是 goal.col / goal.col+1；δ∈[-2,2] 的像素误差等价。
+  const bandLo = Math.floor((player.x + 13) / CELL)
+  const bandHi = Math.floor((player.x + 19 - 0.001) / CELL)
+  if (bandLo === goal.col && bandHi === goal.col + 1) return null
+  const lx = goal.col * CELL - player.x
+  const ad: Direction = lx > 0 ? 'right' : 'left'
+  if (!pixelStepBlocked(ctl.world, player, ad, Math.max(0.5, player.speed))) {
+    if (turnWillCommit(ctl.world, player, ad)) return ad
+  }
+  return null
 }
 
 export function drive(ctl: GoalController, player: Tank): BaseMove {
@@ -250,6 +278,7 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
   if (!goal) return
   const cell = tankCell(player)
   const goalType = ctl.goals[ctl.goalIdx]?.type ?? GOAL_NONE
+  const curToken = ctl.goals[ctl.goalIdx]
   // 南下回防「一路直行」（用户口径 2026-12-19 g5 0:15）：距底行 ≥ 敌车两倍时只跑底行封路位，
   // 不为路过的敌人转头/停步开火（开火/转向交给到位后的正常守位逻辑）。只作用于追击目标。
   const southDash = (goalType === GOAL_HUNT || goalType === GOAL_ATTACK) && ctl.southDash(player)
@@ -275,6 +304,22 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     return
   }
 
+  // 精确落位 NAVIGATE（`exactCell`）：2×2 覆盖目标格≠到位；先按北向弹带把 x 像素对齐，
+  // 对齐后才允许完成弹槽（否则停在格内偏移像素 → 下个 replan 再发同格 NAVIGATE → 12 拍振荡）。
+  if (goalType === GOAL_NAVIGATE && curToken?.exactCell === true) {
+    if (
+      goal.col >= cell.col &&
+      goal.col <= cell.col + 1 &&
+      goal.row >= cell.row &&
+      goal.row <= cell.row + 1
+    ) {
+      const ad = exactStanceAlignDir(ctl, player, goal, true)
+      if (ad) {
+        ctl.setMove(ad)
+        return
+      }
+    }
+  }
   // 目标已进入 2×2 足迹 ⇒ 完成，弹槽（弹槽后立刻用新目标重算）。
   // SHOOT/HUNT/ATTACK 是实体攻击目标：到达站位/敌人格不算完成，击杀才算（SHOOT 2026-12-12 起）。
   if (
@@ -379,6 +424,15 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
   // 所以只有「朝向已经对」的那一发能真正打出去；朝向不对的拍只转向、不开火。
   // 诊断：就绪+firing 却没发出子弹 ~1,012 拍，全部是这类被取消的枪。
   if (goalType === GOAL_SHOOT) {
+    // 精确站位（`exactCell`）：先像素对齐到 top-left = cell*16 再据守开火。
+    // 北向弹带横跨 col/col+1；落位停在格右缘 15px（从右进入）会让弹带偏到 col+1/col+2。
+    {
+      const ad = exactStanceAlignDir(ctl, player, goal, curToken?.exactCell === true)
+      if (ad) {
+        ctl.setMove(ad)
+        return
+      }
+    }
     ctl.stats.shootTicks += 1
     const enemies = ctl.world.allTanks.filter(
       (t) => t.alive && t.allegiance === 'enemy' && t.spawnTimer <= 0,
@@ -713,6 +767,13 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     ctl.lastCell = cell
   }
   if (ctl.path.length === 0) {
+    if (curToken?.exactCell === true) {
+      const ad = exactStanceAlignDir(ctl, player, goal, true)
+      if (ad) {
+        ctl.setMove(ad)
+        return
+      }
+    }
     const tr =
       ctl.trackedId === null ? undefined : ctl.world.allTanks.find((t) => t.id === ctl.trackedId)
     if (

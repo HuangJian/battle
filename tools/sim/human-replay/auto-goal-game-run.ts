@@ -144,6 +144,12 @@ export interface GameTask {
   shootPickNowW?: number
   /** 几何选位器四向可用车道数权重。 */
   shootPickLaneW?: number
+  /** 几何选位器北向弹带到顶加分权重（仅敌人多数在上半区时生效）。 */
+  shootPickNorthLaneW?: number
+  /** 几何选位器北向火线覆盖出生点/顶部横向走廊加分权重（仅敌人多数在上半区时生效）。 */
+  shootPickSpawnCoverW?: number
+  /** 上半区北向狙击模式搜索步数（0=沿用 shootEntryWalk）。 */
+  shootPickUpperWalk?: number
   /** 预测火线硬门阈值（缺省 0.2；见 `AutoGoalOptions.shootPickGateW`）。 */
   shootPickGateW?: number
   /** 预测命中在选位打分里的附加权重（缺省 1；0 = 只用 nowHits）。 */
@@ -441,6 +447,9 @@ export function defaultGameTask(game: number, line: string, id = 0): GameTask {
     shootPickNearW: 0,
     shootPickNowW: 2.0,
     shootPickLaneW: 0.8,
+    shootPickNorthLaneW: 2.5,
+    shootPickSpawnCoverW: 3.0,
+    shootPickUpperWalk: 1,
     shootPickGateW: 0,
     shootPickFutureW: 1,
     shootStaleTicks: 300,
@@ -547,6 +556,9 @@ export function goalOptionsOf(task: GameTask): Parameters<typeof inferGoals>[1] 
     shootPickNearW: task.shootPickNearW ?? 0,
     shootPickNowW: task.shootPickNowW ?? 2.0,
     shootPickLaneW: task.shootPickLaneW ?? 0.8,
+    shootPickNorthLaneW: task.shootPickNorthLaneW ?? 2.5,
+    shootPickSpawnCoverW: task.shootPickSpawnCoverW ?? 3.0,
+    shootPickUpperWalk: task.shootPickUpperWalk ?? 1,
     shootPickGateW: task.shootPickGateW ?? 0,
     shootPickFutureW: task.shootPickFutureW ?? 1,
     shootPickNeedLine: task.shootPickNeedLine === true,

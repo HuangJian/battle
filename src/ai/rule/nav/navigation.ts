@@ -165,6 +165,7 @@ export function chooseAim(
   cover?: Float64Array | null,
   brickCost?: number,
   scorer: PathScorer = defaultPathScorer,
+  exactCell = false,
 ): Direction[] | null {
   const opts = findPathOptions(world, threat, bonus, cover, brickCost)
   const bonusCosts = opts.bonusCosts
@@ -175,32 +176,34 @@ export function chooseAim(
     const direct = findPath(world.tileMap, from, to, opts)
     if (direct) return direct
   }
-  const cands: Cell[] = brick
-    ? [
-        { col: to.col, row: to.row - 2 },
-        { col: to.col - 2, row: to.row },
-        { col: to.col + 2, row: to.row },
-        { col: to.col, row: to.row + 2 },
-        { col: to.col, row: to.row - 1 },
-        { col: to.col - 1, row: to.row },
-        { col: to.col + 1, row: to.row },
-        { col: to.col, row: to.row + 1 },
-      ]
-    : !cellGoal
-      ? // 实体目标：**敌人所在格优先**（能被 A* 命中就用它，别再挑「更顺路」的邻格）。
-        [
-          to,
+  const cands: Cell[] = exactCell
+    ? [to]
+    : brick
+      ? [
+          { col: to.col, row: to.row - 2 },
+          { col: to.col - 2, row: to.row },
+          { col: to.col + 2, row: to.row },
+          { col: to.col, row: to.row + 2 },
+          { col: to.col, row: to.row - 1 },
           { col: to.col - 1, row: to.row },
           { col: to.col + 1, row: to.row },
-          { col: to.col, row: to.row - 1 },
           { col: to.col, row: to.row + 1 },
         ]
-      : [
-          to,
-          { col: to.col - 1, row: to.row },
-          { col: to.col, row: to.row - 1 },
-          { col: to.col - 1, row: to.row - 1 },
-        ]
+      : !cellGoal
+        ? // 实体目标：**敌人所在格优先**（能被 A* 命中就用它，别再挑「更顺路」的邻格）。
+          [
+            to,
+            { col: to.col - 1, row: to.row },
+            { col: to.col + 1, row: to.row },
+            { col: to.col, row: to.row - 1 },
+            { col: to.col, row: to.row + 1 },
+          ]
+        : [
+            to,
+            { col: to.col - 1, row: to.row },
+            { col: to.col, row: to.row - 1 },
+            { col: to.col - 1, row: to.row - 1 },
+          ]
   const dir0 = world.player?.dir ?? null
   const scoreCtx: PathScorerContext = { from, dir0, bonusCosts, coverCosts }
   let best: Direction[] | null = null
@@ -348,6 +351,8 @@ export interface ReplanRequest {
   cellGoal: boolean
   goalType: number
   shielded: boolean
+  /** 精确顶层格目标（不启用邻格回退；见 `GoalTokenLike.exactCell`）。 */
+  exactCell?: boolean
 }
 
 export interface ReplanOutcome {
@@ -484,6 +489,8 @@ export class Navigation {
       this.fireRoute ? this.bonusCache : null,
       this.coverRoute ? this.coverCache : null,
       BRICK_ROUTE_COST,
+      defaultPathScorer,
+      req.exactCell === true,
     )
     let usedFallback = false
     // 冰期 HUNT（用户口径 2026-12-17 g20 0:05）：路线要开墙时，若存在耗时相差 ≤2 格的

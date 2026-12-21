@@ -202,10 +202,11 @@ describe('auto-goal 纯规则目标识别', () => {
   it('SHOOT（spot）：开局段要求朝北的长射界（能打到地图最北端）', () => {
     const w = makeWorld()
     placeEnemy(w, 10, 14, 'basic', 'right')
-    // 把北边大部分列封成砖，只留 col 10 一直通到 row 0
+    // 把北边大部分列封成砖，只留 col 10 一直通到 row 0。
+    // 6px 弹带横跨 col 与 col+1：朝北射界要求 col10 与 col11 两列都通到顶。
     for (let row = 0; row < 14; row++) {
       for (let col = 1; col <= 23; col++) {
-        if (col !== 10) w.tileMap.grid[row]![col] = 'brick'
+        if (col !== 10 && col !== 11) w.tileMap.grid[row]![col] = 'brick'
       }
     }
     const goals = inferGoals(w, { ringDanger: -1, defendDist: -1, shoot: true })

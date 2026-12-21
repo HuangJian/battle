@@ -62,7 +62,7 @@ import {
   southRowsToBottom,
   southUrgentStrikeTarget,
 } from './south-lane'
-import { dBaseOf, northLaneClear } from '../core/goal-geom'
+import { dBaseOf, northLaneClear, northLaneKind } from '../core/goal-geom'
 import { pickOpeningCell } from './goal-opening'
 import {
   HIGH_VALUE_PICKUPS,
@@ -90,6 +90,7 @@ import {
   basePressure,
   duelAdvantage,
   duelBlocked,
+  enemiesMostlyUpperHalf,
   expectAtCell,
   pcCell,
   pickHopCellEV,
@@ -108,7 +109,7 @@ import { normalizeGoals } from './goal-normalize'
 import { rankTargets, type TargetCandidate } from './target-priority'
 import { DEFAULT_GOAL_OPTIONS, resolveRuleEnv } from '../contracts/options'
 import { enemyLaneCoversBox } from '../predict/threat'
-import { soloDuelAdvantage } from '../predict/stance-eval'
+import { soloDuelAdvantage, spawnTopReachCols } from '../predict/stance-eval'
 import {
   GOAL_DEFEND,
   GOAL_HUNT,
@@ -140,6 +141,22 @@ function coversCell(cell: number, col: number, row: number): boolean {
   const c = cell % 25
   const r = (cell / 25) | 0
   return c >= col && c <= col + 1 && r >= row && r <= row + 1
+}
+
+/**
+ * 是否已站到位：`exact` 时要求「朝北 6px 弹带实际覆盖 col c/c+1」且左上角行 == 目标行
+ * （`exactCell`，见 goal.ts）。允许停在 c*16 边界右侧/左侧 1–2px：例如 x=c*16-1 时
+ * 弹带仍是 c/c+1 两列，物理几何等价；但 x=c*16-15（在左一格内）弹带落在 c-1/c，不算到位。
+ */
+function atStanceCell(cell: number, col: number, row: number, exact: boolean, px: number): boolean {
+  if (cell < 0) return false
+  if (!exact) return coversCell(cell, col, row)
+  const c = cell % 25
+  const r = (cell / 25) | 0
+  if (row !== r) return false
+  const bandLo = Math.floor((px + 13) / CELL)
+  const bandHi = Math.floor((px + 19 - 0.001) / CELL)
+  return bandLo === c && bandHi === c + 1
 }
 
 /** 玩家到最近活敌的曼哈顿**格距**（无活敌 = 999）。 */
@@ -519,6 +536,13 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     : (opts.shootPickNearW ?? DEFAULT_GOAL_OPTIONS.shootPickNearW)
   const shootPickNowW = opts.shootPickNowW ?? DEFAULT_GOAL_OPTIONS.shootPickNowW
   const shootPickLaneW = opts.shootPickLaneW ?? DEFAULT_GOAL_OPTIONS.shootPickLaneW
+  const shootPickNorthLaneW = opts.shootPickNorthLaneW ?? DEFAULT_GOAL_OPTIONS.shootPickNorthLaneW
+  const shootPickSpawnCoverW =
+    opts.shootPickSpawnCoverW ?? DEFAULT_GOAL_OPTIONS.shootPickSpawnCoverW
+  const shootPickUpperWalk = Math.max(
+    0,
+    Math.floor(opts.shootPickUpperWalk ?? DEFAULT_GOAL_OPTIONS.shootPickUpperWalk),
+  )
   const shootPickGateW = alignFallback
     ? 0.5
     : (opts.shootPickGateW ?? DEFAULT_GOAL_OPTIONS.shootPickGateW)
@@ -1022,7 +1046,17 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     shootTickAt(world, player, best) >= 0
   ) {
     const spot = nearbyShootCell(world, player, best, 4)
-    if (spot) {
+    const upperNorthWanted =
+      world.baseHp >= world.baseMaxHp &&
+      enemiesMostlyUpperHalf(tanks) &&
+      (shootPickNorthLaneW > 0 || shootPickSpawnCoverW > 0)
+    if (
+      spot &&
+      !(
+        upperNorthWanted &&
+        northLaneKind(world, Math.max(0, spot.col), Math.max(0, spot.row)) === 'steel'
+      )
+    ) {
       const here0 = tankCell(player)
       const expectSpot = expectAtCell(world, player, tanks, spot.col, spot.row, shootHorizon)
       const expectHere = expectAtCell(world, player, tanks, here0.col, here0.row, shootHorizon)
@@ -1036,6 +1070,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   //   · SHOOT 的 `cell` = 正在据守的位；换位判据不是「发呆多少拍」，而是 `expectAtCell`
   //     （未来 `shootHorizon` 拍会有多少敌车进这条行/列）。
   let spotCell = -1
+  let spotExact = false
   let spotMuzzled = false
   let cooldownUntil = 0
   if (shootStand && shoot && player) {
@@ -1045,11 +1080,13 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     const prevShoot = opts.prev?.find((g) => g.type === GOAL_SHOOT)
     if (prevHopGoal && (prevHopGoal.cell ?? -1) >= 0 && !prevShoot) {
       spotCell = prevHopGoal.cell!
+      spotExact = prevHopGoal.exactCell === true
     } else if (prevShoot) {
       spotCell =
         (prevShoot.targetKind ?? 1) === 1 && (prevShoot.cell ?? -1) >= 0
           ? prevShoot.cell!
           : tc0.col + 25 * tc0.row
+      spotExact = prevShoot.exactCell === true
     }
     // 对枪优势检查**每拍都做**（进入时也要查：进入时不查 = 对着敌车炮口站定，实测阵亡翻倍）。
     // 用户口径（2026-12-13）：「被敌人火线覆盖、**无对枪优势**」才撤。人类 SHOOT 拍 88.3% 不在
@@ -1072,7 +1109,10 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
       }
     }
     // 变化 ①/② 或「离开了位」⇒ 这一段结束：记冷却（冷却只写在 HUNT 的 `untilFrame` 上）。
-    if (prevShoot && (spotMuzzled || !coversCell(spotCell, tc0.col, tc0.row))) {
+    if (
+      prevShoot &&
+      (spotMuzzled || !atStanceCell(spotCell, tc0.col, tc0.row, spotExact, player.x))
+    ) {
       cooldownUntil = world.frame + shootCooldown
     }
     // 转场会被 `prevNav` 覆盖；冷却由 HUNT token 跨决策携带。
@@ -1278,7 +1318,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
       }
       const tc = tankCell(player)
       const pcIdx = tc.col + 25 * tc.row
-      const covered = spotCell >= 0 && coversCell(spotCell, tc.col, tc.row)
+      const covered = spotCell >= 0 && atStanceCell(spotCell, tc.col, tc.row, spotExact, player.x)
       let staleExit = false
       // **两档判据**（用户口径「低于一定值就转场」；阈值由人类录像标定）：
       //   · 据守中（covered）= 这个位**接下来 4 秒**还有没有车会进火线（`shootHoldHorizon` / `shootHoldMin`）；
@@ -1379,7 +1419,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
                 priority: 1,
               })
             }
-            goals.push({
+            const shootTok: GoalTokenLike = {
               type: GOAL_SHOOT,
               targetKind: 1,
               slot: 0,
@@ -1387,7 +1427,9 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
               untilFrame:
                 prevShootTok?.untilFrame ??
                 world.frame + (shootMaxTicks > 0 ? shootMaxTicks : shootHorizon),
-            })
+            }
+            if (spotExact) shootTok.exactCell = true
+            goals.push(shootTok)
             return goals
           }
           staleExit = true
@@ -1414,7 +1456,21 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
             }
           }
         }
-        const spot0 = baseBusyEntry
+        let upperBaseClear = true
+        for (let i = 0; i < tanks.length; i++) {
+          const t = tanks[i]!
+          if (!t.alive || t.allegiance !== 'enemy') continue
+          if (dBaseOf(t) <= 16) {
+            upperBaseClear = false
+            break
+          }
+        }
+        const upperShootMode =
+          world.baseHp >= world.baseMaxHp &&
+          upperBaseClear &&
+          enemiesMostlyUpperHalf(tanks) &&
+          (shootPickNorthLaneW > 0 || shootPickSpawnCoverW > 0)
+        let spot0 = baseBusyEntry
           ? -1
           : pickStanceCell(
               world,
@@ -1436,6 +1492,54 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
               shootPickFutureW,
               shootPickMuzzleAllow,
             )
+        let spotExactOut = false
+        if (
+          upperShootMode &&
+          spot0 >= 0 &&
+          northLaneKind(world, spot0 % 25, (spot0 / 25) | 0) === 'steel'
+        ) {
+          // 收紧触发（用户 2026-12-21）：普通选位器挑了北向被钢/基地挡死的格（打不到上半区）
+          // 才启用北向修复选位；普通选位若已给出可用北向位则保持原轨迹，避免满池翻转。
+          const pickWalk =
+            shootPickUpperWalk > 0 ? Math.max(shootEntryWalk, shootPickUpperWalk) : shootEntryWalk
+          const alt = pickStanceCell(
+            world,
+            player,
+            tanks,
+            pickWalk,
+            shootStandMaxBase,
+            shootHoldHorizon,
+            shootPickMinScore,
+            shootPickStepW,
+            shootPickNorthW,
+            shootPickBaseW,
+            shootPickForwardW,
+            shootPickNearW,
+            false,
+            shootPickNowW,
+            shootPickLaneW,
+            shootPickGateW,
+            shootPickFutureW,
+            shootPickMuzzleAllow,
+            shootPickNorthLaneW,
+            shootPickSpawnCoverW,
+          )
+          if (alt >= 0) {
+            // 只接受「北向火线落在出生点顶部横向走廊内」的修复位（用户口径：该火线应覆盖至少一个
+            // 敌人出生点，或出生后横移会进入火线）；不满足就保持原选位（不触发行为翻转）。
+            const ac = alt % 25
+            const ar = (alt / 25) | 0
+            const reach = spawnTopReachCols(world)
+            const coversSpawn =
+              (ac > 0 && reach[ac - 1] === 1) ||
+              reach[ac] === 1 ||
+              (ac + 1 < reach.length && reach[ac + 1] === 1)
+            if (coversSpawn && northLaneKind(world, ac, ar) !== 'steel') {
+              spot0 = alt
+              spotExactOut = true
+            }
+          }
+        }
         const spot =
           spot0 >= 0 &&
           shootPickMinExpect > 0 &&
@@ -1452,6 +1556,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
             slot: 0,
             cell: spot,
             stanceHop: true,
+            exactCell: spotExactOut,
           })
           return goals
         }

@@ -1183,6 +1183,25 @@ export interface GoalOptions {
   /** 几何选位器四向可用车道数（`laneUse`，可凿 ≤4 格内一砖）权重（缺省 **0.8**）。 */
   shootPickLaneW?: number
 
+  /**
+   * 北向弹带通到顶行的加分权重（缺省 **0** = B/A 关；`clear` 1 / 仅砖 0.45 / 钢 0）：
+   * 仅当「基地无威胁且敌人多数在上半区」时启用（见 `enemiesMostlyUpperHalf`）。
+   * 口径（用户 2026-12-21）：最佳 SHOOT 位通常能打通北向到头的火线通道。
+   */
+  shootPickNorthLaneW?: number
+
+  /**
+   * 北向火线「覆盖敌人生成点 / 生成后顶部横向走廊会走进火线」的加分权重（缺省 **0** = B/A 关）。
+   * 用 `spawnTopReachCols` 判定：顶部走廊（rows 0..3）从出生点可达的列 ±1 命中弹带。
+   */
+  shootPickSpawnCoverW?: number
+
+  /**
+   * 上半区北向狙击模式的搜索步数（缺省 **0** = 沿用 `shootEntryWalk`）：
+   * 仅当「基地无威胁 + 敌人多数在上半区」时允许走到更远的北向火线位。
+   */
+  shootPickUpperWalk?: number
+
   /** 选位器预测火线硬门（`maxHitW < gateW` 淘汰；缺省 **0.5** = 当前同线；0.2 允许 1 格前瞻但整局掉胜）。 */
   shootPickGateW?: number
 
@@ -1616,6 +1635,9 @@ export const DEFAULT_GOAL_OPTIONS = {
   shootPickFutureW: 1,
   shootPickGateW: 0.5,
   shootPickLaneW: 0.8,
+  shootPickNorthLaneW: 0,
+  shootPickSpawnCoverW: 0,
+  shootPickUpperWalk: 0,
   shootPickMinExpect: 0,
   shootPickMinScore: 0.2,
   shootPickMuzzleAllow: 0,

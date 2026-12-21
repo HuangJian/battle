@@ -125,6 +125,8 @@ export function pickStanceCell(
   gateW = 0.2,
   futureW = 1,
   muzAllow = 0,
+  northLaneW = 0,
+  spawnCoverW = 0,
 ): number {
   const from = tankCell(player)
   const walk = walkDistField(world.tileMap, from, Math.max(1, maxWalk))
@@ -141,6 +143,8 @@ export function pickStanceCell(
     gateW,
     futureW,
     muzAllow,
+    northLaneW,
+    spawnCoverW,
   )
   // 已在合格据守格上 ⇒ 原地选它（人类 SHOOT 段 91% 一格不动；邻格分差不足以换位）。
   if (preferCurrent) {
@@ -169,6 +173,45 @@ export function pickStanceCell(
         bestScore = score
         bestSteps = steps
         best = r * 25 + c
+      }
+    }
+  }
+  // 上半区北向模式（硬门拒绝钢墙北向格）在步行范围内找不到合格位 ⇒ 回落普通口径，
+  // 不把原本能开的 SHOOT 变成 HUNT（g12 等 9 局满池翻转回归的收紧）。
+  if (best < 0 && (northLaneW > 0 || spawnCoverW > 0)) {
+    const ctx0 = buildStanceContext(
+      world,
+      tanks,
+      stepW,
+      northW,
+      baseW,
+      forwardW,
+      nearW,
+      nowW,
+      laneW,
+      gateW,
+      futureW,
+      muzAllow,
+    )
+    bestScore = -Infinity
+    bestSteps = Infinity
+    for (let r = 0; r < 25; r++) {
+      for (let c = 0; c < 25; c++) {
+        const steps = walk[r * 25 + c]!
+        if (steps < 0 || steps > maxWalk) continue
+        const db = Math.abs(c - BASE_POS.col) + Math.abs(r - BASE_POS.row)
+        if (db > maxBase) continue
+        if (!isPassable(world.tileMap, c, r, false)) continue
+        const score = stanceCandidateScore(world, player, ctx0, c, r, steps)
+        if (!(score >= minScore)) continue
+        if (
+          score > bestScore ||
+          (score === bestScore && (steps < bestSteps || (steps === bestSteps && r * 25 + c < best)))
+        ) {
+          bestScore = score
+          bestSteps = steps
+          best = r * 25 + c
+        }
       }
     }
   }

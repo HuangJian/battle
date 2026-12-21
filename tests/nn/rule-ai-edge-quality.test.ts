@@ -197,7 +197,9 @@ describe('§107 SHOOT 质量门（当前代码行为）', () => {
     }
 
     // 现在不同线（off-ray 1 格）、但 1 格可走进火线 ⇒ nowHits=0、maxHitW=0.2。
-    const off = mk(4, 10)
+    // 弹带横跨 col3/col4：敌车在 col5（车体 x=80..111，弹带 x=61..67）才是 off-ray；
+    // 走进 col4（车体 64..95，与弹带 64..67 擦 3px）才入线。
+    const off = mk(5, 10)
     const ctxOff = buildStanceContext(
       off,
       [off.allTanks.find((t) => t.allegiance === 'enemy')!],

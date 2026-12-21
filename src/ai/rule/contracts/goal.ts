@@ -38,6 +38,12 @@ export interface GoalTokenLike {
    */
   stanceHop?: boolean
   /**
+   * **精确落位**（用户口径 2026-12-21）：NAVIGATE/SHOOT 的位置目标要求坦克左上角格
+   * 精确等于 `cell`（而不是 2×2 足迹「覆盖」该格），并像素对齐到 `cell*16` 后再据守。
+   * 北向长火线的弹带横跨 col/col+1，落位偏 1 格/1 格边长都会把火线算歪（g23 龟缩位根因）。
+   */
+  exactCell?: boolean
+  /**
    * **DEFEND 模式的 HUNT**（用户口径 2026-12-13）：目标集里有 DEFEND 标记时，为每个威胁车
    * 出的 HUNT 都带它。执行器据此把站位限制在「能打到它、且不比它更远离基地」的格子上
    * （`goal-defend.ts::defendStanceCell`）。缺省无 ⇒ 行为与旧版逐字节一致。

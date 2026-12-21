@@ -159,3 +159,19 @@ export function anyInLine(world: World, player: Tank, tanks: readonly Tank[]): b
   }
   return false
 }
+
+/**
+ * 场上存活敌车是否「大多数聚集在上半区」（中心格 row ≤ 12 占 `minFrac` 以上）：
+ * 用于启用「北向长火线狙击位」加分（用户 2026-12-21）。纯读、零 RNG。
+ */
+export function enemiesMostlyUpperHalf(tanks: readonly Tank[], minFrac = 0.6): boolean {
+  let alive = 0
+  let upper = 0
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (!t.alive || t.allegiance !== 'enemy') continue
+    alive += 1
+    if (centerCell(t).row <= 12) upper += 1
+  }
+  return alive > 0 && upper / alive >= minFrac
+}
