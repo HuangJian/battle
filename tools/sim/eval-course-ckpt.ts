@@ -731,6 +731,101 @@ function readRows(outPath: string): EvalCourseRow[] {
   return text.split('\n').map((l) => JSON.parse(l) as EvalCourseRow)
 }
 
+/** `--ids` / `--ids-file`：只跑指定 game id（保持原始 id→stage/seed 映射；翻转局调试用）。 */
+function parseIdSet(): Set<number> | null {
+  const parts: string[] = []
+  const csv = arg('ids')
+  if (csv !== undefined) parts.push(csv)
+  const idsFile = arg('ids-file')
+  if (idsFile) {
+    if (!existsSync(idsFile)) {
+      console.error(`[eval-course-ckpt] --ids-file 不存在: ${idsFile}`)
+      process.exit(2)
+    }
+    parts.push(readFileSync(idsFile, 'utf8'))
+  }
+  if (parts.length === 0) return null
+  const set = new Set<number>()
+  for (const tok of parts.join(',').split(/[\s,]+/)) {
+    if (!tok) continue
+    const n = Number(tok)
+    if (!Number.isInteger(n) || n < 0) {
+      console.error(`[eval-course-ckpt] 非法 game id '${tok}'（必须是非负整数）`)
+      process.exit(2)
+    }
+    set.add(n)
+  }
+  if (set.size === 0) {
+    console.error('[eval-course-ckpt] --ids/--ids-file 为空')
+    process.exit(2)
+  }
+  return set
+}
+
+/** `--reuse-jsonl`：读取已跑行，按 id 跳过重跑并合并进最终输出（全池复用翻转局结果）。 */
+function loadReuseRows(
+  path: string,
+  games: number,
+  seed0: number,
+  stagesLen: number,
+  expectedLabel: string,
+): Map<number, EvalCourseRow> {
+  if (!existsSync(path)) {
+    console.error(`[eval-course-ckpt] --reuse-jsonl 不存在: ${path}`)
+    process.exit(2)
+  }
+  // rule-pool-debug rerun 会写同路径 .meta.json 记录代码指纹；变了说明缓存过期，拒绝静默复用。
+  const metaPath = `${path}.meta.json`
+  if (existsSync(metaPath)) {
+    try {
+      const meta = JSON.parse(readFileSync(metaPath, 'utf8')) as { codeHash?: string }
+      if (meta.codeHash && meta.codeHash !== computeCodeHash()) {
+        console.error(
+          `[eval-course-ckpt] --reuse-jsonl 已过期（codeHash 不匹配）：${path} — 请先重跑翻转局缓存`,
+        )
+        process.exit(1)
+      }
+    } catch (e) {
+      if (e instanceof SyntaxError) {
+        console.error(`[eval-course-ckpt] --reuse-jsonl 元数据损坏: ${metaPath}`)
+        process.exit(2)
+      }
+      throw e
+    }
+  }
+  const reused = new Map<number, EvalCourseRow>()
+  for (const r of readRows(path)) {
+    const id = r.id
+    if (!Number.isInteger(id) || id < 0 || id >= games) {
+      console.error(
+        `[eval-course-ckpt] --reuse-jsonl 非法 id=${String(id)}（应在 0..${games - 1}）`,
+      )
+      process.exit(2)
+    }
+    if (reused.has(id)) {
+      console.error(`[eval-course-ckpt] --reuse-jsonl 重复 id=${id}`)
+      process.exit(2)
+    }
+    const expectStage = 2000 + (id % stagesLen)
+    const expectSeed = seed0 + Math.floor(id / stagesLen)
+    if (r.label !== expectedLabel) {
+      console.error(
+        `[eval-course-ckpt] --reuse-jsonl label 不匹配 id=${id}: ${r.label} != ${expectedLabel}`,
+      )
+      process.exit(2)
+    }
+    if (r.stageId !== expectStage || r.seed !== expectSeed) {
+      console.error(
+        `[eval-course-ckpt] --reuse-jsonl 映射不匹配 id=${id}: ` +
+          `got stage=${r.stageId}/seed=${r.seed}, expect stage=${expectStage}/seed=${expectSeed}`,
+      )
+      process.exit(2)
+    }
+    reused.set(id, r)
+  }
+  return reused
+}
+
 /** option 线逐局诊断求和（缺 telemetry 的行跳过；无任何诊断 ⇒ null）。 */
 export function sumOptionTelemetry(
   rows: Array<{ optionTelemetry?: OptionTelemetry }>,
@@ -893,16 +988,27 @@ async function runLocalPoolChunks(
   env: PoolEnv,
   policy: string,
   workers: number,
+  opts: {
+    onlyIds?: Set<number> | null
+    reuseRows?: Map<number, EvalCourseRow> | null
+  } = {},
 ): Promise<EvalCourseRow[]> {
   const jobs: EvalJob[] = []
+  const reused: EvalCourseRow[] = []
   for (let g = 0; g < games; g++) {
+    if (opts.onlyIds && !opts.onlyIds.has(g)) continue
+    const old = opts.reuseRows?.get(g)
+    if (old) {
+      reused.push(old)
+      continue
+    }
     jobs.push({
       id: g,
       stageLocal: g % stages.length,
       seed: seed0 + Math.floor(g / stages.length),
     })
   }
-  const out: EvalCourseRow[] = []
+  const out: EvalCourseRow[] = [...reused]
   for (let wi = 0; wi < weights.length; wi++) {
     // 分片数 > worker 数：先跑完的 worker 立刻领下一片，避免最后一片拖尾。
     const sliceCount = Math.min(jobs.length, Math.max(workers, workers * 4))
@@ -923,6 +1029,7 @@ async function runLocalPoolChunks(
         jobs: slice,
       })
     })
+    if (tasks.length === 0) continue
     const pool = new WorkerPool<PoolChunk, PoolChunkResult>(
       REPO_ROOT_WORKER,
       workers,
@@ -1134,13 +1241,40 @@ async function main(): Promise<void> {
   const poolJobs = Math.max(1, parseRangeInt(arg('jobs'), defaultWorkerCount()))
   const t0 = Date.now()
 
+  // `--ids` / `--reuse-jsonl`：仅本机常驻池路径（rule / god --local-pool）且单权重。
+  const onlyIds = parseIdSet()
+  if (onlyIds) {
+    if (weights.length !== 1) {
+      console.error('[eval-course-ckpt] --ids/--ids-file 只支持单权重本机池')
+      process.exit(2)
+    }
+    for (const id of onlyIds) {
+      if (id >= games) {
+        console.error(`[eval-course-ckpt] --ids 超出 --games 范围: id=${id} >= ${games}`)
+        process.exit(2)
+      }
+    }
+  }
+  const reuseArg = arg('reuse-jsonl')
+  let reuseRows: Map<number, EvalCourseRow> | null = null
+  if (reuseArg) {
+    if (weights.length !== 1) {
+      console.error('[eval-course-ckpt] --reuse-jsonl 只支持单权重本机池')
+      process.exit(2)
+    }
+    reuseRows = loadReuseRows(reuseArg, games, seed0, stages.length, weights[0]!.label)
+  }
+
   // ---- rule：本机常驻 bun worker 池（Rule AI 未进 agent 协议；固定本机）----
   // `--local-pool` 让 god 也走同一条池（与 rule 同进程口径做 A/B，避免 Python 逐局冷启动）。
   if (policy === 'rule' || (policy === 'god' && flag('local-pool'))) {
     const stagePayloads = stages.map((s) => ({ name: s.name ?? 'custom', json: JSON.stringify(s) }))
     process.stderr.write(
       `[eval-course-ckpt] course=${coursePath} stages=${stages.length} games/weights=${games} ` +
-        `policy=${policy} weights=${weights.length} local-pool jobs=${poolJobs} iterId=${iterId}\n`,
+        `policy=${policy} weights=${weights.length} local-pool jobs=${poolJobs} iterId=${iterId}` +
+        (onlyIds ? ` onlyIds=${onlyIds.size}` : '') +
+        (reuseRows ? ` reuse=${reuseRows.size} (${reuseArg})` : '') +
+        `\n`,
     )
     const rows = await runLocalPoolChunks(
       weights,
@@ -1155,6 +1289,7 @@ async function main(): Promise<void> {
       },
       policy,
       poolJobs,
+      { onlyIds, reuseRows },
     )
     if (outPath) {
       mkdirSync(dirname(outPath), { recursive: true })

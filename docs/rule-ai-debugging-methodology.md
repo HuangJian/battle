@@ -10,6 +10,8 @@
 
 > **回放是复现器，不是判决器。先用精确接管把单局症状变成可测的规则不变式；再用“回放转胜/延长 + 满池 2100 不倒退”双门验收。中间任何胜率回退，先找触发过宽的具体机制，再收紧条件，不要盲目回退全部改动。**
 
+> **效率纪律（2026-12-21 用户口径）**：发现负翻转时，**不要动辄重跑满池 2100 局（2~4 分钟/次）**。按 §1.5：先用 `flips` 选分歧严重的负翻转局 → 用 `trace` 单局逐 tick 分析并从逻辑上修到该局胜 → 用 `rerun` 只重跑上次满池的翻转局（缓存复用）→ **翻转局净胜后才跑满池**（用 `--reuse-jsonl` 跳过已跑翻转局）；翻转局净负则回到第 1 步换下一个严重负翻转局。
+
 ---
 
 ## 1. 先建立四条基线（动手前）
@@ -29,6 +31,78 @@
      --policy rule --games 2100 --seed0 43895720 --jobs 8 --out tmp/rule-hard-x60.jsonl
    ```
    - 本仓库现行纪律：**判腿用满池**。短前缀/小批只可作为定位线索，不能写进验收结论。
+
+---
+
+## 1.5 高效调试主流程（单局 → 翻转局 → 满池；2026-12-21）
+
+> 适用：Rule AI 改动导致负翻转过多的改动/回退。核心是**先用单局与翻转局子集验证，净胜才付满池成本**，且满池不重复跑已跑过的翻转局。
+> 工具：`tools/sim/rule-pool-debug.ts`（`flips` / `trace` / `rerun`）+ `tools/sim/eval-course-ckpt.ts`（`--ids` / `--ids-file` / `--reuse-jsonl`）。
+
+### 第 1 步：从上次满池里选「分歧严重」的负翻转局
+
+用上次已知基线满池 jsonl（`--ref`）与当前/出问题的满池 jsonl（`--cur`）对比；负翻转 = **ref 胜、cur 负**（脚本标记 `negative(lost)`），按分歧严重度排序：
+
+```bash
+bun tools/sim/rule-pool-debug.ts flips \
+  --ref tmp/rule-hard-<baseline>.jsonl \
+  --cur tmp/rule-hard-<current>.jsonl \
+  --limit 30
+```
+
+- 输出含每局 `id / stage / local / stageId / seed / severity` 与 ref/cur 的 outcome/ticks/kills/damage/powerUps/lives/baseAlive。
+- **分歧严重度**（脚本 `severityScore`，确定性）：`|Δtick| + 200×|Δkills| + 100×|Δ道具有| + 50×|Δ承伤(百点)| + 300×|Δ剩余命| + 100×|Δ访问格| + outcome/baseAlive 差`。先挑 **negative 且 severity 最大**的局；`--negative-only` 可只看负翻转，`--json` 便于脚本处理。
+- 注意：`--cur` 必须是**上次满池 2100 局**结果；不要用短前缀/小批代替翻转局集合。
+
+### 第 2 步：逐 tick 分析该局行为并修到单局胜利
+
+对新 code 运行该局并打逐 tick trace（`--id` 按 `stageLocal = id % 35, seed = 43895720 + floor(id/35)` 反查，也可用 `--stage <0-based> --seed <seed>`）：
+
+```bash
+# 先看全量或只落盘（JSONL 体积大，建议 --out）
+bun tools/sim/rule-pool-debug.ts trace --id <id> --out tmp/trace-<id>.jsonl
+# 仅看决策/状态发生变化的拍，便于定位第一处分叉
+bun tools/sim/rule-pool-debug.ts trace --id <id> --changes --to <tEnd>
+# 聚焦某个窗口
+bun tools/sim/rule-pool-debug.ts trace --id <id> --from <t0> --to <t1>
+```
+
+- 每拍 trace 含：`tick`、玩家格/朝向/HP/出生保护/护盾、`baseAlive/baseHp`、`lives/kills`、`strategy`（`lastStrategy`）、当前注入 `goals`、`activeGoal/goalCell/pathLen`、`move/moveSrc/fire/fallback`、存活敌人、场上道具、本拍事件（击杀/道具/受击/砖块/子弹等）。
+- 用法：对比 ref 胜局与 cur 负局同一拍或从**第一处分叉**开始，逐 tick 看 `goals/strategy/move/fire` 与几何/威胁是否出现逻辑错误（例如不该改目标、该开火没开火、走位把基地/玩家送掉）。**根因修复**，不要只针对单局加特判；遵守 Rule AI 分层只读 World、确定性、热路径纪律。
+- 修改后重复同一个 `trace --id <id>`，直到输出 `RESULT ... win=true`（或至少该局 `outcome=stage_clear`）；同时补/更新对应回归测试与 `docs/rule-ai-decisions.md` 口径（如属行为口径）。
+
+### 第 3 步：先只重跑翻转局（带缓存），不要立刻跑满池
+
+```bash
+bun tools/sim/rule-pool-debug.ts rerun \
+  --ref tmp/rule-hard-<baseline>.jsonl \
+  --cur tmp/rule-hard-<current>.jsonl \
+  --cache tmp/rule-flips-<tag>.jsonl \
+  --jobs 8
+```
+
+- 只取两份满池的翻转局 id（ref/cur 胜负不同），通过 `eval-course-ckpt --ids-file` 重跑；结果写入 `--cache`，同路径 `.meta.json` 记录 `codeHash/course/seed0/games`。
+- **缓存失效规则**：`codeHash` 变了（又改了 `src/` 或评估代码）⇒ 自动判定旧缓存过期并**重跑全部翻转局**，不会拿旧代码结果冒充新代码；没改代码重跑时全部命中缓存，不重复跑。
+- 脚本汇总 `fixed / still_lost / held_gain / regressed`，并计算 **`net_vs_ref = newWins - refWins`**（翻转局集合内，修复后胜局数 − 基线胜局数；同时显示参考 `net_vs_cur`）。
+
+#### 3.a 翻转局净胜（`net_vs_ref > 0`）→ 跑满池（复用已跑翻转局）
+
+```bash
+bun tools/sim/eval-course-ckpt.ts \
+  --course nn-training/levels/classic35.jsonc --policy rule \
+  --games 2100 --seed0 43895720 --jobs 8 \
+  --reuse-jsonl tmp/rule-flips-<tag>.jsonl \
+  --out tmp/rule-hard-<tag>.jsonl
+```
+
+- `--reuse-jsonl` 会按 `id` 跳过缓存里已跑过的翻转局，把缓存行与其余局的本次结果**合并成完整 2100 行**（按 id 排序），避免重复计算；同时校验 label/stageId/seed 映射，若有 `.meta.json` 还会校验 codeHash，防止混入旧代码结果。
+- 满池仍在后台跑、期间不要改 `src/`（AGENTS §5/§16）；跑完用 `flips` 对比基线与新满池，确认胜局数 ≥ 基线（例：g24 最终 `1824/2100`）。
+
+#### 3.b 翻转局净负或持平（`net_vs_ref <= 0`）→ 回到第 1 步
+
+- **不要跑满池**（省 2~4 分钟）。脚本会列出仍未修好的负翻转（`ref W && new L`）及下一个建议 `trace` 命令。
+- 从第 1 步挑另一个分歧严重的负翻转局，重复第 2 步逐 tick 定位 → 修到单局胜 → 再 `rerun`；直到 `net_vs_ref > 0` 才进 3.a。
+- 备注：`rerun` 默认重跑**全部翻转局**（gained+lost），这样 `net_vs_ref` 才是完整集合的净胜；`--negative-only` 仅用于定位/缩小范围，不要拿它当满池放行判据。
 
 ---
 
@@ -94,7 +168,9 @@ g24 新增/复用的纯函数（都在 `src/ai/rule/predict/threat.ts`）：
 
 ---
 
-## 4. 验证循环（双门）
+## 4. 验证循环（三级门：单局 trace → 翻转局净胜 → 满池）
+
+> **2026-12-21 起**：负翻转/胜率回退先走 §1.5 的 `flips → trace → rerun`；**翻转局没有净胜不要跑满池**。门 A 适用于带录像回放的问题；门 A2/门 B/门 C 是高效调试流程。
 
 ### 门 A：回放接管
 
@@ -107,18 +183,45 @@ bun tmp/run-g24.ts 0 0 0
 - 注意：新代码轨迹会与旧回放不同，不能拿旧时间点的逐拍对比当作新轨迹事实；只能比较总结局与统计。
 - 改完必须重跑一次回放，因为一个小 tightening（如 evade 范围）可能让结果从 `k=2348` 变成 `k=3295`，只要仍转胜且基线不倒退即可。
 
-### 门 B：满池 2100 局
+### 门 A2：负翻转单局（§1.5 第 2 步）
 
-- 用同一 `--seed0 43895720 --games 2100`，输出到固定路径（如 `tmp/rule-hard-x60.jsonl`）。
+```bash
+bun tools/sim/rule-pool-debug.ts flips --ref tmp/rule-hard-<baseline>.jsonl --cur tmp/rule-hard-<current>.jsonl
+bun tools/sim/rule-pool-debug.ts trace --id <id> --changes --to <tEnd>
+```
+
+- 选 `severity` 最大的负翻转局；逐 tick 看 `goals/strategy/activeGoal/move/fire` 与几何威胁，找到逻辑根因。
+- 合格：同一 `trace --id <id>` 输出该局 `win=true`（附关键 tick 证据）；修复必须是通用规则/契约修正，不是单局特判。
+
+### 门 B：翻转局净胜（§1.5 第 3 步）
+
+```bash
+bun tools/sim/rule-pool-debug.ts rerun --ref tmp/rule-hard-<baseline>.jsonl \
+  --cur tmp/rule-hard-<current>.jsonl --cache tmp/rule-flips-<tag>.jsonl --jobs 8
+```
+
+- 只重跑上次满池的翻转局（缓存 + codeHash 失效）；`net_vs_ref > 0` 才算净胜。
+- **净负/持平** ⇒ 不跑满池，按脚本提示回到 §1.5 第 1 步换下一个严重负翻转局继续；**净胜** ⇒ 才进门 C。
+
+### 门 C：满池 2100 局（净胜之后才跑）
+
+- 用同一 `--seed0 43895720 --games 2100`，但**必须加 `--reuse-jsonl <翻转局缓存>`** 跳过刚跑过的翻转局（不要把同一批翻转局重算一遍）：
+  ```bash
+  bun tools/sim/eval-course-ckpt.ts --course nn-training/levels/classic35.jsonc \
+    --policy rule --games 2100 --seed0 43895720 --jobs 8 \
+    --reuse-jsonl tmp/rule-flips-<tag>.jsonl --out tmp/rule-hard-<tag>.jsonl
+  ```
 - 与基线做**逐局配对**比较：胜/负翻转数、`gameover`、`baseAlive`、玩家死亡、平均 ticks/kills/playerDamageTaken。
 - 验收：胜局数 ≥ 基线（例：`1688/2100` vs `1620/2100`）。
-- 耗时约 3 分钟，按 AGENTS 用后台跑；**跑的过程中不要改 `src/`**。否则 worker 加载的代码版本不一致，结果作废。
+- 仅在门 B 净胜后跑；耗时约 2~4 分钟，按 AGENTS 用后台跑；**跑的过程中不要改 `src/`**。否则 worker 加载的代码版本不一致，结果作废。
 
 ---
 
 ## 5. 胜率回退时怎么收紧（本次最重要经验）
 
 本次第一版全量曾掉到 `1586/2100`（基线 1620）。没有回滚所有修改，而是按机制隔离：
+
+> **2026-12-21 更新**：出现负翻转时先按 §1.5 用 `flips` 选严重负翻转 → `trace` 单局逐 tick 定位 → `rerun` 翻转局净胜判定；只有净胜才跑满池。下面单机制隔离中的“短批/子集”定位仍可用，但最终放行仍按门 B（翻转局净胜）+ 门 C（满池 2100 不倒退 + `--reuse-jsonl`）。
 
 1. **先按结果分类翻转局**：`win→lose` 里大多 `baseAlive=0`（基地被拆）还是玩家死亡？
    - 本次多数是基地被拆 → 优先怀疑“平白减少守家/封路/打断防御”的改动，而不是“对枪不够激进”。
@@ -176,7 +279,10 @@ bun tmp/run-g24.ts 0 0 0
 - [ ] 新几何在 `predict/threat.ts` 等纯层；旧单格 API 语义未被破坏
 - [ ] 四个兼容检查：无关分支 / 已有优先级 / 触发过宽 / 等死与基地例外
 - [ ] 回放转胜（或至少不更早更差）
-- [ ] 满池 2100 不倒退；若倒退：按翻转局归因 → 单机制隔离 → 收紧触发条件 → 重跑回放 + 满池
+- [ ] 负翻转：用 `rule-pool-debug.ts flips` 按 severity 选负翻转局（不直接重跑满池）
+- [ ] 单局 `rule-pool-debug.ts trace --id <id>` 逐 tick 定位根因；修到该局 `win=true`
+- [ ] `rule-pool-debug.ts rerun` 只重跑翻转局（缓存）；`net_vs_ref > 0` 才跑满池；净负回到下一个严重负翻转局
+- [ ] 满池 2100 带 `--reuse-jsonl <缓存>` 跳过已跑翻转局，且不倒退；若倒退：回到 `flips → trace → rerun` 流程
 - [ ] `bun run check` 绿 + `bun run build` 绿 + `bun fmt` 过
 - [ ] 已按 Rule AI 归档规则落测试 / `docs/rule-ai-decisions.md` / progress，并写 memory 日志；未 commit/push
 - [ ] commit 时已在 `tmp/rule-ai-pool-history.md` 追加本次 2100 局胜率、翻转数与结果 jsonl 路径（tmp 不进 git）
@@ -194,3 +300,6 @@ bun tmp/run-g24.ts 0 0 0
 | `src/ai/rule/survival/evade.ts` | 按“站定/到位”触发规则4/5 改走位，避免打断行进 |
 | `tests/nn/rule-ai-g24-fixes.test.ts` | 5 类问题的确定性回归样例 |
 | `docs/rule-ai-decisions.md` | Rule AI 用户口径 / 验收基线 / 否决清单 / 诊断结论的唯一归档（原 DECISIONS 条目已迁出） |
+| `tools/sim/rule-pool-debug.ts` | `flips` 负翻转严重度排序、`trace` 单局逐 tick Rule AI 行为 trace、`rerun` 翻转局缓存与净胜判定 |
+| `tools/sim/export-eval-game.ts` | `runEvalOne` 可选 `ruleTrace` 钩子 + `runRuleTraceOne` 单局 trace 入口（不影响默认评估） |
+| `tools/sim/eval-course-ckpt.ts` | `--ids`/`--ids-file` 只跑指定 game id；`--reuse-jsonl` 满池复用已跑翻转局并合并输出 |

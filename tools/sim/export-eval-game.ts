@@ -96,6 +96,7 @@ import type { GoalTokenLike } from '../../src/ai/rule/types'
 import { BLIND_MIN_PROB, HOLD_REINJECT_TICKS, LEAD_MIN_PROB } from '../../src/ai/rule/tuning'
 import { THREAT_LANE_MAX_CELLS, THREAT_LANE_PENALTY } from '../../src/ai/rule/threat'
 import type { InputLike } from '../../src/game/Input'
+import type { GameEvent } from '../../src/types'
 import { IntentExecutor } from '../../src/nn/intent-executor'
 import { IntentOracleProbe } from '../../src/nn/intent-oracle-probe'
 import { INTENT_IDS, type IntentId } from '../../src/ai/intent/vocab'
@@ -1494,6 +1495,148 @@ export function makeForceIntent(
   }
 }
 
+/** Rule AI 逐拍诊断采样（仅显式传 `ruleTrace` 时产生；正常评估不分配/不改变轨迹）。 */
+export interface RuleTraceSample {
+  tick: number
+  frame: number
+  state: string
+  inputLive: boolean
+  player: {
+    col: number
+    row: number
+    dir: Direction
+    hp: number
+    maxHp: number
+    alive: boolean
+    spawnTimer: number
+    shieldTimer: number
+    moving: boolean
+    lives: number
+  } | null
+  baseHp: number
+  baseAlive: boolean
+  lives: number
+  kills: number
+  enemies: Array<{
+    id: number
+    kind: string
+    col: number
+    row: number
+    dir: Direction
+    hp: number
+    spawnTimer: number
+  }>
+  powerUps: Array<{ id: number; type: string; col: number; row: number }>
+  move: Direction | null
+  moveSrc: string
+  fire: boolean
+  fallback: boolean
+  plannerSig: string
+  goals: string
+  goalIdx: number
+  activeGoal: string | null
+  goalCell: { col: number; row: number } | null
+  pathLen: number
+  strategy: string
+  events: string[]
+}
+
+function ruleTraceGoalBrief(g: GoalTokenLike): string {
+  const cell = g.cell !== undefined ? `${g.cell % GRID},${Math.floor(g.cell / GRID)}` : '-'
+  const id = g.trackId !== undefined ? `id${g.trackId}` : cell
+  return `t${g.type}:${id}:p${g.priority ?? 0}${g.defend ? ':D' : ''}${g.stanceHop ? ':hop' : ''}`
+}
+
+function ruleTraceEvent(e: GameEvent): string {
+  switch (e.type) {
+    case 'tank_destroyed':
+      return `tank_destroyed:${e.tank.isPlayer ? 'player' : e.tank.kind}#${e.tank.id}:by=${e.by}`
+    case 'bullet_fired':
+      return `bullet_fired:${e.bullet.isPlayer ? 'P' : 'E'}#${e.bullet.ownerId}`
+    case 'powerup_collected':
+      return `powerup_collected:${e.powerUp}`
+    case 'base_destroyed':
+      return `base_destroyed:${e.by}`
+    case 'stage_clear':
+      return `stage_clear:${e.stage}`
+    case 'player_hit':
+      return 'player_hit'
+    case 'player_damage':
+      return `player_damage:${e.damage}`
+    case 'enemy_hit':
+      return `enemy_hit:${e.targetKind}#${e.targetId}:dmg=${e.damage}`
+    case 'terrain_destroyed':
+      return `terrain_destroyed:${e.col},${e.row}:by=${e.by}`
+    case 'bullet_cancelled':
+      return `bullet_cancelled:${e.aId}/${e.bId}`
+    default:
+      return e.type
+  }
+}
+
+/** 单局 Rule AI 逐拍 trace 入口：固定 policy='rule'，除 trace 钩子外与 worker 缺省口径一致。 */
+export function runRuleTraceOne(opts: {
+  stage: any
+  seed: number
+  difficulty: string
+  maxTicks: number
+  lives: number
+  level: number
+  ruleTrace: (sample: RuleTraceSample) => void
+}): EvalResult {
+  return runEvalOne(
+    0,
+    opts.stage,
+    opts.seed,
+    opts.difficulty,
+    opts.maxTicks,
+    '',
+    'rule',
+    '',
+    '',
+    0,
+    0,
+    opts.lives,
+    opts.level,
+    '',
+    null,
+    false,
+    DEFAULT_DECISION_K,
+    false,
+    true,
+    0,
+    2,
+    4,
+    'nearest',
+    false,
+    '',
+    'residual',
+    0.5,
+    '',
+    0,
+    false,
+    false,
+    0,
+    false,
+    '',
+    false,
+    null,
+    null,
+    false,
+    0,
+    null,
+    false,
+    0,
+    null,
+    0,
+    0,
+    0,
+    0,
+    -1,
+    opts.ruleTrace,
+  )
+}
+
 export function runEvalOne(
   stageIdx: number,
   stage: any,
@@ -1633,6 +1776,8 @@ export function runEvalOne(
    * `1/2` = 显式模式。扫描旋钮 `FZ_ETA` / `FZ_RAY` 只在 `> 0` 时生效。
    */
   freezePlan = -1,
+  /** Rule AI 逐拍 trace 钩子（缺省 null = 零额外工作，旧调用逐字节不变）。 */
+  ruleTrace: ((sample: RuleTraceSample) => void) | null = null,
 ): EvalResult {
   const world = new World()
   world.rng.reseed(seed)
@@ -2744,6 +2889,37 @@ export function runEvalOne(
     // metrics v10 `stopTicks`（列 54）：口径已抽到 `isStopTick`（v6 走 hold 位、
     // legacy 走 `move === null`）⇒ 这里不再内联一份，避免两处口径分叉。
     const stopOutThisTick = inputLive ? isStopTick(ai) : false
+    // Rule AI 逐拍 trace：在 endFrame 清决策态前抓本拍输入/目标/策略快照。
+    let ruleTraceInput: RuleTraceSample | null = null
+    if (ruleTrace !== null && ruleCtl !== null) {
+      const gc = ruleCtl.goalCell
+      const ag = ruleCtl.activeGoal
+      ruleTraceInput = {
+        tick: t,
+        frame: world.frame,
+        state: world.state,
+        inputLive,
+        player: null,
+        baseHp: 0,
+        baseAlive: false,
+        lives: 0,
+        kills: 0,
+        enemies: [],
+        powerUps: [],
+        move: inputLive ? ruleCtl.moveDir : null,
+        moveSrc: inputLive ? ruleCtl.moveSrc : '',
+        fire: fireOutThisTick,
+        fallback: ruleCtl.baseFallbackActive,
+        plannerSig: ruleLastSig,
+        goals: ruleCtl.goals.map(ruleTraceGoalBrief).join('|'),
+        goalIdx: ruleCtl.goalIdx,
+        activeGoal: ag ? ruleTraceGoalBrief(ag) : null,
+        goalCell: gc ? { col: gc.col, row: gc.row } : null,
+        pathLen: ruleCtl.path.length,
+        strategy: ruleCtl.stanceSelector.state.lastStrategy,
+        events: [],
+      }
+    }
     // 录制须在 endFrame 前（endFrame 会清掉本 tick 的决策态）——与 runner 同采样点。
     if (recorder) recorder.recordFrame(ai, null)
     ai.endFrame()
@@ -2796,7 +2972,9 @@ export function runEvalOne(
     // ---- telemetry（语义对齐 simulation-runner / export-rl-rollout）----
     let collectedThisTick = 0
     let hitThisTick = false
+    const ruleTraceEvents: string[] | null = ruleTraceInput ? [] : null
     for (const e of world.consumeEvents()) {
+      if (ruleTraceEvents) ruleTraceEvents.push(ruleTraceEvent(e))
       if (e.type === 'tank_destroyed') {
         if (e.by === 'player' && tel.firstKillTick === undefined) tel.firstKillTick = t - 1
         // 命中归因探针：玩家击杀的敌车 id（与 `k:'h'` 配对，算「几发一杀」）。
@@ -3004,6 +3182,64 @@ export function runEvalOne(
         }
       }
       prevLivePuIds = live
+    }
+    // Rule AI 逐拍 trace 发射点：本拍 sim/事件已结算，决策快照来自 endFrame 前。
+    if (ruleTrace !== null && ruleCtl !== null && ruleTraceInput !== null) {
+      const pl = world.player
+      const pCell = pl
+        ? {
+            col: Math.floor((pl.x + pl.w / 2) / CELL),
+            row: Math.floor((pl.y + pl.h / 2) / CELL),
+          }
+        : null
+      ruleTraceInput.player = pl
+        ? {
+            col: pCell!.col,
+            row: pCell!.row,
+            dir: pl.dir,
+            hp: pl.hp,
+            maxHp: pl.maxHp,
+            alive: pl.alive,
+            spawnTimer: pl.spawnTimer,
+            shieldTimer: pl.shieldTimer ?? 0,
+            moving: pl.moving,
+            lives: world.lives,
+          }
+        : null
+      ruleTraceInput.frame = world.frame
+      ruleTraceInput.baseHp = world.baseHp
+      ruleTraceInput.baseAlive = !world.tileMap.isBaseDestroyed()
+      ruleTraceInput.lives = world.lives
+      ruleTraceInput.kills = world.killCount
+      const enemies: RuleTraceSample['enemies'] = []
+      for (let i = 0; i < world.tanks.length; i++) {
+        const tk = world.tanks[i]!
+        if (!tk.alive || tk.allegiance !== 'enemy') continue
+        enemies.push({
+          id: tk.id,
+          kind: tk.kind,
+          col: Math.floor((tk.x + tk.w / 2) / CELL),
+          row: Math.floor((tk.y + tk.h / 2) / CELL),
+          dir: tk.dir,
+          hp: tk.hp,
+          spawnTimer: tk.spawnTimer,
+        })
+      }
+      ruleTraceInput.enemies = enemies
+      const pus: RuleTraceSample['powerUps'] = []
+      for (let i = 0; i < world.powerUps.length; i++) {
+        const pu = world.powerUps[i]!
+        if (!pu.alive) continue
+        pus.push({
+          id: pu.id,
+          type: pu.type,
+          col: Math.floor((pu.x + pu.w / 2) / CELL),
+          row: Math.floor((pu.y + pu.h / 2) / CELL),
+        })
+      }
+      ruleTraceInput.powerUps = pus
+      ruleTraceInput.events = ruleTraceEvents ?? []
+      ruleTrace(ruleTraceInput)
     }
     // 停滞检出（与 export-rl-rollout 同式；上报取整局 max streak）。
     // metrics v9：「本 tick 位移≠0」= 中心格变化（`stuck-detect` 同口径）。
