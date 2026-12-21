@@ -27,11 +27,41 @@ import { computeCodeHash } from '../../sampler/codehash-files'
 import { decodeStageGrid } from '../../src/nn/config-stage'
 import { runRuleTraceOne, type RuleTraceSample } from './export-eval-game'
 
-const REPO_ROOT = resolve(import.meta.dir, '..', '..')
+// 独立可执行（AOT）里 `import.meta.dir` 指向虚拟文件系统 `/$bunfs/root`，
+// 读不到仓库真实的 nn-training/tmp；此时 `aot-run.ts` 以仓根为 cwd 启动，
+// 直接用 `process.cwd()` 才能解析相对路径。
+const REPO_ROOT = Bun.isStandaloneExecutable ? process.cwd() : resolve(import.meta.dir, '..', '..')
 const DEFAULT_COURSE = 'nn-training/levels/classic35.jsonc'
 const DEFAULT_GAMES = 2100
 const DEFAULT_SEED0 = 43895720
 const DEFAULT_JOBS = 8
+
+/**
+ * 翻转局重跑固定走 AOT（Bun 1.5 `bun compile`，见 `tools/aot-run.ts`）：
+ * 本工具自身可能被 `aot-run` 包成独立可执行（此时 `process.execPath` 不是 bun），
+ * 所以优先直接跑已编译的 eval 二进制；否则经 `aot-run.ts` 现编现跑，
+ * 由它按源码指纹保证二进制与当前 src/tools 一致。
+ */
+function spawnEvalCourse(args: string[]) {
+  const bin = join(
+    REPO_ROOT,
+    'tmp',
+    'aot',
+    `eval-course-ckpt${process.platform === 'win32' ? '.exe' : ''}`,
+  )
+  if (Bun.isStandaloneExecutable && existsSync(bin)) {
+    return spawnSync(bin, args, { cwd: REPO_ROOT, stdio: 'inherit', windowsHide: true })
+  }
+  return spawnSync(
+    process.execPath,
+    ['tools/aot-run.ts', 'tools/sim/eval-course-ckpt.ts', ...args],
+    {
+      cwd: REPO_ROOT,
+      stdio: 'inherit',
+      windowsHide: true,
+    },
+  )
+}
 
 const USAGE = `Rule AI 满池翻转局调试工具
 
@@ -680,27 +710,22 @@ function cmdRerun(): void {
       const partOut = join(tmpDir, 'part.jsonl')
       writeFileSync(idsFile, missing.join('\n') + '\n')
       console.error(`[rule-pool-debug] 运行 ${missing.length} 个翻转局...`)
-      const proc = spawnSync(
-        process.execPath,
-        [
-          'tools/sim/eval-course-ckpt.ts',
-          '--course',
-          course.path,
-          '--policy',
-          'rule',
-          '--games',
-          String(games),
-          '--seed0',
-          String(seed0),
-          '--jobs',
-          String(jobs),
-          '--ids-file',
-          idsFile,
-          '--out',
-          partOut,
-        ],
-        { cwd: REPO_ROOT, stdio: 'inherit', windowsHide: true },
-      )
+      const proc = spawnEvalCourse([
+        '--course',
+        course.path,
+        '--policy',
+        'rule',
+        '--games',
+        String(games),
+        '--seed0',
+        String(seed0),
+        '--jobs',
+        String(jobs),
+        '--ids-file',
+        idsFile,
+        '--out',
+        partOut,
+      ])
       if (proc.error) fail(`调用 eval-course-ckpt 失败: ${proc.error.message}`, 1)
       if (proc.status !== 0) fail(`eval-course-ckpt 退出码 ${proc.status}`, 1)
       const part = loadRows(partOut)
@@ -826,7 +851,7 @@ function cmdRerun(): void {
       'VERDICT: NET WIN (vs ref) -> run full pool with reuse (already-run flips skipped):',
     )
     console.log(
-      `  bun tools/sim/eval-course-ckpt.ts --course ${course.arg} --policy rule --games ${games} ` +
+      `  bun tools/aot-run.ts tools/sim/eval-course-ckpt.ts --course ${course.arg} --policy rule --games ${games} ` +
         `--seed0 ${seed0} --jobs ${jobs} --reuse-jsonl ${cacheArg} --out tmp/rule-hard-<tag>.jsonl`,
     )
   } else {

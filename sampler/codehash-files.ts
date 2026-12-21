@@ -85,7 +85,10 @@ export function collectCodeHashEntries(
   const walk = (dir: string): void => {
     let entries: fs.Dirent[]
     try {
-      entries = fs.readdirSync(dir, { withFileTypes: true })
+      const raw = fs.readdirSync(dir, { withFileTypes: true })
+      // 复制进自有数组：AOT 编译器不信任 readdirSync 的 builtin 返回形状。
+      entries = []
+      for (let i = 0; i < raw.length; i++) entries.push(raw[i])
     } catch {
       return // 目录不存在（旧版 existsSync 守卫同义）
     }

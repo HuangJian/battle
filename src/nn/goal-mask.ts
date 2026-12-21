@@ -31,7 +31,7 @@ function cellOfPx(px: number, py: number): { col: number; row: number } {
  * 返回值：row*GRID+col → 到目的地的步数（-1 = 不可达）。
  */
 export function bfsDistance(world: World, dc: number, dr: number): Int16Array {
-  const dist = new Int16Array(GRID * GRID).fill(-1)
+  const dist: Int16Array = new Int16Array(GRID * GRID).fill(-1)
   const tm = world.tileMap
   const goalIdx = dr * GRID + dc
   if (dc < 0 || dc >= GRID || dr < 0 || dr >= GRID || !walkable(tm.get(dc, dr))) return dist

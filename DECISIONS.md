@@ -10665,3 +10665,67 @@ lint 全仓 1576 文件 0 问题 ~0.2s；pre-commit / AGENTS / details / README 
 
 **格式债**：`bun fmt` 就地格式化 21 个文件（含 8 个 golden fixture），`bun fmt --check` 现全绿
 并进入根 `check` 默认门禁。golden fixture 只改空白/换行，语义未变，全量测试复核通过。
+
+## §2026-12-21-rule-sim-aot-and-hotspots（Rule AI 仿真性能：AOT 默认 + 热点清理）
+
+**背景**：用户指令「应用 Bun v1.5 新特性提高 rule ai 仿真性能；profile 发现的其它热点也一起优化」。
+
+**决定**：
+1. **AOT 成为 Rule AI 仿真的默认执行方式**。满池 / 翻转局评估走
+   `bun tools/aot-run.ts tools/sim/eval-course-ckpt.ts …`（npm script `eval:course`）；
+   `rule-pool-debug` 新增 script `sim:rule-pool`，其 `rerun` 内部改为经 AOT 调 eval
+   （独立可执行模式直接跑 `tmp/aot/eval-course-ckpt`，否则 `aot-run.ts` 现编现跑）。
+   实测（本机 Windows / 8 物理核 / jobs=7，classic35 × 2100 局）：JIT 232.3s → AOT 168.1s
+   （**−27.6%**）；`rule-ai-profile` 40 局：JIT 15.58s → AOT 13.84s。
+2. **热点清理**（纯计算/分配，零行为变更）：`core/seal.ts` 的 `laneAhead`/`sealPlate`/
+   `sealsLane`/`sealsLaneAt` 去掉死代码 `across` 数组与 `bulletStart` 对象分配，方向查表
+   由 `DIR_VECTORS[dir]` 换为扁平 `DIR_DX/DIR_DY`；`core/grid.ts` 同换表，并给
+   `tankLaneCoversCell` 加**几何必要条件否证**（副轴弹丸带不覆盖目标格、目标格整块在
+   出生点背后 ⇒ 直接 false）；`core/distance-field.ts` 的 BFS 队列改复用 `Int32Array`。
+   实测 `rule-ai-profile` 40 局：JIT 15.58s → 14.15s（**−9.2%**）、AOT 13.84s → 12.30s
+   （**−11.1%）；满池 JIT 232.3s → 178.7s、AOT 168.1s → 156.7s。
+3. **语义零容差**：改前/改后、JIT/AOT 三路 2100 局 JSONL `cmp` **逐字节一致**
+   （`tmp/perf-rule-jit-2100.jsonl` = `jit2` = `aot2`，3,988,173 字节）；`rule-pool-debug rerun`
+   重跑的 5 个翻转局结果与基线逐字段相同。AOT 只改执行方式，不碰 AI 决策 ⇒ 不触发新纪元三件套。
+
+**否决**：① 给 `DIR_VECTORS` 加 `as const` 期望 AOT 推断形状——`--explain` 的慢查找来自
+调用点索引，标常量表不能消除；② 给 `predictShotAt`/`brickClearTick` 加按帧 memo——
+需要引入以 World 为键的隐藏缓存（§2.2），且 `brickClearTick` 实测仅 ~1ms/40 局，收益不抵风险；
+③ 把 worker 池改成二进制子进程通信——AOT 已自动编译 `new Worker()` 跟随到的 worker 代码，
+无需换传输层。
+
+**工具**：`bun compile --explain` 已跑（`tools/perf/rule-ai-profile.ts`），报告里的
+`changed-shape` / `many-shapes` 多为 GodAIInput 参数展开等全局形状问题（1000+ 处），
+不在本次范围；本次只修 `--explain` 点名的热核（`DIR_VECTORS` 索引返回形状未知）。
+
+## §2026-12-21-rule-sim-aot-default-and-gate（仿真入口默认 AOT + 编译门禁 + God AI 热点）
+
+**背景**：用户指令「eval-course-ckpt 是最常用的大批量仿真入口，改为默认 AOT；God AI 热路径顺手修；
+把 explain 的 shape 诊断清掉；typescript 门禁加 `bun compile`」。
+
+**决定**：
+1. **`eval-course-ckpt.ts` 直接执行即 AOT**：文件顶层加自重入——非独立可执行且未设
+   `EVAL_CKPT_NO_AOT=1` 时，经 `tools/aot-run.ts` 编译执行（缓存键含 src/tools 指纹，改码即重编）。
+   实测 70 局：JIT 14.0s → 自重入 AOT 6.2s；输出逐字节一致。`aot-run`/`eval:course`/独立可执行
+   三条路径都天然不递归。
+2. **typecheck 门禁加 `bun compile`**：根 `typecheck` = `bun check -i --no-script &&
+   bun compile --no-script --trim --outfile tmp/aot/gate/eval-course-ckpt tools/sim/eval-course-ckpt.ts`
+   （约 1.8s，覆盖 src/game + 两个 AI + nn 推理图）。pre-commit 走 `bun run typecheck` 自动生效；
+   `src/main.ts` 因 Vite `?url` 导入**不能**作为编译入口（TS100159），故用 headless 仿真入口。
+3. **God AI 热点**：profile（chaos/stage1/30 局）第一热点是 `ai/cost-field.ts` Dijkstra
+   （`pop` 自耗时 9.7% + `buildCostField` 9.3%）。去掉 `pop` 的 `[cost, idx]` 元组分配、内联
+   `TileMap.get`（已有边界检查）。模块 self-time 19.7%→12.0%；god 350 局 5.2s→5.0s；
+   rule/god 350 局输出逐字节不变。
+4. **explain 诊断清理（有限目标）**：warn 级 51→45（`node-upgrade` JSON 复制、conv 适配器、
+   telemetry 显式拷贝等）。剩余 45 条经对照实验证明**无法靠局部改写消除**：给回调返回值加
+   `Tank | null` 注解、给类字段加初始化器（`World.state='menu'`/`score=0`）后重新出报告，
+   warn 数与对应条目都不变；官方 `fix` 要求「构造函数每条路径 / 每个对象字面量都赋值」，
+   而 World 形状还被快照恢复（`WorldSerializer` 直写字段）破坏，属固有。note 级 ~2600 条
+   是信息性的（数组元素检查、动态键、外部数据），不构成可清理目标。
+
+**否决**：① 全量清零 explain——实验证据见上，代价是跨 构造/序列化 的大重构而收益无法测量；
+② `bun run --aot <file>` 作为默认路径——实测比直接 JIT 更慢（16.1s vs 14.15s）；
+③ 用 `--no-compile-runtime` 做门禁产物——与 `--trim` 互斥且仍需 codegen。
+
+**验证**：rule/god 各 350 局（seed0=43895720）改前改后逐字节一致；`bun run check`
+3477 pass / 0 fail；`bun run build` 绿（含新编译门禁）。

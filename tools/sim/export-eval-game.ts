@@ -378,6 +378,8 @@ let openingReport: OpeningReport | null = null
  * 只读：不改行为（`STUCK_TRACE` 未开时零分配、零 I/O）。
  */
 const STUCK_TRACE_ON = process.env.STUCK_TRACE === '1'
+/** 调试打印（env 只读一次：进程启动后不再变化，与 STUCK_TRACE 同纪律）。 */
+const EVAL_DEBUG = process.env.EVAL_DEBUG
 /**
  * 转向纪律（2026-12-03，§212）：不请求必然被冷却回退的转向（换成沿旧轴前进）。
  * env 开关只用于本机 A/B；胜出后才进 CLI/训练链（与 `--opening-*` 的落地顺序一致）。
@@ -2370,7 +2372,7 @@ export function runEvalOne(
         // 这条会随内核优化变得更值钱：浪费占比 ≈ 9 × 编码µs / featuresµs。
         encoder.encode(world)
         model!.forward(encoder.obs, encoder.scalars, encoder.extra)
-        if (t === 0 && process.env.EVAL_DEBUG) {
+        if (t === 0 && EVAL_DEBUG) {
           console.error(
             `[dbg] weightsSha=${new Bun.CryptoHasher('sha256').update(weightsText).digest('hex').slice(0, 12)} move=[${Array.from(model!.moveLogits).map((x) => x.toFixed(2))}] fire=[${Array.from(model!.fireLogits).map((x) => x.toFixed(2))}]`,
           )

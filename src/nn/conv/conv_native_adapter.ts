@@ -131,24 +131,25 @@ interface NativeKernel {
 
 let _status: NativeStatus | null = null
 let _kernel: NativeKernel | null = null
-let _ffi: FfiLib | null | undefined
+const _ffiRef: { v: FfiLib | null | undefined } = { v: undefined }
 let _lastEngine: FeaturesEngine | 'unknown' = 'unknown'
 let _reason = ''
 
 /** 间接 require（只查一次）：避免 `bun build --target=node` 在打包期解析 bun:ffi。 */
 function requireBunFfi(): FfiLib | null {
-  if (_ffi !== undefined) return _ffi
+  const ref = _ffiRef.v
+  if (ref !== undefined) return ref
   if (typeof (globalThis as { Bun?: unknown }).Bun === 'undefined') {
-    _ffi = null
+    _ffiRef.v = null
     return null
   }
   try {
     const req = createRequire(import.meta.url)
-    _ffi = req(['bun', 'ffi'].join(':')) as FfiLib
+    _ffiRef.v = req(['bun', 'ffi'].join(':')) as FfiLib
   } catch {
-    _ffi = null
+    _ffiRef.v = null
   }
-  return _ffi
+  return _ffiRef.v
 }
 
 /** 某个目标的两条候选路径（模块相对 = 源码/bundle 两种形态都成立；cwd 相对 = 源码不在 bundle 里时）。 */

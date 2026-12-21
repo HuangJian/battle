@@ -12,6 +12,14 @@
 
 > **效率纪律（2026-12-21 用户口径）**：发现负翻转时，**不要动辄重跑满池 2100 局（2~4 分钟/次）**。按 §1.5：先用 `flips` 选分歧严重的负翻转局 → 用 `trace` 单局逐 tick 分析并从逻辑上修到该局胜 → 用 `rerun` 只重跑上次满池的翻转局（缓存复用）→ **翻转局净胜后才跑满池**（用 `--reuse-jsonl` 跳过已跑翻转局）；翻转局净负则回到第 1 步换下一个严重负翻转局。
 
+> **执行方式（Bun 1.5 AOT，2026-12-21）**：`tools/sim/eval-course-ckpt.ts` **默认就是 AOT**——
+> 直接 `bun tools/sim/eval-course-ckpt.ts …` 也会先经 `tools/aot-run.ts` 编译执行
+> （缓存键含 src/tools 指纹，改码即重编）；`EVAL_CKPT_NO_AOT=1` 可强制 JIT（对比用），
+> `bun run eval:course -- …` 等价。实测 70 局 JIT 14.0s → AOT 6.2s，满池 2100 局 −28%；
+> `rule-pool-debug rerun` 内部同样自动走 AOT。JIT 与 AOT 输出**逐字节一致**
+> （同 course+seed 对账过），口径不会漂移；详见 `DECISIONS.md`
+> §2026-12-21-rule-sim-aot-default-and-gate。
+
 ---
 
 ## 1. 先建立四条基线（动手前）

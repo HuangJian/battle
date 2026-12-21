@@ -8,7 +8,7 @@ import { BULLET, CELL, GRID } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import type { Cell } from '../../../utils/pathfind'
-import { DIR_VECTORS } from '../../../utils/direction'
+import { DIR_DX, DIR_DY, dirIdx } from '../../../utils/direction'
 import { shotSpawnAtX, shotSpawnAtY } from './shot-model'
 import { isBaseRingCell } from '../../../utils/base-ring'
 
@@ -227,15 +227,15 @@ export interface FireFront {
 }
 
 export function fireFront(player: Tank, dir: 'up' | 'down' | 'left' | 'right'): FireFront {
-  const v = DIR_VECTORS[dir]
-  if (v.dy !== 0) {
+  const di = dirIdx(dir)
+  const dx = DIR_DX[di]!
+  const dy = DIR_DY[di]!
+  if (dy !== 0) {
     const bx = shotSpawnAtX(player.x, player.w, dir)
     return {
       vertical: true,
       front:
-        v.dy > 0
-          ? Math.floor((player.y + player.h - 1) / CELL) + 1
-          : Math.floor(player.y / CELL) - 1,
+        dy > 0 ? Math.floor((player.y + player.h - 1) / CELL) + 1 : Math.floor(player.y / CELL) - 1,
       band0: Math.floor(bx / CELL),
       band1: Math.floor((bx + BULLET - 1) / CELL),
     }
@@ -244,7 +244,7 @@ export function fireFront(player: Tank, dir: 'up' | 'down' | 'left' | 'right'): 
   return {
     vertical: false,
     front:
-      v.dx > 0 ? Math.floor((player.x + player.w - 1) / CELL) + 1 : Math.floor(player.x / CELL) - 1,
+      dx > 0 ? Math.floor((player.x + player.w - 1) / CELL) + 1 : Math.floor(player.x / CELL) - 1,
     band0: Math.floor(by / CELL),
     band1: Math.floor((by + BULLET - 1) / CELL),
   }
@@ -262,12 +262,14 @@ export function baseInLine(
   player: Tank,
   dir: 'up' | 'down' | 'left' | 'right',
 ): boolean {
-  const v = DIR_VECTORS[dir]
-  if (v.dx === 0 && v.dy === 0) return false
+  const di = dirIdx(dir)
+  const dx = DIR_DX[di]!
+  const dy = DIR_DY[di]!
+  if (dx === 0 && dy === 0) return false
   const bx = shotSpawnAtX(player.x, player.w, dir)
   const by = shotSpawnAtY(player.y, player.h, dir)
   // 可达性预判（必要条件剪枝，结果不变）：弹丸沿单轴飞行，只有**垂直轴坐标恒定**。
-  // 原实现：纵射线（v.dy≠0）在最内层扫列 c0..c1；横射线（v.dx≠0）在最内层扫行 r0..r1。
+  // 原实现：纵射线（dy≠0）在最内层扫列 c0..c1；横射线（dx≠0）在最内层扫行 r0..r1。
   // 因此一个基地格 (c,r) 要被扫到，必须落在那组垂直轴区间内、且处在射线**前方**
   // （原循环从起始格 +/-1 起走，绝不回看）。以下只做否证 —— 命中候选仍走原逐格扫描。
   const baseCells = world.tileMap.baseCellList()
@@ -277,14 +279,14 @@ export function baseInLine(
     let maybe = false
     for (let i = 0; i < baseCells.length; i++) {
       const c = baseCells[i]!
-      if (v.dy !== 0) {
+      if (dy !== 0) {
         // 纵射线：列必须落在弹丸矩形覆盖的 c0..c1，行必须严格在起点之前
         if (c.c < Math.floor(bx / CELL) || c.c > Math.floor((bx + BULLET - 1) / CELL)) continue
-        if (v.dy < 0 ? c.r >= startRow : c.r <= startRow) continue
+        if (dy < 0 ? c.r >= startRow : c.r <= startRow) continue
       } else {
         // 横射线：行必须落在 r0..r1，列必须严格在起点之前
         if (c.r < startRow || c.r > Math.floor((by + BULLET - 1) / CELL)) continue
-        if (v.dx < 0 ? c.c >= startCol : c.c <= startCol) continue
+        if (dx < 0 ? c.c >= startCol : c.c <= startCol) continue
       }
       maybe = true
       break
@@ -293,11 +295,11 @@ export function baseInLine(
   }
   const grid = world.tileMap.grid
   const tanks = world.allTanks
-  if (v.dy !== 0) {
+  if (dy !== 0) {
     const c0 = Math.floor(bx / CELL)
     const c1 = Math.floor((bx + BULLET - 1) / CELL)
-    let row = Math.floor(by / CELL) + v.dy
-    for (let guard = 0; guard < GRID; guard++, row += v.dy) {
+    let row = Math.floor(by / CELL) + dy
+    for (let guard = 0; guard < GRID; guard++, row += dy) {
       if (row < 0 || row >= GRID) return false
       let wall = false
       for (let c = c0; c <= c1; c++) {
@@ -328,8 +330,8 @@ export function baseInLine(
   }
   const r0 = Math.floor(by / CELL)
   const r1 = Math.floor((by + BULLET - 1) / CELL)
-  let col = Math.floor(bx / CELL) + v.dx
-  for (let guard = 0; guard < GRID; guard++, col += v.dx) {
+  let col = Math.floor(bx / CELL) + dx
+  for (let guard = 0; guard < GRID; guard++, col += dx) {
     if (col < 0 || col >= GRID) return false
     let wall = false
     for (let r = r0; r <= r1; r++) {
@@ -367,8 +369,10 @@ export function ownBaseBlocked(
   player: Tank,
   dir: 'up' | 'down' | 'left' | 'right',
 ): boolean {
-  const v = DIR_VECTORS[dir]
-  if (v.dx === 0 && v.dy === 0) return false
+  const di = dirIdx(dir)
+  const dx = DIR_DX[di]!
+  const dy = DIR_DY[di]!
+  if (dx === 0 && dy === 0) return false
   const bx0 = shotSpawnAtX(player.x, player.w, dir)
   const by0 = shotSpawnAtY(player.y, player.h, dir)
   const grid = world.tileMap.grid
@@ -376,8 +380,8 @@ export function ownBaseBlocked(
   let x = bx0
   let y = by0
   for (let step = 0; step < 200; step++) {
-    x += v.dx * 4
-    y += v.dy * 4
+    x += dx * 4
+    y += dy * 4
     if (x < 0 || x >= GRID * CELL || y < 0 || y >= GRID * CELL) return false
     const c0 = Math.floor(x / CELL)
     const c1 = Math.floor((x + BULLET - 0.001) / CELL)
@@ -421,16 +425,36 @@ export function tankLaneCoversCell(
   cell: Cell,
   maxCells = 24,
 ): boolean {
-  const v = DIR_VECTORS[dir]
-  if (v.dx === 0 && v.dy === 0) return false
+  const di = dirIdx(dir)
+  const dx = DIR_DX[di]!
+  const dy = DIR_DY[di]!
+  if (dx === 0 && dy === 0) return false
   let bx = shotSpawnAtX(x, w, dir)
   let by = shotSpawnAtY(y, h, dir)
+  // 廉价几何否证（结果是原逐拍扫描的**必要条件**，命中即等价，绝不误判为 false 命中）：
+  //  ① 副轴：弹丸带的垂直跨度在整条射线上不变，目标格不在这个跨度里 ⇒ 永远不可能覆盖；
+  //  ② 主轴：目标格整块落在弹丸出生点**背后** ⇒ 射线单调前进，永远不会扫到它。
+  // 绝大多数调用（`futureLaneCoverage` 的 4 格足迹 × 每个预测位）都在这两步被拒，
+  // 省掉每帧最多 96 拍 × 4 格的地形扫描。
+  const horizontal = dx !== 0
+  const perp = horizontal ? by : bx
+  const perp0 = Math.floor(perp / CELL)
+  const perp1 = Math.floor((perp + BULLET - 0.001) / CELL)
+  const targetPerp = horizontal ? cell.row : cell.col
+  if (targetPerp < perp0 || targetPerp > perp1) return false
+  const main = horizontal ? bx : by
+  const targetMain = horizontal ? cell.col : cell.row
+  if (horizontal ? dx > 0 : dy > 0) {
+    if (targetMain * CELL + CELL <= main) return false
+  } else if (targetMain * CELL >= main + BULLET) {
+    return false
+  }
   const grid = world.tileMap.grid
   const steps = Math.ceil((maxCells * CELL) / 4)
   for (let i = 0; i <= steps; i++) {
     if (i > 0) {
-      bx += v.dx * 4
-      by += v.dy * 4
+      bx += dx * 4
+      by += dy * 4
     }
     if (bx + BULLET <= 0 || by + BULLET <= 0 || bx >= GRID * CELL || by >= GRID * CELL) return false
     const c0 = Math.max(0, Math.floor(bx / CELL))
@@ -463,16 +487,18 @@ export function baseOrRingInLine(
   player: Tank,
   dir: 'up' | 'down' | 'left' | 'right',
 ): boolean {
-  const v = DIR_VECTORS[dir]
-  if (v.dx === 0 && v.dy === 0) return false
+  const di = dirIdx(dir)
+  const dx = DIR_DX[di]!
+  const dy = DIR_DY[di]!
+  if (dx === 0 && dy === 0) return false
   const bx = shotSpawnAtX(player.x, player.w, dir)
   const by = shotSpawnAtY(player.y, player.h, dir)
   const grid = world.tileMap.grid
-  if (v.dy !== 0) {
+  if (dy !== 0) {
     const c0 = Math.floor(bx / CELL)
     const c1 = Math.floor((bx + BULLET - 1) / CELL)
-    let row = Math.floor(by / CELL) + v.dy
-    for (let guard = 0; guard < GRID; guard++, row += v.dy) {
+    let row = Math.floor(by / CELL) + dy
+    for (let guard = 0; guard < GRID; guard++, row += dy) {
       if (row < 0 || row >= GRID) return false
       let wall = false
       for (let c = c0; c <= c1; c++) {
@@ -487,8 +513,8 @@ export function baseOrRingInLine(
   }
   const r0 = Math.floor(by / CELL)
   const r1 = Math.floor((by + BULLET - 1) / CELL)
-  let col = Math.floor(bx / CELL) + v.dx
-  for (let guard = 0; guard < GRID; guard++, col += v.dx) {
+  let col = Math.floor(bx / CELL) + dx
+  for (let guard = 0; guard < GRID; guard++, col += dx) {
     if (col < 0 || col >= GRID) return false
     let wall = false
     for (let r = r0; r <= r1; r++) {
@@ -524,9 +550,9 @@ export function tankBlockingStep(
   dir: 'up' | 'down' | 'left' | 'right',
 ): Tank | null {
   const s = snapPerp(player, dir)
-  const v = DIR_VECTORS[dir]
-  const nx = s.x + v.dx * CELL
-  const ny = s.y + v.dy * CELL
+  const di = dirIdx(dir)
+  const nx = s.x + DIR_DX[di]! * CELL
+  const ny = s.y + DIR_DY[di]! * CELL
   const w = player.w
   const h = player.h
   for (const t of world.allTanks) {
@@ -553,9 +579,9 @@ export function allyBlockingStep(
   dir: 'up' | 'down' | 'left' | 'right',
 ): Tank | null {
   const s = snapPerp(player, dir)
-  const v = DIR_VECTORS[dir]
-  const nx = s.x + v.dx * CELL
-  const ny = s.y + v.dy * CELL
+  const di = dirIdx(dir)
+  const nx = s.x + DIR_DX[di]! * CELL
+  const ny = s.y + DIR_DY[di]! * CELL
   const w = player.w
   const h = player.h
   for (const t of world.allTanks) {
@@ -626,8 +652,15 @@ export function snappedStepOverlapTank(
 ): Tank | null {
   const sx = dir === 'up' || dir === 'down' ? snapCell(player.x) : player.x
   const sy = dir === 'up' || dir === 'down' ? player.y : snapCell(player.y)
-  const v = DIR_VECTORS[dir]
-  return tankOverlapAt(world, player, sx + v.dx * step, sy + v.dy * step, player.w, player.h)
+  const di = dirIdx(dir)
+  return tankOverlapAt(
+    world,
+    player,
+    sx + DIR_DX[di]! * step,
+    sy + DIR_DY[di]! * step,
+    player.w,
+    player.h,
+  )
 }
 
 /**

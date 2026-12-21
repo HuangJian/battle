@@ -144,8 +144,14 @@ export interface UpgradeMemo {
 
 export function loadMemo(memoPath: string): UpgradeMemo {
   try {
-    const doc = JSON.parse(readFileSync(memoPath, 'utf-8')) as UpgradeMemo
-    return doc && typeof doc === 'object' ? doc : {}
+    const doc: unknown = JSON.parse(readFileSync(memoPath, 'utf-8'))
+    if (!doc || typeof doc !== 'object') return {}
+    // 外部数据复制进自有对象（AOT 无法信任 JSON.parse 的直接产物形状）。
+    const memo: UpgradeMemo = {}
+    for (const [k, v] of Object.entries(doc)) {
+      if (typeof v === 'string') memo[k] = v
+    }
+    return memo
   } catch {
     return {}
   }

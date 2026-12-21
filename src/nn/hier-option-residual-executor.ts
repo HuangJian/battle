@@ -169,7 +169,15 @@ export class HierOptionResidualExecutor implements InputLike {
   }
 
   optionTelemetry(): OptionTelemetry {
-    return this.option.optionTelemetry()
+    const t = this.option.optionTelemetry()
+    return {
+      replans: t.replans,
+      threatened: t.threatened,
+      slotWindows: [...t.slotWindows],
+      enemyTargetWindows: t.enemyTargetWindows,
+      targetLost: t.targetLost,
+      forceIntentWindows: t.forceIntentWindows,
+    }
   }
 
   residualTelemetry(): ResidualTelemetry {

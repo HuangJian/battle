@@ -695,9 +695,14 @@ export class HierOptionExecutor implements InputLike {
 
   /** 诊断快照（副本：调用方修改不污染计数器）。 */
   optionTelemetry(): OptionTelemetry {
+    const t = this.telemetryState
     return {
-      ...this.telemetryState,
-      slotWindows: [...this.telemetryState.slotWindows],
+      replans: t.replans,
+      threatened: t.threatened,
+      slotWindows: [...t.slotWindows],
+      enemyTargetWindows: t.enemyTargetWindows,
+      targetLost: t.targetLost,
+      forceIntentWindows: t.forceIntentWindows,
     }
   }
 

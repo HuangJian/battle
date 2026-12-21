@@ -16,7 +16,8 @@
  *
  * 本模块只算几何，不做决策。
  */
-import { BASE_POS, BULLET, CELL, DIR_VECTORS, GRID } from '../../../constants'
+import { BASE_POS, BULLET, CELL, GRID } from '../../../constants'
+import { DIR_DX, DIR_DY, dirIdx } from '../../../utils/direction'
 import { shotSpawnAtX, shotSpawnAtY } from './shot-model'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
@@ -37,14 +38,6 @@ export function isRingCell(col: number, row: number): boolean {
 
 export type LaneHit = 'base' | 'ring' | 'wall' | 'none'
 
-/** 弹丸出生点（左上角；与 `shot-model.shotSpawnAt*` 同一公式）。 */
-export function bulletStart(t: Tank): { x: number; y: number } {
-  return {
-    x: shotSpawnAtX(t.x, t.w, t.dir),
-    y: shotSpawnAtY(t.y, t.h, t.dir),
-  }
-}
-
 const hitRank = (h: LaneHit): number => (h === 'base' ? 3 : h === 'ring' ? 2 : h === 'wall' ? 1 : 0)
 
 /**
@@ -54,27 +47,21 @@ const hitRank = (h: LaneHit): number => (h === 'base' ? 3 : h === 'ring' ? 2 : h
  *   · 走到界外什么都没撞到 ⇒ `'none'`。
  */
 export function laneAhead(world: World, enemy: Tank): LaneHit {
-  const v = DIR_VECTORS[enemy.dir]
-  if (v.dx === 0 && v.dy === 0) return 'none'
-  const s = bulletStart(enemy)
+  // 扁平方向数组取代 `DIR_VECTORS[dir]`：AOT（Bun 1.5 `--explain`）读不出
+  // Record 索引的返回形状，热路径每次 `v.dx/v.dy` 都会退化成慢速属性查找。
+  const di = dirIdx(enemy.dir)
+  const dx = DIR_DX[di]!
+  const dy = DIR_DY[di]!
+  if (dx === 0 && dy === 0) return 'none'
+  const sx = shotSpawnAtX(enemy.x, enemy.w, enemy.dir)
+  const sy = shotSpawnAtY(enemy.y, enemy.h, enemy.dir)
   const grid = world.tileMap.grid
-  // 副轴上弹丸覆盖的格（4px 宽，可能跨两格）。
-  const across: number[] = []
-  if (v.dy !== 0) {
-    const r0 = Math.floor(s.y / CELL)
-    const r1 = Math.floor((s.y + BULLET - 1) / CELL)
-    for (let r = r0; r <= r1; r++) across.push(r)
-  } else {
-    const c0 = Math.floor(s.x / CELL)
-    const c1 = Math.floor((s.x + BULLET - 1) / CELL)
-    for (let c = c0; c <= c1; c++) across.push(c)
-  }
   let verdict: LaneHit = 'none'
-  if (v.dy !== 0) {
-    let row = Math.floor(s.y / CELL) + v.dy
-    const col0 = Math.floor(s.x / CELL)
-    const col1 = Math.floor((s.x + BULLET - 1) / CELL)
-    for (let k = 0; k < 40 && row >= 0 && row < GRID; k++, row += v.dy) {
+  if (dy !== 0) {
+    let row = Math.floor(sy / CELL) + dy
+    const col0 = Math.floor(sx / CELL)
+    const col1 = Math.floor((sx + BULLET - 1) / CELL)
+    for (let k = 0; k < 40 && row >= 0 && row < GRID; k++, row += dy) {
       let blocked: LaneHit = 'none'
       let base = false
       for (let c = col0; c <= col1; c++) {
@@ -91,13 +78,14 @@ export function laneAhead(world: World, enemy: Tank): LaneHit {
     }
     return verdict
   }
-  let col = Math.floor(s.x / CELL) + v.dx
-  const row0 = Math.floor(s.y / CELL)
-  const row1 = Math.floor((s.y + BULLET - 1) / CELL)
-  for (let k = 0; k < 40 && col >= 0 && col < GRID; k++, col += v.dx) {
+  let col = Math.floor(sx / CELL) + dx
+  const row0 = Math.floor(sy / CELL)
+  const row1 = Math.floor((sy + BULLET - 1) / CELL)
+  const rows = [row0, row1]
+  for (let k = 0; k < 40 && col >= 0 && col < GRID; k++, col += dx) {
     let blocked: LaneHit = 'none'
     let base = false
-    for (const r of across.length ? [row0, row1] : [row0]) {
+    for (const r of rows) {
       if (r < 0 || r >= GRID) continue
       const tt = grid[r]![col]!
       if (tt === 'brick' || tt === 'steel') blocked = isRingCell(col, r) ? 'ring' : 'wall'
@@ -123,27 +111,30 @@ export function laneAhead(world: World, enemy: Tank): LaneHit {
  */
 export function sealsLaneAt(world: World, col: number, row: number, enemy: Tank): boolean {
   if (laneAhead(world, enemy) !== 'base') return false
-  const v = DIR_VECTORS[enemy.dir]
-  if (v.dx === 0 && v.dy === 0) return false
+  const di = dirIdx(enemy.dir)
+  const dx = DIR_DX[di]!
+  const dy = DIR_DY[di]!
+  if (dx === 0 && dy === 0) return false
   if (col < 0 || row < 0 || col + 1 >= GRID || row + 1 >= GRID) return false
   for (let dr = 0; dr <= 1; dr++) {
     for (let dc = 0; dc <= 1; dc++) if (isRingCell(col + dc, row + dr)) return false
   }
   if (!isPassable(world.tileMap, col, row, false)) return false
-  const s = bulletStart(enemy)
+  const sx = shotSpawnAtX(enemy.x, enemy.w, enemy.dir)
+  const sy = shotSpawnAtY(enemy.y, enemy.h, enemy.dir)
   const x0 = col * CELL
   const y0 = row * CELL
   // 副轴：足迹必须与弹丸的 4px 跨度相交（同 `sealPlate` 的候选区间）。
   // 主轴：足迹要**伸到弹丸出生点**（弹丸从车身边缘出生，不是中心）：包含出生点的足迹也算封路，
   // 但整块落在出生点背后的就不算 —— 这就是 `sealPlate` 按中心列枚举时漏掉的那段。
-  if (v.dy !== 0) {
-    if (x0 > s.x + BULLET - 1 || x0 + 2 * CELL - 1 < s.x) return false
-    if (v.dy > 0) return row < BASE_POS.row && y0 + 2 * CELL - 1 >= s.y
-    return row >= BASE_POS.row + 2 && y0 <= s.y
+  if (dy !== 0) {
+    if (x0 > sx + BULLET - 1 || x0 + 2 * CELL - 1 < sx) return false
+    if (dy > 0) return row < BASE_POS.row && y0 + 2 * CELL - 1 >= sy
+    return row >= BASE_POS.row + 2 && y0 <= sy
   }
-  if (y0 > s.y + BULLET - 1 || y0 + 2 * CELL - 1 < s.y) return false
-  if (v.dx > 0) return col < BASE_POS.col && x0 + 2 * CELL - 1 >= s.x
-  return col >= BASE_POS.col + 2 && x0 <= s.x
+  if (y0 > sy + BULLET - 1 || y0 + 2 * CELL - 1 < sy) return false
+  if (dx > 0) return col < BASE_POS.col && x0 + 2 * CELL - 1 >= sx
+  return col >= BASE_POS.col + 2 && x0 <= sx
 }
 
 /**
@@ -159,9 +150,12 @@ export function sealsLaneAt(world: World, col: number, row: number, enemy: Tank)
 export function sealPlate(world: World, enemy: Tank, maxCells = 6, allowRing = false): Cell[] {
   const lane = laneAhead(world, enemy)
   if (lane !== 'base' && !(allowRing && lane === 'ring')) return []
-  const v = DIR_VECTORS[enemy.dir]
-  if (v.dx === 0 && v.dy === 0) return []
-  const s = bulletStart(enemy)
+  const di = dirIdx(enemy.dir)
+  const dx = DIR_DX[di]!
+  const dy = DIR_DY[di]!
+  if (dx === 0 && dy === 0) return []
+  const sx = shotSpawnAtX(enemy.x, enemy.w, enemy.dir)
+  const sy = shotSpawnAtY(enemy.y, enemy.h, enemy.dir)
   const eCol = Math.floor((enemy.x + enemy.w / 2) / CELL)
   const eRow = Math.floor((enemy.y + enemy.h / 2) / CELL)
 
@@ -177,27 +171,27 @@ export function sealPlate(world: World, enemy: Tank, maxCells = 6, allowRing = f
     out.push({ col, row })
   }
 
-  if (v.dy !== 0) {
+  if (dy !== 0) {
     // 垂直弹道：坦克左上角 col 让 [col*16, col*16+32] 与 [bx, bx+BULLET) 相交。
-    const lo = Math.ceil((s.x - 2 * CELL) / CELL)
-    const hi = Math.floor((s.x + BULLET - 1) / CELL)
+    const lo = Math.ceil((sx - 2 * CELL) / CELL)
+    const hi = Math.floor((sx + BULLET - 1) / CELL)
     const cols: number[] = []
     for (let c = lo; c <= hi; c++) cols.push(c)
     for (let k = 1; k <= maxCells; k++) {
-      const row = v.dy > 0 ? BASE_POS.row - k : BASE_POS.row + 2 + (k - 1)
-      if (v.dy > 0 && row <= eRow) break
-      if (v.dy < 0 && row >= eRow) break
+      const row = dy > 0 ? BASE_POS.row - k : BASE_POS.row + 2 + (k - 1)
+      if (dy > 0 && row <= eRow) break
+      if (dy < 0 && row >= eRow) break
       for (const col of cols) push(col, row)
     }
   } else {
-    const lo = Math.ceil((s.y - 2 * CELL) / CELL)
-    const hi = Math.floor((s.y + BULLET - 1) / CELL)
+    const lo = Math.ceil((sy - 2 * CELL) / CELL)
+    const hi = Math.floor((sy + BULLET - 1) / CELL)
     const rows: number[] = []
     for (let r = lo; r <= hi; r++) rows.push(r)
     for (let k = 1; k <= maxCells; k++) {
-      const col = v.dx > 0 ? BASE_POS.col - k : BASE_POS.col + 2 + (k - 1)
-      if (v.dx > 0 && col <= eCol) break
-      if (v.dx < 0 && col >= eCol) break
+      const col = dx > 0 ? BASE_POS.col - k : BASE_POS.col + 2 + (k - 1)
+      if (dx > 0 && col <= eCol) break
+      if (dx < 0 && col >= eCol) break
       for (const row of rows) push(col, row)
     }
   }
@@ -207,19 +201,22 @@ export function sealPlate(world: World, enemy: Tank, maxCells = 6, allowRing = f
 /** 玩家 2×2 足迹是否压在「敌车→基地」的裸奔弹道上（诊断口径，与 `runWindow` 的封路拍一致）。 */
 export function sealsLane(world: World, player: Tank, enemy: Tank): boolean {
   if (laneAhead(world, enemy) !== 'base') return false
-  const s = bulletStart(enemy)
-  const v = DIR_VECTORS[enemy.dir] as { dx: number; dy: number }
+  const sx = shotSpawnAtX(enemy.x, enemy.w, enemy.dir)
+  const sy = shotSpawnAtY(enemy.y, enemy.h, enemy.dir)
+  const di = dirIdx(enemy.dir)
+  const dx = DIR_DX[di]!
+  const dy = DIR_DY[di]!
   const px = player.x
   const py = player.y
   const pw = player.w
   const ph = player.h
-  if (v.dy !== 0) {
-    const overlap = px <= s.x + BULLET - 1 && px + pw >= s.x
-    const along = v.dy > 0 ? py >= enemy.y + enemy.h : py + ph <= enemy.y
+  if (dy !== 0) {
+    const overlap = px <= sx + BULLET - 1 && px + pw >= sx
+    const along = dy > 0 ? py >= enemy.y + enemy.h : py + ph <= enemy.y
     return overlap && along
   }
-  const overlap = py <= s.y + BULLET - 1 && py + ph >= s.y
-  const along = v.dx > 0 ? px >= enemy.x + enemy.w : px + pw <= enemy.x
+  const overlap = py <= sy + BULLET - 1 && py + ph >= sy
+  const along = dx > 0 ? px >= enemy.x + enemy.w : px + pw <= enemy.x
   return overlap && along
 }
 

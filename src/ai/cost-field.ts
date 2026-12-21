@@ -81,9 +81,13 @@ export function buildCostField(
       i = p
     }
   }
-  const pop = (): [number, number] => {
-    const c = heapCost[0]!
-    const idx = heapIdx[0]!
+  // 堆顶结果写回闭包局部变量而不是返回 `[cost, idx]` 元组：Dijkstra 每场要弹上
+  // 千次，元组分配是纯开销（profile 里 `pop` 自耗时曾占 God AI ~10%）。语义不变。
+  let topCost = 0
+  let topIdx = -1
+  const pop = (): void => {
+    topCost = heapCost[0]!
+    topIdx = heapIdx[0]!
     const lastC = heapCost.pop()!
     const lastI = heapIdx.pop()!
     if (heapCost.length > 0) {
@@ -106,7 +110,6 @@ export function buildCostField(
         i = m
       }
     }
-    return [c, idx]
   }
 
   const start = fromRow * N + fromCol
@@ -114,7 +117,9 @@ export function buildCostField(
   d[start] = 0
   push(0, start)
   while (heapCost.length > 0) {
-    const [cost, cur] = pop()
+    pop()
+    const cost = topCost
+    const cur = topIdx
     if (done[cur]) continue
     done[cur] = 1
     if (cost > d[cur]!) continue
@@ -126,7 +131,8 @@ export function buildCostField(
       if (nc < 0 || nr < 0 || nc >= N || nr >= N) continue
       const idx = nr * N + nc
       if (done[idx]) continue
-      const tile = world.tileMap.get(nc, nr)
+      // 内联 `TileMap.get`（已做 0..N-1 边界检查，越界分支不可达）。
+      const tile = world.tileMap.grid[nr]![nc]!
       if (tile === 'steel') continue
       if (waterBlocked && (tile === 'water' || tile === 'base')) continue
       const nd = cost + (tile === 'brick' ? brickCost : 1)
