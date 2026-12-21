@@ -1,5 +1,15 @@
 # God AI 冻结签名 golden — tools/probe-det-baseline.sh 全量语料 sha256
-# --- 当前（0★ + freezePlanMode 2 纪元，2026-12-04）---
+# --- 当前（0★ + freezePlanMode 2 + 船期单扣/到期救援 纪元，2026-12-21）---
+# 采集：2026-12-21 @ boatTimer 双扣→单扣 + boat 到期水域救援（DECISIONS §2026-12-21-boat-single-tick-rescue）。
+#       动因：旧代码 `Simulation.tick` 与 `SpawnSystem.updateSpawnTimers` 每拍各扣一次 TICK_MS ⇒
+#       实际船期 10s，且第二扣在救援判定之后静默归零（船到期仍在水里就永久卡死）。改为单扣 20s +
+#       到期 `rescueStrandedPlayer`（移到最近无阻挡格）后，所有含 boat 拾取的 God AI 轨迹漂移。
+#       新纪元 60-seed 三难度基线（eval-suite v7，35 关 × 60 seeds / maxTicks 18000）：
+#         hard    SUITE 0.5114 / win 69%（上一钉 0.4858 / 69%）
+#         classic SUITE 0.7284 / win 88%（上一钉 0.7183 / 88%）
+#         chaos   SUITE 0.4692 / win 64%（上一钉 0.4479 / 64%）
+#       相对上一钉 44493ac6（108,433 签名行 → 本次 109,305 签名行）。
+# --- 历史（0★ + freezePlanMode 2 纪元，2026-12-04）---
 # 采集：2026-12-04 @ `freezePlanMode: 0 → 2`（DECISIONS §2026-12-04-godai-freeze-plan-negative）。
 #       动因：用户拍板翻模式 2 —— 冰冻期**只在真有基地威胁时**接管目标规划
 #       （威胁优先 + 玩家通行代价到对齐射击位 + 贪心链窗口利用率，`src/ai/god/FreezePlan.ts`）。
@@ -159,4 +169,4 @@
 # 更新流程（新纪元三件套）：新 DECISIONS 条目 + 重跑 60-seed 基线 + 替换本文件，三者缺一不可
 # ⚠ 本纪元另需连带重标：metrics-v11 评估链金标（lane 落 0 / 过脆 ⇒ 换 seed）与
 #    §168 navstuck OFF 复现腿（A4 已消除该 pin ⇒ 复现腿须显式关 hysteresis）。
-44493ac6e5654584dffeb126acac4ca1becc677372debb945334e6396c110191
+e963eb044b72a7c275add0e635a409be86d6336964a934d6c601a62dc31d1f93

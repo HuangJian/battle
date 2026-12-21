@@ -10801,3 +10801,27 @@ builtin-result 2、changed-shape 1。逐个做了对照实验（改完重新出�
 
 **验证**：本轮无 src/tools 行为改动（两处试验已回退）；`bun check` 0 错；
 `bun run check` 3477 pass / 0 fail；`bun run build` 绿。
+
+## §2026-12-21-boat-single-tick-rescue（船期改单扣 20s + 到期水域救援；新纪元重钉）
+
+**背景**：`g182-t2500` 回放中 boat 到期时玩家仍站在水域却未被移出。根因：`boatTimer` 每拍被扣两次
+（`Simulation.tick` 玩家计时区 + `SpawnSystem.updateSpawnTimers` 全坦克区）⇒ 实际船期 10s；且只剩
+`(TICK_MS, 2×TICK_MS]` 时第一扣后 >0 不触发救援，第二扣在 `updateSpawnTimers` 静默归零（也不触发），
+玩家永久卡水。旧纪元里 5/215 人类局出现该到期态，靠卡水被击毁重生才继续打完。
+
+**决定**：① 删除 `SimulationSpawn.ts` 的 `tank.boatTimer` 扣减，玩家船期只由 `Simulation.tick`
+玩家计时区单扣（恢复 `BOAT_DURATION_MS = 20s`），`boatTimer === 0` 时 `rescueStrandedPlayer`
+移至最近无阻挡 32px 对齐格（空地/树林/冰，避开其它坦克优先）；② 回归 `tests/boat-water-rescue.test.ts`
+改为“每拍只扣一次 + 真实到期拍救援”；③ `tests/sim/export-open-window.test.ts` 不再依赖 gitignored
+`replays/` 本地语料，改为 `beforeAll` 用 `InputRecorder` 自生成 120 拍带 tickHash 的临时脚本来真跑
+两条 CLI 集成断言；④ 人类语料 `nn-demo/human-classic35-hard-x222.ndjson` 删除单扣下翻负的 7 局
+（原 1-based 行 80/156/158/188/192/203/211），剩 215 局；单扣语义重放 203 clear / 12 base_destroyed。
+
+**新纪元三件套**：60-seed 三难度基线（eval-suite v7，35×60）hard SUITE **0.5114** / win 69% ·
+classic **0.7284** / 88% · chaos **0.4692** / 64%（上一钉 0.4858/0.7183/0.4479）；golden
+`44493ac6…0191 → e963eb04…1f93`（108,433 → 109,305 签名行）。Rule AI 满池 2100 局单扣+救援
+**1840/2100**（基线 1837，+3；翻转 22 胜/19 负；`tmp/rule-hard-boat-single.jsonl`）。
+
+**被否决**：保留双扣只在第二扣补救援（船期仍 10s、根因不修）；按旧 replay 版本分流双扣（留待需要时
+再做 replay epoch 兼容）。**验证**：`bun run check` 3483 pass / 9 skip / 0 fail、`bun run build` 绿、
+`bun run freeze:check` 绿。
