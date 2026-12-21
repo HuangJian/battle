@@ -4,7 +4,8 @@
  * 被 `goals/shoot-stance.ts`（目标层选位器）与 `exec/stance-selector.ts`（运行期站位策略链）
  * 共同 import；纯函数、只读 World、零 RNG、不依赖 goals/exec（避免 goals → exec 倒置）。
  */
-import { BASE_POS, CELL, DIR_VECTORS, GRID, type Direction } from '../../../constants'
+import { BASE_POS, CELL, GRID, type Direction } from '../../../constants'
+import { DIR_DX, DIR_DY, dirIdx } from '../../../utils/direction'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { isPassable } from '../../../utils/grid-search'
@@ -120,13 +121,15 @@ export function laneUse(
   dir: Direction,
   maxCarve = 4,
 ): LaneUse | null {
-  const v = DIR_VECTORS[dir]
-  if (v.dx === 0 && v.dy === 0) return null
+  const di = dirIdx(dir)
+  const dx = DIR_DX[di]!
+  const dy = DIR_DY[di]!
+  if (dx === 0 && dy === 0) return null
   let c = col
   let r = row
   for (let k = 1; k <= 24; k++) {
-    c += v.dx
-    r += v.dy
+    c += dx
+    r += dy
     if (c < 0 || r < 0 || c >= GRID || r >= GRID) return null
     const tile = world.tileMap.grid[r]![c]!
     if (tile === 'steel' || tile === 'base') return null
@@ -172,11 +175,13 @@ function laneWalkDist(
   seed(col, row, 1)
   const grid = world.tileMap.grid
   for (let d = 0; d < SHOOT_DIRS.length; d++) {
-    const v = DIR_VECTORS[SHOOT_DIRS[d]!]
+    const di = dirIdx(SHOOT_DIRS[d]!)
+    const dx = DIR_DX[di]!
+    const dy = DIR_DY[di]!
     let carved = false
     for (let k = 1; k <= 24; k++) {
-      const c = col + v.dx * k
-      const r = row + v.dy * k
+      const c = col + dx * k
+      const r = row + dy * k
       if (c < 0 || r < 0 || c >= GRID || r >= GRID) break
       const tile = grid[r]![c]!
       if (tile === 'steel' || tile === 'base') break
@@ -194,9 +199,9 @@ function laneWalkDist(
     const c = idx % n
     const r = (idx / n) | 0
     for (let k = 0; k < 4; k++) {
-      const v = DIR_VECTORS[SHOOT_DIRS[k]!]
-      const nc = c + v.dx
-      const nr = r + v.dy
+      const di = dirIdx(SHOOT_DIRS[k]!)
+      const nc = c + DIR_DX[di]!
+      const nr = r + DIR_DY[di]!
       if (nc < 0 || nr < 0 || nc >= n || nr >= n) continue
       const ni = nr * n + nc
       if (dist[ni] >= 0) continue
@@ -449,10 +454,12 @@ export function futureCoverageAt(
     const eTicksPerCell = CELL / Math.max(0.25, ctx.enemyRefs[i]!.speed)
     let bestW = 0
     for (let d = 0; d < SHOOT_DIRS.length; d++) {
-      const v = DIR_VECTORS[SHOOT_DIRS[d]!]
+      const di = dirIdx(SHOOT_DIRS[d]!)
+      const dx = DIR_DX[di]!
+      const dy = DIR_DY[di]!
       for (let k = 1; k <= 24; k++) {
-        const cc = col + v.dx * k
-        const rr = row + v.dy * k
+        const cc = col + dx * k
+        const rr = row + dy * k
         if (cc < 0 || rr < 0 || cc >= GRID || rr >= GRID) break
         if (blockedTile(grid[rr]![cc]!)) break
         // 敌车 2×2 车体覆盖射线格 (cc, rr)：左上角可以是 (cc|cc-1, rr|rr-1)。
@@ -530,12 +537,14 @@ export function stanceCandidateScore(
   let openLanes = 0
   const grid = world.tileMap.grid
   for (let d = 0; d < SHOOT_DIRS.length; d++) {
-    const v = DIR_VECTORS[SHOOT_DIRS[d]!]
+    const di = dirIdx(SHOOT_DIRS[d]!)
+    const dx = DIR_DX[di]!
+    const dy = DIR_DY[di]!
     let carved = false
     let laneOpen = true
     for (let k = 1; k <= 24; k++) {
-      const cc = col + v.dx * k
-      const rr = row + v.dy * k
+      const cc = col + dx * k
+      const rr = row + dy * k
       if (cc < 0 || rr < 0 || cc >= GRID || rr >= GRID) break
       const tile = grid[rr]![cc]!
       if (tile === 'steel' || tile === 'base') {
@@ -624,8 +633,8 @@ export function stanceCandidateScore(
   let forward = 0
   const pcNow = tankCell(player)
   if (ctx.forwardW !== 0) {
-    const pv = DIR_VECTORS[player.dir]
-    if (col === pcNow.col + pv.dx && row === pcNow.row + pv.dy) forward = 1
+    const di = dirIdx(player.dir)
+    if (col === pcNow.col + DIR_DX[di]! && row === pcNow.row + DIR_DY[di]!) forward = 1
   }
   let nearNow = 99
   if (ctx.nearW !== 0) {
@@ -727,10 +736,12 @@ export function cellFiresBaseOrRing(world: World, col: number, row: number): boo
   if (col < 0 || row < 0 || col >= GRID || row >= GRID) return false
   const grid = world.tileMap.grid
   for (let i = 0; i < AIM_DIRS.length; i++) {
-    const v = DIR_VECTORS[AIM_DIRS[i]!]
-    let c = col + v.dx
-    let r = row + v.dy
-    for (let step = 0; step < GRID; step++, c += v.dx, r += v.dy) {
+    const di = dirIdx(AIM_DIRS[i]!)
+    const dx = DIR_DX[di]!
+    const dy = DIR_DY[di]!
+    let c = col + dx
+    let r = row + dy
+    for (let step = 0; step < GRID; step++, c += dx, r += dy) {
       if (c < 0 || c >= GRID || r < 0 || r >= GRID) break
       const t = grid[r]![c]!
       if (t === 'base') return true
@@ -860,16 +871,18 @@ export function flankBackCrossesFireLane(player: Tank, enemy: Tank): boolean {
           : enemy.vy < -0.01
             ? 'up'
             : enemy.dir
-  const v = DIR_VECTORS[eDir]
+  const di = dirIdx(eDir)
+  const vdx = DIR_DX[di]!
+  const vdy = DIR_DY[di]!
   const pcx = player.x + player.w / 2
   const pcy = player.y + player.h / 2
   const ecx = enemy.x + enemy.w / 2
   const ecy = enemy.y + enemy.h / 2
   const dx = pcx - ecx
   const dy = pcy - ecy
-  const fwd = dx * v.dx + dy * v.dy
+  const fwd = dx * vdx + dy * vdy
   if (fwd <= 0) return false
-  const perp = Math.abs(dx * v.dy - dy * v.dx)
+  const perp = Math.abs(dx * vdy - dy * vdx)
   return perp <= 2.5 * CELL
 }
 
