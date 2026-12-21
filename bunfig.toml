@@ -1,3 +1,8 @@
+# 默认 AOT 自重入（Bun 1.5）：直接执行 tools/ 下的 .ts 入口时，先经 tools/aot-run.ts
+# 编译执行；tools/githook/ 与 tools/lib/ 除外。逃逸口 NO_AOT=1。
+# 机制与范围详见 tools/lib/aot-preload.ts、tools/lib/aot-default.ts。
+preload = ["./tools/lib/aot-preload.ts"]
+
 # Lint 口径（2026-12-21 从 .oxlintrc.json 迁入 bunfig.toml；Bun 1.5 内置 linter）。
 # 与旧 oxlint 配置等价：typescript/unicorn/import 的 84 条 warn（15 条 type-aware 规则旧配置不执行，此处显式 off）。
 # off 段含 Bun 默认多开、旧口径没有的规则；Bun 把部分 core 规则映射到 @typescript-eslint/*，按解析后的名字写。

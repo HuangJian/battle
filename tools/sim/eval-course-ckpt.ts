@@ -34,12 +34,12 @@
  * Output: one JSON row per game (JSONL) to --out; human summary to stderr.
  * 运行目录（spec / Python 账本 eval_log.jsonl / 本机局 workdir）= `<out>.run/`。
  *
- * 执行方式：**默认 AOT**。直接 `bun tools/sim/eval-course-ckpt.ts …` 会先经
+ * 执行方式：**默认 AOT**——由根目录 bunfig.toml 的顶层 preload 拦截后经文
  * `tools/aot-run.ts` 编译执行（缓存键含 src/tools 指纹，改码即重编）；
- * `EVAL_CKPT_NO_AOT=1` 可强制走 JIT（对比/调试用）。JIT 与 AOT 输出逐字节一致。
+ * `NO_AOT=1` 可强制走 JIT（对比/调试用）。JIT 与 AOT 输出逐字节一致。
  */
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs'
-import { dirname, join, resolve } from 'path'
+import { dirname, resolve } from 'path'
 import { spawnSync } from 'node:child_process'
 import { splitRoundRobin, defaultWorkerCount, WorkerPool } from '../lib/worker-pool'
 import { flag } from '../lib/cli'
@@ -53,31 +53,6 @@ import type { OptionTelemetry } from '../../src/nn/hier-option-executor'
 const REPO_ROOT_WORKER = new URL('./eval-course-ckpt-worker.ts', import.meta.url).href
 const REPO_ROOT = resolve(import.meta.dir, '..', '..')
 
-/**
- * 默认 AOT 自重入（Bun 1.5 `bun compile`，见 `tools/aot-run.ts`）。
- *
- * 本文件是最常用的大批量仿真入口，手敲 `bun tools/sim/eval-course-ckpt.ts …` 曾经只是
- * JIT；这里在「直接以源码运行」时透明地经 aot-run 编译执行（缓存键含 src/tools 全量指纹，
- * 改码即重编）。编译产物里 Worker 代码一并 AOT（实测满池 −27%）。
- *
- * 终止条件（不会递归）：aot-run 启动的独立可执行 `Bun.isStandaloneExecutable === true`；
- * 编译失败按 aot-run 的 exit 2 退出。显式逃逸口 `EVAL_CKPT_NO_AOT=1`（调试/对比 JIT 用）。
- */
-if (import.meta.main && !Bun.isStandaloneExecutable && process.env.EVAL_CKPT_NO_AOT !== '1') {
-  const aot = Bun.spawnSync({
-    cmd: [
-      process.execPath,
-      join(REPO_ROOT, 'tools', 'aot-run.ts'),
-      import.meta.path,
-      ...process.argv.slice(2),
-    ],
-    cwd: REPO_ROOT,
-    stdout: 'inherit',
-    stderr: 'inherit',
-    windowsHide: true,
-  })
-  process.exit(aot.exitCode ?? 1)
-}
 const CURRICULA_DIR = 'nn-training/curricula'
 const DEFAULT_DIST_CFG = 'nn-training/rl-config.json'
 /** 仓根（升级子进程 cwd 与 nn-py-safe.sh 的相对路径解析都用它）。 */

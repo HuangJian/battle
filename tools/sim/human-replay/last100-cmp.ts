@@ -1,7 +1,8 @@
 /**
  * last100-cmp.ts — 每局**倒数 100 拍**接管对照面板（x202）。
  *
- * 用法：
+ * 用法（**默认 AOT**：由根目录 bunfig.toml 的顶层 preload 拦截后经 `tools/aot-run.ts`
+ * 编译执行；`NO_AOT=1` 强制 JIT。前提：从仓库根目录运行，见 AGENTS §5）：
  *   bun tools/sim/human-replay/last100-cmp.ts --games 202 --jobs 8 --out tmp/last100
  *
  * 批量导出「接管转负」局的规则臂录像（--replay-out 给**目录**时启用）：

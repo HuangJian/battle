@@ -72,6 +72,7 @@ plan 与 MANIFEST 冲突 ⇒ MANIFEST 赢，先记进 DECISIONS 再动手。`doc
 - **提交走消息文件** `git commit -F tmp/<ascii-file>`，提交后核对（recipe → details §5.7）。
 - **未跟踪的 `*.md` 不得 `git add`**（禁 `add -A`/`add .`；→ details §5.8）。
 - **长任务不 sleep 等待**：后台跑 + 干别的活（等法 → details §5.13）。
+- **TS 脚本一律在仓库根目录执行**：`bun tools/**/*.ts`、`bun run <script>` 都从根目录跑；子目录执行不加载 bunfig ⇒ 没有默认 AOT preload。
 
 ### Language & tooling
 
