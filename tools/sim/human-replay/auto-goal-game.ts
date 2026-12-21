@@ -314,7 +314,7 @@ if (args.trace >= 0) {
   rows = tasks.map((t) => runGameTask(t))
 } else {
   const pool = new WorkerPool<GameTask, GameRow>(
-    new URL('./auto-goal-game-worker.ts', import.meta.url).href,
+    () => new Worker(new URL('./auto-goal-game-worker.ts', import.meta.url).href),
     args.jobs,
     'auto-goal-game',
   )

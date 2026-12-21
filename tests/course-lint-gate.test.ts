@@ -10,7 +10,7 @@
  * 规则会在纯课程提交上静默失效（python 门禁按 staged *.py 触发）。
  */
 import { describe, expect, it } from 'bun:test'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, sep } from 'node:path'
 
 const root = join(import.meta.dir, '..')
@@ -54,6 +54,9 @@ function runGate(staged: string, dir?: string) {
 
 const text = (b: Uint8Array) => new TextDecoder().decode(b)
 
+/** 门脚本经 nn-py-safe.sh 启动 Python；本机无 .venv（且未显式给 NN_PY）时行为用例跳过。 */
+const HAS_NN_PY = existsSync(join(root, 'nn-training', '.venv')) || Boolean(process.env.NN_PY)
+
 describe('course-lint gate 接线', () => {
   it('pre-commit 在课程文件 staged 时调用；pygate 以全量模式调用', () => {
     const hook = readFileSync(join(root, 'tools/githook/pre-commit'), 'utf8')
@@ -70,7 +73,7 @@ describe('course-lint gate 接线', () => {
 describe('course-lint gate 归因', () => {
   const base = join(root, 'tmp', `course-lint-gate-${process.pid}`)
 
-  it.skipIf(!SHELL)('staged 坏课程 ⇒ 拦；错误只在他人未暂存课程 ⇒ 放行并告警', () => {
+  it.skipIf(!SHELL || !HAS_NN_PY)('staged 坏课程 ⇒ 拦；错误只在他人未暂存课程 ⇒ 放行并告警', () => {
     mkdirSync(base, { recursive: true })
     try {
       const dir = join(base, 'curricula')
@@ -96,21 +99,24 @@ describe('course-lint gate 归因', () => {
     }
   })
 
-  it.skipIf(!SHELL)('全量模式（`-`）任一课程 error ⇒ 红；无 staged 课程 ⇒ 直接跳过', () => {
-    mkdirSync(base, { recursive: true })
-    try {
-      const dir = join(base, 'curricula')
-      mkdirSync(dir, { recursive: true })
-      writeFileSync(join(dir, 'bad.jsonc'), '{"mode":"per-tick","eval_stages":"0-1"}\n')
-      expect(runGate('-', dir).exitCode).toBe(1)
+  it.skipIf(!SHELL || !HAS_NN_PY)(
+    '全量模式（`-`）任一课程 error ⇒ 红；无 staged 课程 ⇒ 直接跳过',
+    () => {
+      mkdirSync(base, { recursive: true })
+      try {
+        const dir = join(base, 'curricula')
+        mkdirSync(dir, { recursive: true })
+        writeFileSync(join(dir, 'bad.jsonc'), '{"mode":"per-tick","eval_stages":"0-1"}\n')
+        expect(runGate('-', dir).exitCode).toBe(1)
 
-      const none = join(base, 'staged-none.txt')
-      writeFileSync(none, 'nn-training/worker/eval_rows.py\n')
-      const r = runGate(none, dir)
-      expect(r.exitCode).toBe(0)
-      expect(text(r.stdout)).toContain('skipped')
-    } finally {
-      rmSync(base, { recursive: true, force: true })
-    }
-  })
+        const none = join(base, 'staged-none.txt')
+        writeFileSync(none, 'nn-training/worker/eval_rows.py\n')
+        const r = runGate(none, dir)
+        expect(r.exitCode).toBe(0)
+        expect(text(r.stdout)).toContain('skipped')
+      } finally {
+        rmSync(base, { recursive: true, force: true })
+      }
+    },
+  )
 })

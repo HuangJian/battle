@@ -646,7 +646,11 @@ async function main(): Promise<void> {
       maxTicks,
       outDir,
     }))
-    const pool = new WorkerPool<CfTask, CfResult>(WORKER_URL, workers, 'cf-goal-worker')
+    const pool = new WorkerPool<CfTask, CfResult>(
+      () => new Worker(WORKER_URL),
+      workers,
+      'cf-goal-worker',
+    )
     const results = await pool.runBatch(tasks, (done) => {
       const elapsed = (Date.now() - t0) / 1000
       console.error(

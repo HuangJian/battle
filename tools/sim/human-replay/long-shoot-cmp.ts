@@ -87,7 +87,7 @@ for (let g = 0; g < Math.min(games, lines.length); g++) {
 }
 
 const pool = new WorkerPool<LongShootTask, { id: number; row: LongShootRow | null }>(
-  new URL('./long-shoot-cmp-worker.ts', import.meta.url).href,
+  () => new Worker(new URL('./long-shoot-cmp-worker.ts', import.meta.url).href),
   jobs,
   'long-shoot-cmp',
 )

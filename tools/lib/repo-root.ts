@@ -12,11 +12,11 @@
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-export function repoRootFromModule(moduleDir: string): string {
+export function repoRootFromModule(moduleDir: string, levelsUp = 1): string {
   const fromEnv = process.env.BUN_AOT_REPO_ROOT
   if (fromEnv && fromEnv.trim()) return fromEnv
 
-  const candidate = resolve(moduleDir, '..')
+  const candidate = resolve(moduleDir, ...Array<string>(levelsUp).fill('..'))
   if (existsSync(resolve(candidate, 'tools', 'aot-run.ts'))) return candidate
 
   // 编译产物：模块目录在只读虚拟盘上，上述判据不成立 ⇒ 用启动 cwd。

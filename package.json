@@ -11,7 +11,7 @@
     "preview": "vite build && vite preview",
     "test": "bun tools/test-silent.ts",
     "test:changed": "bun tools/test-silent.ts --changed",
-    "typecheck": "bun check -i --no-script && bun compile --no-script --trim --outfile tmp/aot/gate/eval-course-ckpt tools/sim/eval-course-ckpt.ts",
+    "typecheck": "bun tools/typecheck-gate.ts",
     "bench": "bun tools/aot-run.ts tools/sim/bench-sim.ts",
     "perf:sim": "bun tools/perf/sim-bench.ts",
     "perf:render": "bun tools/perf/render-bench-all.ts",

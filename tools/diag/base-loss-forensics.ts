@@ -26,7 +26,7 @@ const WORKER_URL = new URL('./base-loss-worker.ts', import.meta.url).href
 /** Forensic sweep pool — thin wrapper over the shared generic pool (§3.6). */
 class ForensicPool extends WorkerPool<ForensicTask, ForensicTaskResult> {
   constructor(size: number = defaultWorkerCount()) {
-    super(WORKER_URL, size, 'base-loss-worker')
+    super(() => new Worker(WORKER_URL), size, 'base-loss-worker')
   }
 }
 

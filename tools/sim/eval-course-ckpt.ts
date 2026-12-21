@@ -39,7 +39,7 @@
  * `NO_AOT=1` 可强制走 JIT（对比/调试用）。JIT 与 AOT 输出逐字节一致。
  */
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs'
-import { dirname, resolve } from 'path'
+import { dirname } from 'path'
 import { spawnSync } from 'node:child_process'
 import { splitRoundRobin, defaultWorkerCount, WorkerPool } from '../lib/worker-pool'
 import { flag } from '../lib/cli'
@@ -47,11 +47,12 @@ import { consumesTargetMode, courseIntentTarget, evalSpecFingerprint } from './e
 import { computeCodeHash } from '../../sampler/codehash-files'
 import { requestNodeUpgrades, resolveUpgradeBranch, upgradeLogLines } from '../lib/node-upgrade'
 import { configLocalSlots, pickDistLocal, type LocalSlotsFromConfig } from '../lib/dist-node-gate'
+import { repoRootFromModule } from '../lib/repo-root'
 import type { EvalCourseRow, EvalCourseWorkerPayload, EvalJob } from './eval-course-ckpt-worker'
 import type { OptionTelemetry } from '../../src/nn/hier-option-executor'
 
 const REPO_ROOT_WORKER = new URL('./eval-course-ckpt-worker.ts', import.meta.url).href
-const REPO_ROOT = resolve(import.meta.dir, '..', '..')
+const REPO_ROOT = repoRootFromModule(import.meta.dir, 2)
 
 const CURRICULA_DIR = 'nn-training/curricula'
 const DEFAULT_DIST_CFG = 'nn-training/rl-config.json'
@@ -1040,7 +1041,7 @@ async function runLocalPoolChunks(
     })
     if (tasks.length === 0) continue
     const pool = new WorkerPool<PoolChunk, PoolChunkResult>(
-      REPO_ROOT_WORKER,
+      () => new Worker(REPO_ROOT_WORKER),
       workers,
       'eval-course-worker',
     )
