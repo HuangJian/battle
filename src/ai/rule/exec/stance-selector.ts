@@ -55,6 +55,7 @@ import {
   edgeInterceptThreat,
   southLanePriorityThreat,
 } from '../goals/defend-threat'
+import { midLaneDirectThreat, midLaneGuardCell } from '../goals/mid-lane'
 import { laneAhead, ringBricksLeft, sealPlate } from '../core/seal'
 import {
   alignedLaneClear,
@@ -623,6 +624,10 @@ export class StanceSelector {
     // g151 0:34（用户口径 2026-12-20）：并道背击可在敌车落位底行前击杀 ⇒ 优先于底行中间拦截。
     const backstab = this.trySouthBackstab(player, enemy, trackedEnemy)
     if (backstab) return backstab
+    // 用户口径 2026-12-21（g14 0:12）：中路无钢关卡 + 中路环墙已破 + 中路敌车朝下纵向
+    // 可直击基地 ⇒ 必须驻扎中路对枪/挡枪（护盾期同样生效，不被通用 pickStance 拉去北侧）。
+    const midGuard = this.tryMidLaneGuard(player)
+    if (midGuard) return midGuard
     // 规则 4（用户口径）：非 DEFEND、非终局侧翼时，对单个非 power 敌车有火力优势 ⇒
     // 对齐行列对枪，不因「怕挨打」缩回基地或错开半格。
     const soloDuel =
@@ -1027,6 +1032,26 @@ export class StanceSelector {
     this.state.southInterceptEnemy = -1
     this.state.lastStrategy = 'south-approach-block'
     return this.done(block)
+  }
+
+  /** 0b. 中路无钢关卡：中路敌车纵向可直击基地 ⇒ 驻扎中路对枪/挡枪（g14 0:12 用户口径）。 */
+  private tryMidLaneGuard(player: Tank): StanceDecision | null {
+    // 与 resolveStanceTarget 同门：baseFlatFace>0（defend1 工作点）整族不换站位目标。
+    if (this.opts.baseFlatFace > 0) return null
+    const threat = midLaneDirectThreat(this.world)
+    if (!threat) return null
+    const cell = midLaneGuardCell(this.world, player, threat)
+    if (!cell) return null
+    this.state.stanceEnemyCol = (threat.x / CELL) | 0
+    this.state.stanceEnemyRow = (threat.y / CELL) | 0
+    this.state.stanceEnemyDir = enemyFacing(threat)
+    this.state.stanceTick = 0
+    this.state.stanceCell = cell
+    this.state.stanceFace = 0
+    this.state.stanceLockEnemy = threat.id
+    this.state.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
+    this.state.lastStrategy = 'mid-lane-guard'
+    return this.done(cell)
   }
 
   /** 1. DEFEND 原地守位（错开半行/半格可安全命中且敌火被地形挡住 ⇒ 不换行；仅其它威胁时清缓存）。 */
