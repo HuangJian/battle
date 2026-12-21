@@ -25,7 +25,7 @@
     "games_per_stage": 0,
     "wins_only": true,
     "near_miss_times": 0,
-    "seed_rotate": 0
+    "seed_rotate": 0,
   },
 
   "train": {
@@ -38,7 +38,7 @@
     "value_coef": 0.0,
     "seed": 1234,
     "ckpt_every": 10,
-    "fire_pos_weight": "auto"
+    "fire_pos_weight": "auto",
   },
 
   "iters": 1,
@@ -46,5 +46,5 @@
   "out": "tmp/bc-human-retrial/weights.json",
   "traj": "tmp/bc-human-retrial",
   "backup_dir": "nn-training/weights/bc-human-retrial",
-  "backup_prefix": "bc-human-retrial"
+  "backup_prefix": "bc-human-retrial",
 }

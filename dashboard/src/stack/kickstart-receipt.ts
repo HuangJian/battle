@@ -161,8 +161,7 @@ export function burnThresholds(course: string): { marginPp: number; points: numb
   }
   const raw = file.kickstart_burn
   const kb = (typeof raw === 'object' && raw !== null ? raw : undefined) as
-    | { margin_pp?: unknown; points?: unknown; mode?: unknown }
-    | undefined
+    { margin_pp?: unknown; points?: unknown; mode?: unknown } | undefined
   const m = kb?.margin_pp
   const p = kb?.points
   const mode = kb?.mode

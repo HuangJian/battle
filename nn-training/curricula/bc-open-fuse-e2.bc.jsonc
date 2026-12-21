@@ -16,7 +16,7 @@
     "games_per_stage": 0,
     "wins_only": true,
     "near_miss_times": 0,
-    "seed_rotate": 0
+    "seed_rotate": 0,
   },
 
   "train": {
@@ -30,7 +30,7 @@
     "seed": 1234,
     "ckpt_every": 10,
     "fire_pos_weight": "auto",
-    "init_from": "nn-training/weights/x20-steady/x20-steady.it175.20260920-215502.json"
+    "init_from": "nn-training/weights/x20-steady/x20-steady.it175.20260920-215502.json",
   },
 
   "iters": 1,
@@ -39,5 +39,5 @@
   "out": "tmp/bc-open-fuse-e2/weights.json",
   "traj": "tmp/bc-open-fuse-e2",
   "backup_dir": "nn-training/weights/bc-open-fuse-e2",
-  "backup_prefix": "bc-open-fuse-e2"
+  "backup_prefix": "bc-open-fuse-e2",
 }

@@ -75,15 +75,15 @@ Input → Simulation → World → Renderer / Audio / UI
 ```bash
 bun install        # 装依赖
 bun run dev        # 起开发服（默认 :8956），浏览器打开即玩
-bun run build      # 构建产出（oxlint && bun check --no-script && vite build）
+bun run build      # 构建产出（bun lint && bun check -i && vite build）
 bun run test       # 跑测试（scoped runner：只跑与本地改动相关的用例，静默通过）
-bun run check      # 全量门禁：bun check --no-script + 全量 bun test（worker = 物理核数，见 tools/run-root-tests.ts）
+bun run check      # 全量门禁：bun check -i + bun fmt --check + 全量 bun test（worker = 物理核数，见 tools/run-root-tests.ts）
 bun test --parallel=8 --timeout=50000   # 全量测试（127 个文件、~1400 个用例）；`--parallel` 的值请给**物理核数**
 ```
 
 > 要求 **Bun** 运行时。没有 npm 那套分裂的体验。
 >
-> `bun run check` 不含 lint/format（那是 `bun run build` 里 oxlint 的职责）。
+> `bun run check` 含 format 门禁（`bun fmt --check`）；lint 在 `bun run build` 与 pre-commit 的 `bun lint` 里。
 
 操控：WASD / 方向键移动，空格开火，P 暂停，R 回菜单，按键可在设置面板里改。
 

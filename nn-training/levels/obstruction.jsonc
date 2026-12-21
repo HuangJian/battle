@@ -78,12 +78,54 @@
       "forces": "abcdabcdabcdabcdabcd",
       "count": 20,
       "spawn_variants": [
-        { "player_spawn": { "col": 8, "row": 24 }, "enemy_spawns": [{ "col": 0, "row": 0 }, { "col": 12, "row": 0 }, { "col": 24, "row": 0 }] },
-        { "player_spawn": { "col": 8, "row": 24 }, "enemy_spawns": [{ "col": 12, "row": 0 }, { "col": 24, "row": 0 }, { "col": 0, "row": 0 }] },
-        { "player_spawn": { "col": 8, "row": 24 }, "enemy_spawns": [{ "col": 24, "row": 0 }, { "col": 0, "row": 0 }, { "col": 12, "row": 0 }] },
-        { "player_spawn": { "col": 16, "row": 24 }, "enemy_spawns": [{ "col": 0, "row": 0 }, { "col": 12, "row": 0 }, { "col": 24, "row": 0 }] },
-        { "player_spawn": { "col": 16, "row": 24 }, "enemy_spawns": [{ "col": 12, "row": 0 }, { "col": 24, "row": 0 }, { "col": 0, "row": 0 }] },
-        { "player_spawn": { "col": 16, "row": 24 }, "enemy_spawns": [{ "col": 24, "row": 0 }, { "col": 0, "row": 0 }, { "col": 12, "row": 0 }] },
+        {
+          "player_spawn": { "col": 8, "row": 24 },
+          "enemy_spawns": [
+            { "col": 0, "row": 0 },
+            { "col": 12, "row": 0 },
+            { "col": 24, "row": 0 },
+          ],
+        },
+        {
+          "player_spawn": { "col": 8, "row": 24 },
+          "enemy_spawns": [
+            { "col": 12, "row": 0 },
+            { "col": 24, "row": 0 },
+            { "col": 0, "row": 0 },
+          ],
+        },
+        {
+          "player_spawn": { "col": 8, "row": 24 },
+          "enemy_spawns": [
+            { "col": 24, "row": 0 },
+            { "col": 0, "row": 0 },
+            { "col": 12, "row": 0 },
+          ],
+        },
+        {
+          "player_spawn": { "col": 16, "row": 24 },
+          "enemy_spawns": [
+            { "col": 0, "row": 0 },
+            { "col": 12, "row": 0 },
+            { "col": 24, "row": 0 },
+          ],
+        },
+        {
+          "player_spawn": { "col": 16, "row": 24 },
+          "enemy_spawns": [
+            { "col": 12, "row": 0 },
+            { "col": 24, "row": 0 },
+            { "col": 0, "row": 0 },
+          ],
+        },
+        {
+          "player_spawn": { "col": 16, "row": 24 },
+          "enemy_spawns": [
+            { "col": 24, "row": 0 },
+            { "col": 0, "row": 0 },
+            { "col": 12, "row": 0 },
+          ],
+        },
       ],
     },
     {
@@ -106,12 +148,54 @@
       "forces": "abcdabcdabcdabcdabcd",
       "count": 20,
       "spawn_variants": [
-        { "player_spawn": { "col": 8, "row": 24 }, "enemy_spawns": [{ "col": 0, "row": 0 }, { "col": 12, "row": 0 }, { "col": 24, "row": 0 }] },
-        { "player_spawn": { "col": 8, "row": 24 }, "enemy_spawns": [{ "col": 12, "row": 0 }, { "col": 24, "row": 0 }, { "col": 0, "row": 0 }] },
-        { "player_spawn": { "col": 8, "row": 24 }, "enemy_spawns": [{ "col": 24, "row": 0 }, { "col": 0, "row": 0 }, { "col": 12, "row": 0 }] },
-        { "player_spawn": { "col": 16, "row": 24 }, "enemy_spawns": [{ "col": 0, "row": 0 }, { "col": 12, "row": 0 }, { "col": 24, "row": 0 }] },
-        { "player_spawn": { "col": 16, "row": 24 }, "enemy_spawns": [{ "col": 12, "row": 0 }, { "col": 24, "row": 0 }, { "col": 0, "row": 0 }] },
-        { "player_spawn": { "col": 16, "row": 24 }, "enemy_spawns": [{ "col": 24, "row": 0 }, { "col": 0, "row": 0 }, { "col": 12, "row": 0 }] },
+        {
+          "player_spawn": { "col": 8, "row": 24 },
+          "enemy_spawns": [
+            { "col": 0, "row": 0 },
+            { "col": 12, "row": 0 },
+            { "col": 24, "row": 0 },
+          ],
+        },
+        {
+          "player_spawn": { "col": 8, "row": 24 },
+          "enemy_spawns": [
+            { "col": 12, "row": 0 },
+            { "col": 24, "row": 0 },
+            { "col": 0, "row": 0 },
+          ],
+        },
+        {
+          "player_spawn": { "col": 8, "row": 24 },
+          "enemy_spawns": [
+            { "col": 24, "row": 0 },
+            { "col": 0, "row": 0 },
+            { "col": 12, "row": 0 },
+          ],
+        },
+        {
+          "player_spawn": { "col": 16, "row": 24 },
+          "enemy_spawns": [
+            { "col": 0, "row": 0 },
+            { "col": 12, "row": 0 },
+            { "col": 24, "row": 0 },
+          ],
+        },
+        {
+          "player_spawn": { "col": 16, "row": 24 },
+          "enemy_spawns": [
+            { "col": 12, "row": 0 },
+            { "col": 24, "row": 0 },
+            { "col": 0, "row": 0 },
+          ],
+        },
+        {
+          "player_spawn": { "col": 16, "row": 24 },
+          "enemy_spawns": [
+            { "col": 24, "row": 0 },
+            { "col": 0, "row": 0 },
+            { "col": 12, "row": 0 },
+          ],
+        },
       ],
     },
     {
@@ -134,12 +218,54 @@
       "forces": "abcdabcdabcdabcdabcd",
       "count": 20,
       "spawn_variants": [
-        { "player_spawn": { "col": 8, "row": 24 }, "enemy_spawns": [{ "col": 0, "row": 0 }, { "col": 12, "row": 0 }, { "col": 24, "row": 0 }] },
-        { "player_spawn": { "col": 8, "row": 24 }, "enemy_spawns": [{ "col": 12, "row": 0 }, { "col": 24, "row": 0 }, { "col": 0, "row": 0 }] },
-        { "player_spawn": { "col": 8, "row": 24 }, "enemy_spawns": [{ "col": 24, "row": 0 }, { "col": 0, "row": 0 }, { "col": 12, "row": 0 }] },
-        { "player_spawn": { "col": 16, "row": 24 }, "enemy_spawns": [{ "col": 0, "row": 0 }, { "col": 12, "row": 0 }, { "col": 24, "row": 0 }] },
-        { "player_spawn": { "col": 16, "row": 24 }, "enemy_spawns": [{ "col": 12, "row": 0 }, { "col": 24, "row": 0 }, { "col": 0, "row": 0 }] },
-        { "player_spawn": { "col": 16, "row": 24 }, "enemy_spawns": [{ "col": 24, "row": 0 }, { "col": 0, "row": 0 }, { "col": 12, "row": 0 }] },
+        {
+          "player_spawn": { "col": 8, "row": 24 },
+          "enemy_spawns": [
+            { "col": 0, "row": 0 },
+            { "col": 12, "row": 0 },
+            { "col": 24, "row": 0 },
+          ],
+        },
+        {
+          "player_spawn": { "col": 8, "row": 24 },
+          "enemy_spawns": [
+            { "col": 12, "row": 0 },
+            { "col": 24, "row": 0 },
+            { "col": 0, "row": 0 },
+          ],
+        },
+        {
+          "player_spawn": { "col": 8, "row": 24 },
+          "enemy_spawns": [
+            { "col": 24, "row": 0 },
+            { "col": 0, "row": 0 },
+            { "col": 12, "row": 0 },
+          ],
+        },
+        {
+          "player_spawn": { "col": 16, "row": 24 },
+          "enemy_spawns": [
+            { "col": 0, "row": 0 },
+            { "col": 12, "row": 0 },
+            { "col": 24, "row": 0 },
+          ],
+        },
+        {
+          "player_spawn": { "col": 16, "row": 24 },
+          "enemy_spawns": [
+            { "col": 12, "row": 0 },
+            { "col": 24, "row": 0 },
+            { "col": 0, "row": 0 },
+          ],
+        },
+        {
+          "player_spawn": { "col": 16, "row": 24 },
+          "enemy_spawns": [
+            { "col": 24, "row": 0 },
+            { "col": 0, "row": 0 },
+            { "col": 12, "row": 0 },
+          ],
+        },
       ],
     },
     {
@@ -162,12 +288,54 @@
       "forces": "abcdabcdabcdabcdabcd",
       "count": 20,
       "spawn_variants": [
-        { "player_spawn": { "col": 8, "row": 24 }, "enemy_spawns": [{ "col": 0, "row": 0 }, { "col": 12, "row": 0 }, { "col": 24, "row": 0 }] },
-        { "player_spawn": { "col": 8, "row": 24 }, "enemy_spawns": [{ "col": 12, "row": 0 }, { "col": 24, "row": 0 }, { "col": 0, "row": 0 }] },
-        { "player_spawn": { "col": 8, "row": 24 }, "enemy_spawns": [{ "col": 24, "row": 0 }, { "col": 0, "row": 0 }, { "col": 12, "row": 0 }] },
-        { "player_spawn": { "col": 16, "row": 24 }, "enemy_spawns": [{ "col": 0, "row": 0 }, { "col": 12, "row": 0 }, { "col": 24, "row": 0 }] },
-        { "player_spawn": { "col": 16, "row": 24 }, "enemy_spawns": [{ "col": 12, "row": 0 }, { "col": 24, "row": 0 }, { "col": 0, "row": 0 }] },
-        { "player_spawn": { "col": 16, "row": 24 }, "enemy_spawns": [{ "col": 24, "row": 0 }, { "col": 0, "row": 0 }, { "col": 12, "row": 0 }] },
+        {
+          "player_spawn": { "col": 8, "row": 24 },
+          "enemy_spawns": [
+            { "col": 0, "row": 0 },
+            { "col": 12, "row": 0 },
+            { "col": 24, "row": 0 },
+          ],
+        },
+        {
+          "player_spawn": { "col": 8, "row": 24 },
+          "enemy_spawns": [
+            { "col": 12, "row": 0 },
+            { "col": 24, "row": 0 },
+            { "col": 0, "row": 0 },
+          ],
+        },
+        {
+          "player_spawn": { "col": 8, "row": 24 },
+          "enemy_spawns": [
+            { "col": 24, "row": 0 },
+            { "col": 0, "row": 0 },
+            { "col": 12, "row": 0 },
+          ],
+        },
+        {
+          "player_spawn": { "col": 16, "row": 24 },
+          "enemy_spawns": [
+            { "col": 0, "row": 0 },
+            { "col": 12, "row": 0 },
+            { "col": 24, "row": 0 },
+          ],
+        },
+        {
+          "player_spawn": { "col": 16, "row": 24 },
+          "enemy_spawns": [
+            { "col": 12, "row": 0 },
+            { "col": 24, "row": 0 },
+            { "col": 0, "row": 0 },
+          ],
+        },
+        {
+          "player_spawn": { "col": 16, "row": 24 },
+          "enemy_spawns": [
+            { "col": 24, "row": 0 },
+            { "col": 0, "row": 0 },
+            { "col": 12, "row": 0 },
+          ],
+        },
       ],
     },
   ],

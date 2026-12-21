@@ -23,8 +23,7 @@ export type EvalboardApiPayload = EvalBoardView | EvalboardDisabledPayload
 
 /** `/eval` 页数据决策：说明页分支与取数分支走同一缝（测试可直调，见 W2′ 用例）。 */
 export type EvalPageDecision =
-  | { kind: 'notice'; message: string }
-  | { kind: 'views'; views: EvalBoardView[] }
+  { kind: 'notice'; message: string } | { kind: 'views'; views: EvalBoardView[] }
 
 /** 会话内计数（测试/验收用；生产只增不读）。 */
 export const evalboardRouteCounters = {

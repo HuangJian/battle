@@ -32,8 +32,6 @@ export function crossfireEscapeDirImpl(
   const band = TANK / 2 + BULLET / 2
   // Collect the bullets that would actually hit a stationary player, bucketed
   // by their travel axis.
-  let vertical = 0
-  let horizontal = 0
   let sectors = 0
   let maskV = 0
   let maskH = 0
@@ -51,10 +49,8 @@ export function crossfireEscapeDirImpl(
       : (bcx - pcx) * (b.dir === 'right' ? 1 : -1)
     if (ahead > MAX_THREAT_DIST) continue
     if (isV) {
-      vertical++
       maskV |= b.dir === 'down' ? 1 : 2
     } else {
-      horizontal++
       maskH |= b.dir === 'right' ? 1 : 2
     }
     // Sector = where it comes from (opposite of its travel direction).

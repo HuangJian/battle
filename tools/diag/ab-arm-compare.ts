@@ -99,13 +99,9 @@ async function main() {
         ],
         { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], shell: true },
       )
-      let out = ''
-      proc.stdout.on('data', (d: Buffer) => {
-        out += d.toString()
-      })
-      proc.stderr.on('data', (_d: Buffer) => {
-        /* ignore */
-      })
+      // drain stdout/stderr：子进程输出不消费会撑满管道、把 child 卡住。
+      proc.stdout.on('data', () => {})
+      proc.stderr.on('data', () => {})
       proc.on('close', (code) => {
         if (code !== 0) {
           console.error(`[ab-arm] FAIL s${task.stage} seed${task.seed} exit=${code}`)
