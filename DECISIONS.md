@@ -10729,3 +10729,75 @@ lint 全仓 1576 文件 0 问题 ~0.2s；pre-commit / AGENTS / details / README 
 
 **验证**：rule/god 各 350 局（seed0=43895720）改前改后逐字节一致；`bun run check`
 3477 pass / 0 fail；`bun run build` 绿（含新编译门禁）。
+
+## §2026-12-21-explain-warn-cleanup（explain warn 清理：51 → 42，剩余固有）
+
+**背景**：用户指令「修一轮剩下的 45 条，尽可能从根源修复」。上一轮已 51→45。
+
+**本轮**：把 `src/ai/rule/predict/stance-eval.ts` 里最后 3 处 `DIR_VECTORS[...]` 读取改为
+扁平 `DIR_DX/DIR_DY + dirIdx`（与 grid/seal/distance-field 同法），warn **45→42**
+（`bun compile --explain=json tools/sim/eval-course-ckpt.ts` 重新出报告核对）。
+行为逐字节不变（rule/god 350 局对账）；墙钟在噪声内（12.50s vs 12.50s，40 局 AOT）。
+commit `0795a61`。
+
+**剩余 42 条的构成与不可修取证**：missing-field 33、other-value 4、exposed-object 2、
+builtin-result 2、changed-shape 1。逐个做了对照实验（改完重新出报告）：
+① 给回调返回值加显式注解（`const p: Tank | null = ...`）——条目不变；
+② 给类字段在声明处加初始化器（`World.state = 'menu'`）——条目不变；
+③ 给数组元素读取加注解（`const it: FreezeItemInfo = items[i]!`）——条目不变；
+④ 给 Record 累加键加 `keyof` 元组类型——类型不成立（含非字段键），回退；
+⑤ 按官方 fix 把 JSON/env 数据复制进自有对象（上一轮已做，清掉 6 条）。
+结论：剩下的都是 Bun 全程序形状分析的保守判定（如 World 形状被快照恢复直写破坏、
+动态键、外部 builtin 返回），**不存在局部根源改法**；再往下只能做跨构造/序列化重构，
+收益无法测量、风险高，本轮不做。
+
+**副产物**：`--explain` 的 note 级 ~2600 条为信息性（数组元素检查 / 动态键 / 外部数据），
+不是可清理目标；门禁只强制「可编译」（`bun compile` 退出码），不强制 explain 清零。
+
+## §2026-12-21-windows-gate-fixes（两个 Windows 门禁假红从根上修掉）
+
+**背景**：本轮两次提交都被 Windows 环境假红拦下（见 `.workbuddy/memory/2026-12-21.md`）。
+用户指令「顺手修掉」。
+
+**决定**：
+1. **sampler 导入边界门禁**：`Bun.Glob('**/*.ts').scanSync()` 在 Windows 返回**反斜杠**路径，
+   `filter(f => !f.startsWith('node_modules/'))` 永远匹配不上，`@types/node` 的 .d.ts 被当 sampler
+   源码扫出「第三方依赖」假红。修法：先 `split(path.sep).join('/')` 归一化再过滤
+   （`sampler/tests/import-boundary.test.ts::sourceFiles`）。直跑 5 pass / 0 fail。
+2. **scoped-test 把 worktree 副本当测试源**：`bun test <path>` 的参数是**路径过滤串**而非精确
+   文件列表——仓库内存在 linked worktree（`tmp/xxx`，已被 gitignore）时，同名测试会被再跑一遍
+   （实测 380 文件变双倍、6947 pass，且 worktree 副本直接假红）。修法：`tools/test-silent.ts`
+   三处 spawn 均加 `--path-ignore-patterns=tmp/**`（全量、`--changed`、失败隔离重跑）。
+   实测带 worktree 时 3477 pass / 0 fail，且不再命中 `tmp/` 副本。
+
+**验证**：sampler 边界测试直跑绿；根 `bun run check` 3477 pass / 0 fail；`bun run build` 绿。
+**副产物**：以后 Windows 上不再需要 `SKIP_SAMPLER_GATE=1`；worktree 对账期间也不会污染根测试。
+
+## §2026-12-21-explain-warn-research（联网核对官方修法：剩余 warn 属归因噪声）
+
+**背景**：用户指令「联网查询 bun 文档和 github issues，找到『剩余 42 条』的修复方法」。
+
+**查到的官方修法**（`bun.com/docs/compiler/explain`）：`missing-field` → 构造每条路径 /
+每个字面量都赋值；`other-value` → 空值用 `null`、其他值独立存放；`changed-shape` → 属性一次声明、
+逐个赋值、清空用 `undefined`（避免 `delete`/`Object.assign`/计算键）；`builtin-result` → 把 builtin
+返回复制进自有对象；`exposed-object` → 只传需要的值，spread 无效。另有 `// bun-ignore TSxxxxx`
+可消构建警告但 `--explain` 仍列出；`--explain=guards(-json)` 只看会失败的守卫。
+
+**照方实测（两处，均已回退）**：① `sampler/codehash-files.ts` 把 `readdirSync` 的 Dirent 复制成
+自有字面量 → 条目从 88 行挪到 95 行，未消除；② `src/nn/goal-mask.ts` 把
+`new Int16Array(...).fill(-1)` 改显式下标赋值 → `builtin-result` 消失但同文件新增 3 条
+`call-result`，warn 总数 42→44。结论：这些是**流不敏感归因噪声**，改一处只是换一行，不是修慢点。
+
+**上游证据（归因缺陷已在修）**：[#50437](https://github.com/oven-sh/bun/issues/50437) 依赖对象
+与本地接口**字段名相同**即误报 `exposed-object`（改名即消），[PR #50513](https://github.com/oven-sh/bun/pull/50513)
+改为按 layout 归因、23 个程序错误 warn 消失（未进 1.5 稳定版）；
+[#50431](https://github.com/oven-sh/bun/issues/50431)（confirmed bug）一个对象交给内建函数后
+同一 `Map` 里所有对象都被报 `exposed-object`——对应我们的 `GodAIInput.controlledTank`、
+`DecisionCore.orderedCandidates(overrides)`；[PR #51138](https://github.com/oven-sh/bun/pull/51138)
+说明 `--explain` 只覆盖被调用到的代码。
+
+**决定**：不为清零计数继续重构 33 处 `missing-field`（收益无法测量、回归风险大）；热路径优化
+回到 profile 驱动。剩余 warn 待上游按 layout 归因落地后再复核。
+
+**验证**：本轮无 src/tools 行为改动（两处试验已回退）；`bun check` 0 错；
+`bun run check` 3477 pass / 0 fail；`bun run build` 绿。

@@ -37,7 +37,11 @@ const ALLOWED_SIM = new Set([
 ])
 
 function sourceFiles(): string[] {
+  // Windows 上 `Bun.Glob.scanSync` 返回反斜杠路径（`node_modules\@types\...`），
+  // 不归一化成 `/` 会让下面的 `startsWith('node_modules/')` 过滤全部失效，
+  // 把 @types 的 .d.ts 当成 sampler 源码扫出「第三方依赖」假红（2026-12-21）。
   return [...new Bun.Glob('**/*.ts').scanSync({ cwd: SAMPLER })]
+    .map((f) => f.split(path.sep).join('/'))
     .filter(
       (f) => !f.startsWith('tests/') && !f.startsWith('scripts/') && !f.startsWith('node_modules/'),
     )

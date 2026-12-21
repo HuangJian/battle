@@ -397,11 +397,15 @@ export async function runSilentTest(
           'test',
           changedFlag,
           ...gateArgs,
+          '--path-ignore-patterns=tmp/**',
           '--path-ignore-patterns=dashboard/**',
           '--path-ignore-patterns=userscript/**',
           '--path-ignore-patterns=sampler/**',
         ]
-      : ['test', ...gateArgs, ...files],
+      : // `bun test <path>` 的参数是**路径过滤串**而不是精确文件列表：仓库内若有
+        // linked worktree（`tmp/xxx`，gitignored），同名测试会被再跑一遍——双倍耗时
+        // 且 worktree 副本常假红（2026-12-21 实测）。故显式忽略 tmp/。
+        ['test', ...gateArgs, '--path-ignore-patterns=tmp/**', ...files],
     cwd,
     timeoutMs,
   )
@@ -431,7 +435,8 @@ export async function runSilentTest(
     detail += `\n--- ${f.testName} (${fileArg}) ---\n`
     const r = await spawnCapture(
       'bun',
-      ['test', '-t', escapeRegex(f.testName), fileArg],
+      // 同上：单文件隔离重跑也按路径过滤匹配，忽略 tmp/ 以免命中 worktree 副本。
+      ['test', '-t', escapeRegex(f.testName), '--path-ignore-patterns=tmp/**', fileArg],
       cwd,
       timeoutMs,
     )
