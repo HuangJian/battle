@@ -35,10 +35,98 @@ export const HIGH_VALUE_PICKUPS: ReadonlySet<string> = new Set(['bomb', 'emp', '
  * 加墙，基地受压时的价值与炸弹/EMP/冻结同级。基地安静时不加：不值得为一道墙离开守位。
  */
 /**
- * 低价值道具（用户口径 2026-12-14）：`boat` / `repair` / `mine` 只在**基地安全**、且**3–4 格内**
- * 顺路才捡；也不因为捡它们提前打断 SHOOT（由目标层在 SHOOT 在场时丢掉 PICKUP）。
+ * 低价值道具（用户口径 2026-12-21，g24-t2500）：`boat` / `repair` / `mine` / `decoy` 也是有用道具；
+ * 基地无威胁时 ≤5 格内应捡尽捡（不再要求顺路）。SHOOT 在场时仍走 SHOOT 分支旧口径，
+ * 避免打断当前拍必中的射击。
  */
 export const LOW_VALUE_PICKUPS: ReadonlySet<string> = new Set(['boat', 'repair', 'mine', 'decoy'])
+
+/** 下半区起始中心行（与 `freeze-goals.ts::FREEZE_LOWER_HALF_ROW` 同口径）。 */
+export const LOWER_HALF_ROW = Math.ceil(GRID / 2)
+
+/** 存活敌车是否全部在北半区（中心行 < LOWER_HALF_ROW）；无活敌返回 false。 */
+export function allEnemiesNorthHalf(world: World): boolean {
+  let any = false
+  for (let i = 0; i < world.allTanks.length; i++) {
+    const t = world.allTanks[i]!
+    if (!t.alive || t.allegiance !== 'enemy') continue
+    any = true
+    if (centerCell(t).row >= LOWER_HALF_ROW) return false
+  }
+  return any
+}
+
+/**
+ * 中路未被打穿：基地两列（`BASE_POS.col..col+1`）在南半区到基地之间（行
+ * `LOWER_HALF_ROW..BASE_POS.row-1`）每列至少还有一块砖/钢挡住纵向弹道；并且没有
+ * 敌车当前弹道直达基地（`laneAhead === 'base'`）。
+ */
+export function midLaneIntact(world: World): boolean {
+  const grid = world.tileMap.grid
+  for (let dc = 0; dc <= 1; dc++) {
+    const c = BASE_POS.col + dc
+    let blocked = false
+    for (let r = LOWER_HALF_ROW; r < BASE_POS.row; r++) {
+      const tt = grid[r]![c]!
+      if (tt === 'brick' || tt === 'steel') {
+        blocked = true
+        break
+      }
+    }
+    if (!blocked) return false
+  }
+  for (let i = 0; i < world.allTanks.length; i++) {
+    const t = world.allTanks[i]!
+    if (!t.alive || t.allegiance !== 'enemy') continue
+    if (laneAhead(world, t) === 'base') return false
+  }
+  return true
+}
+
+/**
+ * 下半区全拾取窗口（用户口径 2026-12-21，g24-t2500 0:15/0:34）：敌人全在北半区、
+ * 中路未被打穿 ⇒ 基地无威胁，下半区出现的道具都应捡掉，PICKUP 优先级高于 SHOOT/HUNT。
+ */
+export function southHalfPickupWindow(world: World): boolean {
+  return allEnemiesNorthHalf(world) && midLaneIntact(world)
+}
+
+/** 下半区（道具中心行 ≥ `LOWER_HALF_ROW`）最近且可达的可拾取道具；平局取小 id。 */
+export function nearestLowerHalfPickup(
+  world: World,
+  player: Tank,
+  maxDist = Infinity,
+): PickupTarget | null {
+  if (!player.alive || maxDist <= 0) return null
+  const pc = centerCell(player)
+  const walk = walkDistField(world.tileMap, tankCell(player), 40)
+  let best: PickupTarget | null = null
+  let bestWd = Infinity
+  let bestD = Infinity
+  let bestId = Infinity
+  for (let i = 0; i < world.powerUps.length; i++) {
+    const pu = world.powerUps[i]!
+    if (!pu.alive) continue
+    const col = Math.floor((pu.x + pu.w / 2) / CELL)
+    const row = Math.floor((pu.y + pu.h / 2) / CELL)
+    if (row < LOWER_HALF_ROW) continue
+    const d = Math.abs(col - pc.col) + Math.abs(row - pc.row)
+    if (d > maxDist) continue
+    const v = vertexForCell(world, col, row)
+    if (v < 0) continue
+    const vr = (v / (GRID - 1)) | 0
+    const vc = v % (GRID - 1)
+    const wd = walk[vr * 25 + vc]!
+    if (wd < 0) continue
+    const better = wd < bestWd || (wd === bestWd && (d < bestD || (d === bestD && pu.id < bestId)))
+    if (!better) continue
+    bestWd = wd
+    bestD = d
+    bestId = pu.id
+    best = { cell: v, type: pu.type, d }
+  }
+  return best
+}
 
 /**
  * 中价值（用户口径 2026-12-14）：`frenzy/guard/rewind/sacrifice/shield/star/tank`。
@@ -89,6 +177,8 @@ export interface PickupChoice {
   lowTypes?: ReadonlySet<string>
   /** 低价值的半径（格，缺省 0 = 不捡）。 */
   lowRadius?: number
+  /** 低价值是否免除「顺路（绕路 ≤2）」门（缺省 false；基地无威胁时传 true）。 */
+  lowNoDetour?: boolean
   /** 中价值类型（frenzy/star/tank 等）；只在非 DEFEND 时传入。 */
   mediumTypes?: ReadonlySet<string>
   /**
@@ -187,13 +277,15 @@ export function bestPickup(world: World, player: Tank, o: PickupChoice): PickupT
       const wd = walk[row * 25 + col]!
       if (wd < 0 || wd > o.maxWalk) continue
     }
-    // 低价值：不参与常规近半径/绕路，只在自己 3–4 格里。
+    // 低价值：不参与常规近半径/绕路，只在自己低价值半径内；基地无威胁时免除顺路门。
     if (o.lowTypes && o.lowTypes.has(pu.type)) {
       const lr = o.lowRadius ?? 0
       if (lr <= 0 || d > lr) continue
-      // “顺路”只算绕路 ≤2 格（g40：放宽到“4 格内”会为它拐出去，丢一局）。
-      const rest = Math.abs(o.dest.col - col) + Math.abs(o.dest.row - row)
-      if (o.maxDetour <= 0 || d + rest - direct > 2) continue
+      if (!o.lowNoDetour) {
+        // “顺路”只算绕路 ≤2 格（g40：放宽到“4 格内”会为它拐出去，丢一局）。
+        const rest = Math.abs(o.dest.col - col) + Math.abs(o.dest.row - row)
+        if (o.maxDetour <= 0 || d + rest - direct > 2) continue
+      }
     }
     // 中价值：非 DEFEND 且安全可达（半径 + 绕路）才参与；否则直接忽略（不穿火线）。
     const med = o.mediumTypes !== undefined && o.mediumTypes.has(pu.type)

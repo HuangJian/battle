@@ -66,14 +66,17 @@ import { pickOpeningCell } from './goal-opening'
 import {
   HIGH_VALUE_PICKUPS,
   HIGH_VALUE_PICKUPS_ALERT,
+  LOWER_HALF_ROW,
   LOW_VALUE_PICKUPS,
   MEDIUM_VALUE_PICKUPS,
   NO_PICKUPS,
   PICKUP_FIRST_TYPES,
   bestPickup,
   highPriorityPickupBeforeBaseBreak,
+  nearestLowerHalfPickup,
   nearestPickup,
   nearestPickupOnWay,
+  southHalfPickupWindow,
   isCriticalBaseDuel,
   safeDefendPickup,
   safeShootPickup,
@@ -816,6 +819,29 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     // 基地受威胁时高价值半径收回 `pickupFirstRadius`（6 格）：4–6 格内的高价值道具
     // 仍可先于 DEFEND（PICKUP priority=1），更远的不值得离开守位。
     const highRadiusNow = baseSafe ? pickupWide : pickupFirstRadius
+    // 用户口径 2026-12-21（g24-t2500 0:15/0:34）：低价值也是有用道具，基地无威胁时
+    // 不算太远就捡（不再要求去 HUNT 目标顺路）；全敌北半区 + 中路未打穿时，下半区
+    // 道具都应捡掉且 PICKUP priority=1（压过 SHOOT/HUNT）。
+    // 正在 SHOOT 段时保持旧口径（g17：当前拍必中不被打断；非必中由 SHOOT 分支的
+    // safeShootPickup 处理），避免低价值拾取抢走 SHOOT。
+    const prevShoot = opts.prev?.some((g) => g.type === GOAL_SHOOT) === true
+    const lowFree =
+      baseSafe && !defending && !southDirectThreat && !quickReturn && !rushDash && !prevShoot
+    // 只在玩家自己也已在下半区时启用：玩家在北部前线时不为下半区道具南下拉扯。
+    const southWindow =
+      baseSafe &&
+      // 基地基本完好（≥70%）：基地残血时优先守家，不为下半区道具离开/中断防守。
+      world.baseHp > 0 &&
+      world.baseHp * 100 >= world.baseMaxHp * 70 &&
+      southHalfPickupWindow(world) &&
+      player !== null &&
+      centerCell(player).row >= LOWER_HALF_ROW
+    // 下半区全拾取也受「不算太远」距离门约束：取 min(pickupRadius, 6)，避免为远处
+    // 道具从基地附近横穿半张图（Brickworks 实测 d=8 的 repair 会拖垮前期节奏）。
+    const southPick =
+      player && southWindow
+        ? nearestLowerHalfPickup(world, player, Math.min(pickupRadius, 6))
+        : null
     // 先看半径内的；没有则看「去目标路上顺手」的（宽半径 + 绕路上限）。
     // 价值优先（`pickupValueBonus`）：炸弹/EMP/冻结折算掉 `valueBonus` 格距离，
     // 「近处一颗星 vs 6 格外一个炸弹」会去拿炸弹（人类同窗炸弹拾取 37 vs 规则 20）。
@@ -849,9 +875,10 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
               highRadius: highRadiusNow,
               // 基地受威胁 ⇒ fence 也算高价值（用户口径 2026-12-14）。
               highTypes: baseSafe ? HIGH_VALUE_PICKUPS : HIGH_VALUE_PICKUPS_ALERT,
-              // 低价值（boat/repair/mine）：基地安全时 4 格内顺路才捡；受威胁不捡。
+              // 低价值（boat/repair/mine）：基地无威胁时 5 格内捡（不要求顺路）；受威胁不捡。
               lowTypes: baseSafe ? LOW_VALUE_PICKUPS : NO_PICKUPS,
-              lowRadius: 4,
+              lowRadius: lowFree ? 5 : 4,
+              lowNoDetour: lowFree,
               // 中价值（frenzy/star/tank 等）：非 DEFEND 时 10 格内、绕路 ≤3 才捡（用户口径 2026-12-14）。
               mediumTypes: baseSafe && !defending ? MEDIUM_VALUE_PICKUPS : NO_PICKUPS,
               // DEFEND 期连「近半径顺捡」也关掉（见 goal-pickup 的门控说明，g178）。
@@ -889,6 +916,14 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
         }
       }
     }
+    // 下半区全拾取窗口：常规口径（含守家分支）没选到道具时，用下半区最近道具兜底，
+    // 并置 priority=1 压过 SHOOT/HUNT/保守 DEFEND；已有拾取目标时不改它的优先级，
+    // 避免把原本与 HUNT 并存的顺路道具升级成打断 SHOOT 的高优先目标。
+    let southPriority = false
+    if (southPick && !target) {
+      target = southPick
+      southPriority = true
+    }
     // g101 0:02：高优先级道具的赶路时间 < 敌方拆家时间 ⇒ 直接胜出（priority=1）。
     if (racePickup) {
       target = racePickup
@@ -904,7 +939,8 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
         if (target.d <= pickupFirstRadius || (baseSafe && target.d <= pickupWide))
           pickup.priority = 1
       }
-      if (safeValue || defendPick || nearDefendPick || racePick) pickup.priority = 1
+      if (safeValue || defendPick || nearDefendPick || racePick || southPriority)
+        pickup.priority = 1
     }
   }
   // 残血不贴脸：先退到「能打到威胁的基地侧格」，下一份目标集会自然回到 HUNT。

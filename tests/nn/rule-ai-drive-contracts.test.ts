@@ -211,7 +211,7 @@ describe('idx72 §rule-ai-tail700 — 低/中价值拾取分档', () => {
     expect(MEDIUM_VALUE_PICKUPS.has('star')).toBe(true)
   })
 
-  it('low（inferGoals）：基地安全时 ≤4 格 + 绕路 ≤2 才捡（decoy）', () => {
+  it('low（inferGoals）：基地安全时 ≤5 格不要求顺路（decoy）；>5 不捡（g24-t2500 新口径）', () => {
     const mk = (col: number, row: number): World => {
       const w = makeWorld()
       const p = w.player!
@@ -231,15 +231,17 @@ describe('idx72 §rule-ai-tail700 — 低/中价值拾取分档', () => {
     }
     // (5,5)：d=2、绕路 0 ⇒ 捡。
     expect(inferGoals(mk(5, 5), opts).some((g) => g.type === GOAL_PICKUP)).toBe(true)
-    // (11,6)：d=5 > 4 ⇒ 不捡。
-    expect(inferGoals(mk(11, 6), opts).some((g) => g.type === GOAL_PICKUP)).toBe(false)
-    // (8,4)：d=4 但绕路 4 > 2 ⇒ 不捡。
-    expect(inferGoals(mk(8, 4), opts).some((g) => g.type === GOAL_PICKUP)).toBe(false)
+    // (11,6)：d=5 ≤ 5，基地无威胁 ⇒ 不再要求顺路，捡（g24-t2500 0:34 口径）。
+    expect(inferGoals(mk(11, 6), opts).some((g) => g.type === GOAL_PICKUP)).toBe(true)
+    // (8,4)：d=4 但绕路 4 > 2 ⇒ 基地无威胁免除顺路门，捡。
+    expect(inferGoals(mk(8, 4), opts).some((g) => g.type === GOAL_PICKUP)).toBe(true)
+    // (12,6)：d=6 > 5 ⇒ 太远，不捡。
+    expect(inferGoals(mk(12, 6), opts).some((g) => g.type === GOAL_PICKUP)).toBe(false)
   })
 
-  it('分档接线（goal-planner）：lowRadius=4 / mediumRadius=10 / mediumDetour=3，mid 只在非 DEFEND', () => {
+  it('分档接线（goal-planner）：lowRadius=lowFree?5:4 / mediumRadius=10 / mediumDetour=3，mid 只在非 DEFEND', () => {
     const src = repoFile('src/ai/rule/goals/goal-planner.ts')
-    expect(src).toContain('lowRadius: 4')
+    expect(src).toContain('lowRadius: lowFree ? 5 : 4')
     expect(src).toContain('mediumRadius: 10')
     expect(src).toContain('mediumDetour: 3')
     expect(src).toContain('lowTypes: baseSafe ? LOW_VALUE_PICKUPS : NO_PICKUPS')
