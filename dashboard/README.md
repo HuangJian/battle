@@ -56,7 +56,7 @@ bun run test         # bun scripts/run-tests.ts → 组成见该文件：--paral
                      #   预载 = 测试进程出网直连（代理环境下「hub 不可达」类用例从 ~3s 掉回 ~0.01s，见该文件头注）
 bun test             # 与上一行等价：bunfig.toml 的 [test] preload 把它转交给门禁
                      #   （文件级隔离是必须的；Bun 1.4 的 [test] 没有 isolate/parallel 键）
-bun run lint         # oxlint
+bun run lint         # bun lint（Bun 1.5 内置，读仓库根 bunfig.toml [lint] 规则）
 bun run format       # bun fmt（Bun ≥ 1.4.4，读仓库根 bunfig.toml 的 [fmt]）
 ```
 

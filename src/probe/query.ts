@@ -34,14 +34,10 @@ export function requestedProbeCourse(search: string | URLSearchParams): string |
 }
 
 export type ProbeTargetRejection =
-  | 'absent'
-  | 'course-mismatch'
-  | 'game-not-integer'
-  | 'game-out-of-range'
+  'absent' | 'course-mismatch' | 'game-not-integer' | 'game-out-of-range'
 
 export type ProbeTarget =
-  | { ok: true; course: string; game: number }
-  | { ok: false; reason: ProbeTargetRejection }
+  { ok: true; course: string; game: number } | { ok: false; reason: ProbeTargetRejection }
 
 /** Read the launch query (string `?a=b` form or an already-parsed object). */
 export function resolveProbeTarget(

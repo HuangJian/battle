@@ -46,12 +46,7 @@ export type GoalType =
  * to their own intelligence (teamwork flag).
  */
 export type CommanderDirective =
-  | 'none'
-  | 'pushLeft'
-  | 'pushRight'
-  | 'defendBase'
-  | 'attackTogether'
-  | 'spreadOut'
+  'none' | 'pushLeft' | 'pushRight' | 'defendBase' | 'attackTogether' | 'spreadOut'
 
 /**
  * AIBrain — the complete, serializable decision state for one enemy tank.

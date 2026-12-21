@@ -481,8 +481,7 @@ export async function backfillHubRun(
     /* 留档失败不影响回灌结果 */
   }
   const payload = parseDeliverImportJson(r.stdout) as
-    | (DeliverImportPayload & { imported?: boolean; reason?: string })
-    | null
+    (DeliverImportPayload & { imported?: boolean; reason?: string }) | null
   if (r.timeout)
     return { ok: false, ran: true, note: `段末回灌超时（${best.runId}）——产物仍在盘上，可手动导入` }
   if (r.code !== 0 || !payload)

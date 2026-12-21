@@ -38,8 +38,6 @@ let lastSuicideTick = -1
 const bcx = BASE_POS.col * CELL + CELL
 const bcy = BASE_POS.row * CELL + CELL
 let suicides = 0
-let eatenLives = 0
-let lastLives = world.lives
 
 while (tick < 18000) {
   sim.tick()
@@ -60,11 +58,6 @@ while (tick < 18000) {
     )
   }
   if (on && !input._suicideStanding) lastSuicideTick = -1
-  // Track eaten lives (life lost that can't be attributed to an enemy kill).
-  if (world.lives < lastLives) {
-    eatenLives += lastLives - world.lives
-  }
-  lastLives = world.lives
   input.endFrame()
   tick++
   if (world.state === 'stageclear' || world.state === 'gameover') break

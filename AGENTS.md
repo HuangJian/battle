@@ -75,14 +75,14 @@ plan 与 MANIFEST 冲突 ⇒ MANIFEST 赢，先记进 DECISIONS 再动手。`doc
 
 ### Language & tooling
 
-- TS `strict`（编译器是评审：禁 `any` / `@ts-ignore` 消音）· Bun 一把梭 · Vite `es2020` · 只用 oxlint + bun fmt。
+- TS `strict`（编译器是评审：禁 `any` / `@ts-ignore` 消音）· Bun 一把梭 · Vite `es2020` · 只用 bun lint + bun fmt（Bun 1.5 内置，替代 oxlint）。
 - **nn python / pytest 一律 `bash tools/githook/nn-py-safe.sh …`；严禁裸 `python -m pytest`**（→ details §5.18）。
 
 ### Commands (canonical)
 
 ```
 bun run check   # green 的定义（→ details §5.2/§9）
-bun run build   # oxlint + typecheck + vite build（组成 → details §5.2）
+bun run build   # bun lint + typecheck + vite build（组成 → details §5.2）
 bun run test    # 只跑改动相关，只打失败
 bun run freeze:check  # det 签名 vs golden；红 ⇒ 新纪元三件套（§6.3b）
 bun run dashboard     # 控制台 :8900（子项目门禁命令 → details §5.2/§9）

@@ -188,14 +188,12 @@ export function countCoachCentralBreach(
 
 /** Geometry of a path walked from `from` (start cell included). */
 export function pathGeometry(from: Cell, path: readonly Direction[]): PathGeometry {
-  let col = from.col
   let row = from.row
   let minRow = row
   let maxRow = row
   let hug = row >= HUG_ROW_MIN ? 1 : 0
   for (let i = 0; i < path.length; i++) {
     const di = dirIdx(path[i])
-    col += DIR_DX[di]
     row += DIR_DY[di]
     if (row < minRow) minRow = row
     if (row > maxRow) maxRow = row

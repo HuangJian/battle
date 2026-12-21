@@ -10607,3 +10607,61 @@ GoalController 此前 `usesHoldFire3()` 恒 false。实现临时切 v3（`fireTu
 ## §2026-12-10-pickup-per-tick-aim-analysis（逐拍对照：人类的命中优势买在「站立时间」上）
 - **决定**：人类命中优势 2/3 买在站立时间（静止瞄准弹 18×）；--stop-fire 否决
 —— 全文 → docs/nn/experiments.md §2026-12-10-pickup-per-tick-aim-analysis
+
+## §2026-12-21-bun-1-5-upgrade（工具链升级；增量 typecheck + AOT 仿真）
+
+**决定**：4 个 package.json 的 engines 抬到 `>=1.5.0`；`typecheck` 保持全量
+（`bun check --no-script`），另加 `typecheck:fast` = `bun check -i --no-script`（开发用，
+写 `tsconfig.bun-check.tsbuildinfo`，已在 .gitignore）。门禁/hook 不换增量：缓存跨分支
+与在途改稿会陈旧，编译器是评审（AGENTS §5/§9）。
+
+**AOT（1.5 `bun compile`）**：新增 `aot:build:bench` / `bench:aot` 与
+`aot:build:sim` / `sim:aot`；先 build 再 run，产物落 `tmp/`（gitignored），`--trim` 降体积。
+- 实测（本机 macOS / Bun 1.5.0）：`bench-sim` 热身 JIT 16.7ms → AOT 6.7–8.2ms（10,800 tick）；
+  `batch-sim` 3 stages × 10 seeds：wall 3.35s → 2.41s，CPU 6.17s → 2.37s。
+- 语义零容差：`batch-sim --stages 1 --difficulty hard --seeds 1-3 --eval --pretty` 的 JIT
+  与 AOT 输出 `cmp` 逐字节一致。AOT 只改执行方式，不碰 God-AI 行为 ⇒ 不触发新纪元三件套。
+- 否决：`--no-compile-runtime` 共享运行时 14.1ms，慢于独立二进制；`bun test --aot`
+  （测试有大量 mock）、`bun lint`（AGENTS §5 定 oxlint）、`bun build --dts`（本仓非库）。
+
+**1.5 breaking changes 审计**：无 `vitest` / `vi.mock` 导入；`.resolves` / `.rejects` 全已 await；
+`Bun.serve()` 与 `Bun.build()` 本就按 production 口径（dashboard 显式 define NODE_ENV=production），
+默认切 production 无回归；CSS 由 Vite 处理，`--css-target` 不适用；`bun fmt --check` 仍有 21 个
+历史未格式化文件 ⇒ 不入门禁、不批量重排。
+
+**已知环境限制**：本机无 `nn-training/.venv`，`bun run check` 中 `course-lint-gate` 用例红；
+`NN_PY=$(command -v python3)` 后 3/3 绿。dashboard 测试 2 例依赖 `ps` 读进程表，沙箱
+`posix_spawn 'ps' EPERM` ⇒ `exportPidState` 返回 unknown；typecheck/lint/build:ui 全绿。
+两者均与 Bun 升级无关。
+
+## §2026-12-21-bun-1-5-defaults-and-lint（用户指令：默认化 + 替换 oxlint + 清格式债）
+
+**推翻上一条的三处决定**（用户 2026-12-21 直接指令；§6.4 补记，不静默偏离）：
+① 不保留 `typecheck:fast` / AOT 可选脚本——增量 typecheck 与 AOT 直接设为默认；
+② `bun lint` 替换 oxlint——AGENTS §5 原文「只用 oxlint」作废；
+③ `bun fmt --check` 入门禁，21 个历史未格式化文件已就地格式化。
+上一条「否决 bun lint」「AOT 仅 opt-in」两段由本条 supersede，其余实测数字仍有效。
+
+**默认化**：4 个 package.json 的 `typecheck` = `bun check -i --no-script`；根 `build` =
+`bun lint --no-script --max-warnings=0 && bun check -i --no-script && vite build`；根 `check`
+= `bun check -i && bun fmt --check && …`。pre-commit 的 typecheck 走 `bun run typecheck`，
+自动跟随；hook 与 AGENTS/details/README 同步。增量缓存写 `tsconfig.bun-check.tsbuildinfo`
+（gitignored），需要绕缓存时显式 `bun check --force --no-script`，不新增 script。
+
+**AOT 默认**：`bench` / `sim-levels` 改走 `tools/aot-run.ts <entry> [args...]`；缓存键 =
+Bun 版本 + 平台 + src/tools 全量文件 mtime/size + 3 个根配置，任一变化重编译，
+产物 `tmp/aot/<name>`（gitignored）。首跑含编译 ~2.1s，命中缓存 ~0.13s；
+纯 AOT 执行 6.5–8.2ms / 10,800 tick（热身 JIT 16.7ms）。编译失败 exit 2，程序退出码原样透传。
+
+**lint 替换**：4 份 package.json 移除 oxlint devDependency，脚本换 `bun lint --no-script
+--max-warnings=0`（`--no-script` 防止 `bun lint` 又去跑同名 script；`--max-warnings=0`
+等价 oxlint `--deny-warnings`）。用户要求配置也进 bunfig：删 `.oxlintrc.json`，
+`bunfig.toml [lint.rules]` 显式列出旧口径 84 条 warn + 42 条 off。
+`[lint].plugins` 填内置插件名会切到 Bun 默认 94 规则集（428 问题），不能用；
+15 条 type-aware 规则旧配置不执行，显式 off。Bun 把 core `no-unused-vars` 映射到更严的
+`@typescript-eslint/no-unused-vars`，多出 6 条告警——用户要求不给豁免，直接删掉 6 处
+死变量（crossfire 计数、opening-corridor 列累加、两个 diag 脚本、scheduler 测试计数）。
+lint 全仓 1576 文件 0 问题 ~0.2s；pre-commit / AGENTS / details / README 同步。
+
+**格式债**：`bun fmt` 就地格式化 21 个文件（含 8 个 golden fixture），`bun fmt --check` 现全绿
+并进入根 `check` 默认门禁。golden fixture 只改空白/换行，语义未变，全量测试复核通过。

@@ -22,7 +22,7 @@
 #                   python 门禁（它按 staged *.py 触发），所以单跑这一块（~0.3s）。
 #                   错误落在 staged 课程文件才拦；他人的课程改动只告警。
 #   typecheck       **仅当 staged 含根项目 TS/JS（排除 dashboard/、userscript/ 与 sampler/）时**全量运行
-#                   （`bun check --no-script`，输出与 tsc 同格式）；
+#                   （`bun check -i --no-script`，输出与 tsc 同格式）；
 #                   纯 md / nn-training / 仅 dashboard 提交不触发（2026-09-15）。
 #                   报错按文件归因，staged → 拦；全部未暂存/未跟踪 → 放行；
 #                   无法归因到文件的错误 → 拦（保守）
@@ -55,7 +55,7 @@
 #   bun fmt         `bun fmt --staged`：格式化暂存文件并重新 git add；**另有未暂存
 #                   改动（MM）的文件由工具自己跳过并 exit 2** —— 不会把未暂存
 #                   编辑折进提交（2026-09-06 v1 事故教训）。永不阻断。
-#   oxlint          staged 文件，红即拦（不变）
+#   bun lint        staged 文件，红即拦（Bun 1.5 内置 linter，替代 oxlint）
 #   freeze          仅 staged 含 **根项目** TS/游戏代码（*.ts 等 / src/，
 #                   排除 dashboard/、userscript/ 与 sampler/）时运行；子项目的 TS 与纯
 #                   md/nn-training 不可能改变 det 签名。
@@ -597,13 +597,13 @@ else
   fi
 fi
 
-# ---------- typecheck（bun check 全量；报错按文件归因；无根 TS 时跳过） ----------
+# ---------- typecheck（bun check -i 增量；报错按文件归因；无根 TS 时跳过） ----------
 if [ -z "$ROOT_TS_STAGED" ]; then
   echo " ▸ typecheck skipped（staged 无根项目 TS/JS——dashboard/ 与纯 md/nn-training 不触发）"
 elif [ -n "$SKIP_TSC" ]; then
   echo "▸ skip typecheck (SKIP_TSC set)"
 else
-  echo " ▸ typecheck (bun check --no-script) — 报错按文件归因，staged 才拦"
+  echo " ▸ typecheck (bun check -i --no-script) — 报错按文件归因，staged 才拦"
   TSC_RC=0
   "$BUN" run typecheck > "$TSC_LOG" 2>&1 || TSC_RC=$?
   cat "$TSC_LOG"
@@ -648,18 +648,18 @@ fi
 echo " ▸ format (bun fmt --staged, 格式化暂存文件并重新 git add；MM 文件由工具跳过)"
 "$BUN" fmt --staged || true
 
-# ---------- lint（oxlint --deny-warnings，staged 文件——红即拦） ----------
-# 只喂 oxlint 真正会解析的扩展名（TS/JS 系）。早期版本把 .json 也列进 grep，
-# 而 oxlint 不 lint json → 传进去得到 "No files found to lint" + exit 1，
+# ---------- lint（bun lint --max-warnings=0，staged 文件——红即拦） ----------
+# 只喂 linter 真正会解析的扩展名（TS/JS 系）。早期版本把 .json 也列进 grep，
+# 而 linter 不 lint json → 传进去得到 "No files found to lint" + exit 1，
 # 于是「只改 md/jsonc/json/ipynb 的提交」被这个假红拦下（2026-09-08 实测）。
-# `--deny-warnings`（2026-12-06）：oxlint 默认**警告不影响退出码**，这个门禁曾经
-# 「运行了但什么都不拦」——仓库口径是 oxlint 0 warning，而 15 条警告在 build 里
-# 打印了几个月都没人修（DECISIONS §2026-12-06-goalnn-lint-warnings-are-red）。
+# `--max-warnings=0`（2026-12-21）：Bun 1.5 内置 linter 与 oxlint 的 `--deny-warnings`
+# 同义——仓库口径是 0 warning，警告不许静默放过（DECISIONS §2026-12-06-goalnn-lint-warnings-are-red）。
+# `--no-script` 必须给：package.json 有 `lint` 脚本，否则 `bun lint` 会跑去执行它自身。
 STAGED_LINT=$(git diff --cached --name-only --diff-filter=ACM | grep -E '\.(ts|js|mjs|cjs|tsx|jsx)$' || true)
 if [ -n "$STAGED_LINT" ]; then
-  echo " ▸ lint (oxlint, staged TS/JS)"
-  if ! echo "$STAGED_LINT" | tr '\n' '\0' | xargs -0 -r "$BUN" x oxlint --deny-warnings; then
-    echo "✗ oxlint 红——修复后重新 commit"
+  echo " ▸ lint (bun lint, staged TS/JS)"
+  if ! echo "$STAGED_LINT" | tr '\n' '\0' | xargs -0 -r "$BUN" lint --no-script --max-warnings=0; then
+    echo "✗ bun lint 红——修复后重新 commit"
     exit 1
   fi
 fi
