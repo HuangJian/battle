@@ -1393,14 +1393,28 @@ body.theme-modern .ui-menu {
   z-index: 30; /* above pause / recovery screens */
 }
 
-/* Replay type badges (victory green / defeat red). */
-.snap-type-victory {
+/* Replay result badges — the four terminal states must read apart at a
+   glance. Each takes its theme color as text + border over a tinted fill
+   (color-mix keeps every theme legible, unlike fixed black-on-green). */
+.ui-replays .snap-type-clear {
   color: var(--theme-success);
   border-color: var(--theme-success);
+  background: color-mix(in srgb, var(--theme-success) 22%, transparent);
 }
-.snap-type-defeat {
+.ui-replays .snap-type-base {
+  color: var(--theme-accent-secondary);
+  border-color: var(--theme-accent-secondary);
+  background: color-mix(in srgb, var(--theme-accent-secondary) 24%, transparent);
+}
+.ui-replays .snap-type-died {
   color: var(--theme-danger);
   border-color: var(--theme-danger);
+  background: color-mix(in srgb, var(--theme-danger) 22%, transparent);
+}
+.ui-replays .snap-type-timeout {
+  color: var(--theme-text-muted);
+  border-color: var(--theme-text-muted);
+  background: color-mix(in srgb, var(--theme-text-muted) 20%, transparent);
 }
 
 /* Favorite toggle button in the Replay Browser. */
@@ -1525,21 +1539,26 @@ body.theme-modern .ui-menu {
    (CLEAR green / BASE DOWN orange / DIED red / TIMEOUT neutral gray).
    Scoped to .ui-replays so the Snapshot Browser shares the .snap-entry
    chrome without inheriting these colors. These outrank :hover above,
-   so the status tint survives hovering; :hover still recolors the border. */
+   so the status tint survives hovering; :hover still recolors the border.
+   The inset 3px stripe marks the outcome on the card edge as well. */
 .ui-replays .snap-entry[data-type='clear'] {
   background: color-mix(in srgb, var(--theme-success) 16%, var(--theme-button-bg));
+  box-shadow: inset 3px 0 0 var(--theme-success);
 }
 
 .ui-replays .snap-entry[data-type='base'] {
   background: color-mix(in srgb, var(--theme-accent-secondary) 18%, var(--theme-button-bg));
+  box-shadow: inset 3px 0 0 var(--theme-accent-secondary);
 }
 
 .ui-replays .snap-entry[data-type='died'] {
   background: color-mix(in srgb, var(--theme-danger) 16%, var(--theme-button-bg));
+  box-shadow: inset 3px 0 0 var(--theme-danger);
 }
 
 .ui-replays .snap-entry[data-type='timeout'] {
   background: color-mix(in srgb, var(--theme-text-muted) 18%, var(--theme-button-bg));
+  box-shadow: inset 3px 0 0 var(--theme-text-muted);
 }
 
 /* Bulk-selection highlight (checkbox ticked) — later in source order than
@@ -1620,6 +1639,40 @@ body.theme-modern .ui-menu {
   background: var(--theme-accent-primary);
   border-color: var(--theme-accent-primary);
   font-weight: 800;
+}
+
+/* Stage dropdown (Replay Browser) — same chrome as the filter tabs, but a
+   native select so an arbitrary number of stages stays one compact
+   control. Options follow the theme panel colors so the popup is legible
+   in both dark and light themes. */
+.snap-stage-filter {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: var(--theme-text-secondary);
+  padding: 5px 8px;
+  background: var(--theme-button-bg);
+  border: 1px solid var(--theme-panel-border);
+  border-radius: 6px;
+  cursor: pointer;
+  max-width: 190px;
+  transition: all var(--transition);
+}
+
+.snap-stage-filter:hover {
+  color: var(--theme-text-primary);
+  border-color: var(--theme-accent-primary);
+}
+
+.snap-stage-filter:focus {
+  outline: none;
+  border-color: var(--theme-accent-primary);
+}
+
+.snap-stage-filter option {
+  color: var(--theme-text-primary);
+  background: var(--theme-panel-bg);
 }
 
 .snap-info {

@@ -74,6 +74,29 @@ describe('i18n core', () => {
     expect(i18n.t('browser.snapshot.filter.stage-start')).toBe('关卡开始')
   })
 
+  it('resolves the Replay Browser stage-filter keys in both locales', () => {
+    // Regression guard for the stage dropdown: every dynamic label must have
+    // a real translation in BOTH catalogs, otherwise the <select> renders the
+    // literal key / untranslated placeholder.
+    const keys = [
+      'browser.replay.filter.stage',
+      'browser.replay.filter.stageAll',
+      'browser.replay.stageOption',
+    ]
+    for (const k of keys) {
+      i18n.setLocale('en')
+      expect(i18n.t(k)).not.toBe(k)
+      i18n.setLocale('zh')
+      expect(i18n.t(k)).not.toBe(k)
+    }
+    i18n.setLocale('en')
+    expect(i18n.t('browser.replay.filter.stageAll')).toBe('ALL STAGES')
+    expect(i18n.t('browser.replay.stageOption', { n: '03', name: 'Maze' })).toBe('Stage 03 · Maze')
+    i18n.setLocale('zh')
+    expect(i18n.t('browser.replay.filter.stageAll')).toBe('全部关卡')
+    expect(i18n.t('browser.replay.stageOption', { n: '03', name: '迷宫' })).toBe('第 03 关 · 迷宫')
+  })
+
   it('persists the choice to localStorage', () => {
     i18n.setLocale('zh')
     expect(storage.getItem('battle-city:locale')).toBe('zh')

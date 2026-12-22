@@ -1,9 +1,10 @@
-import type { Replay, ReplayID, ReplayType } from '../../replay/types'
+import type { Replay, ReplayID } from '../../replay/types'
 import { isReplayFilename, parseReplayFile } from '../../replay/file'
 import { t } from '../../i18n'
 import { formatBytes, formatCreated } from './helpers'
 import { localizedStageName } from '../../config/stages'
 import { allVisibleSelected, pruneSelection, toggleSelectAll } from './replaySelection'
+import { filterReplays, formatReplayDuration, type ReplayFilterKey } from './replayList'
 
 // ================================================================
 // Replay Browser (plan/replay.md §11)
@@ -48,21 +49,19 @@ export interface ReplayBrowserCallbacks {
 }
 
 /** Localized label for a replay type / filter tab. */
-function filterLabel(key: FilterKey): string {
+function filterLabel(key: ReplayFilterKey): string {
   return t(`browser.replay.filter.${key}`)
 }
 
-/** Toggle-group filters. */
-type FilterKey = 'all' | ReplayType | 'favorite'
-
-const FILTERS: FilterKey[] = ['all', 'clear', 'base', 'died', 'timeout', 'favorite']
-
-function formatPlayTime(ms: number): string {
-  const total = Math.floor(ms / 1000)
-  const m = Math.floor(total / 60)
-  const s = total % 60
-  return m > 0 ? `${String(m).padStart(2, '0')}m` : `${s}s`
+/** Localized `Stage NN · Name` label used by the stage dropdown + empty state. */
+function stageLabel(index: number): string {
+  return t('browser.replay.stageOption', {
+    n: String(index + 1).padStart(2, '0'),
+    name: localizedStageName(index),
+  })
 }
+
+const FILTERS: ReplayFilterKey[] = ['all', 'clear', 'base', 'died', 'timeout', 'favorite']
 
 export class ReplayBrowser {
   readonly screen: HTMLElement
@@ -81,7 +80,13 @@ export class ReplayBrowser {
   /** Bulk-delete button pending confirmation (mirrors confirmingDelete). */
   private bulkArmed = false
   /** Active list filter (toggle group). */
-  private filter: FilterKey = 'all'
+  private filter: ReplayFilterKey = 'all'
+  /** Active stage filter (null = every stage). */
+  private stageFilter: number | null = null
+  /** Stage dropdown element (rebuilt only when the stage set changes). */
+  private stageFilterEl!: HTMLSelectElement
+  /** Comma-joined stage indices of the last-built dropdown options. */
+  private stageOptionsKey = ''
 
   constructor() {
     this.screen = document.createElement('div')
@@ -91,6 +96,7 @@ export class ReplayBrowser {
         <div class="snap-header">
           <h2 class="ui-title" data-i18n="browser.replay.title">REPLAY BROWSER</h2>
           <div class="snap-filters" data-replay="filters"></div>
+          <select class="snap-stage-filter" data-replay="stage-filter"></select>
           <div class="snap-header-right">
             <span class="snap-storage" data-replay="storage"></span>
             <button class="controls-btn snap-select-all" data-replay="select-all" type="button">Select All</button>
@@ -146,7 +152,7 @@ export class ReplayBrowser {
     // Drag-and-drop overlay
     this.setupDragDrop()
 
-    // Build the filter toggle group (ALL | VICTORY | DEFEAT | FAV ★).
+    // Build the filter toggle group (ALL | CLEAR | BASE DOWN | DIED | TIMEOUT | FAV ★).
     const filtersEl = this.screen.querySelector('[data-replay="filters"]')!
     for (const f of FILTERS) {
       const btn = document.createElement('button')
@@ -157,6 +163,17 @@ export class ReplayBrowser {
       btn.addEventListener('click', () => this.setFilter(f))
       filtersEl.appendChild(btn)
     }
+
+    // Stage dropdown — narrows the same filtered list by level. Options are
+    // rebuilt from the replays currently in storage (see refresh()).
+    this.stageFilterEl = this.screen.querySelector(
+      '[data-replay="stage-filter"]',
+    ) as HTMLSelectElement
+    this.stageFilterEl.setAttribute('aria-label', t('browser.replay.filter.stage'))
+    this.stageFilterEl.addEventListener('change', () => {
+      this.stageFilter = this.stageFilterEl.value === '' ? null : Number(this.stageFilterEl.value)
+      this.refresh()
+    })
 
     // Own Esc while open (capture phase, before the game Input sees it).
     window.addEventListener(
@@ -204,7 +221,7 @@ export class ReplayBrowser {
   }
 
   /** Switch the active filter and re-render the list. */
-  private setFilter(key: FilterKey): void {
+  private setFilter(key: ReplayFilterKey): void {
     if (this.filter === key) return
     this.filter = key
     this.screen.querySelectorAll<HTMLElement>('.snap-filter').forEach((b) => {
@@ -217,12 +234,7 @@ export class ReplayBrowser {
   refresh(): void {
     if (!this.callbacks) return
     const all = this.callbacks.getReplays()
-    const replays =
-      this.filter === 'all'
-        ? all
-        : this.filter === 'favorite'
-          ? all.filter((r) => r.isFavorite)
-          : all.filter((r) => r.type === this.filter)
+    const replays = filterReplays(all, this.filter, this.stageFilter)
     const total = all.length
     const shown = replays.length
 
@@ -243,9 +255,12 @@ export class ReplayBrowser {
     this.screen.querySelectorAll<HTMLElement>('.snap-filter').forEach((b) => {
       const key = b.dataset.filter!
       const count = key === 'favorite' ? favCount : (countMap.get(key) ?? 0)
-      const base = filterLabel(key as FilterKey)
+      const base = filterLabel(key as ReplayFilterKey)
       b.textContent = count > 0 ? `${base} (${count})` : base
     })
+
+    // Stage dropdown — distinct stages present in storage, ascending.
+    this.rebuildStageOptions(all)
 
     // Update storage size header.
     if (this.storageEl && this.callbacks.getStorageBytes) {
@@ -261,7 +276,12 @@ export class ReplayBrowser {
       const empty = document.createElement('div')
       empty.className = 'snap-empty'
       if (total > 0) {
-        const label = filterLabel(this.filter)
+        // Name every active filter, not just the type tab, so a stage
+        // selection that matches nothing doesn't read as "no ALL replays".
+        const labels: string[] = []
+        if (this.filter !== 'all') labels.push(filterLabel(this.filter))
+        if (this.stageFilter !== null) labels.push(stageLabel(this.stageFilter))
+        const label = labels.join(' · ')
         empty.textContent = label
           ? t('browser.replay.emptyFiltered', { label })
           : t('browser.replay.emptyNoMatch')
@@ -275,6 +295,39 @@ export class ReplayBrowser {
     for (const replay of replays) {
       this.listEl.appendChild(this.buildEntry(replay))
     }
+  }
+
+  /**
+   * Rebuild the stage dropdown from the distinct stages present in `all`.
+   * The DOM is only touched when that stage set actually changes, so a
+   * plain refresh (favorite toggle, storage-size tick) never disturbs an
+   * open dropdown or the current selection.
+   */
+  private rebuildStageOptions(all: readonly Replay[]): void {
+    const stages = [...new Set(all.map((r) => r.metadata.stage))].sort((a, b) => a - b)
+    const key = stages.join(',')
+    if (key === this.stageOptionsKey) {
+      this.stageFilterEl.value = this.stageFilter === null ? '' : String(this.stageFilter)
+      return
+    }
+    this.stageOptionsKey = key
+    this.stageFilterEl.textContent = ''
+    const allOpt = document.createElement('option')
+    allOpt.value = ''
+    allOpt.textContent = t('browser.replay.filter.stageAll')
+    this.stageFilterEl.appendChild(allOpt)
+    for (const s of stages) {
+      const opt = document.createElement('option')
+      opt.value = String(s)
+      opt.textContent = stageLabel(s)
+      this.stageFilterEl.appendChild(opt)
+    }
+    // A stored stage filter for a level with no replays left falls back to
+    // "all" rather than pinning the dropdown to a value it cannot show.
+    if (this.stageFilter !== null && !stages.includes(this.stageFilter)) {
+      this.stageFilter = null
+    }
+    this.stageFilterEl.value = this.stageFilter === null ? '' : String(this.stageFilter)
   }
 
   /**
@@ -412,7 +465,7 @@ export class ReplayBrowser {
         <span title="${t('browser.replay.info.kills')}">☠ ${m.killCount}</span>
         <span title="${t('browser.replay.info.star')}">${star}</span>
         <span title="${t('browser.replay.info.lives')}">♥ ${m.lives}</span>
-        <span title="${t('browser.replay.info.duration')}">⏱ ${formatPlayTime(replay.durationMs)}</span>
+        <span title="${t('browser.replay.info.duration')}">⏱ ${formatReplayDuration(replay.durationMs)}</span>
         ${replay.metadata.coop ? `<span class="snap-commander" title="${t('browser.replay.info.coop')}" style="color:#f0c040">COOP</span>` : ''}
         ${replay.metadata.spectate ? `<span class="snap-commander" title="${t('browser.replay.info.spectate')}" style="color:#7fd0ff">SPECTATE</span>` : ''}
         ${replay.isFavorite ? `<span class="snap-commander" title="${t('browser.replay.info.fav')}">★ FAV</span>` : ''}

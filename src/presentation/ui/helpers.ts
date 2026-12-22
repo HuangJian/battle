@@ -4,9 +4,9 @@
  *
  * Deliberately NOT shared:
  *  - `formatPlayTime` — the two browsers have different display contracts:
- *    SnapshotBrowser shows whole minutes only (`05m`), ReplayBrowser adapts
- *    minutes vs seconds (`05m` / `42s`). Unifying would change visible
- *    behavior for no friction gain.
+ *    SnapshotBrowser shows whole minutes only (`05m`), ReplayBrowser always
+ *    shows whole seconds (`42s`, see `replayList.ts::formatReplayDuration`).
+ *    Unifying would change visible behavior for no friction gain.
  *  - Filter tabs / entry cards / drag-and-drop import — structurally similar
  *    but keyed to different data models (snapshot types vs replay types +
  *    favorites); a BrowserBase abstraction would couple them tighter than
