@@ -116,6 +116,11 @@ export class ReplayInput implements InputLike {
     return this.frames1.length
   }
 
+  /** Current playback position (cursor into frames1), in ticks. */
+  get frame(): number {
+    return this.cursor
+  }
+
   get totalTicks(): number {
     return this._totalTicks
   }

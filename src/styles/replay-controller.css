@@ -4,31 +4,49 @@
 .replay-controller {
   position: fixed;
   bottom: 0;
-  left: 0;
-  right: 0;
+  /* Exactly the canvas' display width (not the 2px-wider frame), centered on
+     the playfield column. */
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  width: var(--canvas-w, 100vw);
+  /* Fill the whole strip between the canvas' bottom edge and the viewport
+     bottom (written by PresentationLayer). The bar therefore touches the
+     canvas without ever covering it, and leaves no gap above itself. */
+  height: var(--replay-bar-space, auto);
   z-index: 1000;
-  padding: 8px 16px;
+  padding: 0;
   background: linear-gradient(transparent, rgba(0, 0, 0, 0.85));
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   pointer-events: auto;
-  transition: opacity 0.3s ease;
 }
 
 .replay-controller[hidden] {
   display: none;
 }
 
+/* The inner pill is the bar: full width and full height, so the visible
+   transport strip is exactly canvas-wide and starts flush under it. */
+
+/* Fade wrapper: auto-hide only fades the transport row; the tick pill is a
+   direct child of the controller and stays readable. */
+.rc-fade {
+  height: 100%;
+}
+
 .rc-inner {
   display: flex;
   align-items: center;
-  gap: 12px;
-  max-width: 800px;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  max-width: none;
   margin: 0 auto;
-  padding: 8px 16px;
+  padding: 2px 12px;
   background: rgba(0, 0, 0, 0.5);
-  border-radius: 24px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 /* Play/Pause Button */
@@ -36,13 +54,14 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
   border: none;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.15);
   color: white;
-  font-size: 16px;
+  font-size: 11px;
   cursor: pointer;
   transition: all 0.2s ease;
   flex-shrink: 0;
@@ -65,21 +84,32 @@
 /* Progress Bar */
 .rc-progress-wrapper {
   flex: 1;
-  padding: 8px 0;
+  /* The track's own ::before supplies the ±2px hit band, so anything outside
+     the bar stays non-interactive; flex keeps the track on the row center. */
+  display: flex;
+  align-items: center;
   cursor: pointer;
 }
 
 .rc-progress-track {
   position: relative;
+  flex: 1;
   height: 4px;
   background: rgba(255, 255, 255, 0.2);
   border-radius: 2px;
   cursor: pointer;
-  transition: height 0.15s ease;
 }
 
-.rc-progress-wrapper:hover .rc-progress-track {
-  height: 6px;
+/* Invisible ±2px hit band around the visible bar. It belongs to the track,
+   so hover / click / drag events fire on the track while the rendered bar
+   keeps its exact 4px height (no visual growth). */
+.rc-progress-track::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -2px;
+  bottom: -2px;
 }
 
 .rc-progress-fill {
@@ -96,8 +126,8 @@
   position: absolute;
   top: 50%;
   left: 0;
-  width: 12px;
-  height: 12px;
+  width: 10px;
+  height: 10px;
   background: white;
   border-radius: 50%;
   transform: translate(-50%, -50%) scale(0);
@@ -110,12 +140,18 @@
 }
 
 /* Time Display */
+/* Time Display — fixed height, flex-centered so the glyphs sit exactly on
+   the row's vertical center (matches the buttons/track). */
 .rc-time {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
   font-family: var(--font-mono, monospace);
-  font-size: 12px;
+  font-size: 10px;
   color: rgba(255, 255, 255, 0.8);
   white-space: nowrap;
-  min-width: 90px;
+  min-width: 60px;
   text-align: center;
 }
 
@@ -124,14 +160,21 @@
   position: relative;
 }
 
+/* Form controls use an explicit fixed height + flex centering: relying on a
+   button's default text layout left the "1×" label a few px low. All controls
+   share one height so their centers coincide exactly. */
 .rc-speed {
-  padding: 4px 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 8px;
   border: none;
-  border-radius: 12px;
+  border-radius: 8px;
   background: rgba(255, 255, 255, 0.1);
   color: white;
   font-family: var(--font-mono, monospace);
-  font-size: 12px;
+  font-size: 10px;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.2s ease;
@@ -207,13 +250,14 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
   border: none;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.1);
   color: rgba(255, 255, 255, 0.7);
-  font-size: 14px;
+  font-size: 11px;
   cursor: pointer;
   transition: all 0.2s ease;
   flex-shrink: 0;
@@ -228,13 +272,14 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
   border: none;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.1);
   color: rgba(255, 255, 255, 0.7);
-  font-size: 16px;
+  font-size: 12px;
   line-height: 1;
   cursor: pointer;
   transition: all 0.2s ease;
@@ -406,36 +451,105 @@
   border-radius: 4px;
 }
 
-/* Auto-hide transition */
-.replay-controller {
+/* Auto-hide transition — only the transport row fades, not the tick pill. */
+.rc-fade {
   transition: opacity 0.4s ease;
 }
 
 .replay-controller.rc-fading {
-  opacity: 0;
   pointer-events: none;
+}
+
+.replay-controller.rc-fading .rc-fade {
+  opacity: 0;
+}
+
+/* Tick-readout pill — pinned to the transport strip's bottom-right corner
+   after the first ← / → frame-step of the replay session. */
+.rc-tick-pill {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 8px;
+  background: rgba(0, 0, 0, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 9px;
+  pointer-events: none;
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.9);
+  white-space: nowrap;
+}
+
+.rc-tick-icon {
+  font-size: 9px;
+  opacity: 0.85;
+}
+
+.rc-tick-value {
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+
+/* Keep the transport buttons clear of the pill's corner slot. */
+.replay-controller.rc-has-tick-pill .rc-inner {
+  padding-right: 96px;
+}
+
+/* While the compact transport bar occupies the footer strip, hide the
+   gameplay hint line so the two never overlap. Toggled by ReplayController
+   (body.replay-bar-active). */
+body.replay-bar-active .footer {
+  opacity: 0;
 }
 
 /* Responsive */
 @media (max-width: 600px) {
   .rc-inner {
-    padding: 6px 12px;
-    gap: 8px;
+    padding: 2px 8px;
+    gap: 6px;
+  }
+
+  .replay-controller.rc-has-tick-pill .rc-inner {
+    padding-right: 84px;
+  }
+
+  .rc-tick-pill {
+    right: 6px;
+    height: 20px;
+    font-size: 9px;
+    gap: 5px;
   }
 
   .rc-play-pause {
-    width: 32px;
-    height: 32px;
-    font-size: 14px;
+    width: 20px;
+    height: 20px;
+    font-size: 10px;
+  }
+
+  .rc-exit,
+  .rc-export {
+    width: 20px;
+    height: 20px;
+    font-size: 10px;
   }
 
   .rc-time {
-    font-size: 10px;
-    min-width: 70px;
+    height: 20px;
+    font-size: 9px;
+    min-width: 48px;
   }
 
   .rc-speed {
-    padding: 3px 8px;
-    font-size: 11px;
+    height: 20px;
+    padding: 0 6px;
+    font-size: 9px;
   }
 }

@@ -606,6 +606,16 @@ export class LoopController {
           replay.durationMs,
         )
       }
+      // Tick-readout pill (pinned by ← / → stepping): refresh every frame so it
+      // tracks playback and reflects play/pause state.
+      const rc = this.g.presentation.ui.replayController
+      if (rc.tickPillVisible) {
+        rc.setTickState(
+          this.g.playback.frame,
+          replay?.totalTicks ?? 0,
+          this.g.playback.isPaused || this.g.playback.isEnded,
+        )
+      }
     }
     if (probe.active) probe.uiMs = performance.now() - probe.uiT0
   }

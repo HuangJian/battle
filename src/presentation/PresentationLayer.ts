@@ -237,9 +237,21 @@ export class PresentationLayer {
       const frameW = side + 2
       hud.style.width = frameW + 'px'
       footer.style.width = frameW + 'px'
+      // Expose the canvas' exact display width so fixed overlays can align
+      // with the playfield (e.g. the replay transport bar).
+      this.root.style.setProperty('--canvas-w', `${side}px`)
       canvas.style.width = side + 'px'
       canvas.style.height = side + 'px'
     }
+
+    // Vertical space from the canvas' bottom edge to the viewport bottom.
+    // The replay transport bar fills exactly this strip, so its top sits flush
+    // under the canvas (no gap) while never covering a playfield row.
+    const barSpace = Math.max(
+      0,
+      Math.round(window.innerHeight - canvas.getBoundingClientRect().bottom),
+    )
+    this.root.style.setProperty('--replay-bar-space', `${barSpace}px`)
   }
 
   /** Build the sprite cache after the sprite library has loaded. */
