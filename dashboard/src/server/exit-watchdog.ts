@@ -156,7 +156,7 @@ export function recentPlannedStop(
   now = Date.now(),
 ): string | null {
   if (!jsonlAbs) return null
-  let text = ''
+  let text
   try {
     text = readFileSync(jsonlAbs, 'utf-8')
   } catch {
@@ -180,7 +180,11 @@ export function recentPlannedStop(
     if (Number.isNaN(ts)) continue
     if (now - ts > withinMs) return null // 最近的相关事件太旧 → 本次退出与门无关
     const verdict =
-      r.verdict === undefined ? (r.event === 'circuit_break' ? 'ABORT' : '') : String(r.verdict)
+      r.verdict === undefined
+        ? r.event === 'circuit_break'
+          ? 'ABORT'
+          : ''
+        : String(r.verdict as string)
     const reason = typeof r.reason === 'string' ? r.reason : ''
     return reason ? `${verdict}: ${reason}`.slice(0, 220) : verdict || '停车判决'
   }
@@ -312,7 +316,7 @@ export async function resolveLivePid(
   const askSelf =
     io.probePidOf ??
     (async (it: WatchedEntry) => (await restartSpecFor(it.key, it.course)?.probePid?.()) ?? null)
-  let self: number | null = null
+  let self: number | null
   try {
     self = (await askSelf(item)) ?? null
   } catch {
@@ -372,7 +376,7 @@ export async function classifyExit(
   const { key, course, entry } = item
   const spec = restartSpecFor(key, course)
   const healthy = io.healthyOf ?? (async () => (spec ? await spec.healthy() : null))
-  let alive = false
+  let alive
   try {
     alive = (await healthy(item)) === true
   } catch {
@@ -451,7 +455,7 @@ export async function healRecoveredErrors(
         const spec = restartSpecFor(key, course)
         return spec ? await spec.healthy() : null
       })
-    let alive = false
+    let alive
     try {
       alive = (await healthy(item)) === true
     } catch {

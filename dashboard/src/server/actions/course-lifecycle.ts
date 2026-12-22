@@ -528,7 +528,7 @@ function pruneStoppedCourseLocks(course: string): string[] {
       continue
     }
     // 无活持有者：已写下 PID（必然已死）⇒ 陈旧锁；解析不出且刚创建 ⇒ 可能是别人的写入窗口。
-    let ageMs = 0
+    let ageMs
     try {
       ageMs = Date.now() - statSync(lockPath).mtimeMs
     } catch {

@@ -68,11 +68,11 @@ export function launchEvalBc(course: string, it: number, epoch: number): EvalBcL
     }
   }
 
-  let hubUrl = ''
+  let hubUrl
   try {
     const cfg = loadConfig()
     const rl = (cfg.rl ?? {}) as { remote_hub_url?: unknown }
-    hubUrl = String(rl.remote_hub_url ?? '').trim() || sharedHubUrl(cfg)
+    hubUrl = String((rl.remote_hub_url ?? '') as string).trim() || sharedHubUrl(cfg)
   } catch (e) {
     return {
       ok: false,

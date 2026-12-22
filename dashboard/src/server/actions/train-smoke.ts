@@ -77,7 +77,7 @@ async function smokeTrainBc(course: string): Promise<ActionResult> {
       }
       return done(
         false,
-        `BC 冒烟预演未通过: ${e instanceof Error ? e.message : e}`,
+        `BC 冒烟预演未通过: ${e instanceof Error ? e.message : (e as string)}`,
         tailLines(trainLog, 6),
       )
     }
@@ -87,7 +87,7 @@ async function smokeTrainBc(course: string): Promise<ActionResult> {
       tailLines(trainLog, 4),
     )
   } catch (e) {
-    return done(false, `BC 预演失败: ${e instanceof Error ? e.message : e}`)
+    return done(false, `BC 预演失败: ${e instanceof Error ? e.message : (e as string)}`)
   } finally {
     if (servePid) {
       const { killPid } = await import('../../core/net')
@@ -164,7 +164,7 @@ export async function smokeTrain(course: string): Promise<ActionResult> {
       }
       return done(
         false,
-        `推送链路预演未通过: ${e instanceof Error ? e.message : e}`,
+        `推送链路预演未通过: ${e instanceof Error ? e.message : (e as string)}`,
         tailLines(trainLog, 6),
       )
     }
@@ -174,7 +174,7 @@ export async function smokeTrain(course: string): Promise<ActionResult> {
       tailLines(trainLog, 4),
     )
   } catch (e) {
-    return done(false, `预演失败: ${e instanceof Error ? e.message : e}`)
+    return done(false, `预演失败: ${e instanceof Error ? e.message : (e as string)}`)
   } finally {
     if (servePid) {
       const { killPid } = await import('../../core/net')

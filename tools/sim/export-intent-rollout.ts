@@ -521,7 +521,7 @@ export function runOne(
   // 这是「replay 与 full 两种运输形态逐字节等价」的唯一机器判据。
   const rec = recorder?.finalize() ?? null
   const replayStage = customStage ? 0 : stageIdx
-  const stageName = String((stage as { name?: unknown })?.name ?? stageIdx)
+  const stageName = String(((stage as { name?: unknown })?.name ?? stageIdx) as string)
   const replay: ReplayArtifact | null = rec
     ? {
         file: serializeReplayFile({

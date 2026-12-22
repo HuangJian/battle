@@ -35,7 +35,7 @@ function parity(stageIdx: number, seed: number, maxTicks = 8000): void {
   expect(remote.outcome).toBe(local.outcome)
   expect(remote.ticks).toBe(local.ticks)
   expect(remote.win).toBe(local.ticks < maxTicks && local.outcome === 'stage_clear')
-  void world
+  Boolean(world)
 }
 
 describe('export-eval-game god 分支与 runSimulation 等价（远程/本地对账）', () => {

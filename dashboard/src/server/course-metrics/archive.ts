@@ -115,7 +115,7 @@ export function archiveHasMember(course: string, rel: string): boolean {
 /** 库内冷存课（只列当前世代 `<课>.tar.gz`；旧世代保留但不进读面）。 */
 export function coldCourses(): string[] {
   const root = libraryRoot()
-  let names: string[] = []
+  let names: string[]
   try {
     names = readdirSync(root)
   } catch {

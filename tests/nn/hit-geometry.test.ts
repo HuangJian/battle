@@ -108,7 +108,7 @@ describe('hit-geometry：真值表（受害车在 (5,5)，朝右 F=(1,0)）', ()
       if (d === 0) continue
       seen.add(classifyHit(5 + d, 5 + d, 5, 5, 'right'))
     }
-    expect([...seen].sort()).toEqual([HIT_FAR, HIT_SIDE].sort())
+    expect([...seen].sort((a, b) => a - b)).toEqual([HIT_FAR, HIT_SIDE].sort((a, b) => a - b))
   })
 
   it('scrum 半径是 pin 值 2（改则剂量连带重算）', () => {

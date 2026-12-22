@@ -224,7 +224,7 @@ describe('targetValueMode wiring (StrategyPlanner.selectTarget)', () => {
     const breach = addEnemy(w, BASE_POS.col, 17, 'basic')
     const nearSafe = addEnemy(w, 15, 17, 'basic')
     placePlayer(w, 15, 22, 'down')
-    void breach
+    Boolean(breach)
     const ai = buildGodAI(w, 0)
     const pc = ai.playerCell()
     const t = ai.selectTarget(pc)
@@ -232,7 +232,7 @@ describe('targetValueMode wiring (StrategyPlanner.selectTarget)', () => {
     expect(t).not.toBeNull()
     expect(t!.col).toBe(nsCell.col) // nearest
     expect(t!.row).toBe(nsCell.row)
-    void nearSafe
+    Boolean(nearSafe)
   })
 
   it('mode 1 changes behavior on the hard field (S34 seed 11)', () => {

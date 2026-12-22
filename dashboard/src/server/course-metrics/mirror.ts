@@ -187,7 +187,7 @@ function isArchivedCourse(course: string): boolean {
  */
 export function sourceCourses(): SourceCourse[] {
   const root = tmpLogsDir()
-  let names: string[] = []
+  let names: string[]
   try {
     names = readdirSync(root, { withFileTypes: true })
       .filter((d) => d.isDirectory())
@@ -442,7 +442,7 @@ function syncAppend(
   const st = statSync(f.path)
   const dest = path.join(courseMirrorDir(course), f.rel)
   let prev: MirrorFileMeta | undefined = meta.files[f.rel]
-  let destSize = -1
+  let destSize
   try {
     destSize = statSync(dest).size
   } catch {
@@ -590,7 +590,7 @@ function hashFile(p: string, size: number): string {
 /** 热备份逐文件对账：size / 行数 / 重写型 sha / append 型锚点。 */
 export function verifyHot(): VerifyIssue[] {
   const issues: VerifyIssue[] = []
-  let names: string[] = []
+  let names: string[]
   try {
     names = readdirSync(libraryRoot(), { withFileTypes: true })
       .filter((d) => d.isDirectory() && isCourseName(d.name))

@@ -204,6 +204,7 @@ describe('review P1: turn+fire semantics under the 200ms turn cooldown (§218)',
   // that contract is intentionally gone. The fairness invariant it also guarded
   // (human and AI get identical processing) still holds — see
   // `tests/hold-fire3.test.ts` and `tests/fire-facing.test.ts`.
+  // eslint-disable-next-line bun:test/no-disabled-tests -- side-shot contract intentionally retired
   it.skip('real wiring: think lands the detour and the sim fires along the NEW dir, deferring the turn', () => {
     const { w, p } = stageWorld()
     const input = new GodAIInput(
@@ -233,6 +234,7 @@ describe('review P1: turn+fire semantics under the 200ms turn cooldown (§218)',
     expect(p.moving).toBe(false)
   })
 
+  // eslint-disable-next-line bun:test/no-disabled-tests -- side-shot contract intentionally retired
   it.skip('human turn+fire frame produces the byte-identical end state (no AI advantage)', () => {
     const { w, p, e } = stageWorld()
     const humanLike = {

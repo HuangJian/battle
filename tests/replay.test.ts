@@ -1,3 +1,4 @@
+import type { WorldSnapshot } from '../src/snapshot/types'
 import { describe, it, expect } from 'bun:test'
 import { World } from '../src/game/World'
 import { Simulation } from '../src/game/Simulation'
@@ -273,7 +274,7 @@ describe('ReplayManager', () => {
     world.startGame('classic', world.themeKey, 0)
     const initial = JSON.parse(JSON.stringify({ stageIndex: 0, score: 0 }))
     // minimal snapshot stand-in (ReplayManager only stores it)
-    const snapshot = initial as any
+    const snapshot = initial as unknown as WorldSnapshot
     const frames = packFrames(SAMPLE_FRAMES)
     const metadata = {
       stage: 0,
@@ -300,49 +301,12 @@ describe('ReplayManager', () => {
   it('create() records v3 for a coop (dual-stream) recording', () => {
     const mgr = new ReplayManager({ now: () => 0 })
     const frames = packFrames(SAMPLE_FRAMES, SAMPLE_FRAMES)
-    const replay = mgr.create('clear', {} as any, frames, SAMPLE_FRAMES.length, {
-      stage: 0,
-      stageName: '',
-      difficulty: '',
-      lives: 0,
-      playerLevel: 0,
-      score: 0,
-      killCount: 0,
-      enemiesTotal: 0,
-      playTimeMs: 0,
-    })
-    expect(frames[0]).toBe(FRAME_SCHEMA_VERSION)
-    expect(replay.schemaVersion).toBe(FRAME_SCHEMA_VERSION)
-    expect(mgr.canPlay(replay)).toBe(true)
-  })
-
-  it('canPlay() rejects replays with a wrong schema version (L3)', () => {
-    const mgr = new ReplayManager()
-    const good = mgr.create('clear', {} as any, packFrames(SAMPLE_FRAMES), SAMPLE_FRAMES.length, {
-      stage: 0,
-      stageName: '',
-      difficulty: '',
-      lives: 0,
-      playerLevel: 0,
-      score: 0,
-      killCount: 0,
-      enemiesTotal: 0,
-      playTimeMs: 0,
-    })
-    expect(mgr.canPlay(good)).toBe(true)
-    const bad = { ...good, schemaVersion: 0x99, frames: new Uint8Array([0x99, 0x00]) }
-    expect(mgr.canPlay(bad)).toBe(false)
-    expect(mgr.canPlay({ ...good, frames: new Uint8Array(0) } as any)).toBe(false)
-    // The BLOB is the gate, not the descriptive `schemaVersion` field: older
-    // builds stamped 0x02 on every replay including v1 blobs, and those files
-    // are perfectly playable. (DECISIONS #76)
-    expect(mgr.canPlay({ ...good, schemaVersion: FRAME_SCHEMA_VERSION })).toBe(true)
-  })
-
-  it('enforces retention policy (circular overwrite, favorited exempt)', () => {
-    const mgr = new ReplayManager({ now: () => 0 })
-    const make = (fav = false) => {
-      const r = mgr.create('clear', {} as any, packFrames(SAMPLE_FRAMES), SAMPLE_FRAMES.length, {
+    const replay = mgr.create(
+      'clear',
+      {} as unknown as WorldSnapshot,
+      frames,
+      SAMPLE_FRAMES.length,
+      {
         stage: 0,
         stageName: '',
         difficulty: '',
@@ -352,7 +316,66 @@ describe('ReplayManager', () => {
         killCount: 0,
         enemiesTotal: 0,
         playTimeMs: 0,
-      })
+      },
+    )
+    expect(frames[0]).toBe(FRAME_SCHEMA_VERSION)
+    expect(replay.schemaVersion).toBe(FRAME_SCHEMA_VERSION)
+    expect(mgr.canPlay(replay)).toBe(true)
+  })
+
+  it('canPlay() rejects replays with a wrong schema version (L3)', () => {
+    const mgr = new ReplayManager()
+    const good = mgr.create(
+      'clear',
+      {} as unknown as WorldSnapshot,
+      packFrames(SAMPLE_FRAMES),
+      SAMPLE_FRAMES.length,
+      {
+        stage: 0,
+        stageName: '',
+        difficulty: '',
+        lives: 0,
+        playerLevel: 0,
+        score: 0,
+        killCount: 0,
+        enemiesTotal: 0,
+        playTimeMs: 0,
+      },
+    )
+    expect(mgr.canPlay(good)).toBe(true)
+    const bad = { ...good, schemaVersion: 0x99, frames: new Uint8Array([0x99, 0x00]) }
+    expect(mgr.canPlay(bad)).toBe(false)
+    expect(
+      mgr.canPlay({ ...good, frames: new Uint8Array(0) } as unknown as Parameters<
+        typeof mgr.canPlay
+      >[0]),
+    ).toBe(false)
+    // The BLOB is the gate, not the descriptive `schemaVersion` field: older
+    // builds stamped 0x02 on every replay including v1 blobs, and those files
+    // are perfectly playable. (DECISIONS #76)
+    expect(mgr.canPlay({ ...good, schemaVersion: FRAME_SCHEMA_VERSION })).toBe(true)
+  })
+
+  it('enforces retention policy (circular overwrite, favorited exempt)', () => {
+    const mgr = new ReplayManager({ now: () => 0 })
+    const make = (fav = false) => {
+      const r = mgr.create(
+        'clear',
+        {} as unknown as WorldSnapshot,
+        packFrames(SAMPLE_FRAMES),
+        SAMPLE_FRAMES.length,
+        {
+          stage: 0,
+          stageName: '',
+          difficulty: '',
+          lives: 0,
+          playerLevel: 0,
+          score: 0,
+          killCount: 0,
+          enemiesTotal: 0,
+          playTimeMs: 0,
+        },
+      )
       if (fav) mgr.toggleFavorite(r.id)
       return r
     }

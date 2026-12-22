@@ -70,7 +70,7 @@ function aggregate(
   }
   const dist = counts.map((c) => (frames ? c / frames : 0))
   const prop = counts.map((c) => c / counts.length)
-  void prop // dist suffices for the report
+  Boolean(prop) // dist suffices for the report
   return {
     counts,
     dist,
@@ -203,7 +203,7 @@ function main(): void {
     process.stderr.write(
       `[intent-probe] ${spec.name}: ${wins}/${games} wins (${(wins / games) * 100}%), intent frames=${replanTraces.reduce((a, t) => a + t.length, 0)} in ${(elapsed / 1000).toFixed(1)}s\n`,
     )
-    void isWinOnly
+    Boolean(isWinOnly)
     return {
       name: spec.name,
       weightsPath: spec.weightsPath,

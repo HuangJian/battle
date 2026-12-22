@@ -376,7 +376,7 @@ export function runCounterfactualGame(
   let prevGoalCol = -1
   let prevGoalTick = 0
   let switches = 0
-  let prevArrived = false
+  let prevArrived
   let truncatedTotal = 0
   let totalCands = 0
   let t = 0
@@ -516,7 +516,7 @@ export function runCounterfactualGame(
     obsList.push(obsCopy)
     scalarList.push(scalarsCopy)
     injectList.push(inject)
-    void prevArrived
+    Boolean(prevArrived)
   }
 
   return {

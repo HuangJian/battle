@@ -116,13 +116,16 @@ export function decodeStageGrid(
     try {
       json = JSON.parse(raw) as StageJson
     } catch (e) {
-      throw new Error(`decodeStageGrid: stageJson 不是合法 JSON（stage ${stageId}）: ${e}`)
+      throw new Error(
+        `decodeStageGrid: stageJson 不是合法 JSON（stage ${stageId}）: ${e as string}`,
+        { cause: e },
+      )
     }
   } else json = raw
 
   const grid = json.grid
   // tiles26 直传（EvalBench 阶梯）：跳过 13×13 校验与 decodeLevel。
-  let tiles: string[] | null = null
+  let tiles: string[] | null
   if (json.tiles26 !== undefined) {
     const t26 = json.tiles26
     const okChars = /^[.bswfiE]{26}$/

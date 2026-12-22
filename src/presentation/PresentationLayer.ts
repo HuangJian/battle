@@ -221,7 +221,7 @@ export class PresentationLayer {
     // Two passes: setting HUD/footer widths can change their heights (e.g. the
     // footer wraps to two lines on narrow screens), which feeds back into the
     // available height. Apply widths once, re-measure, recompute. Converges.
-    let side = 1
+    let side
     for (let pass = 0; pass < 2; pass++) {
       const hudH = hud.offsetHeight
       const footerH = footer.offsetHeight

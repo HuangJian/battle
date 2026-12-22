@@ -559,8 +559,8 @@ export class StanceSelector {
   }
 
   private faceScaleFor(player: Tank, enemy: Tank): number {
-    void enemy
-    void player
+    Boolean(enemy)
+    Boolean(player)
     return this.deps.soloHuntActive() ? 8 : this.opts.huntFaceWeight
   }
 

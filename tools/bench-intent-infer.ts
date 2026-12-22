@@ -65,7 +65,7 @@ function buildRandomIntentModel(): StudentModel {
   params['anchor_head.bias'] = randLayer(rand, [16])
   // P3-4 一致性保证：student_model.py 的 kaiming 初始化同样跟踪了这些形状；
   // 这里只测算术成本，无需真实训练权重。
-  void H2
+  Boolean(H2)
   return new StudentModel(params, { h: H, d: D }, true)
 }
 

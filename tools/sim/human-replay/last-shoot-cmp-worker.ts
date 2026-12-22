@@ -3,7 +3,7 @@ import { runCmp, type CmpRow, type CmpTask } from './last-shoot-cmp-run'
 
 self.onmessage = (event: MessageEvent<CmpTask>) => {
   const task = event.data
-  let row: CmpRow | null = null
+  let row: CmpRow | null
   try {
     row = runCmp(task)
   } catch (err) {

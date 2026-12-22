@@ -123,7 +123,7 @@ function downwardStrikeColumn(world: World, t: Tank): boolean {
 const TURN_DIRS: readonly Direction[] = ['up', 'down', 'left', 'right']
 let turnMaskTiles: TileMap | null = null
 let turnMaskRev = -1
-let turnMask = new Uint8Array(GRID * GRID)
+const turnMask = new Uint8Array(GRID * GRID)
 const turnDist = new Uint8Array(GRID * GRID * 4)
 const turnDeque = new Int32Array(GRID * GRID * 4 * 8)
 

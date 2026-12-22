@@ -112,8 +112,8 @@ describe('export CLI（集成：自生成 fixture replay）', () => {
     for (const d of tmpRoots) rmSync(d, { recursive: true, force: true })
   })
 
-  function readManifests(dir: string): any[] {
-    const out: any[] = []
+  function readManifests(dir: string): Record<string, unknown>[] {
+    const out: Record<string, unknown>[] = []
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       if (!e.isDirectory()) continue
       const mp = join(dir, e.name, 'manifest.json')
@@ -144,7 +144,7 @@ describe('export CLI（集成：自生成 fixture replay）', () => {
     expect(p.exitCode).toBe(0)
     const ms = readManifests(dir)
     expect(ms.length).toBeGreaterThan(0)
-    for (const m of ms) {
+    for (const m of ms as { tickWindow: unknown; nSamples: number }[]) {
       expect(m.tickWindow).toEqual({ max: 600, dropTick0: true })
       expect(m.nSamples).toBeGreaterThan(0)
     }

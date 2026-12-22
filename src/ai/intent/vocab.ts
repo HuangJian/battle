@@ -425,7 +425,7 @@ export function segmentIntentSeq(seq: readonly (IntentId | null)[]): IntentSegme
   const resolved = [...seq]
 
   // B. reflex/shell 透明：向前继承；局首向后继承。
-  let firstIdx = resolved.findIndex((v) => v !== null)
+  const firstIdx = resolved.findIndex((v) => v !== null)
   if (firstIdx < 0) return []
   for (let i = 0; i < firstIdx; i++) resolved[i] = resolved[firstIdx]
   for (let i = firstIdx + 1; i < n; i++) if (resolved[i] === null) resolved[i] = resolved[i - 1]

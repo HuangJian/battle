@@ -1,3 +1,5 @@
+import type { Direction } from '../../src/constants'
+import type { StageData } from '../../src/types'
 /**
  * collect-godai.ts — God-AI 作为「先行教师」采集 (obs, action) 数据集 (plan P1.5).
  *
@@ -63,7 +65,7 @@ type Outcome = 'stage_clear' | 'base_destroyed' | 'lives_exhausted' | 'timeout'
 
 function runOne(
   stageIdx: number,
-  stage: any,
+  stage: StageData,
   seed: number,
   difficulty: string,
   maxTicks: number,
@@ -92,7 +94,7 @@ function runOne(
 
   const encoder = new ObsEncoder()
   const acc = newAcc()
-  let prevDir: any = null
+  let prevDir: Direction | null = null
   let prevGuard = false
   let prevFrenzy = false
   let t = 0

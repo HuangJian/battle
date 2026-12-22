@@ -118,7 +118,7 @@ export function createShipLoop(opts: ShipLoopOptions): ShipLoop {
       data: JSON.stringify(chunk),
       timeout: 8000,
     })
-    let body: NotebookResponse | null = null
+    let body: NotebookResponse | null
     try {
       body = JSON.parse(res.responseText) as NotebookResponse
     } catch {

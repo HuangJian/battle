@@ -182,7 +182,7 @@ export async function stopAllManaged(): Promise<void> {
   }
   if (attempted === 0) info('账本中无进程记录（端口已由兜底清场处理）')
   // 提示 config 路径（日志可读性）
-  void CONFIG_PATH
+  Boolean(CONFIG_PATH)
 }
 
 /** 由 ProcSpec spawn 受管组件并登记（监督/重启/kill 的统一入口）。 */

@@ -67,6 +67,6 @@ describe('imminentMuzzleLane：即将开火的炮口线', () => {
     ;(enemy.aiState as { fireTimer?: number }).fireTimer = 0
     // 炮口 x 跨 col 6/7 ⇒ 落在 (7,8) 的足迹也要判到
     expect(imminentMuzzleLane(world, { col: 7, row: 8 }, 8)).toBe(true)
-    void CELL
+    Boolean(CELL)
   })
 })

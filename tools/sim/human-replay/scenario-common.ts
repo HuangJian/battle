@@ -247,7 +247,7 @@ export function classifyShot(
     const tile = world.tileMap.grid[Math.floor(y / CELL)]![Math.floor(x / CELL)]!
     if (tile === 'brick') return 'carve'
     // 钢/水/基地不是砖：打到它们也是一次 shoot（shoot 不要求命中，只看站定开枪）。
-    void tile
+    Boolean(tile)
   }
   return 'shoot'
 }

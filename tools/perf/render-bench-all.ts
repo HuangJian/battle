@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- lint suppression: benchmark result JSON is dynamic */
 /**
  * render-bench-all.ts — scenario-per-process driver for render-bench.
  *

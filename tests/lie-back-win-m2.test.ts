@@ -1,3 +1,4 @@
+import type { IntelligenceConfig } from '../src/ai/types'
 import { describe, it, expect } from 'bun:test'
 import { World } from '../src/game/World'
 import { GodAIInput, DEFAULT_GOD_AI_PARAMS } from '../src/ai/GodAIInput'
@@ -126,7 +127,7 @@ describe('perceive() — closest player detection', () => {
     reactionTime: 0,
     aimError: 0,
     routeNoise: 0,
-    weights: {} as any,
+    weights: {} as IntelligenceConfig['weights'],
   }
 
   it('single player mode: perceive uses world.player', () => {
@@ -300,11 +301,11 @@ describe('WorldSnapshot — backward compat (frenzy fields removed)', () => {
     const world = makeWorld()
     const snap = cloneWorld(world)
     // New snapshots should NOT have the old World-level frenzy fields.
-    expect((snap as any).frenzyTimer).toBeUndefined()
-    expect((snap as any).frenzyShotsLeft).toBeUndefined()
-    expect((snap as any).frenzyLastFire).toBeUndefined()
-    expect((snap as any).frenzyInterval).toBeUndefined()
-    expect((snap as any).frenzyDir).toBeUndefined()
+    expect((snap as unknown as Record<string, unknown>).frenzyTimer).toBeUndefined()
+    expect((snap as unknown as Record<string, unknown>).frenzyShotsLeft).toBeUndefined()
+    expect((snap as unknown as Record<string, unknown>).frenzyLastFire).toBeUndefined()
+    expect((snap as unknown as Record<string, unknown>).frenzyInterval).toBeUndefined()
+    expect((snap as unknown as Record<string, unknown>).frenzyDir).toBeUndefined()
     // Core fields should still be present.
     expect(snap.frenzyStock).toBe(0)
     expect(snap.guardStock).toBe(0)
@@ -332,7 +333,7 @@ describe('WorldSnapshot — backward compat (frenzy fields removed)', () => {
     const world = makeWorld()
     const snap = cloneWorld(world)
     // Remove frenzy fields to simulate a snapshot from a version before M1.
-    const rest = { ...snap } as any
+    const rest = { ...snap } as unknown as WorldSnapshot
     delete rest.frenzyTimer
     delete rest.frenzyShotsLeft
     delete rest.frenzyLastFire
@@ -402,7 +403,7 @@ describe('WorldSnapshot — backward compat (frenzy fields removed)', () => {
     const world = makeWorld()
     const snap = cloneWorld(world)
     // Simulate an old snapshot missing all coop fields.
-    const oldSnap = { ...snap } as any
+    const oldSnap = { ...snap } as unknown as WorldSnapshot
     delete oldSnap.coop
     delete oldSnap.player2
     delete oldSnap.lives2

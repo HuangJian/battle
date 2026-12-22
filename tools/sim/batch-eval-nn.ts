@@ -42,7 +42,7 @@ import { join, dirname } from 'path'
 
 // 尺寸：GRID=26tiles=13cells，arena 内场 14tiles=7cells，偏移 3cells
 // 钢墙 2tile 厚（cells 0-2 和 10-12 全钢），内场 open 7cells（cells 3-9）
-function makeArenaGrid(enemyCount: number): any {
+function makeArenaGrid(enemyCount: number): { count: number; [k: string]: unknown } {
   const grid: number[][] = []
   for (let r = 0; r < 13; r++) {
     const row: number[] = []
@@ -67,11 +67,20 @@ function makeArenaGrid(enemyCount: number): any {
   }
 }
 
-function parseJsonc(text: string): any {
+interface CourseCfg {
+  stage?: { count?: number }
+  count?: number
+  bc?: string
+  difficulty?: string
+  max_ticks?: number
+  player?: { lives?: number; level?: number }
+  [k: string]: unknown
+}
+function parseJsonc(text: string): CourseCfg {
   // 去掉注释 + 尾部逗号（JSONC 兼容）
   let cleaned = text.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')
   cleaned = cleaned.replace(/,(\s*[}\]])/g, '$1') // 去掉数组/对象末尾逗号
-  return JSON.parse(cleaned)
+  return JSON.parse(cleaned) as CourseCfg
 }
 
 function parseSeedsSummary(lines: string[]): {
@@ -249,7 +258,9 @@ Options:
             const all = (stdout + stderr).split('\n')
             try {
               writeFileSync(join(outDir, `e${enemyCount}_${b.start}-${b.end}.log`), stdout + stderr)
-            } catch {}
+            } catch {
+              // log write is best-effort; do not fail the parse on it
+            }
             resolve(parseSeedsSummary(all))
           })
           proc.on('error', () => resolve({ games: 0, wins: 0, kills: 0, ticks: 0 }))

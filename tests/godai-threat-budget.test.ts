@@ -323,11 +323,13 @@ describe('determinism & purity (§5.4)', () => {
     const w = buildWorld(7)
     const p = placePlayer(w, 8, 8, 'up')
     const e = addEnemy(w, 12, 24, 'power')
-    const before = JSON.stringify({ ...w, rng: undefined })
+    const before = JSON.stringify({ ...Object.assign(Object.create(null), w), rng: undefined })
     const a = killAssessment(w, p, e)
     const b = killAssessment(w, p, e)
     expect(a).toEqual(b)
-    expect(JSON.stringify({ ...w, rng: undefined })).toBe(before)
+    expect(JSON.stringify({ ...Object.assign(Object.create(null), w), rng: undefined })).toBe(
+      before,
+    )
   })
 
   it('consumes no World RNG (rng state identical after calls)', () => {

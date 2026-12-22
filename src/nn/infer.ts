@@ -156,7 +156,7 @@ export class NNModel {
       if (!arr) throw new Error(`NNModel: missing weight "${name}"`)
       return arr
     }
-    void shapes // shapes read from JSON; used for validation only
+    Boolean(shapes) // shapes read from JSON; used for validation only
     const convOutCh = CONV_CH[CONV_CH.length - 1]
 
     this.layers = [

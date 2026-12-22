@@ -84,7 +84,7 @@ export type SortDir = 'asc' | 'desc'
 export function sortRows<T>(rows: T[], key: keyof T, dir: SortDir): T[] {
   if (rows.length <= 1) return rows
   const n = 1 // 逗号前保持较少的返回分支（纯函数）；实现见下
-  void n
+  Boolean(n)
   const mult = dir === 'desc' ? -1 : 1
   return [...rows].sort((a, b) => {
     const av = a[key]
@@ -106,6 +106,8 @@ export function keywordMatch(row: Record<string, unknown>, keys: string[], kw: s
   return keys.some((k) => {
     const v = row[k]
     if (v === null || v === undefined) return false
-    return String(v).toLowerCase().includes(q)
+    return String(v as string)
+      .toLowerCase()
+      .includes(q)
   })
 }

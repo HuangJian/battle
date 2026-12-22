@@ -682,7 +682,7 @@ export function runGameTask(task: GameTask): GameRow {
   const baseHits: string[] = []
   /** 连续「目标层有目标、执行器却无目标可执行」的拍数：冻结恢复用（见 `HOLD_REINJECT_TICKS`）。 */
   let holdRun = 0
-  let k = 0
+  let k
   for (k = 1; k <= ruleBudget; k++) {
     if (w.fireDone > fireDoneSeen) {
       fireDoneSeen = w.fireDone

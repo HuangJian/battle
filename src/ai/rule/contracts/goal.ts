@@ -63,7 +63,7 @@ export interface GoalPlan {
   /** 已排序/去重/互斥。 */
   goals: GoalTokenLike[]
   signature: string
-  reason: FreezeReason | string
+  reason: string
   /** 冰期兼容字段（GoalDispatcher 需要）：phase / detour 原样保留。 */
   phase?: FreezePhase
   detour?: { cell: number; itemId: number }

@@ -135,11 +135,12 @@ describe('准入排队：池满时等空槽，而不是立刻 503', () => {
     expect(await gate.acquire()).toBe('admitted')
 
     const admitted: number[] = []
+    let maxActiveSeen = 0
     const pending = Array.from({ length: 5 }, (_, i) =>
       gate.acquire().then((r) => {
         if (r === 'admitted') {
           admitted.push(i)
-          expect(gate.active()).toBeLessThanOrEqual(2)
+          maxActiveSeen = Math.max(maxActiveSeen, gate.active())
         }
         return r
       }),
@@ -154,6 +155,7 @@ describe('准入排队：池满时等空槽，而不是立刻 503', () => {
     const results = await Promise.all(pending)
     expect(results.every((r) => r === 'admitted')).toBe(true)
     expect(admitted).toEqual([0, 1, 2, 3, 4])
+    expect(maxActiveSeen).toBeLessThanOrEqual(2)
     expect(gate.active()).toBe(2)
     expect(c.pending()).toBe(0)
   })

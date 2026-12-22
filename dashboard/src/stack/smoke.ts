@@ -113,7 +113,7 @@ export function weightsSmoke(weightsPath: string, required: boolean): SmokeItem 
       name: `权重文件 ${path.basename(weightsPath)}`,
       passed: false,
       fatal: true,
-      detail: `解析失败: ${e instanceof Error ? e.message : e}`,
+      detail: `解析失败: ${e instanceof Error ? e.message : (e as string)}`,
     }
   }
 }
@@ -152,7 +152,7 @@ async function pollAsyncResult(
       if (rResp.status === 200) return await rResp.arrayBuffer()
       if (rResp.status === 500) {
         const body = (await rResp.json()) as Record<string, unknown>
-        fail(`${node.id} 任务失败: ${body.error}`)
+        fail(`${node.id} 任务失败: ${body.error as string}`)
         return null
       }
       // 202 = 仍在跑，404 = 过期；继续轮询直到超时
@@ -264,10 +264,12 @@ export async function rolloutSmokeNode(
     const { manifest, fileCount } = peekContainer(resultBuf)
     const outcome = manifest.outcome ?? '?'
     const ticks = manifest.ticks ?? 0
-    ok(`${node.id} rollout 冒烟通过: outcome=${outcome} ticks=${ticks} files=${fileCount}`)
+    ok(
+      `${node.id} rollout 冒烟通过: outcome=${outcome as string} ticks=${ticks as number} files=${fileCount}`,
+    )
     return true
   } catch (e) {
-    fail(`${node.id} rollout 冒烟失败: ${e}`)
+    fail(`${node.id} rollout 冒烟失败: ${e as string}`)
     return false
   }
 }

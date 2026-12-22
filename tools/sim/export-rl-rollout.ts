@@ -1,3 +1,5 @@
+import type { InputLike } from '../../src/game/Input'
+import type { StageData } from '../../src/types'
 /**
  * export-rl-rollout.ts — RL on-policy rollout collector (R3: v7-aligned reward).
  *
@@ -548,11 +550,11 @@ export function loadInitSnapshot(
   opts: { stageIdx: number; maxTicks: number; k?: number },
 ): InitSnapshotFile {
   if (!existsSync(path)) throw new Error(`[init] 快照文件不存在：${path}`)
-  let raw: any
+  let raw: InitSnapshotFile
   try {
     raw = JSON.parse(readFileSync(path, 'utf8'))
   } catch (e) {
-    throw new Error(`[init] 快照不是合法 JSON：${path}（${(e as Error).message}）`)
+    throw new Error(`[init] 快照不是合法 JSON：${path}（${(e as Error).message}）`, { cause: e })
   }
   if (!raw || typeof raw !== 'object' || !raw.snapshot) {
     throw new Error(`[init] 快照缺 snapshot 字段：${path}`)
@@ -616,8 +618,13 @@ export function applyInitSnapshot(
   }
   world.rng.reseed(seed)
   world.difficultyKey = difficultyKey
-  world.difficulty = (DIFFICULTIES as any)[difficultyKey] ?? (DIFFICULTIES as any)['classic']
-  world.rules = (RULES as any)[difficultyKey] ?? DEFAULT_RULES
+  world.difficulty =
+    (DIFFICULTIES as Record<string, (typeof DIFFICULTIES)[keyof typeof DIFFICULTIES]>)[
+      difficultyKey
+    ] ??
+    (DIFFICULTIES as Record<string, (typeof DIFFICULTIES)[keyof typeof DIFFICULTIES]>)['classic']
+  world.rules =
+    (RULES as Record<string, (typeof RULES)[keyof typeof RULES]>)[difficultyKey] ?? DEFAULT_RULES
   if (livesOverride !== null) world.lives = livesOverride
   if (playerLevelOverride !== null) world.playerLevel = playerLevelOverride
 }
@@ -763,7 +770,7 @@ export function assertRolloutWeightsSchema(model: unknown): void {
 
 function runOne(
   stageIdx: number,
-  stage: any,
+  stage: StageData,
   seed: number,
   difficulty: string,
   maxTicks: number,
@@ -813,7 +820,7 @@ function runOne(
   // move 用哪套 decode（legacy 5 类含 STOP / v6 4 类无 STOP）。
   const v6 = model.usesHoldFire3 === true
   const scripted = new ScriptedInput(v6)
-  const sim = new Simulation(world, scripted as any)
+  const sim = new Simulation(world, scripted as InputLike)
   // arena 编号不得进入 loadStageData 的 stageIndex：index 进 killScore 的
   // 1.05^index 关卡缩放，而分数经 dropOnScoreMilestone 反哺玩法——index=1000
   // 时单杀得分 ~4e22，里程碑掉落循环 push ~1e18 个掉落物 → 内存耗尽段错误
@@ -888,7 +895,7 @@ function runOne(
   /** 每次哈希的决策样本数（64 × 11,492 B ≈ 735 KB/块）。 */
   const OBS_HASH_CHUNK = 64
   const obsEstSamples = Math.max(1, Math.ceil(Math.max(0, maxTicks - initTick) / decisionK) + 2)
-  let obsFlat: Uint8Array | null = obsHasher
+  const obsFlat: Uint8Array | null = obsHasher
     ? new Uint8Array(Math.min(OBS_HASH_CHUNK, obsEstSamples) * obsStride)
     : null
   let obsSamples = 0
@@ -1213,9 +1220,9 @@ function runOne(
     let hitThisTick = false
     for (const e of world.consumeEvents()) {
       if (e.type === 'tank_destroyed') {
-        if ((e as any).by === 'player' && tel.firstKillTick === undefined) tel.firstKillTick = t - 1
-        if ((e as any).tank?.isPlayer) tel.playerDeaths++
-        else if ((e as any).by === 'player' && (e as any).tank?.allegiance === 'enemy') {
+        if (e.by === 'player' && tel.firstKillTick === undefined) tel.firstKillTick = t - 1
+        if (e.tank?.isPlayer) tel.playerDeaths++
+        else if (e.by === 'player' && e.tank?.allegiance === 'enemy') {
           // 分敌种击杀（metrics v6）：只记玩家击杀敌车。AOE 走 SimulationPlayer /
           // SimulationEnemies 两条路径，都推 tank_destroyed 且带 kind。
           // ⚠ 已知例外（评审 P0，2026-09-16）：bomb 道具「清屏」
@@ -1224,11 +1231,11 @@ function runOne(
           //（实测 God AI 长局缺 11.6%、NN/ladder-c03 缺 ~1.4%；不守恒局 100% 拾取过 bomb）。
           // 奖励侧由 `x3-credit-p6` 公式末尾的残差桶按 basic 价补回；**不要**在 metrics
           // 侧试图"补齐"成相等——那会让口径与 `recordEnemyKill` 的真实计数分叉。
-          const ki = enemyKindIndex((e as any).tank.kind)
+          const ki = enemyKindIndex(e.tank.kind)
           if (ki >= 0) tel.killsByKind[ki]++
           // metrics v18：这一杀算不算「环内拦截」= 死者**此刻**在环内（`delete` 返回它是否在
           // 集合里，顺带把 id 摘掉）。出环后再杀的**不算**——那已经不是"打掉进来的敌人"。
-          if (ringIds.delete((e as any).tank.id)) tel.ringKilledCum++
+          if (ringIds.delete(e.tank.id)) tel.ringKilledCum++
         }
       } else if (e.type === 'player_hit') {
         tel.playerHits++
@@ -1289,7 +1296,7 @@ function runOne(
       } else if (e.type === 'powerup_collected') {
         collectedThisTick++
         tel.powerUpsCollected++
-        const put = (e as any).powerUp
+        const put = (e as unknown as Record<string, unknown>).powerUp
         if (put === 'star') tel.starsCollected++
         else if (put === 'bomb') tel.puGotBomb++
         else if (put === 'tank') tel.puGotTank++
@@ -1301,7 +1308,7 @@ function runOne(
         hitThisTick = true
         // B5：命中归属「本 tick 终态」的窗口（事件属 t-1，与 idx76 同一拍读数）。
         if (winKind === 'freeze' || winKind === 'propShield') tel.hitsInFreezeShieldWindow++
-        const ki = enemyKindIndex((e as any).targetKind)
+        const ki = enemyKindIndex(e.targetKind)
         if (ki >= 0) tel.hitsByKind[ki]++
         // ---- metrics v9：方位计数（plan/geo-threat-instrumentation.plan.md §1.1）----
         // V = 玩家格 − 受害敌格：受害人取**命中时刻快照**（事件字段；致死命中同 tick
@@ -1527,7 +1534,7 @@ function runOne(
       cellsVisited: tel.cellsVisited.size,
       deaths: [],
     } satisfies Omit<RunTelemetry, 'deaths'> & { deaths: never[] },
-  } as any
+  } as unknown as Parameters<typeof scoreRun>[0]
   const scored = scoreRun(scorable, RL_SCORE_CONFIG)
   // F3 终局锚点：base_destroyed 局 gatedScore ×= M（manifest.score 即 gated 值）。
   const gatedScore = outcome === 'base_destroyed' ? scored.score * BASE_LOSS_MULT : scored.score
@@ -1550,7 +1557,7 @@ function runOne(
   }
   // P1：replay 产物在局末统一落成同一份文本；full = null（旧路径零变化）。
   const rec = recorder?.finalize() ?? null
-  const stageName = String((stage as { name?: unknown })?.name ?? stageIdx)
+  const stageName = String(((stage as { name?: unknown })?.name ?? stageIdx) as string)
   const replayStage = customStage || isArenaId(stageIdx) ? 0 : stageIdx
   // 终局四态 → ReplayType 的唯一映射（历史 bug：此处曾写 `outcome === 'gameover'`，
   // 而 'gameover' 不是 outcome 取值 ⇒ lives_exhausted 局全被写成 'timeout'，
@@ -1827,7 +1834,7 @@ export function shardNpyEntries(
 /** bench / 进程内调用：与 CLI 同一 `runOne`（生产 sampler 仍 spawn 子进程）。 */
 export function runOneBench(
   stageIdx: number,
-  stage: any,
+  stage: StageData,
   seed: number,
   difficulty: string,
   maxTicks: number,

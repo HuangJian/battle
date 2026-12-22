@@ -180,4 +180,4 @@ function main(): void {
   }
 }
 
-await main()
+main()

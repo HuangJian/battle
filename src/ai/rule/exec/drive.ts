@@ -178,8 +178,8 @@ export function unlockStep(
   if (Math.abs(dc) + Math.abs(dr) > 6) return null
   // **只修「同列/同行差 1px」**（g111）：目标在正下/正上方（列差 ≤1）⇒ 只横挪 1px、只认上/下解；
   // 目标在正左/右（行差 ≤1）⇒ 只纵挪、只认左/右解。斜向/追击不碰（全向版 35 局翻转、净 −7）。
-  let steps: readonly Direction[] = []
-  let aims: readonly Direction[] = []
+  let steps: readonly Direction[]
+  let aims: readonly Direction[]
   if (Math.abs(dc) <= 1) {
     steps = ['left', 'right']
     aims = ['up', 'down']

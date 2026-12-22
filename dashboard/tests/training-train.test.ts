@@ -82,7 +82,7 @@ describe('train script resolution (dashboard/src/launch/cli.ts, DECISIONS §324)
   })
   it('空 --script 必填报错（不再替操作员猜；默认值是已退役入口）', () => {
     let code = 0
-    const origExit = process.exit
+    const origExit = process.exit.bind(process)
     process.exit = ((c: number) => {
       code = c
       throw new Error('exit')
@@ -101,7 +101,7 @@ describe('train script resolution (dashboard/src/launch/cli.ts, DECISIONS §324)
   it('rejects traversal / absolute / drive paths with exit 2', () => {
     for (const bad of ['../evil.py', 'C:\\evil.py', '/abs/evil.py', 'a/../b.py']) {
       let code = 0
-      const origExit = process.exit
+      const origExit = process.exit.bind(process)
       process.exit = ((c: number) => {
         code = c
         throw new Error('exit')

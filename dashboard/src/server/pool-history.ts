@@ -1229,7 +1229,7 @@ interface StreamState {
 
 const EMPTY_IT_SET: ReadonlySet<number> = new Set()
 
-let streams = new Map<string, StreamState>()
+const streams = new Map<string, StreamState>()
 
 /** 游标读：从 `offset` 起**只读增量字节**（分块 `readSync` + 按换行切行，**不 `split`**）。
  *

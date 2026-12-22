@@ -32,7 +32,7 @@ function make(params: Partial<typeof DEFAULT_GOD_AI_PARAMS> = {}): {
   clearArena(world)
   const input = new GodAIInput(world, { ...DEFAULT_GOD_AI_PARAMS, ...params })
   input.reset()
-  void new Simulation(world, new Input())
+  new Simulation(world, new Input())
   return { world, input }
 }
 

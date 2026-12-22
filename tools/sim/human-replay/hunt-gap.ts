@@ -544,7 +544,7 @@ function runArmHunt(
   let lastSignX = 0
   let lastSignY = 0
   let dry = 0
-  let k = 0
+  let k
   const finalize = (): HuntMetrics => {
     m.endState = world.state
     m.baseDead = world.tileMap.isBaseDestroyed()
@@ -1448,8 +1448,8 @@ async function parentMain(): Promise<void> {
       stderr: 'inherit',
       windowsHide: true,
     })
-    proc.stdin.write(chunk.join('\n') + '\n')
-    proc.stdin.end()
+    void proc.stdin.write(chunk.join('\n') + '\n')
+    void proc.stdin.end()
     return proc
   })
   const texts = await Promise.all(procs.map((p) => new Response(p.stdout).text()))

@@ -102,11 +102,11 @@ function dump(stageIdx: number, seed: number): void {
     const enemies = world.tanks.filter((t) => t.alive && !t.isPlayer).length
     const ebullets = world.bullets.filter((b) => b.alive && !b.isPlayer).length
     const pbullets = world.bullets.filter((b) => b.alive && b.isPlayer).length
-    const state = (world as any).state
+    const state = (world as unknown as Record<string, unknown>).state
 
     // Compact signature: tick|px,py|dir|fire|moveDir|enemies|ebullets|pbullets|state
     console.log(
-      `${tick}|${px},${py}|${p?.dir ?? '?'}|${input._fire ? 'F' : '.'}|${input._moveDir ?? '-'}|e${enemies}|eb${ebullets}|pb${pbullets}|${state}`,
+      `${tick}|${px},${py}|${p?.dir ?? '?'}|${input._fire ? 'F' : '.'}|${input._moveDir ?? '-'}|e${enemies}|eb${ebullets}|pb${pbullets}|${state as string}`,
     )
 
     if (state === 'gameover' || state === 'stageclear') break

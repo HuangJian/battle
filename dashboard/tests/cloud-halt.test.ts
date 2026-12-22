@@ -164,7 +164,7 @@ describe('共享 hub 的停机达令按课程下发（2026-09-18 单隧道）', 
         '/admin/workers/halt',
       ])
     } finally {
-      srv.stop(true)
+      void srv.stop(true)
     }
   })
 
@@ -188,7 +188,7 @@ describe('共享 hub 的停机达令按课程下发（2026-09-18 单隧道）', 
       expect(halts?.a?.status).toBe('halted')
       expect(halts?.b).toBeUndefined()
     } finally {
-      srv.stop(true)
+      void srv.stop(true)
     }
   })
 })

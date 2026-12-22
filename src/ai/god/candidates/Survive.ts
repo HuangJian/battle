@@ -81,7 +81,9 @@ export function evalSurvive(self: GodAIInput, ctx: DecisionContext): boolean {
   self._fire = !onCooldown && self.shouldFireInDir(pcx, pcy, bestDir)
   recordBranch(self, 'survive')
   // Update the last-aim so the engine sees a coherent turn (same as T2b).
-  if (aimDir) void aimDir
+  if (aimDir) {
+    /* noop */
+  }
   return true
 }
 

@@ -264,7 +264,7 @@ export class ReplayBrowser {
 
     // Update storage size header.
     if (this.storageEl && this.callbacks.getStorageBytes) {
-      this.callbacks.getStorageBytes().then((bytes) => {
+      void this.callbacks.getStorageBytes().then((bytes) => {
         if (!this.storageEl) return
         this.storageEl.textContent = formatBytes(bytes)
       })
@@ -357,7 +357,7 @@ export class ReplayBrowser {
     input.multiple = true
     input.addEventListener('change', () => {
       for (const file of input.files ?? []) {
-        this.importFile(file)
+        void this.importFile(file)
       }
     })
     input.click()
@@ -393,7 +393,7 @@ export class ReplayBrowser {
       dragCount = 0
       overlay.style.display = 'none'
       for (const file of e.dataTransfer?.files ?? []) {
-        if (isReplayFilename(file.name)) this.importFile(file)
+        if (isReplayFilename(file.name)) void this.importFile(file)
       }
     })
   }

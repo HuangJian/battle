@@ -5,15 +5,15 @@ import { World } from '../../src/game/World'
 import { dodgeL0 } from '../../src/ai/rule/dodge-l0'
 import { makeArena } from '../../src/nn/arena-ladder'
 import { CELL, type Direction } from '../../src/constants'
-import type { Tank } from '../../src/types'
+import type { Tank, Bullet } from '../../src/types'
 
 // ============================================================
 // dodge-l0（plan/goal-nn-action.md 卡 A3，§3.5(e) 独立保底层）
 // ============================================================
 
 /** 最小敌方子弹 mock（dodgeL0 只读 alive/x/y/w/h/dir/allegiance）。 */
-function bullet(dir: Direction, x: number, y: number, speed = 4): any {
-  return { alive: true, x, y, w: 6, h: 6, dir, allegiance: 'enemy', speed }
+function bullet(dir: Direction, x: number, y: number, speed = 4): Bullet {
+  return { alive: true, x, y, w: 6, h: 6, dir, allegiance: 'enemy', speed } as unknown as Bullet
 }
 
 /** 装载 size-12 开放 arena 并把玩家放到指定格。 */

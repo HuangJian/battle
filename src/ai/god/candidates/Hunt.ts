@@ -573,7 +573,7 @@ function pickHuntMoveDir(
 ): void {
   const { p } = ctx
   // 2026-12-04 诊断：逐赋值点打标（params.huntMoveTag > 0 时才写，纯读不影响决策）。
-  let tag = 'unknown'
+  let tag
   // P3.1: recompute (same formula as selectHuntNavTarget — cheap, pure).
   const stuckAtCenter = manhattan(pc.col, pc.row, MAP_CENTER.col, MAP_CENTER.row) <= 2
   if (navStuck && !stuckAtCenter) {
@@ -819,7 +819,7 @@ function applyCloseCombatExposure(self: GodAIInput, ctx: DecisionContext): boole
 
 export function evalHunt(self: GodAIInput, ctx: DecisionContext): boolean {
   const { w, p, pcx, pcy, onCooldown, shielded } = ctx
-  void shielded
+  Boolean(shielded)
   // Far from target (>5 cells): A* pathfinding routes around walls via
   // corridors — essential for maze stages. A* finds the corridor, not the
   // direct path through walls.

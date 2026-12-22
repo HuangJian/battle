@@ -401,8 +401,8 @@ export function evaluateUnifiedCandidates(
   }
 
   // ---- candidate: intercept-base (approach the urgent threat) ----
-  let interceptValid = false
-  let interceptReason = ''
+  let interceptValid
+  let interceptReason
   if (alignedU && facingU && fireClearU && rayHit === 'none') {
     // Already holding the winning ray: this IS the interception — same
     // standing verdict as kill-current on the urgent threat. Review P1: the
@@ -428,7 +428,7 @@ export function evaluateUnifiedCandidates(
 
   // ---- candidate: clear-lane (§7.2 d: never a ring brick) ----
   let clearValid = false
-  let clearReason = ''
+  let clearReason
   let clearSlack = -Infinity
   let clearEta = NaN
   if (rayHit === 'brick') {
@@ -463,8 +463,8 @@ export function evaluateUnifiedCandidates(
 
   // ---- candidate: return-defense ----
   let returnValid = false
-  let returnReason = ''
-  let returnArrival = 0
+  let returnReason
+  let returnArrival
   {
     const etaA = playerActionEta(world, p, anchorCol, anchorRow, 'down', 1, _ETA)
     const arrival = etaA.nextLegalTurnEta + etaA.movementEta + etaA.aimAlignmentEta

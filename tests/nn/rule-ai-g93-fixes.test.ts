@@ -90,7 +90,7 @@ describe('Rule AI g93 炮口校验与边角互卡', () => {
     const { world, ctl } = makeCase(160)
     const p = world.player!
     const sim = new Simulation(world, ctl)
-    let dirs: (string | null)[] = []
+    const dirs: (string | null)[] = []
     for (let i = 0; i < 5; i++) {
       sim.tick()
       ctl.endFrame()
@@ -102,7 +102,7 @@ describe('Rule AI g93 炮口校验与边角互卡', () => {
     expect(world.bullets.some((b) => b.isPlayer && b.dir === 'down')).toBe(false)
     expect(dirs.some((d) => d === 'up' || d === 'right')).toBe(true)
     expect(dirs.some((d) => d === 'left' || d === 'down')).toBe(false)
-    void p
+    Boolean(p)
   })
 
   it('转向会 snap 进敌车边角时改向反方向移动，避免永久互卡且不对钢墙开火', () => {

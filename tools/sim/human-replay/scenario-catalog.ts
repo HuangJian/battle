@@ -531,7 +531,6 @@ function collectCandidates(
   // 走完，执行器有同样的开火机会，判据「新弹命中同一敌人」才有意义。
   if (ep) {
     episodes.push(ep)
-    ep = null
   }
   const hitOf = new Map<number, Hit>()
   for (const h of hits) hitOf.set(h.bulletId, h)
@@ -618,7 +617,7 @@ function buildAndWrite(
   humanPath: number[],
 ): string | null {
   const goals: ScenarioGoal[] = []
-  let success: ScenarioSuccess | null = null
+  let success: ScenarioSuccess | null
   let tier = c.tier
   let note: string | undefined
 
@@ -882,14 +881,14 @@ function main(): void {
   const counts: Record<string, Record<string, number>> = {}
   for (const cls of readdirSync(args.out)) {
     const clsDir = join(args.out, cls)
-    let tiers: string[] = []
+    let tiers: string[]
     try {
       tiers = readdirSync(clsDir)
     } catch {
       continue
     }
     for (const tier of tiers) {
-      let n = 0
+      let n
       try {
         n = readdirSync(join(clsDir, tier)).filter((f) => f.endsWith('.json.gz')).length
       } catch {
@@ -928,7 +927,8 @@ function main(): void {
   for (const cls of SCENARIO_CLASSES) {
     const byTier = counts[cls]
     if (!byTier) continue
-    for (const [tier, n] of Object.entries(byTier).sort()) lines.push(`| ${cls} | ${tier} | ${n} |`)
+    for (const [tier, n] of Object.entries(byTier).sort(([a], [b]) => a.localeCompare(b)))
+      lines.push(`| ${cls} | ${tier} | ${n} |`)
   }
   lines.push('', `候选 ${all.length} 条，抽样 ${picked.length} 条，写档 ${written} 个。`)
   writeFileSync(join(args.out, 'README.md'), lines.join('\n'), 'utf8')

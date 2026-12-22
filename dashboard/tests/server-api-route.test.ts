@@ -119,7 +119,7 @@ describe('console/api.routeAction', () => {
     const r2 = await postJson('setSamplingFmt', { value: 'auto' })
     expect(r2.ok).toBe(true)
     expect(loadConfig().rl.corpus_fmt_mode).toBeUndefined()
-    if (orig !== undefined) await postJson('setSamplingFmt', { value: String(orig) })
+    if (orig !== undefined) await postJson('setSamplingFmt', { value: String(orig as string) })
   })
 
   it('epoch 倍数：白名单外的值 → 400（auto 与面板挡位之外不猜）', async () => {
@@ -138,7 +138,7 @@ describe('console/api.routeAction', () => {
     const r2 = await postJson('setEpochMult', { value: 'auto' })
     expect(r2.ok).toBe(true)
     expect(loadConfig().rl.epoch_mult_mode).toBeUndefined()
-    if (orig !== undefined) await postJson('setEpochMult', { value: String(orig) })
+    if (orig !== undefined) await postJson('setEpochMult', { value: String(orig as string) })
   })
 
   it('非法模式值 → 动作失败', async () => {

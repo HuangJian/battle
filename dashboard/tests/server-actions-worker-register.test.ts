@@ -168,7 +168,7 @@ describe('registerPushWorker：ping 不通不拦登记（如实报告）', () =>
       expect(hits).toContain('POST /admin/push-workers')
     } finally {
       restore()
-      hub.stop(true)
+      void hub.stop(true)
       w.stop()
     }
   })

@@ -366,7 +366,7 @@ export const TRAINER_SCRIPT: Record<LockKind, string> = {
 
 /** 锁文件 → 持有人（`PID|EXE|TS`，兼容裸 PID）；不可读/残缺 → null。 */
 export function readLockHolder(lockPath: string): { pid: number; exe: string } | null {
-  let raw = ''
+  let raw
   try {
     raw = readFileSync(lockPath, 'utf-8').trim()
   } catch {
@@ -418,7 +418,7 @@ export async function releaseTrainerLock(
 ): Promise<string> {
   const script = TRAINER_SCRIPT[kind]
   if (!script) return ''
-  let safeCourse = ''
+  let safeCourse
   try {
     safeCourse = validateCourseName(course)
   } catch {
@@ -524,7 +524,7 @@ interface TempRoute {
  */
 function localHistoryMinutes(script: string, argvKey: string): number {
   const file = path.join(NN_TRAINING, 'tmp', 'temp-jobs', 'local-history.jsonl')
-  let raw = ''
+  let raw
   try {
     raw = readFileSync(file, 'utf8')
   } catch {
@@ -634,7 +634,7 @@ function tempSubmitCmd(
 function snapshotTmpMtimes(): Map<string, number> {
   const out = new Map<string, number>()
   const walk = (dir: string) => {
-    let entries: string[] = []
+    let entries: string[]
     try {
       entries = readdirSync(dir)
     } catch {
@@ -686,7 +686,7 @@ function quarantineFreshFiles(before: Map<string, number>, startTs: number, dest
   }
   // 新出现的文件（快照里没有的）也扫一遍
   const walk = (dir: string) => {
-    let entries: string[] = []
+    let entries: string[]
     try {
       entries = readdirSync(dir)
     } catch {
@@ -716,7 +716,7 @@ function quarantineFreshFiles(before: Map<string, number>, startTs: number, dest
 export function latestTempRecord(
   dir: string = path.join(NN_TRAINING, 'tmp', 'temp-jobs'),
 ): Record<string, unknown> | null {
-  let files: string[] = []
+  let files: string[]
   try {
     files = readdirSync(dir).filter((f) => /^[0-9a-f]{16}\.json$/.test(f))
   } catch {
@@ -777,7 +777,7 @@ export async function launchTempJob(
       info('没有本地临时任务记录（tmp/temp-jobs/）')
       return { exitCode: 0, cmd: [], env: {} }
     }
-    const jid = String(rec.jid ?? '')
+    const jid = String((rec.jid ?? '') as string)
     const cfg = (() => {
       try {
         return loadConfig()
@@ -787,7 +787,9 @@ export async function launchTempJob(
     })()
     const base = String(cfg?.rl?.remote_hub_url ?? '')
     if (!base) {
-      info(`最近临时任务 jid=${jid} script=${String(rec.script ?? '')}；未配置 hub，请在控制台取消`)
+      info(
+        `最近临时任务 jid=${jid} script=${String((rec.script ?? '') as string)}；未配置 hub，请在控制台取消`,
+      )
       return { exitCode: 0, cmd: [], env: {} }
     }
     const token = String(cfg?.rl?.remote_token ?? '')

@@ -36,7 +36,7 @@ export type SimOutcome = 'stage_clear' | 'base_destroyed' | 'lives_exhausted' | 
  * 对 `world.state === 'gameover'` 的摆动判定（`isBaseDestroyed() ? 'base' : 'died'`）一一对应。
  * 未知值一律落 `'timeout'`（`ReplayType` 只有四态，不能抛）。
  */
-export function replayTypeFromOutcome(outcome: SimOutcome | string): ReplayType {
+export function replayTypeFromOutcome(outcome: string): ReplayType {
   if (outcome === 'stage_clear') return 'clear'
   if (outcome === 'base_destroyed') return 'base'
   if (outcome === 'lives_exhausted') return 'died'

@@ -47,7 +47,7 @@ function setupWorld(difficulty: 'classic' | 'hard'): { world: World; input: GodA
   // Brick wall at col 7, rows 9-11: caps freeDist('right') at 16px without
   // blocking canMoveDir('right') (destination rect = cols 5-6).
   for (const r of [9, 10, 11]) world.tileMap.grid[r][7] = 'brick'
-  void sim
+  Boolean(sim)
   return { world, input }
 }
 

@@ -95,7 +95,7 @@ export async function stopComponent(key: Component, courseArg = ''): Promise<Act
       const shared = isSharedComponent(key)
       if (!known && key !== 'selfNode' && !shared) {
         const msg =
-          `${COMPONENT_LABELS[key]} 无注册且未指定课程——拒绝按端口兜底` +
+          `${COMPONENT_LABELS[key] as string} 无注册且未指定课程——拒绝按端口兜底` +
           '（多课程下按端口盲扫可能停错课）；请在指定课程后重试，或用「全部停止」'
         logWarn(`[console] ${msg}`)
         return done(false, msg)
@@ -109,7 +109,7 @@ export async function stopComponent(key: Component, courseArg = ''): Promise<Act
     const notes = await releaseLocks(course || entry?.course || '')
     return done(true, `${COMPONENT_LABELS[key]} 未在运行${notes}`)
   } catch (e) {
-    return done(false, `停止失败: ${e instanceof Error ? e.message : e}`)
+    return done(false, `停止失败: ${e instanceof Error ? e.message : (e as string)}`)
   } finally {
     release(bk)
   }
@@ -122,7 +122,7 @@ export async function stopAll(): Promise<ActionResult> {
     await stopAllManaged()
     return done(true, '已停止全部受管进程')
   } catch (e) {
-    return done(false, `停止失败: ${e instanceof Error ? e.message : e}`)
+    return done(false, `停止失败: ${e instanceof Error ? e.message : (e as string)}`)
   } finally {
     release('stop:all')
   }

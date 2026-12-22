@@ -170,17 +170,17 @@ function main(): void {
       let t = 0
       while (t < maxTicks) {
         if (decisionDue(t, world, gate, gateCfg)) {
-          let t0 = performance.now()
+          const t0 = performance.now()
           enc.encode(world)
-          let t1 = performance.now()
+          const t1 = performance.now()
           computePolicyExtra(world, extra)
-          let t2 = performance.now()
+          const t2 = performance.now()
           model.forward(enc.obs, enc.scalars)
-          let t3 = performance.now()
+          const t3 = performance.now()
           if (hasTower) {
             spatialTowerForward(bufA, projW, projB, fcW, fcB, zBuf, vecBuf, towerOut)
           }
-          let t4 = performance.now()
+          const t4 = performance.now()
           add(tEnc, (t1 - t0) * 1000)
           add(tExtra, (t2 - t1) * 1000)
           add(tFwd, (t3 - t2) * 1000)

@@ -1,3 +1,4 @@
+import type { InputLike } from '../src/game/Input'
 /* gap-text-table: 把 gap2-compare 的全局表翻译成大白话 text 表格（reported-grade）。
  *
  * Usage:
@@ -107,7 +108,7 @@ const SPECS: Axis[] = [
 const pad = (s: string, w: number): string => (s.length >= w ? s : s + ' '.repeat(w - s.length))
 const rpad = (s: string, w: number): string => (s.length >= w ? s : ' '.repeat(w - s.length) + s)
 
-type Row = Record<string, any>
+type Row = Record<string, number>
 
 // 与 gap2-compare.ts 同义（~114-199 行）：分母 aliveTicks，null/非有限跳过。
 const rate = (r: Row, v: number | null | undefined): number | null =>
@@ -406,7 +407,7 @@ const meansMode = (args: string[]): void => {
   console.log('---- 大局（均值；通关为计数） ----')
   for (const c of cols) {
     const rs = c.rows
-    const clear = rs.filter((x) => x.outcome === 'clear').length
+    const clear = rs.filter((x) => (x.outcome as unknown as string) === 'clear').length
     console.log(
       tpad(c.label === '人' ? '通关' : `通关${c.label}`, NW) +
         tpad('', PW) +
@@ -638,7 +639,7 @@ const zero = (): Acc => ({
   distN: 0,
 })
 
-function run(world: any, input: any, total: number, a: Acc): void {
+function run(world: World, input: InputLike, total: number, a: Acc): void {
   const shield = createShieldWindow()
   let prevThreat = false
   let hitTick = -1
@@ -653,12 +654,13 @@ function run(world: any, input: any, total: number, a: Acc): void {
   const puPos = new Map<number, { x: number; y: number }>()
 
   const sim = new Simulation(world, input)
-  if (input.input2 !== undefined) sim.input2 = input.input2 ?? null
+  const ri = input as unknown as { input2?: InputLike | null; advance?: () => void }
+  if (ri.input2 !== undefined) sim.input2 = ri.input2 ?? null
   world.state = 'playing'
 
   while (a.ticks < total) {
     sim.tick()
-    if (typeof input.advance === 'function') input.advance()
+    if (typeof ri.advance === 'function') ri.advance()
     else if (typeof input.endFrame === 'function') input.endFrame()
     a.ticks++
     shield.update(world)
@@ -837,7 +839,7 @@ function run(world: any, input: any, total: number, a: Acc): void {
   }
 
   a.kills = world.killCount ?? 0
-  a.win = world.state === 'stageclear' ? 1 : 0
+  a.win = (world.state as string) === 'stageclear' ? 1 : 0
 }
 
 type Pair = { stage: number; seed: number }
@@ -846,22 +848,28 @@ type Pair = { stage: number; seed: number }
 const behaviorHuman = (files: string[]): Acc[] => {
   const out: Acc[] = []
   for (const fp of files) {
-    const parsed: any = parseReplayFile(readFileSync(fp, 'utf8'))
-    if (parsed.error || !parsed.replay) {
+    const parsed = parseReplayFile(readFileSync(fp, 'utf8'))
+    if ('error' in parsed || !('replay' in parsed)) {
       console.error(`FAIL ${fp}`)
       continue
     }
     const rp = parsed.replay
-    const md: any = rp.metadata ?? {}
-    const world = new World() as any
+    const md = rp.metadata ?? {}
+    const world = new World()
     world.rng.reseed(rp.seed)
     const dkey = md.difficulty || 'classic'
     world.difficultyKey = dkey
-    world.difficulty = (DIFFICULTIES as any)[dkey] ?? (DIFFICULTIES as any)['classic']
-    world.rules = (RULES as any)[dkey] ?? DEFAULT_RULES
-    world.loadStageData((STAGES as any[])[md.stage] ?? (STAGES as any[])[0], 0)
+    world.difficulty =
+      (DIFFICULTIES as Record<string, (typeof DIFFICULTIES)[keyof typeof DIFFICULTIES]>)[dkey] ??
+      (DIFFICULTIES as Record<string, (typeof DIFFICULTIES)[keyof typeof DIFFICULTIES]>)['classic']
+    world.rules =
+      (RULES as Record<string, (typeof RULES)[keyof typeof RULES]>)[dkey] ?? DEFAULT_RULES
+    world.loadStageData(
+      (STAGES as (typeof STAGES)[number][])[md.stage] ?? (STAGES as (typeof STAGES)[number][])[0],
+      0,
+    )
     restoreWorld(world, rp.initialSnapshot)
-    const input: any = new ReplayInput(rp.frames)
+    const input = new ReplayInput(rp.frames)
     const a = zero()
     a.files = fp
     a.stage = md.stage
@@ -881,21 +889,24 @@ const behaviorNn = (weights: string, pairs: Pair[]): Acc[] => {
       .join('\n')
       .replace(/,(\s*[}\]])/g, '$1'),
   )
-  const grids: Record<number, any> = {}
+  const grids: Record<number, unknown> = {}
   ;[2000, 2001, 2002, 2003].forEach((sid, i) => {
     grids[sid] = ladder.stages[i]
   })
   const out: Acc[] = []
   for (const pr of pairs) {
     const stage = decodeStageGrid(JSON.stringify(grids[pr.stage]), pr.stage, pr.seed)
-    const world = new World() as any
+    const world = new World()
     world.rng.reseed(pr.seed)
     world.difficultyKey = 'hard'
-    world.difficulty = (DIFFICULTIES as any)['hard']
-    world.rules = (RULES as any)['hard'] ?? DEFAULT_RULES
+    world.difficulty = (
+      DIFFICULTIES as Record<string, (typeof DIFFICULTIES)[keyof typeof DIFFICULTIES]>
+    )['hard']
+    world.rules =
+      (RULES as Record<string, (typeof RULES)[keyof typeof RULES]>)['hard'] ?? DEFAULT_RULES
     world.lives = 1
     world.playerLevel = 0
-    const input: any = new NNInput(world, { weightsPath: weights })
+    const input = new NNInput(world, { weightsPath: weights })
     world.loadStageData(stage, 0)
     input.reset()
     const a = zero()

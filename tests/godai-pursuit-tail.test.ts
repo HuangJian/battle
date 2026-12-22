@@ -63,7 +63,7 @@ function setupWorld(params: Partial<typeof DEFAULT_GOD_AI_PARAMS> = {}): {
   const sim = new Simulation(world, new Input())
   world.startGame('hard', 'modern', 0)
   clearArena(world)
-  void sim
+  Boolean(sim)
   world.enemiesRemaining = 20 // canHunt false → the normal nearest-chase branch
   input.hasBase = world.tileMap.hasBase()
   input.reset()
@@ -119,7 +119,7 @@ describe('§302: pursuit-tail ships ON (DECISIONS §304)', () => {
     const target = { col: 10, row: 5 }
     expect(pursuitTailDirImpl(input, p, { col: 5, row: 8 }, target, true)).toBeNull()
     expect(pursuitTailDirImpl(input, p, { col: 10, row: 12 }, target, false)).toBeNull()
-    void e
+    Boolean(e)
   })
 })
 

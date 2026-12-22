@@ -220,9 +220,9 @@ describe('§47 multiHunt 带门：只给「要拆家」的车排队', () => {
     const a = placeEnemy(w, 14, 22, 'basic', 'up')
     const b = placeEnemy(w, 15, 21, 'basic', 'up')
     const far = placeEnemy(w, 20, 5, 'basic', 'down')
-    void a
-    void b
-    void far
+    Boolean(a)
+    Boolean(b)
+    Boolean(far)
     // 缺省关：只有主 HUNT 一个槽
     expect(inferGoals(w, {}).filter((g) => g.type === GOAL_HUNT)).toHaveLength(1)
   })

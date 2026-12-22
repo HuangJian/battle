@@ -291,7 +291,7 @@ for (const f of files) {
   let shootGiven = 0
   let baseBy = ''
   let picks = ''
-  let k = 0
+  let k
   for (k = 1; k <= budget; k++) {
     const auto = inferGoals(w, {
       pickupRadius: args.pickup ? args.pickupRadius : 0,

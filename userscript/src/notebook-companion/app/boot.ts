@@ -126,7 +126,7 @@ const WRITER_KEY = 'bnc:writer'
 function randomTag(win: Window): string {
   const c = (win as unknown as { crypto?: { getRandomValues?: (a: Uint8Array) => void } }).crypto
   const buf = new Uint8Array(4)
-  let n = 0
+  let n
   if (typeof c?.getRandomValues === 'function') {
     c.getRandomValues(buf)
     n = ((buf[0]! << 24) | (buf[1]! << 16) | (buf[2]! << 8) | buf[3]!) >>> 0

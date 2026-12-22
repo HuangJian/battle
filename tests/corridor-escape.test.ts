@@ -34,7 +34,7 @@ function setupWorld(difficulty = 'classic'): World {
   for (const r of [24, 25]) {
     for (const c of [12, 13]) world.tileMap.grid[r][c] = 'base'
   }
-  void sim // suppress unused warning — we only need the world + its init side-effects
+  Boolean(sim) // suppress unused warning — we only need the world + its init side-effects
   return world
 }
 

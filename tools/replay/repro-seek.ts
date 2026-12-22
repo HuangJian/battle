@@ -1,3 +1,4 @@
+import type { InputLike } from '../../src/game/Input'
 /**
  * repro-seek.ts — reproduce the "drag the progress bar → replay desyncs" bug.
  *
@@ -44,10 +45,10 @@ function setup(text: string): { world: World; sim: Simulation; playback: Playbac
   world.loadStageData(stage, 0)
 
   const playback = new PlaybackController(replay)
-  playback.start(world, new Simulation(world, null as any))
+  playback.start(world, new Simulation(world, null as unknown as InputLike))
   // Note: PlaybackController.start swaps simulation.input itself; we need the
   // simulation instance it actually drives, so re-create around it.
-  const sim = (playback as any).simulation as Simulation
+  const sim = (playback as unknown as Record<string, unknown>).simulation as Simulation
   return { world, sim, playback }
 }
 

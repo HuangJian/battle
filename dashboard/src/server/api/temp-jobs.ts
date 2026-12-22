@@ -168,7 +168,7 @@ export function setTempJobArchived(
 
 /** 扫本地提交记录（纯 IO，目录可注入便于单测；坏记录跳过而不是抛）。 */
 export function scanTempJobRecords(dir: string = TEMP_JOBS_DIR): ScannedTempRecord[] {
-  let names: string[] = []
+  let names: string[]
   try {
     names = readdirSync(dir)
       .filter((n) => RECORD_NAME_RE.test(n))

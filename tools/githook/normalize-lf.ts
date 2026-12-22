@@ -194,7 +194,7 @@ function main(): number {
   const staged = new Set<string>()
   if (stagedIdx >= 0 && argv[stagedIdx + 1]) {
     const listFile = path.join(REPO_ROOT, argv[stagedIdx + 1]!)
-    let text = ''
+    let text
     try {
       text = fs.readFileSync(listFile, 'utf8')
     } catch {

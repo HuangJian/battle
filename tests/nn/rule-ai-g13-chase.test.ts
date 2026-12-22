@@ -79,6 +79,6 @@ describe('Rule AI g13 回放追击修复', () => {
     expect(stance).not.toBeNull()
     // 追击落点应在敌车当前行（12）之下，朝底行方向压过去，而不是停在更北的远程位。
     expect(stance!.row).toBeGreaterThan(12)
-    void far
+    Boolean(far)
   })
 })

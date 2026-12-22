@@ -215,7 +215,7 @@ export class IntentPlayer implements InputLike {
       }
     }
     this.lastIntentId.push(this.prevIntentId)
-    void MAX_ENEMIES_ALIVE
+    Boolean(MAX_ENEMIES_ALIVE)
   }
 
   /** 对齐（同行/列）即开火——stub 规则，M6 执行器接管 FireControl 语义。 */

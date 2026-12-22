@@ -239,9 +239,9 @@ export function failRecordEvent(
 ): ErrorEvent | null {
   const reason = String(rec.reason ?? '').trim()
   if (!reason) return null
-  const kind = String(rec.kind ?? '').trim()
+  const kind = String((rec.kind ?? '') as string).trim()
   const message = clip(kind ? `[${kind}] ${reason}` : reason, ERROR_MESSAGE_MAX)
-  const detail = clip(String(rec.detail ?? ''), ERROR_DETAIL_MAX)
+  const detail = clip(String((rec.detail ?? '') as string), ERROR_DETAIL_MAX)
   const parsed = parseTs(rec.ts, now)
   const at = meta?.at ?? parsed
   return {
@@ -281,7 +281,7 @@ export function scanHubJobEvents(now: number): ErrorEvent[] {
       if (seenFailJobs.has(key)) continue
       const p = path.join(root, jid, 'fail.json')
       let rec: FailRecord
-      let mtime = now
+      let mtime
       try {
         rec = JSON.parse(readFileSync(p, 'utf8')) as FailRecord
         mtime = statSync(p).mtimeMs

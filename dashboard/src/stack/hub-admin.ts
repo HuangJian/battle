@@ -31,7 +31,7 @@ import {
 } from '../web/view'
 
 /** GET 一个 hub 管理端点 → 解析后的 JSON；网络失败/非 2xx/坏 JSON → null。 */
-async function hubGet(url: string, token: string, timeoutMs: number): Promise<unknown | null> {
+async function hubGet(url: string, token: string, timeoutMs: number): Promise<unknown> {
   try {
     const resp = await fetch(url, {
       headers: { Authorization: `Bearer ${token}` },
@@ -63,7 +63,7 @@ export function hubCandidates(cfg: RlConfig, course: string): string[] {
     /* 账本不可读 → 只留槽位兜底 */
   }
   // 末位兜底 = **共享** hub 地址（2026-09-18）：一个进程服务所有课程，地址与 course 无关。
-  void course
+  Boolean(course)
   const fallback = sharedHubUrl(cfg)
   if (!seen.has(fallback)) out.push(fallback)
   return out

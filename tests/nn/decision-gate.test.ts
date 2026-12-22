@@ -75,7 +75,7 @@ function threat(
   to: number,
 ): void {
   enemy.alive = t >= from && t < to
-  void world
+  Boolean(world)
 }
 
 describe('decision-gate：配置与常量', () => {

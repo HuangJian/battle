@@ -161,7 +161,7 @@ describe('mirror sync（真临时目录）', () => {
     expect(readFileSync(dest, 'utf8')).toBe('a\nb\nc\n')
     expect(readMirrorMeta('c-missing').files['training_log.jsonl']?.bytes).toBe(6)
     expect(existsSync(path.join(LIB, 'c-missing', 'history'))).toBe(true)
-    void src
+    Boolean(src)
   })
 
   it('重写型：同内容不重写，内容变了整份替换', () => {

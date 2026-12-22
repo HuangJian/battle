@@ -706,7 +706,7 @@ function summarize(results: Result[]): ReportRow[] {
     else by.set(k, [r])
   }
   const rows: ReportRow[] = []
-  for (const [k, rs] of [...by.entries()].sort()) {
+  for (const [k, rs] of [...by.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     const [cls, tier] = k.split('/')
     const ok = rs.filter((r) => r.ok)
     const fails: Record<string, number> = {}
@@ -812,8 +812,8 @@ async function parentMain(): Promise<void> {
       stderr: 'inherit',
       windowsHide: true,
     })
-    proc.stdin.write(chunk.join('\n') + '\n')
-    proc.stdin.end()
+    void proc.stdin.write(chunk.join('\n') + '\n')
+    void proc.stdin.end()
     return proc
   })
   const texts = await Promise.all(procs.map((p) => new Response(p.stdout).text()))

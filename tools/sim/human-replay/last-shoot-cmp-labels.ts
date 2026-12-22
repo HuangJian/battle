@@ -5,7 +5,7 @@ export function shootSegmentsOf(
   labelsFile: string,
   maxTick: number,
 ): { start: number; end: number }[] {
-  let text = ''
+  let text
   try {
     text = readFileSync(labelsFile, 'utf8')
   } catch {

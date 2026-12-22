@@ -279,7 +279,7 @@ describe('native 选择链（T1′：native → wasm → TS）', () => {
     setNativeConvEnabled(false)
     try {
       const m = makeModel(1234)
-      expect(await runStudentFeatures(m)).toBe(true)
+      expect(runStudentFeatures(m)).toBe(true)
       expect(featuresEngine()).toBe('wasm')
       expect(nativeStatus().available).toBe(false)
     } finally {
@@ -416,7 +416,7 @@ describe('attestation 守卫（B2/B4）', () => {
       const m = makeModel(99)
       randInput(m, makeRng(3))
       // 生产入口（native 优先）必须仍然成功——但只能由 wasm 完成
-      expect(await runStudentFeatures(m)).toBe(true)
+      expect(runStudentFeatures(m)).toBe(true)
       expect(featuresEngine()).toBe('wasm')
       expect(nativeStatus().available).toBe(false)
       expect(nativeStatus().reason).toMatch(/attestation 失败/)

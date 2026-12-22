@@ -321,7 +321,15 @@ async function main(): Promise<void> {
     '|---|---|---|---|---|---|---|---|---|',
   ]
   for (const key of Object.keys(anchors)) {
-    const a = anchors[key] as any
+    const a = anchors[key] as {
+      winRate: number
+      kills: { mean: number; std: number }
+      shots: { mean: number }
+      deaths: { mean: number }
+      aliveTicks: { mean: number; median: number; p95: number }
+      variantWinStd: number
+      anchorUsable: boolean
+    }
     md.push(
       `| ${key} | ${a.winRate}% | ${a.kills.mean.toFixed(2)}±${a.kills.std.toFixed(2)} | ` +
         `${a.shots.mean.toFixed(1)} | ${a.deaths.mean.toFixed(2)} | ${a.aliveTicks.mean.toFixed(0)} | ` +

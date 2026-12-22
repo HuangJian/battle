@@ -72,7 +72,7 @@ function main(): void {
     else if (args[i] === '--lambda') lambda = parseFloat(args[++i])
   }
   // 两层遍历：根目录或 replanXX 分组子目录下的 cf_s* shard。
-  let shardDirs = readdirSync(dataDir).filter((d) => d.startsWith('cf_s'))
+  const shardDirs = readdirSync(dataDir).filter((d) => d.startsWith('cf_s'))
   if (shardDirs.length === 0) {
     for (const sub of readdirSync(dataDir)) {
       const subPath = join(dataDir, sub)

@@ -19,7 +19,7 @@ export interface OffscreenCanvasResult {
  * and can be passed to `ctx.drawImage()` as a source.
  */
 export function createOffscreenCanvas(w: number, h: number, scale?: number): OffscreenCanvasResult {
-  let canvas: any
+  let canvas: OffscreenCanvas | HTMLCanvasElement
   if (typeof OffscreenCanvas !== 'undefined') {
     canvas = new OffscreenCanvas(w, h)
   } else {

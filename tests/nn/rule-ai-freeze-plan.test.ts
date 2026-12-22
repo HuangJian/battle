@@ -104,7 +104,7 @@ describe('Rule AI 冰冻期规划', () => {
       shoot: false,
     })
     expect(goals2.some((g) => g.type === GOAL_PICKUP)).toBe(false)
-    void freeze
+    Boolean(freeze)
   })
 
   it('冰冻期敌车优先：威胁基地 > 下半区 > 其它', () => {

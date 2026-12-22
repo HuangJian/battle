@@ -40,7 +40,7 @@ function makeWorld(col = 6, row = 10, dist = 5): World {
   p.dir = 'up'
   p.nextFireInterval = 400
   p.lastFire = -9999
-  void dist
+  Boolean(dist)
   return world
 }
 

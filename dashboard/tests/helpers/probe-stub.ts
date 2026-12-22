@@ -44,7 +44,7 @@ export function probeStub(): ProbeStub {
   let hub = 0
   let hold = false
   globalThis.fetch = ((url: unknown, init?: RequestInit) => {
-    void init
+    Boolean(init)
     const u = String(url)
     if (u.endsWith('/v1/ping')) pings++
     if (u.includes('/admin/')) hub++

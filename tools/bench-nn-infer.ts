@@ -78,7 +78,7 @@ function main() {
   const model = buildModelFromText(text)
 
   console.log(
-    `[bench] model built: kind=${arch.kind ?? 'bc'} ` +
+    `[bench] model built: kind=${(arch.kind ?? 'bc') as string} ` +
       `inCh=${model.inCh} board=${model.board} scalar=${model.scalarDim}`,
   )
 

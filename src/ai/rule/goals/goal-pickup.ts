@@ -617,7 +617,7 @@ export function enemyBaseKillTicks(
           bulletSpeed,
       ),
     )
-    let approachTicks = 0
+    let approachTicks
     // 2026-12-22 修正（`accurate` 模式，仅 DEFEND 期 8 格高价值竞速使用）：`laneAhead` 对
     // 「朝向正前方任意砖/钢」都返回 wall，远在地图上半区、朝侧面打墙的车也会落进 wall
     // 分支并被当成「一发破墙就能打基地」（approach=0），使拆家耗时被严重低估（#2081：

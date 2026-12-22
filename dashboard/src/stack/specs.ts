@@ -437,7 +437,7 @@ export interface BcLoopSpecOpts {
 /** BC 课程编排器 spec：复用 trainingLoop 组件键（registry/监督/停止全链零改动），
  *  仅 cmd/哨兵分叉；日志沿用 training-loop.log（api.ts 组件表解析无需感知）。 */
 export function bcLoopSpec(cfg: RlConfig, s: BcLoopSpecOpts): ProcSpec {
-  void cfg
+  Boolean(cfg)
   const trainLog = path.join(LOG_DIR, s.course || 'nocourse', 'training-loop.log')
   const hubFlags = s.hubUrl ? ['--remote-hub-url', s.hubUrl] : []
   return {
@@ -524,7 +524,7 @@ export function trainerServeSpec(
   cfg: RlConfig,
   venv: { python: string; sitePackages: string },
 ): ProcSpec {
-  void cfg // 机器侧旋钮住 rl-config，由 python 开课时施加（不在命令行上）
+  Boolean(cfg) // 机器侧旋钮住 rl-config，由 python 开课时施加（不在命令行上）
   return {
     key: 'trainingLoop',
     name: 'trainer (共享：服务所有课程)',
@@ -566,7 +566,7 @@ export function trainerServeSpec(
 }
 
 export function trainingLoopSpec(cfg: RlConfig, s: TrainingLoopSpecOpts): ProcSpec {
-  void cfg
+  Boolean(cfg)
   const trainLog = path.join(LOG_DIR, s.course || 'nocourse', 'training-loop.log')
   const hubFlags = s.hubUrl ? ['--remote-hub-url', s.hubUrl] : []
   return {

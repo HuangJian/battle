@@ -446,7 +446,10 @@ function syntheticLabelReplay(frames: InputFrame[], withEnemy: boolean): string 
 }
 
 /** 跑标签产出器 CLI，返回逐拍标签与 manifest；用后清理临时目录。 */
-function runLabelExporter<T>(text: string, fn: (rows: LabelRow[], manifest: any) => T): T {
+function runLabelExporter<T>(
+  text: string,
+  fn: (rows: LabelRow[], manifest: Record<string, unknown>) => T,
+): T {
   const dir = mkdtempSync(join('tmp', 'rule-ai-labels-'))
   try {
     const input = join(dir, 'in.ndjson')

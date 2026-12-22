@@ -122,7 +122,7 @@ export function compactSnapshot(s: WinrateSnapshot, ctx: ReportMeta): CompactRun
     }
   }
   const ranAt: string = s.generatedAt || s.savedAt
-  void ctx
+  Boolean(ctx)
   return {
     id: s.id,
     label: s.label,

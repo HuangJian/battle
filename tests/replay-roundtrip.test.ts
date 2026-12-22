@@ -60,7 +60,7 @@ function runWithRecording(stageIdx: number, seed: number, maxTicks: number) {
   }
 }
 
-function replayFromSerialized(original: any, maxTicks: number) {
+function replayFromSerialized(original: ReturnType<typeof runWithRecording>, maxTicks: number) {
   const { result, finalScore, finalLives, finalKillCount, finalState, finalTick } = original
 
   // Serialize then parse (full file pipeline)

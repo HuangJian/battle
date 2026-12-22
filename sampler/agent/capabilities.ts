@@ -130,7 +130,7 @@ type MissingStatusWireKey = Exclude<
   (typeof STATUS_WIRE_KEYS)[number]
 >
 const _statusWireKeysExhaustive: MissingStatusWireKey extends never ? true : never = true
-void _statusWireKeysExhaustive
+Boolean(_statusWireKeysExhaustive)
 
 export interface StatusSnapshot extends AgentFacts {
   nodeId: string

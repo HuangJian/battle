@@ -153,7 +153,21 @@ describe('g5-t2500 replay fixes', () => {
     const ctl = new GoalController(w, { replanEvery: 30 })
     ctl.setGoals(goals)
     expect(ctl.chooseStance(p, deep)).toEqual(block)
-    expect((ctl as any).stanceSelector.state.lastStrategy).toBe('south-rush-block')
+    expect(
+      (
+        ctl as unknown as {
+          stanceSelector: {
+            state: {
+              lastStrategy: string
+              southInterceptSince: number
+              southInterceptDir: string
+              southInterceptFlips: number
+              stanceCell: unknown
+            }
+          }
+        }
+      ).stanceSelector.state.lastStrategy,
+    ).toBe('south-rush-block')
   })
 
   it('玩家中心列距敌车 <3 列：深南目标不升 south_lane 层，交给普通近身 HUNT', () => {

@@ -90,7 +90,8 @@ describe('g41 0:04 预判直击位：不把前行敌车顶在直击基地/环墙
     const ctl = new GoalController(w, { replanEvery: 30 })
     ctl.setGoals(goals)
     const cell = ctl.chooseStance(p, e)
-    const st = (ctl as any).stanceSelector.state
+    const st = (ctl as unknown as { stanceSelector: { state: Record<string, unknown> } })
+      .stanceSelector.state
     expect(cell).toEqual({ col: 13, row: 14 })
     expect(st.lastStrategy).toBe('pin-wait')
   })
@@ -106,11 +107,39 @@ describe('g41 0:04 预判直击位：不把前行敌车顶在直击基地/环墙
     w.frame += 30
     e.x = 11.5 * CELL
     expect(ctl.chooseStance(p, e)).toEqual({ col: 13, row: 14 })
-    expect((ctl as any).stanceSelector.state.lastStrategy).toBe('pin-wait')
+    expect(
+      (
+        ctl as unknown as {
+          stanceSelector: {
+            state: {
+              lastStrategy: string
+              southInterceptSince: number
+              southInterceptDir: string
+              southInterceptFlips: number
+              stanceCell: unknown
+            }
+          }
+        }
+      ).stanceSelector.state.lastStrategy,
+    ).toBe('pin-wait')
     // 敌车越过玩家中心线（向右走远）：释放 pin-wait。
     e.x = 15.0 * CELL
     ctl.chooseStance(p, e)
-    expect((ctl as any).stanceSelector.state.lastStrategy).not.toBe('pin-wait')
+    expect(
+      (
+        ctl as unknown as {
+          stanceSelector: {
+            state: {
+              lastStrategy: string
+              southInterceptSince: number
+              southInterceptDir: string
+              southInterceptFlips: number
+              stanceCell: unknown
+            }
+          }
+        }
+      ).stanceSelector.state.lastStrategy,
+    ).not.toBe('pin-wait')
   })
 
   it('环墙未破：中心格 (14,17) 直击环墙也判直击位；非直击列 (11,17) 不判', () => {

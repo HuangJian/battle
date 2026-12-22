@@ -346,7 +346,7 @@ export class GoalExecutor implements InputLike {
       this.model.goalForward(this.encoder.obs, this.encoder.scalars, inject)
       idx = selectGoal(this.model.goalHeatmap, this.masker.mask(this.lambda))
     }
-    void maskReady
+    Boolean(maskReady)
 
     // 有序回退（§9.4.1）：argmax 全遮 ⇒ 原地停射 → 邻域最近可达格 → God-AI 兜底。
     if (idx < 0) {

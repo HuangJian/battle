@@ -27,7 +27,7 @@ const JOB_ID_RE = /^[A-Za-z0-9._-]{1,64}$/
  *  导出给 api 路由用：它是**参数错误（400）**，不是 busy（409）——两条口子判据必须同源，
  *  否则「框里空着点解冻」会拿到一个语义不对的 409（动作层与 api 层各自写一份正则就是漂移）。 */
 export function jobIdError(jobId: unknown): string | null {
-  const jid = String(jobId ?? '').trim()
+  const jid = String((jobId ?? '') as string).trim()
   if (!jid) return '需要 job_id（解冻是逐 job 的动作）'
   if (!JOB_ID_RE.test(jid)) return `job_id 非法: ${jid}（hub 的 job_id 只含字母/数字/._-）`
   return null

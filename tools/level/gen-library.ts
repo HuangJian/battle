@@ -82,7 +82,6 @@ export function generateLibrary(opts: GenLibraryOptions): GenLibraryResult {
 
   const evaluations: StageEvaluation[] = []
   let validCount = 0
-  let passCount = 0
 
   // 2. Validate + simulate + evaluate each stage
   for (let i = 0; i < stages.length; i++) {
@@ -149,7 +148,7 @@ export function generateLibrary(opts: GenLibraryOptions): GenLibraryResult {
   const passedStages = evaluations
     .filter((e) => e.valid && e.passRate >= minPassRate)
     .map((e) => e.stage)
-  passCount = passedStages.length
+  const passCount = passedStages.length
 
   process.stderr.write(
     `[gen-library] ${validCount}/${count} valid, ${passCount}/${count} passed (${((passCount / count) * 100).toFixed(0)}% yield)\n`,

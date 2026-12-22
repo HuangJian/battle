@@ -70,7 +70,7 @@ for (let g = 0; g < Math.min(games, lines.length); g++) {
   if ('error' in parsed) continue
   const replay = parsed.replay
   const frames = unpackFrames(replay.frames)?.p1.length ?? 0
-  let segs: { start: number; end: number }[] = []
+  let segs: { start: number; end: number }[]
   try {
     segs = longShootSegmentsOf(join(LABELS, `${g}.ndjson`), frames, minLen)
   } catch {

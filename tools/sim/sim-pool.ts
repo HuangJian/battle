@@ -175,7 +175,7 @@ export class AdaptiveSimWorkerPool {
     this.failed = true
     if (this.sampler) clearInterval(this.sampler)
     this.terminateAll()
-    this.rejectFn?.(err instanceof Error ? err : new Error(String(err)))
+    this.rejectFn?.(err instanceof Error ? err : new Error(String(err as unknown as string)))
   }
 
   private terminateWorker(w: Worker): void {

@@ -132,6 +132,6 @@ describe('g11 replay fixes', () => {
     ctl2.setGoals(inferGoals(w, { pickupRadius: 0, ringDanger: -1, shoot: false }))
     expect(ctl2.getMoveDirection()).toBe('down')
     expect(ctl2.isFiring()).toBe(true)
-    void basic
+    Boolean(basic)
   })
 })
