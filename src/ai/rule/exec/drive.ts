@@ -1076,24 +1076,12 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     (goalType !== GOAL_HUNT || ctl.opfireHunt)
   if (!landingDuelMove && !ctl.carveCell && !southBackstab) {
     if (southDash || southChase) {
-      let dashTarget: Tank | undefined
-      if (ctl.trackedId !== null) {
-        const tanks = world.allTanks
-        for (let i = 0; i < tanks.length; i++) {
-          const t = tanks[i]!
-          if (t.id === ctl.trackedId && t.alive) {
-            dashTarget = t
-            break
-          }
-        }
-      }
-      const canForward = southChase
-        ? !!dashTarget &&
-          ctl.forwardShotHitsTarget(player, dir, dashTarget) &&
-          !ctl.dodgedShotHitsBase(player, dir, dashTarget)
-        : !baseInLine(world, player, dir) &&
-          ctl.committedShotCanHit(player, dir) &&
-          !ctl.dodgedShotHitsBase(player, dir)
+      // 用户口径 2026-12-22：赶往目标途中，当前朝向前方**任何敌车**都可顺手开火；
+      // 不转头、不停步、不换目标。g11 的「只打目标前向枪」收窄为「只限当前行进方向」。
+      const canForward =
+        !baseInLine(world, player, dir) &&
+        ctl.committedShotCanHit(player, dir) &&
+        !ctl.dodgedShotHitsBase(player, dir)
       if (player.dir === dir && canForward) {
         ctl.firing = true
         ctl.fireAimDir = player.dir

@@ -238,6 +238,42 @@ export function southReturnThreat(world: World, player: Tank | null | undefined,
   return southDeepStrikeThreat(world, player, t)
 }
 
+/**
+ * 同场存在 ≥2 辆「南下转直击」敌车时返回最南端的一辆（g165 0:36 用户口径）：
+ * 多辆同时南下时优先处理最南端（离底行最近）的敌车；否则返回 null。
+ * 只认 `southStrikeThreat`（既有南下/底行直击威胁）；深南补盲区（`southDeepStrikeThreat`，
+ * g5-t2500 的「纵坐标 ≥ 玩家 2 倍」）不参与，避免压过 g5-t2500 的深南 HUNT 优先级。
+ * 纯查询、零分配。
+ */
+export function southMultiStrikeSouthmost(
+  world: World,
+  player: Tank | null | undefined,
+): Tank | null {
+  if (!player || !player.alive) return null
+  let count = 0
+  let best: Tank | null = null
+  let bestRows = 999
+  let bestY = -Infinity
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+    if (!southStrikeThreat(world, t)) continue
+    count += 1
+    const rows = southRowsToBottom(t)
+    const y = t.y + t.h / 2
+    if (
+      rows < bestRows ||
+      (rows === bestRows && (y > bestY || (y === bestY && t.id < (best?.id ?? Infinity))))
+    ) {
+      bestRows = rows
+      bestY = y
+      best = t
+    }
+  }
+  return count >= 2 ? best : null
+}
+
 /** 最紧迫的南下/底行直击威胁（优先给定目标；否则取离底行最近的一辆）。纯查询、零分配。 */
 export function southStrikeTarget(world: World, preferred?: Tank | null): Tank | null {
   if (preferred && southStrikeThreat(world, preferred)) return preferred

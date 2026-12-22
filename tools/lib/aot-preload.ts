@@ -23,6 +23,10 @@
 import { dirname, resolve } from 'node:path'
 import { aotByDefault, findRepoRoot } from './aot-default'
 
+// 供 AOT 独立可执行内部再拉子 AOT 入口时使用：直接 spawn 缓存产物前必须过
+// `aotBinaryFresh`，否则改了 src/tools 后仍会跑旧二进制（rule-pool-debug 事故）。
+export { aotBinaryFresh, fingerprint, walkAotSources } from './aot-default'
+
 /**
  * AOT 已知不稳定入口（本机 Windows 实测，诊断前从默认 AOT 排除）：
  * `export-option-low-rollout.ts` 的编译产物在首个 forward 之前**间歇性静默 exit 5**

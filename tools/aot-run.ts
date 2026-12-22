@@ -11,60 +11,14 @@
  * 用法：bun tools/aot-run.ts <entry.ts> [args...]
  * 退出码与被测程序一致；编译失败以 2 退出。
  */
-import { createHash } from 'node:crypto'
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
-import type { Dirent } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
+import { fingerprint } from './lib/aot-default'
 
 const ROOT = join(import.meta.dir, '..')
 const OUT_DIR = join(ROOT, 'tmp', 'aot')
 
-/** 递归收集目录下所有普通文件（跳过符号链接与消失中的文件）。 */
-export function walk(dir: string, out: string[]): void {
-  let entries: Dirent[] = []
-  try {
-    entries = readdirSync(dir, { withFileTypes: true })
-  } catch {
-    return
-  }
-  for (const e of entries) {
-    const p = join(dir, e.name)
-    if (e.isDirectory()) walk(p, out)
-    else if (e.isFile()) out.push(p)
-  }
-}
-
-/** 源码指纹：同指纹 = 同二进制；Bun 升级后必须失效（AOT 产物与运行时版本绑定）。 */
-export function fingerprint(): string {
-  const h = createHash('sha256')
-  h.update(Bun.version)
-  h.update(process.platform)
-  for (const rel of ['package.json', 'bunfig.toml', 'tsconfig.json']) {
-    const p = join(ROOT, rel)
-    if (existsSync(p)) h.update(rel).update(readFileSync(p))
-  }
-  const files: string[] = []
-  for (const rel of ['src', 'tools']) walk(join(ROOT, rel), files)
-  files.sort()
-  for (const p of files) {
-    try {
-      const st = lstatSync(p)
-      h.update(p.slice(ROOT.length)).update(String(st.mtimeMs)).update(String(st.size))
-    } catch {
-      // 扫描中有文件消失：下一轮指纹会变，届时重编译。
-    }
-  }
-  return h.digest('hex').slice(0, 16)
-}
+export { fingerprint, walkAotSources as walk } from './lib/aot-default'
 
 async function main(): Promise<void> {
   const [entry, ...args] = process.argv.slice(2)
@@ -76,7 +30,7 @@ async function main(): Promise<void> {
   const outBase = join(OUT_DIR, name)
   const out = process.platform === 'win32' ? `${outBase}.exe` : outBase
   const keyPath = `${outBase}.key`
-  const key = fingerprint()
+  const key = fingerprint(ROOT)
   mkdirSync(OUT_DIR, { recursive: true })
 
   const cached = existsSync(out) && existsSync(keyPath) && readFileSync(keyPath, 'utf8') === key

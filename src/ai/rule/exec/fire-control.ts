@@ -14,6 +14,7 @@ import { GOAL_ATTACK } from '../contracts/types'
 import { GOAL_SHOOT } from '../contracts/types'
 import { baseOrRingInLine } from '../core/grid'
 import { bottomRowLaneThreat } from '../goals/defend-threat'
+import { southStrikeThreat } from '../goals/south-lane'
 import { laneAhead } from '../core/seal'
 import { leadProbability } from '../predict/lead'
 import { AIM_PREDICT_MAX_TICKS } from '../contracts/tuning'
@@ -588,8 +589,12 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
   // 仍可顺手开火（基地满血时不禁，满池验证：不限基地血量会多出 5 个翻负）。
   const southReturnNoTurn =
     southThreatBase && southReturnStrat && ctl.world.baseHp > 0 && ctl.world.baseHp <= 70
+  // g165 0:36：赶往最南端南下转直击目标途中，另一辆南下转直击敌车也是真威胁——
+  // 有真实命中解时允许顺手转头打它（不打断主目标走位；0.3 的冻结兜底枪仍受下面 noTurn 门）。
   const otherEnemy = (enemy: Tank): boolean =>
-    (tracked === undefined || enemy.id !== tracked.id) && !isDefendThreat(ctl.world, enemy)
+    (tracked === undefined || enemy.id !== tracked.id) &&
+    !isDefendThreat(ctl.world, enemy) &&
+    !southStrikeThreat(ctl.world, enemy)
   const noTurnEnemy = (enemy: Tank): boolean =>
     (southChaseNoTurn || southReturnNoTurn) && otherEnemy(enemy)
   // DEFEND 南下回防底行威胁期间不为无基地威胁的敌人转头（用户 2026-12-17，g19 回放）：
@@ -620,8 +625,13 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
       evy = ev.dy * enemy.speed
     }
     const eSpeed = Math.hypot(evx, evy)
+    // 赶路途中：其它南下转直击敌车允许转头打一枪（打完继续赶路）；普通无威胁车仍只走
+    // 当前行进方向的前向枪。用户口径 2026-12-22。
     const forwardOnly =
-      defendTravel && (!tracked || enemy.id !== tracked.id) && !isDefendThreat(ctl.world, enemy)
+      defendTravel &&
+      (!tracked || enemy.id !== tracked.id) &&
+      !isDefendThreat(ctl.world, enemy) &&
+      !southStrikeThreat(ctl.world, enemy)
     const noTurn = noTurnEnemy(enemy)
     for (let i = 0; i < AIM_DIRS.length; i++) {
       const dir = AIM_DIRS[i]!

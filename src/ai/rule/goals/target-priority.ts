@@ -19,7 +19,13 @@ import { centerCell, tankCell } from '../core/grid'
 import { predictEnemyPath } from '../predict/predict'
 import { laneAhead } from '../core/seal'
 import { threatScore } from './goal-threat-score'
-import { southDeepPriorityThreat } from './south-lane'
+import { SOUTH_BOTTOM_WARN_ROWS } from './south-lane'
+import {
+  southDeepPriorityThreat,
+  southMultiStrikeSouthmost,
+  southRowsToBottom,
+  southStrikeThreat,
+} from './south-lane'
 
 export type ThreatTier =
   'base_now' | 'defend' | 'base_ahead' | 'south_lane' | 'passer' | 'close' | 'general'
@@ -341,6 +347,68 @@ export function rankTargets(
             }
             break
           }
+        }
+      }
+    }
+  }
+  // g165 0:36（用户口径）：地图上同时有多辆「南下转直击」敌车时，优先处理最南端的一辆；
+  // 必须放在 R1/nearLead 之后，避免 closeBonus / nearLead 把更北端的车顶回第一。
+  const topLane = out.length > 0 ? laneAhead(world, out[0]!.tank) : 'none'
+  const topLaneBlocks = out.length > 0 && (topLane === 'wall' || topLane === 'base')
+  if (player && out.length > 0 && out[0]!.tier !== 'base_now' && !topLaneBlocks) {
+    // base_now 优先级最高；south_lane 里当前第一已有实墙弹道（lane='wall'）时也保留旧排序
+    // （g217 0:06：col13 下行的 basic 比南边的车更北，但只有它已压在有效弹道上）。
+    // `defend` 层（含 lane='ring'）仍允许最南端接管——g165 0:36 的症状正是 defend 车抢主目标。
+    // 另外要求最南端比当前第一**明显更逼近底行（≥2 行）**：g217 0:06 两车只差 1 行，
+    // 北车在 base 侧车道且 lane='ring'，旧的威胁分排序更优，不能让「最南端」无差别抢主目标。
+    const southmost = southMultiStrikeSouthmost(world, player)
+    let northSouthRows = 999
+    if (southmost) {
+      for (let i = 0; i < out.length; i++) {
+        const cand = out[i]!
+        if (
+          cand.id === southmost.id ||
+          cand.tier !== 'south_lane' ||
+          !southStrikeThreat(world, cand.tank)
+        )
+          continue
+        const rows = southRowsToBottom(cand.tank)
+        if (rows < northSouthRows) northSouthRows = rows
+      }
+    }
+    // 一发即死的南下车（g1283 的 fast hp45）不能被更南的厚血车挤掉：先收人头。
+    let oneShotPeer = false
+    if (southmost && player && player.damage > 0) {
+      for (let i = 0; i < out.length; i++) {
+        const cand = out[i]!
+        if (cand.id === southmost.id || !southStrikeThreat(world, cand.tank)) continue
+        if (cand.tank.hp <= player.damage) {
+          oneShotPeer = true
+          break
+        }
+      }
+    }
+    const southmostLane = southmost ? laneAhead(world, southmost) : 'none'
+    if (
+      southmost &&
+      !oneShotPeer &&
+      southmostLane !== 'wall' &&
+      // 只管真正逼近底行的多车场景（g165 0:36 南车距底行 2–3 行）；中段车辆仍走旧排序，
+      // 避免 g217/g1310 这类「北车已压环墙、南车还在半路」的局被无差别抢主目标。
+      // 例外：南车因剂量门落在 general 层（被 defend 车抢主目标）时仍接管（g165 k=1665）。
+      (southRowsToBottom(southmost) <= SOUTH_BOTTOM_WARN_ROWS * 2 ||
+        out.some((c) => c.id === southmost.id && c.tier === 'general')) &&
+      southRowsToBottom(southmost) + 2 <= northSouthRows
+    ) {
+      for (let i = 0; i < out.length; i++) {
+        if (out[i]!.tank.id === southmost.id) {
+          // 两车都已在 DEFEND 队列时保留既有威胁分排序（g1898 0:12：两辆环墙直击车，
+          // 北车分数更低且赢局；无差别让最南端插队会放走它）。
+          if (i > 0 && !(out[0]!.defend && out[i]!.defend)) {
+            const [sm] = out.splice(i, 1)
+            out.unshift(sm!)
+          }
+          break
         }
       }
     }

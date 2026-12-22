@@ -24,6 +24,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { computeCodeHash } from '../../sampler/codehash-files'
+import { aotBinaryFresh } from '../lib/aot-default'
+import { bunInterpreter } from '../lib/bun-runtime'
 import { decodeStageGrid } from '../../src/nn/config-stage'
 import { runRuleTraceOne, type RuleTraceSample } from './export-eval-game'
 
@@ -39,8 +41,8 @@ const DEFAULT_JOBS = 8
 /**
  * 翻转局重跑固定走 AOT（Bun 1.5 `bun compile`，见 `tools/aot-run.ts`）：
  * 本工具自身可能被 `aot-run` 包成独立可执行（此时 `process.execPath` 不是 bun），
- * 所以优先直接跑已编译的 eval 二进制；否则经 `aot-run.ts` 现编现跑，
- * 由它按源码指纹保证二进制与当前 src/tools 一致。
+ * 所以只有「缓存产物与当前源码指纹一致」时才直接 spawn 二进制；否则经 `aot-run.ts`
+ * 现编现跑，由它按源码指纹保证二进制与当前 src/tools 一致。
  */
 function spawnEvalCourse(args: string[]) {
   const bin = join(
@@ -49,11 +51,11 @@ function spawnEvalCourse(args: string[]) {
     'aot',
     `eval-course-ckpt${process.platform === 'win32' ? '.exe' : ''}`,
   )
-  if (Bun.isStandaloneExecutable && existsSync(bin)) {
+  if (Bun.isStandaloneExecutable && aotBinaryFresh(REPO_ROOT, 'eval-course-ckpt')) {
     return spawnSync(bin, args, { cwd: REPO_ROOT, stdio: 'inherit', windowsHide: true })
   }
   return spawnSync(
-    process.execPath,
+    bunInterpreter(),
     ['tools/aot-run.ts', 'tools/sim/eval-course-ckpt.ts', ...args],
     {
       cwd: REPO_ROOT,
