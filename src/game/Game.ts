@@ -196,6 +196,8 @@ export class Game {
     // §190: Wire the spectate takeover button — the user clicks "Take Over"
     // while paused in spectate mode to take control of player1.
     this.presentation.ui.onSpectateTakeover = () => this.takeOverFromSpectate()
+    // HUD "P Resume" keychip — mouse equivalent of the keyboard pause toggle.
+    this.presentation.ui.onResumeClick = () => this.resumeFromPause()
 
     // Reflect the persisted Performance Mode in the UI (DPR is already applied
     // via the PresentationLayer constructor; here we set the render-FPS cap
@@ -495,6 +497,27 @@ export class Game {
     this.presentation.ui.notify(t('toast.takeoverSuccess'), 'info')
     this.presentation.markNeedsRender()
     this.scheduleFrame()
+  }
+
+  /**
+   * Mouse path for the HUD "P Resume" keychip. Mirrors the keyboard handling
+   * in MenuController.handleBattleInput: replay playback resumes through the
+   * PlaybackController, everything else through the Simulation, and a parked
+   * probe run stays parked exactly like the keyboard path. The final
+   * refreshStaticScreen() matters: paused states are 0-loop idle, so without
+   * re-arming the driver the state would flip but no frame would ever run.
+   */
+  resumeFromPause(): void {
+    if (this.playback) {
+      this.playback.togglePause()
+      this.refreshStaticScreen()
+      return
+    }
+    const w = this.world
+    if (w.state !== 'paused' || this.probe.runEnded) return
+    this.simulation.togglePause()
+    this.audio.playPause()
+    this.refreshStaticScreen()
   }
 
   // ---- Battle speed (Alt+> faster / Alt+< slower) ----

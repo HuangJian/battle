@@ -58,6 +58,8 @@ export class UIManager {
   onSpectateTakeover: (() => void) | null = null
   /** Callback for the Take Over button while a replay is active (set by GameReplay). */
   onReplayTakeover: (() => void) | null = null
+  /** Callback for the HUD "P Resume" keychip (set by Game). */
+  onResumeClick: (() => void) | null = null
 
   private toastEl: HTMLElement
   private toastTimer = 0
@@ -103,13 +105,17 @@ export class UIManager {
 
     // HUD bar (above canvas) — Take Over routes to replay or spectate
     // depending on which mode is active at click time.
-    this.hud = new HudView(this.createElement.bind(this), () => {
-      if (this.replayController.isActive) {
-        this.onReplayTakeover?.()
-      } else {
-        this.onSpectateTakeover?.()
-      }
-    })
+    this.hud = new HudView(
+      this.createElement.bind(this),
+      () => {
+        if (this.replayController.isActive) {
+          this.onReplayTakeover?.()
+        } else {
+          this.onSpectateTakeover?.()
+        }
+      },
+      () => this.onResumeClick?.(),
+    )
 
     // Menu screen (start screen)
     this.menu = new MenuScreen(this.createElement.bind(this), () => this.openControls())
@@ -148,10 +154,10 @@ export class UIManager {
     // Footer
     this.footer = this.createElement('div', 'footer')
     this.footer.innerHTML = `
-      <span>P</span> <span data-i18n="footer.pause">Pause</span> &nbsp;·&nbsp;
-      <span>Alt+R</span> <span data-i18n="footer.reset">Reset</span> &nbsp;·&nbsp;
-      <span>Alt+S</span> <span data-i18n="footer.save">Save</span> &nbsp;·&nbsp;
-      <span>Alt+&lt; Alt+&gt;</span> <span data-i18n="footer.speed">Speed</span>
+      <kbd>P</kbd> <span data-i18n="footer.pause">Pause</span> &nbsp;·&nbsp;
+      <kbd>Alt+R</kbd> <span data-i18n="footer.reset">Reset</span> &nbsp;·&nbsp;
+      <kbd>Alt+S</kbd> <span data-i18n="footer.save">Save</span> &nbsp;·&nbsp;
+      <kbd>Alt+&lt;</kbd> <kbd>Alt+&gt;</kbd> <span data-i18n="footer.speed">Speed</span>
     `
 
     // Probe session bar (human-opening-probe.plan) — hidden until a probe run

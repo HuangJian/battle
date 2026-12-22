@@ -52,7 +52,7 @@ export const zh: Catalog = {
   // ---- Pause ----
   'pause.title': '已暂停',
   'pause.hint': '按 P 继续',
-  'hud.pauseHint': 'P 继续',
+  'hud.resume': '继续',
   'hud.takeover': '🎮 接管',
 
   // ---- Game over ----

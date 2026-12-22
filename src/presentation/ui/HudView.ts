@@ -1,6 +1,7 @@
 import { TICK_MS } from '../../constants'
-import type { World } from '../../game/World'
+import type { World, SpawnEntry } from '../../game/World'
 import { localizedStageName } from '../../config/stages'
+import { SPRITE_URLS } from '../../assets/sprites'
 
 /**
  * HudView — the global in-game HUD bar and its per-frame sync logic
@@ -44,7 +45,8 @@ export class HudView {
   private lastStage = -1
   /** Last written localized stage name, so a language switch re-renders it. */
   private lastStageName = ''
-  private lastEnemies = -1
+  /** Change-guard signature of the unspawned enemy queue (length + first kinds). */
+  private lastEnemySig = ''
   // Buff countdowns: remaining whole seconds last written (-1 = chip hidden).
   private lastFreezeSec = -1
   private lastFenceSec = -1
@@ -55,10 +57,13 @@ export class HudView {
    * @param createElement shared element factory (owned by UIManager)
    * @param onTakeoverClick click handler for the Take Over button — the host
    *   routes it to the replay or spectate callback depending on active mode.
+   * @param onResumeClick click handler for the "P Resume" control — mirrors
+   *   the keyboard pause toggle for mouse users.
    */
   constructor(
     createElement: (tag: string, className: string) => HTMLElement,
     onTakeoverClick: () => void,
+    onResumeClick: () => void,
   ) {
     this.el = createElement('div', 'hud-bar')
     this.el.innerHTML = `
@@ -99,14 +104,14 @@ export class HudView {
         </div>
         <div class="hud-pause" data-hud="pause">
           <span class="hud-pause-title"><span class="hud-pause-dot"></span><span data-i18n="pause.title">PAUSED</span></span>
-          <span class="hud-pause-hint" data-i18n="hud.pauseHint">P Resume</span>
+          <button class="hud-resume-btn" data-hud="resume" type="button"><kbd>P</kbd><span data-i18n="hud.resume">Resume</span></button>
           <button class="hud-takeover-btn" data-hud="takeover" type="button" hidden data-i18n="hud.takeover">🎮 Take Over</button>
         </div>
       </div>
       <div class="hud-group hud-right">
-        <div class="hud-item">
+        <div class="hud-item hud-enemy">
           <span class="hud-label" data-i18n="hud.enemy">ENEMY</span>
-          <span class="hud-value" data-hud="enemies">20</span>
+          <span class="hud-enemy-icons" data-hud="enemies"></span>
         </div>
       </div>
     `
@@ -130,6 +135,8 @@ export class HudView {
 
     // Take Over entry point — the host decides replay vs spectate routing.
     this.takeoverBtn.addEventListener('click', onTakeoverClick)
+    // Mouse path for the "P Resume" keychip (mirrors the keyboard toggle).
+    q('[data-hud="resume"]').addEventListener('click', onResumeClick)
   }
 
   /** Show/hide the whole HUD bar (menu & victory hide it). */
@@ -179,10 +186,8 @@ export class HudView {
       this.stageNameEl.textContent = stageName
       this.lastStageName = stageName
     }
-    if (world.enemiesRemaining !== this.lastEnemies) {
-      this.enemiesEl.textContent = String(world.enemiesRemaining)
-      this.lastEnemies = world.enemiesRemaining
-    }
+    // Unspawned enemies, in spawn order (see renderEnemyQueue).
+    this.renderEnemyQueue(world.spawnQueue)
     // 督战 (supervise) badge — synced from the World so toggle, stage restore,
     // and startGame resets all converge on the same source of truth.
     if (world.spectate !== this.lastSpectate) {
@@ -192,6 +197,35 @@ export class HudView {
 
     // Global timed buffs (freeze / fence) — countdown shown outside the field.
     this.updateBuffs(world)
+  }
+
+  /**
+   * Show the next unspawned enemies as icons, in spawn order: at most three
+   * tank icons, then any remainder beyond three as `+N`.
+   */
+  private renderEnemyQueue(queue: readonly SpawnEntry[]): void {
+    const n = queue.length
+    const shown = Math.min(3, n)
+    let sig = String(n)
+    for (let i = 0; i < shown; i++) sig += `:${queue[i].kind}`
+    if (sig === this.lastEnemySig) return
+    this.lastEnemySig = sig
+
+    this.enemiesEl.textContent = ''
+    for (let i = 0; i < shown; i++) {
+      const img = document.createElement('img')
+      img.className = 'hud-enemy-icon'
+      img.src = SPRITE_URLS[`tank.${queue[i].kind}`]
+      img.alt = ''
+      img.draggable = false
+      this.enemiesEl.appendChild(img)
+    }
+    if (n > 3) {
+      const more = document.createElement('span')
+      more.className = 'hud-enemy-more'
+      more.textContent = `+${n - 3}`
+      this.enemiesEl.appendChild(more)
+    }
   }
 
   /**

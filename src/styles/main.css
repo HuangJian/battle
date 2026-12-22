@@ -96,6 +96,11 @@ body {
   align-items: center;
   justify-content: space-between;
   width: 100%;
+  /* Single-line contract: HUD content never wraps. Wrapping would widen
+     the bar / burn vertical space, so every label and value is nowrap and
+     the few long bits (stage name) ellipsize instead. */
+  white-space: nowrap;
+  overflow: hidden;
   /* No max-width: the HUD must span the canvas width so it stays aligned
      with the playfield edges as the canvas scales to fill the window. */
   padding: 8px 16px;
@@ -123,6 +128,39 @@ body {
   display: flex;
   align-items: center;
   gap: 16px;
+  /* Keep the group shrinkable so a long stage name ellipsizes instead of
+     forcing the bar wider. */
+  min-width: 0;
+}
+
+/* Every HUD text stays on one line. */
+.hud-item,
+.hud-label,
+.hud-value,
+.hud-stage-head,
+.hud-replay-difficulty,
+.hud-buffs,
+.buff-chip,
+.buff-time {
+  white-space: nowrap;
+}
+
+/* HUD items are single-line rows too: label and value share one baseline
+   (the side panels keep their stacked label-over-value layout). */
+.hud-bar .hud-item {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 5px;
+}
+
+/* STAGE keeps its number + localized name on the same line. */
+.hud-bar .hud-stage {
+  gap: 6px;
+}
+
+.hud-bar .hud-stage-name {
+  margin-top: 0;
+  max-width: 90px;
 }
 
 /* ================================================================
@@ -335,6 +373,32 @@ body {
   font-size: 13px;
 }
 
+/* Unspawned-enemy preview (ENEMY): the next three spawns in order, sized
+   like the PlayerHud item icons; any remainder beyond three shows as `+N`. */
+.hud-enemy-icons {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.hud-bar .hud-enemy {
+  align-items: center;
+}
+
+.hud-enemy-icon {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+}
+
+.hud-enemy-more {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--theme-text-secondary);
+  margin-left: 2px;
+}
+
 /* STAGE HUD: "STAGE 01" on one line, localized name on its own line below. */
 .hud-stage {
   gap: 2px;
@@ -442,11 +506,12 @@ body {
 
 /* Pause indicator — sits in the HUD's STAGE area (hud-center) so pausing never
    covers the battle field. Hidden unless the HUD bar has the .paused class. */
+/* Pause chip is one compact row: dot + PAUSED + hint + Take Over. */
 .hud-pause {
   display: none;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  gap: 1px;
+  gap: 6px;
   margin-left: 4px;
   padding: 3px 12px;
   border-radius: 999px;
@@ -474,11 +539,50 @@ body {
   background: var(--theme-accent-primary);
   box-shadow: 0 0 6px var(--theme-accent-primary);
 }
-.hud-pause-hint {
-  font-size: 9px;
+/* "P Resume" — a real clickable control whose P is drawn as a keycap, so
+   mouse users can resume and keyboard users see the shortcut. */
+.hud-resume-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px 2px 3px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
   letter-spacing: 0.5px;
   white-space: nowrap;
-  color: var(--theme-text-muted);
+  color: var(--theme-text-primary);
+  background: var(--theme-button-bg);
+  border: 1px solid var(--theme-panel-border);
+  border-radius: 6px;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+.hud-resume-btn:hover {
+  background: var(--theme-button-hover);
+  border-color: var(--theme-accent-primary);
+}
+.hud-resume-btn:focus-visible {
+  outline: 2px solid var(--theme-accent-primary);
+  outline-offset: 1px;
+}
+
+/* Shared keycap look (resume button + footer shortcuts). */
+.hud-resume-btn kbd,
+.footer kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--theme-text-primary);
+  background: var(--theme-button-hover);
+  border: 1px solid var(--theme-panel-border);
+  border-bottom-width: 2px;
+  border-radius: 4px;
 }
 .hud-takeover-btn {
   margin-top: 3px;
@@ -487,6 +591,7 @@ body {
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.5px;
+  white-space: nowrap;
   color: var(--theme-text-primary);
   background: color-mix(in srgb, var(--theme-accent-secondary) 30%, transparent);
   border: 1px solid var(--theme-accent-secondary);
@@ -1505,6 +1610,11 @@ body.theme-modern .ui-menu {
 
   .hud-group {
     gap: 10px;
+  }
+
+  .hud-enemy-icon {
+    width: 20px;
+    height: 20px;
   }
 
   /* Keep both side panels usable on narrow windows instead of starving the

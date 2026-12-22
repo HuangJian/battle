@@ -56,7 +56,7 @@ export const en: Catalog = {
   // ---- Pause ----
   'pause.title': 'PAUSED',
   'pause.hint': 'Press P to resume',
-  'hud.pauseHint': 'P Resume',
+  'hud.resume': 'Resume',
   'hud.takeover': '🎮 Take Over',
 
   // ---- Game over ----

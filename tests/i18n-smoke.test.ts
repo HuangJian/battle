@@ -236,15 +236,15 @@ describe('control center status lines (i18n)', () => {
 })
 
 describe('HUD strings (i18n)', () => {
-  it('god-ally label and pause hint resolve in both locales', () => {
+  it('god-ally label and resume key resolve in both locales', () => {
     singleton.setLocale('en')
     expect(t('hud.god')).toBe('GOD ALLY')
-    expect(t('hud.pauseHint')).toBe('P Resume')
+    expect(t('hud.resume')).toBe('Resume')
     expect(t('pause.title')).toBe('PAUSED')
 
     singleton.setLocale('zh')
     expect(t('hud.god')).toBe('神队友')
-    expect(t('hud.pauseHint')).toBe('P 继续')
+    expect(t('hud.resume')).toBe('继续')
     expect(t('pause.title')).toBe('已暂停')
   })
 
