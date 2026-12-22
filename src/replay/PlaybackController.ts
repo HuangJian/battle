@@ -262,10 +262,10 @@ export class PlaybackController {
    *
    * The caller passes BOTH live inputs because only it knows the current
    * wiring: in Lie-Back-Win-Mode the human input is decorated by AutoFireInput
-   * and player 2 is driven by GodAIInput. Defaulting `realInput2` to null and
+   * and player 2 is driven by RuleAIInput. Defaulting `realInput2` to null and
    * telling the caller to "re-wire if coop is active" was a trap — no caller
    * ever did, so exiting a replay mid-coop silently dropped both the auto-fire
-   * decoration and the God AI (DECISIONS #76).
+   * decoration and the AI partner (DECISIONS #76).
    *
    * @param realInput  The live player-1 input, already decorated if applicable.
    * @param realInput2 The live player-2 input, or null when coop is off.

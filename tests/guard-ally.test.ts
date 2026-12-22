@@ -340,8 +340,21 @@ describe('freeze powerup must NOT freeze allied guards (§184)', () => {
     p.y = 200
     p.spawnTimer = 0
     world.tanks = []
+    // 清出一片空地，避免关卡地形把守卫第一步挡掉（这里只验证冻结边界）。
+    for (let r = 5; r <= 15; r++) {
+      for (let c = 5; c <= 16; c++) world.tileMap.grid[r][c] = 'empty'
+    }
 
-    // Plant a guard with a God AI brain — it wants to move.
+    // 守卫改用 Rule AI：没有目标就 HOLD。给它一个敌车当 HUNT 目标，
+    // 才能验证「冻结只停敌人、不停己方守卫」。
+    const enemy = plantTank(world, 'basic', 200, 100)
+    enemy.allegiance = 'enemy'
+    enemy.isPlayer = false
+    enemy.spawnTimer = 0
+    enemy.hp = 999
+    world.tanks.push(enemy)
+
+    // Plant a guard with a Rule AI brain — it wants to fight the enemy.
     const g = plantTank(world, 'basic', 100, 100)
     g.allegiance = 'ally'
     g.isPlayer = false
@@ -356,6 +369,7 @@ describe('freeze powerup must NOT freeze allied guards (§184)', () => {
     world.freezeTimer = 5000
 
     // Record guard position before tick
+    const xBefore = g.x
     const yBefore = g.y
 
     // Run updateGuards + updateMovement (the movement pipeline)
@@ -365,16 +379,8 @@ describe('freeze powerup must NOT freeze allied guards (§184)', () => {
 
     // The guard should have moved (not frozen by freezeTimer)
     expect(g.alive).toBe(true)
-    // Guard was moving up — y should have decreased (or at least the velocity
-    // was not zeroed). If frozen, y would be unchanged.
-    // Note: the guard might not move if blocked by terrain, but the key is
-    // that vx/vy were NOT zeroed by the freeze check.
-    // We verify by checking the guard's velocity was not zeroed.
-    // After sim.tick(), if freeze affected the guard, g.y === yBefore.
-    // If freeze did NOT affect the guard, the guard's brain set g.moving=true
-    // and the movement system applied velocity.
-    // In this empty-field setup, the guard should have moved up.
-    expect(g.y).toBeLessThan(yBefore)
+    // 冻结只作用于敌车；己方守卫照常驾驶（位移由 Rule AI 的 HUNT 目标驱动）。
+    expect(g.x !== xBefore || g.y !== yBefore).toBe(true)
   })
 
   it('an enemy tank stops moving when freezeTimer > 0', () => {

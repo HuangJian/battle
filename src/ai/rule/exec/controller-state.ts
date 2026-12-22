@@ -78,6 +78,17 @@ import {
 export class ControllerState {
   /** 只读世界引用（AGENTS §2.1：执行器不改 World）；`motion.ts` 通过 `MotionIO` 读它。 */
   readonly world: World
+  /**
+   * 「self」= 本执行器控制的坦克（缺省 `world.player`）。躺赢 P2 / 督战双玩家 /
+   * 守卫各自持有一个控制器实例，用解析器把决策层指向自己那辆坦克。
+   */
+  private readonly self: (w: World) => Tank | null
+  /** 超道具规则开关（见 `GoalControllerOptions.superItems`）。 */
+  readonly superItems: boolean
+  /** 当前被控制坦克；无控制对象（未出生 / 已阵亡）时返回 null。 */
+  selfTank(): Tank | null {
+    return this.self(this.world)
+  }
   readonly replanEvery: number
   readonly horizonTicks: number
   readonly unlockEnabled: boolean
@@ -468,6 +479,8 @@ export class ControllerState {
 
   constructor(world: World, opts: GoalControllerOptions = {}) {
     this.world = world
+    this.self = opts.controlledTank ?? ((w) => w.player)
+    this.superItems = opts.superItems ?? true
     const ruleEnv = resolveRuleEnv()
     this.unlockEnabled = ruleEnv.unlock
     this.envDefHoldNow = ruleEnv.defHoldNow
@@ -665,7 +678,7 @@ export class ControllerState {
     // 缺省「保持侧/背朝向满转向冷却再转回」（用户口径原文）；`true` = 打完即收的 A/B 臂。
     this.turnFireRelease = opts.turnFireRelease ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.turnFireRelease
     // 寻路成本组装/缓存全部归 nav/navigation（P3）；选项归一化保持原口径。
-    this.navigation = new Navigation(opts)
+    this.navigation = new Navigation(opts, () => this.selfTank())
     this.threatHold = opts.threatHold ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.threatHold
     this.threatStep = opts.threatStep ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.threatStep
     this.slackCombat = opts.slackCombat ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.slackCombat

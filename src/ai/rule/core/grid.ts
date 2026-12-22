@@ -585,7 +585,9 @@ export function allyBlockingStep(
   const w = player.w
   const h = player.h
   for (const t of world.allTanks) {
-    if (!t.alive || t.allegiance !== 'ally' || t.isDecoy) continue
+    // `t === player` 必须排除：守卫自己就是 ally，否则「朝任何方向迈一步」都会
+    // 判定被自己挡住（2×2 车身 vs 16px 步长必然重叠）⇒ 守卫永远不动。
+    if (!t.alive || t.allegiance !== 'ally' || t.isDecoy || t === player) continue
     if (!(nx + w <= t.x || t.x + t.w <= nx || ny + h <= t.y || t.y + t.h <= ny)) return t
   }
   return null

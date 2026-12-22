@@ -26,6 +26,7 @@ import { CELL } from '../../constants'
 import type { Direction } from '../../constants'
 import { canStep } from '../perception'
 import type { World } from '../../game/World'
+import type { Tank } from '../../types'
 
 /** 触发半径：6 格内有来袭敌方子弹才考虑覆盖（之外交给策略学）。 */
 const DODGE_RADIUS = 3 * CELL
@@ -92,8 +93,10 @@ export function dodgeL0(
   world: World,
   sampledDir: Direction | null,
   opts?: DodgeOptions,
+  /** 被控制坦克（缺省 `world.player`；P2/守卫各自指向自己）。 */
+  player?: Tank | null,
 ): DodgeDecision {
-  const p = world.player
+  const p = player !== undefined ? player : world.player
   if (!p || !p.alive) return NO_DODGE
   const pcx = p.x + p.w / 2
   const pcy = p.y + p.h / 2

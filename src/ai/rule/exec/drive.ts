@@ -225,7 +225,7 @@ export function replan(ctl: GoalController, from: Cell, to: Cell, detour = false
     detour,
     cellGoal: (curToken?.targetKind ?? 1) === 1,
     goalType: curToken?.type ?? GOAL_NONE,
-    shielded: ctl.shielded(ctl.world.player),
+    shielded: ctl.shielded(ctl.selfTank()),
     exactCell: curToken?.exactCell === true,
     lowerHalfRoute,
   })
@@ -1057,7 +1057,7 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
       dc < N &&
       dr >= 0 &&
       dr < N &&
-      (threatAt(ctl.world, { col: dc, row: dr }, cur) >= THREAT_BULLET_PENALTY ||
+      (threatAt(ctl.world, { col: dc, row: dr }, cur, undefined, player) >= THREAT_BULLET_PENALTY ||
         inEnemyLane(ctl.world, { col: dc, row: dr }, THREAT_STEP_LANE_CELLS))
     ) {
       ctl.stats.stepHolds += 1

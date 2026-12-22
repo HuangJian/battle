@@ -9,6 +9,7 @@
  */
 import { GRID, type Direction } from '../../../constants'
 import type { World } from '../../../game/World'
+import type { Tank } from '../../../types'
 import { findPath, type PathConstraints } from '../../../utils/pathfind'
 import type { Cell } from '../../../utils/grid-search'
 import { DIR_VECTORS } from '../../../utils/direction'
@@ -121,6 +122,8 @@ function findPathOptions(
   bonus: Float64Array | null | undefined,
   cover: Float64Array | null | undefined,
   brickCost?: number,
+  /** 被控制坦克（缺省 `world.player`；P2/守卫各自指向自己）。 */
+  player?: Tank | null,
 ): PathConstraints {
   // 尺寸按 `GRID*GRID`（26×26）校验，与生产者（`threat.ts` / `fire-route.ts`）和
   // `pathfind` 的 `row*GRID+col` 索引同口径。旧版用 25×25 ⇒ 两个数组全部被丢弃。
@@ -133,7 +136,8 @@ function findPathOptions(
     ? Math.max(0.25, 1 - maxOf(coverCosts) - (bonusCosts ? maxOf(bonusCosts) : 0))
     : 1
   // 船期可压水面：规划器与足迹判定（`grid.blocksTank`）必须同口径。
-  const boat = (world.player?.boatTimer ?? 0) > 0
+  const self = player !== undefined ? player : world.player
+  const boat = (self?.boatTimer ?? 0) > 0
   return {
     breakBrick: true,
     ignoreWater: boat,
@@ -166,8 +170,10 @@ export function chooseAim(
   brickCost?: number,
   scorer: PathScorer = defaultPathScorer,
   exactCell = false,
+  /** 被控制坦克（缺省 `world.player`；P2/守卫各自指向自己）。 */
+  player?: Tank | null,
 ): Direction[] | null {
-  const opts = findPathOptions(world, threat, bonus, cover, brickCost)
+  const opts = findPathOptions(world, threat, bonus, cover, brickCost, player)
   const bonusCosts = opts.bonusCosts
   const coverCosts = opts.coverCosts
   // 实体目标：先只算「到敌人格」这一条，可达就用它（与旧行为一致）；
@@ -204,7 +210,8 @@ export function chooseAim(
             { col: to.col, row: to.row - 1 },
             { col: to.col - 1, row: to.row - 1 },
           ]
-  const dir0 = world.player?.dir ?? null
+  const self = player !== undefined ? player : world.player
+  const dir0 = self?.dir ?? null
   const scoreCtx: PathScorerContext = { from, dir0, bonusCosts, coverCosts }
   let best: Direction[] | null = null
   let bestScore = Infinity
@@ -284,8 +291,15 @@ function withBodyCosts(world: World, base: Float64Array | null): Float64Array {
  * 单次路径查询（不选站位）；三种口径各自保持原调用点语义。
  * 不可达时 `cost = Infinity`、`path = []`。
  */
-export function planPath(world: World, req: PathRequest, ctx: NavContext = {}): PathResult {
-  const boat = (world.player?.boatTimer ?? 0) > 0
+export function planPath(
+  world: World,
+  req: PathRequest,
+  ctx: NavContext = {},
+  /** 被控制坦克（缺省 `world.player`；P2/守卫各自指向自己）。 */
+  player?: Tank | null,
+): PathResult {
+  const self = player !== undefined ? player : world.player
+  const boat = (self?.boatTimer ?? 0) > 0
   if (req.mode === 'freeze') {
     const a = clampVertex(req.from)
     const b = clampVertex(req.to)
@@ -304,7 +318,14 @@ export function planPath(world: World, req: PathRequest, ctx: NavContext = {}): 
   // normal
   const baseThreat = validCost(ctx.threatCosts) ?? null
   const threatCosts = req.avoidTankBody ? withBodyCosts(world, baseThreat) : baseThreat
-  const opts = findPathOptions(world, threatCosts, ctx.bonusCosts, ctx.coverCosts, ctx.brickCost)
+  const opts = findPathOptions(
+    world,
+    threatCosts,
+    ctx.bonusCosts,
+    ctx.coverCosts,
+    ctx.brickCost,
+    player,
+  )
   const p = findPath(world.tileMap, req.from, req.to, opts)
   return p
     ? { path: p, cost: p.length, usedFallback: false }
@@ -316,8 +337,10 @@ export function routeLen(
   world: World,
   from: { col: number; row: number },
   to: { col: number; row: number },
+  /** 被控制坦克（缺省 `world.player`；P2/守卫各自指向自己）。 */
+  player?: Tank | null,
 ): number {
-  const r = planPath(world, { from, to, mode: 'freeze' })
+  const r = planPath(world, { from, to, mode: 'freeze' }, {}, player)
   return r.cost === Infinity ? ROUTE_UNREACHABLE : r.cost
 }
 
@@ -326,8 +349,10 @@ export function freezePath(
   world: World,
   from: { col: number; row: number },
   to: { col: number; row: number },
+  /** 被控制坦克（缺省 `world.player`；P2/守卫各自指向自己）。 */
+  player?: Tank | null,
 ): Direction[] | null {
-  const r = planPath(world, { from, to, mode: 'freeze' })
+  const r = planPath(world, { from, to, mode: 'freeze' }, {}, player)
   return r.cost === Infinity ? null : r.path
 }
 
@@ -400,7 +425,14 @@ export class Navigation {
   /** 缓存重建计数（诊断/测试用；不影响路径）。 */
   readonly cacheCounts = { threat: 0, bonus: 0, cover: 0, body: 0 }
 
-  constructor(opts: NavigationOptions = {}) {
+  /**
+   * 「self」解析器（缺省 `world.player`）：成本图/朝向/船期都按被控制坦克算。
+   * P2 / 守卫各自的控制器在构造时注入自己那辆。
+   */
+  private readonly self: (() => Tank | null) | null
+
+  constructor(opts: NavigationOptions = {}, self: (() => Tank | null) | null = null) {
+    this.self = self
     this.threatAvoid = opts.threatAvoid ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.threatAvoid
     this.threatLanePenalty = Math.max(0, opts.threatLanePenalty ?? THREAT_LANE_PENALTY)
     this.threatLaneCells = Math.max(1, Math.floor(opts.threatLaneCells ?? THREAT_LANE_MAX_CELLS))
@@ -419,6 +451,7 @@ export class Navigation {
     const frame = world.frame
     const revision = world.tileMap.revision
     if (this.cacheFrame === frame && this.cacheRevision === revision) return
+    const self = this.self ? this.self() : world.player
     // 护盾期不把敌弹/敌火线当威胁（子弹被盾弹开）：A* 直接走最短路去交换伤害。
     if (this.threatAvoid && !shielded) {
       this.threatCache = buildThreatCosts(
@@ -431,6 +464,7 @@ export class Navigation {
             : 0,
         this.threatLaneCells,
         this.laneTiming,
+        self,
       )
       this.cacheCounts.threat += 1
     }
@@ -439,7 +473,7 @@ export class Navigation {
     if (this.fireRoute) this.cacheCounts.bonus += 1
     // 路线层掩体（R13）：只算一次/拍；`coverRoute` 关时保持 null（逐字节旧行为）。
     this.coverCache = this.coverRoute
-      ? buildCoverBonus(world, this.coverRouteBonus, this.coverRouteBonus * 0.5)
+      ? buildCoverBonus(world, this.coverRouteBonus, this.coverRouteBonus * 0.5, self)
       : null
     if (this.coverRoute) this.cacheCounts.cover += 1
     this.cacheFrame = frame
@@ -497,6 +531,7 @@ export class Navigation {
   replan(world: World, req: ReplanRequest): ReplanOutcome {
     const from = req.from
     const to = req.to
+    const self = this.self ? this.self() : undefined
     const isBrickGoal = isBrick(world, to.row, to.col)
     this.refreshCosts(world, from, req.shielded)
     let threatCosts = this.threatAvoid && !req.shielded ? this.threatCache : null
@@ -518,6 +553,7 @@ export class Navigation {
       BRICK_ROUTE_COST,
       defaultPathScorer,
       req.exactCell === true,
+      self,
     )
     let usedFallback = false
     // 冰期 HUNT（用户口径 2026-12-17 g20 0:05）：路线要开墙时，若存在耗时相差 ≤2 格的
@@ -541,7 +577,7 @@ export class Navigation {
         }
       }
       if (usesBrick) {
-        const noBrick = planPath(world, { from, to, mode: 'noBrick' })
+        const noBrick = planPath(world, { from, to, mode: 'noBrick' }, {}, self)
         if (noBrick.cost !== Infinity && noBrick.path.length <= plan.length + 2) {
           plan = noBrick.path
           usedFallback = true

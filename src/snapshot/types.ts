@@ -170,17 +170,17 @@ export interface WorldSnapshot {
   // ---- Lie-Back-Win-Mode (coop) fields ----
   /** Whether cooperative mode was active at snapshot time. */
   coop?: boolean
-  /** 督战 (supervise) mode: God AI as player1, no human input. */
+  /** 督战 (supervise) mode: Rule AI as player1, no human input. */
   spectate?: boolean
-  /** 督战双玩家 (dual spectate): both P1 and P2 controlled by God AI. */
+  /** 督战双玩家 (dual spectate): both P1 and P2 controlled by Rule AI. */
   spectateDual?: boolean
   /** Player2 tank snapshot (null when coop is off, absent in old snapshots). */
   player2?: Tank | null
-  /** God AI lives at snapshot time. */
+  /** Rule AI lives at snapshot time. */
   lives2?: number
-  /** God AI star level at snapshot time. */
+  /** Rule AI star level at snapshot time. */
   playerLevel2?: number
-  /** God AI score at snapshot time. */
+  /** Rule AI score at snapshot time. */
   score2?: number
   /** Player2 spawn point (col/row in sub-block coords). */
   player2SpawnPoint?: { col: number; row: number }

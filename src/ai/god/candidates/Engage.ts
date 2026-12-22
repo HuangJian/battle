@@ -162,8 +162,8 @@ export function evalEngage(self: GodAIInput, ctx: DecisionContext): boolean {
         // 「navigate→t2a→navigate」切换 1568 次/700 局，是"无用转身"的头号来源。
         // 关掉后 t2a 在冷却期直接不提交，方向盘留给 navigate。
         // 用户定规（2026-10-20）：**开火冷却没到，开火策略不许生效**（无开关，固定生效）。
-        // 只约束**玩家坦克**（P1/P2）。护卫/盟友是独立的辅助 AI，其「挡道避让 + 恢复自主」
-        // 契约不归本规则管（tests/godai-guard.test.ts 锁定该行为）。
+        // 只约束**玩家坦克**（P1/P2）。护卫/盟友是独立的辅助 AI，其「不挡玩家路」
+        // 契约由 Rule AI 执行器的 `core/grid.ts::allyBlockingStep` 负责。
         const fireReadyGate = onCooldown && p.kind === 'player'
         if (!campedTooLong && !outgunned && !fireReadyGate) {
           // ---- §49: 炮口相向分场景策略 ----

@@ -17,14 +17,12 @@ import {
   isReplayFilename,
 } from '../replay/file'
 import { REPLAY_HASH_INTERVAL } from '../replay/config'
-import { SEED_HASH } from '../constants'
 import { cloneWorld, restoreWorld } from '../snapshot/WorldSerializer'
 import { STAGES, localizedStageName } from '../config/stages'
 import { isReplayBrowserBlocked } from './uiFlowGates'
 import { t } from '../i18n'
-import { GodAIInput } from '../ai/GodAIInput'
+import { RuleAIInput } from '../ai/RuleAIInput'
 import { AutoFireInput } from './AutoFireInput'
-import { RNG } from '../utils/RNG'
 import type { Game } from './Game'
 
 export class ReplayController {
@@ -296,9 +294,9 @@ export class ReplayController {
     this.g.audio.player2Id = null
     // 督战: a spectate replay's snapshot carries spectate=true even if the
     // LIVE session was never spectating (opened from the browser). Re-arm the
-    // God AI so the restored world stays AI-driven — otherwise the keyboard
+    // Rule AI so the restored world stays AI-driven — otherwise the keyboard
     // would silently take over player1 while the SPECTATE badge still shows.
-    this.g.rearmSpectateGodInput()
+    this.g.rearmSpectateAI()
     // Hide the persistent REPLAY badge from the HUD
     this.g.presentation.ui.setReplayMode(false)
     // Drop the HUD Take Over callback — replay mode is over.
@@ -322,29 +320,28 @@ export class ReplayController {
     // Save coop / dual-spectate state before we modify spectate flags.
     const wasCoop = this.g.world.coop
     const wasDual = this.g.world.spectateDual
-    // Disable spectate if active — the human controls P1 now, not the God AI.
+    // Disable spectate if active — the human controls P1 now, not the Rule AI.
     if (this.g.world.spectate) {
       this.g.world.spectate = false
       this.g.world.spectateDual = false
-      this.g.godInput = null
-      this.g.godInput2 = null
+      this.g.ruleInput = null
+      this.g.ruleInput2 = null
       this.g.autoFireInput = null
       this.g.audio.player2Id = null
       this.g.presentation.ui.controlCenter.setSpectateState('off')
     }
     // Stop playback — swaps replay inputs back to live inputs.
-    // rearmSpectateGodInput() inside stopPlayback is a no-op since spectate is false.
+    // rearmSpectateAI() inside stopPlayback is a no-op since spectate is false.
     this.stopPlayback()
     // Replay was coop OR dual-spectate: the human takes over P1 and player2
-    // keeps fighting as a live God AI partner (躺赢 / coop mode). For a coop
+    // keeps fighting as a live Rule AI partner (躺赢 / coop mode). For a coop
     // replay `coop` is already true; for a dual-spectate replay we flip it on
-    // so the recorded P2 becomes a live God AI instead of a frozen tank.
+    // so the recorded P2 becomes a live Rule AI instead of a frozen tank.
     if ((wasCoop || wasDual) && this.g.world.player2) {
       // §4.1: routed through the Simulation entry point.
       this.g.simulation.applyTakeover(true)
-      const rng = new RNG((this.g.world.seed ^ SEED_HASH) >>> 0)
-      this.g.godInput = new GodAIInput(this.g.world, undefined, rng, (world) => world.player2)
-      this.g.godInput.reset()
+      this.g.ruleInput = new RuleAIInput(this.g.world, undefined, (world) => world.player2)
+      this.g.ruleInput.reset()
       this.g.autoFireInput = new AutoFireInput(this.g.input)
       this.g.audio.player2Id = this.g.world.player2.id
       this.g.presentation.ui.controlCenter.setCoopState(true)
@@ -379,8 +376,8 @@ export class ReplayController {
     // 'gameover' which would otherwise stop the loop).
     this.g.playback.exit(this.g.simulation, this.g.liveInput, this.g.liveInput2)
     // 督战: same re-arm contract as stopPlayback — the ended replay's world
-    // may carry spectate=true without a live God AI.
-    this.g.rearmSpectateGodInput()
+    // may carry spectate=true without a live Rule AI.
+    this.g.rearmSpectateAI()
     // Hide the REPLAY badge but keep the controller visible (persistent mode)
     this.g.presentation.ui.setReplayMode(false)
     // Populate end overlay with replay metadata

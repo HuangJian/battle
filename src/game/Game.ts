@@ -1,5 +1,4 @@
 import { World } from './World'
-import { RNG } from '../utils/RNG'
 import { Simulation } from './Simulation'
 import { Input } from './Input'
 import type { InputLike } from './Input'
@@ -10,13 +9,13 @@ import { PresentationLayer } from '../presentation/PresentationLayer'
 import { AudioManager } from '../audio/AudioManager'
 import { DIFFICULTY_KEYS } from '../config/difficulty'
 import { THEME_KEYS } from '../config/theme'
-import { PERF_MODE_RENDER_FPS, SEED_HASH, P2_SEED_OFFSET } from '../constants'
+import { PERF_MODE_RENDER_FPS } from '../constants'
 import type { GameSettings } from '../types'
 import type { GameSnapshot } from '../snapshot/types'
 import { InputRecorder } from '../replay/InputRecorder'
 import { ReplayManager } from '../replay/ReplayManager'
 import type { PlaybackController, PlaybackSpeed } from '../replay/PlaybackController'
-import { GodAIInput } from '../ai/GodAIInput'
+import { RuleAIInput } from '../ai/RuleAIInput'
 import { AutoFireInput } from './AutoFireInput'
 import { canToggleCoop, canToggleSpectate } from './uiFlowGates'
 import { cycleBattleSpeed } from './battleSpeed'
@@ -107,10 +106,10 @@ export class Game {
   resumeSnapshot: GameSnapshot | null = null
 
   // ---- Lie-Back-Win-Mode (coop) ----
-  /** God AI input for player2 — created on demand when coop is toggled. */
-  godInput: GodAIInput | null = null
-  /** 督战双玩家: second God AI input for player1 in dual spectate mode. */
-  godInput2: GodAIInput | null = null
+  /** Rule AI 输入 for player2 — created on demand when coop is toggled. */
+  ruleInput: RuleAIInput | null = null
+  /** 督战双玩家: second Rule AI input for player1 in dual spectate mode. */
+  ruleInput2: RuleAIInput | null = null
   /** Auto-fire wrapper around the human input — re-armed each stage. */
   autoFireInput: AutoFireInput | null = null
 
@@ -121,25 +120,25 @@ export class Game {
    * what the recorder taps (DECISIONS #75).
    */
   get liveInput(): InputLike {
-    // 督战 (supervise) mode: God AI drives player1; the human keyboard is
+    // 督战 (supervise) mode: Rule AI drives player1; the human keyboard is
     // disconnected entirely — nobody is at the controls.
-    if (this.world.spectate && this.godInput) return this.godInput
+    if (this.world.spectate && this.ruleInput) return this.ruleInput
     return this.autoFireInput ?? this.input
   }
 
   /** The player-2 input the LIVE simulation must consume — null unless coop. */
   get liveInput2(): InputLike | null {
-    // 督战双玩家 (dual spectate): God AI also drives player2.
-    if (this.world.spectateDual && this.godInput2) return this.godInput2
-    // Spectate is strictly single-player (God AI as P1) — never a second tank.
+    // 督战双玩家 (dual spectate): Rule AI also drives player2.
+    if (this.world.spectateDual && this.ruleInput2) return this.ruleInput2
+    // Spectate is strictly single-player (Rule AI as P1) — never a second tank.
     if (this.world.spectate) return null
-    return this.godInput
+    return this.ruleInput
   }
 
   /**
    * Point the simulation back at the live inputs. Single source of truth for
    * the wiring, so no exit path can restore only half of it (DECISIONS #76).
-   * Call AFTER `godInput` / `autoFireInput` have been set to their new values.
+   * Call AFTER `ruleInput` / `autoFireInput` have been set to their new values.
    */
   wireLiveInputs(): void {
     this.simulation.input = this.liveInput
@@ -259,8 +258,8 @@ export class Game {
 
   /**
    * Toggle coop mode on/off. Available from both menu and paused states.
-   * When enabled: spawns God AI as player2 with initial difficulty stats.
-   * When disabled: removes God AI (no life donation per Q5).
+   * When enabled: spawns Rule AI as player2 with initial difficulty stats.
+   * When disabled: removes Rule AI (no life donation per Q5).
    */
   requestCoopToggle(): void {
     const w = this.world
@@ -276,30 +275,29 @@ export class Game {
       w.coop = false
       w.disablePlayer2()
       // Wire AI inputs
-      this.godInput = null
+      this.ruleInput = null
       this.autoFireInput = null
       this.wireLiveInputs()
       this.presentation.ui.notify(t('toast.coopOff'), 'info')
     } else {
       // Enable coop: World mutation deferred to Simulation (One-Author).
       this.simulation.requestCoopToggle(true)
-      // 督战 (God AI as P1) and co-op (God AI as P2) are mutually exclusive —
+      // 督战 (Rule AI as P1) and co-op (Rule AI as P2) are mutually exclusive —
       // enabling co-op turns supervise off so the two never fight over input.
       if (w.spectate) {
         this.simulation.requestSpectateToggle(false)
         w.spectate = false
         w.spectateDual = false
-        this.godInput2 = null
+        this.ruleInput2 = null
         this.presentation.ui.controlCenter.setSpectateState('off')
       }
       // Apply immediately since we are paused/menu (no tick will fire).
       // §4.1: routed through the Simulation entry point.
       this.simulation.applyTakeover(true)
       w.enablePlayer2()
-      // Wire AI inputs
-      const rng = new RNG((w.seed ^ SEED_HASH) >>> 0)
-      this.godInput = new GodAIInput(w, undefined, rng, (world) => world.player2)
-      this.godInput.reset()
+      // Wire AI inputs（Rule AI 驾驶 P2）
+      this.ruleInput = new RuleAIInput(w, undefined, (world) => world.player2)
+      this.ruleInput.reset()
       this.autoFireInput = new AutoFireInput(this.input)
       this.wireLiveInputs()
       this.presentation.ui.notify(t('toast.coopOn'), 'info')
@@ -310,7 +308,7 @@ export class Game {
     this.presentation.markNeedsRender()
   }
 
-  // ---- 督战 (supervise) mode: God AI fights as player1, no human input ----
+  // ---- 督战 (supervise) mode: Rule AI fights as player1, no human input ----
 
   /** Derive the current 督战 UI mode from world state. */
   private spectateMode(): 'off' | 'single' | 'dual' {
@@ -337,7 +335,7 @@ export class Game {
 
   /**
    * Toggle supervise mode. When `dual` is true both P1 and P2 are driven by
-   * God AI (督战双玩家). Supports in-place single↔dual switching (P1 God AI
+   * Rule AI (督战双玩家). Supports in-place single↔dual switching (P1 Rule AI
    * stays alive) and turns OFF when the requested mode already matches.
    */
   requestSpectateToggle(dual = false): void {
@@ -348,7 +346,7 @@ export class Game {
       if (dual === w.spectateDual) {
         this.disableSpectate()
       } else {
-        // Switch single <-> dual in place (P1 God AI stays alive).
+        // Switch single <-> dual in place (P1 Rule AI stays alive).
         this.simulation.requestSpectateToggle(true)
         this.simulation.requestSpectateDualToggle(dual)
         w.spectateDual = dual
@@ -365,7 +363,7 @@ export class Game {
     }
 
     // Re-wire the live inputs after every spectate transition. The in-place
-    // single↔dual switch above creates/disables `godInput2` but does NOT call
+    // single↔dual switch above creates/disables `ruleInput2` but does NOT call
     // wireLiveInputs() on its own (unlike enableSpectate/disableSpectate).
     // Without this, simulation.input2 stays null in 督战双玩家 and player2 is
     // never driven — it sits idle live AND the InputRecorder captures an all-idle
@@ -377,7 +375,7 @@ export class Game {
     this.presentation.markNeedsRender()
   }
 
-  /** Enable supervise (God AI as P1). Sets `spectateDual` per `dual`. */
+  /** Enable supervise (Rule AI as P1). Sets `spectateDual` per `dual`. */
   private enableSpectate(dual: boolean): void {
     const w = this.world
     this.simulation.requestSpectateToggle(true)
@@ -391,44 +389,42 @@ export class Game {
     }
     // Apply immediately since we are paused/menu (no tick will fire).
     w.spectate = true
-    // God AI drives player1 (default controlledTank = `w => w.player`).
-    const rng = new RNG((w.seed ^ SEED_HASH) >>> 0)
-    this.godInput = new GodAIInput(w, undefined, rng)
-    this.godInput.reset()
+    // Rule AI drives player1 (default controlledTank = `w => w.player`).
+    this.ruleInput = new RuleAIInput(w)
+    this.ruleInput.reset()
     this.autoFireInput = null
     if (dual) {
       w.spectateDual = true
       this.enableSpectateDual()
     } else {
       w.spectateDual = false
-      this.godInput2 = null
+      this.ruleInput2 = null
       this.audio.player2Id = null
     }
     this.wireLiveInputs()
     this.presentation.ui.notify(t(dual ? 'toast.spectateDualOn' : 'toast.spectateOn'), 'info')
   }
 
-  /** Spawn player2 + create the second God AI (督战双玩家). Safe to call when
-   *  player2 / godInput2 already exist (idempotent). */
+  /** Spawn player2 + create the second Rule AI (督战双玩家). Safe to call when
+   *  player2 / ruleInput2 already exist (idempotent). */
   private enableSpectateDual(): void {
     const w = this.world
     if (!w.player2) {
       w.enablePlayer2()
     }
-    if (!this.godInput2) {
-      const rng2 = new RNG((w.seed ^ SEED_HASH ^ P2_SEED_OFFSET) >>> 0)
-      this.godInput2 = new GodAIInput(w, undefined, rng2, (world) => world.player2)
-      this.godInput2.reset()
+    if (!this.ruleInput2) {
+      this.ruleInput2 = new RuleAIInput(w, undefined, (world) => world.player2)
+      this.ruleInput2.reset()
     }
     this.audio.player2Id = w.player2?.id ?? null
   }
 
-  /** Tear down the second God AI (dual→single or OFF). P1 God AI is untouched. */
+  /** Tear down the second Rule AI (dual→single or OFF). P1 Rule AI is untouched. */
   private disableSpectateDual(): void {
     const w = this.world
     w.spectateDual = false
     w.disablePlayer2()
-    this.godInput2 = null
+    this.ruleInput2 = null
     this.audio.player2Id = null
   }
 
@@ -445,8 +441,8 @@ export class Game {
       w.disablePlayer2()
     }
     // Wire AI inputs
-    this.godInput = null
-    this.godInput2 = null
+    this.ruleInput = null
+    this.ruleInput2 = null
     this.autoFireInput = null
     this.wireLiveInputs()
     this.audio.player2Id = null
@@ -456,7 +452,7 @@ export class Game {
   /**
    * §190: Take over player1 from spectate mode while paused. Disables
    * spectate, wires the human keyboard as player1 input, and unpauses.
-   * The God AI is cleaned up; if it was dual spectate, player2 is removed.
+   * The Rule AI is cleaned up; if it was dual spectate, player2 is removed.
    */
   takeOverFromSpectate(): void {
     const w = this.world
@@ -470,21 +466,21 @@ export class Game {
     w.spectate = false
     w.spectateDual = false
 
-    // Capture the dual-spectate P2 God AI before tearing it down — it becomes
+    // Capture the dual-spectate P2 Rule AI before tearing it down — it becomes
     // the 躺赢 (coop) partner when taking over from 2x督战.
-    const p2Ai = wasDual ? this.godInput2 : null
-    this.godInput = null
-    this.godInput2 = null
+    const p2Ai = wasDual ? this.ruleInput2 : null
+    this.ruleInput = null
+    this.ruleInput2 = null
     this.autoFireInput = null
 
     if (wasDual && p2Ai && w.player2) {
-      // 2x督战 → 躺赢模式 (coop): human drives P1, the God AI keeps driving P2.
+      // 2x督战 → 躺赢模式 (coop): human drives P1, the Rule AI keeps driving P2.
       // Keep the already-spawned player2 (lives2 / playerLevel2 survive).
       // Setting `coop = true` also stops the deferred spectate-off apply
       // (Simulation's deferred-switch guard) from stripping player2 on the
       // next tick. §4.1: routed through the Simulation entry point.
       this.simulation.applyTakeover(true)
-      this.godInput = p2Ai // coop partner is `godInput`, bound to player2
+      this.ruleInput = p2Ai // coop partner is `ruleInput`, bound to player2
       this.autoFireInput = new AutoFireInput(this.input)
       this.presentation.ui.controlCenter.setCoopState(true)
       this.presentation.ui.notify(t('toast.coopOn'), 'info')
@@ -534,23 +530,21 @@ export class Game {
   }
 
   /**
-   * Re-arm the 督战 God AI after a replay whose snapshot carried spectate=true
+   * Re-arm the 督战 Rule AI after a replay whose snapshot carried spectate=true
    * but whose live session was never spectating (opened from the Replay
    * Browser). Without this the keyboard would silently take over player1 while
    * the SPECTATE badge still shows. No-op when spectate is off or already armed.
    */
-  rearmSpectateGodInput(): void {
+  rearmSpectateAI(): void {
     const w = this.world
-    if (!w.spectate || this.godInput || !w.player) return
-    const rng = new RNG((w.seed ^ SEED_HASH) >>> 0)
-    this.godInput = new GodAIInput(w, undefined, rng)
-    this.godInput.reset()
+    if (!w.spectate || this.ruleInput || !w.player) return
+    this.ruleInput = new RuleAIInput(w)
+    this.ruleInput.reset()
     this.autoFireInput = null
-    // 督战双玩家: re-arm second God AI for player2
-    if (w.spectateDual && w.player2 && !this.godInput2) {
-      const rng2 = new RNG((w.seed ^ SEED_HASH ^ P2_SEED_OFFSET) >>> 0)
-      this.godInput2 = new GodAIInput(w, undefined, rng2, (world) => world.player2)
-      this.godInput2.reset()
+    // 督战双玩家: re-arm second Rule AI for player2
+    if (w.spectateDual && w.player2 && !this.ruleInput2) {
+      this.ruleInput2 = new RuleAIInput(w, undefined, (world) => world.player2)
+      this.ruleInput2.reset()
       this.audio.player2Id = w.player2.id
     } else {
       this.audio.player2Id = null
@@ -561,8 +555,8 @@ export class Game {
 
   resetToMenu(): void {
     this.world.resetToMenu()
-    this.godInput = null
-    this.godInput2 = null
+    this.ruleInput = null
+    this.ruleInput2 = null
     this.autoFireInput = null
     this.simulation.clearPendingCoopToggle()
     this.simulation.clearPendingSpectateToggle()

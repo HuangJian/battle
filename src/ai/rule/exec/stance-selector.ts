@@ -1348,7 +1348,7 @@ export class StanceSelector {
       // 护盾期子弹打不穿盾 ⇒ 不需要因实弹重选站位。
       const stUnderFire =
         !this.deps.shielded(player) &&
-        threatAt(this.world, st, tankCell(player)) >= THREAT_BULLET_PENALTY
+        threatAt(this.world, st, tankCell(player), undefined, player) >= THREAT_BULLET_PENALTY
       // **只在「贴着位」或「敌车贴身」时粘**（2026-12-14 细化）：远程锁定几拍前选的格会把路径
       // 锁死（整局 W→输 的样本），但贴身火并时来回重选站位就是挨枪的主因（g61 的 460 拍 0 发）。
       const pcNow = tankCell(player)

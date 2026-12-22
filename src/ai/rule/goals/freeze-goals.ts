@@ -149,10 +149,10 @@ function killCostCells(player: Tank, e: Tank): number {
 function coverLen(world: World, player: Tank, from: { col: number; row: number }, e: Tank): number {
   const st = pickStance(world, player, e, false, true, null, false)
   if (st.cell) {
-    const l = routeLen(world, from, st.cell)
+    const l = routeLen(world, from, st.cell, player)
     if (l < ROUTE_UNREACHABLE) return l
   }
-  return routeLen(world, from, tankCell(e))
+  return routeLen(world, from, tankCell(e), player)
 }
 
 /** 固定优先级的 HUNT 选靶：最近邻 ±2 格内，优先「在火线走廊上 → 还需几发最少 → 最近」。 */
@@ -224,8 +224,10 @@ function pickItemTarget(
 export function freezeCooldownItem(
   world: World,
   maxCells = 4,
+  /** 被控制坦克（缺省 `world.player`；P2/守卫各自指向自己）。 */
+  player?: Tank | null,
 ): { cell: number; itemId: number } | null {
-  const p = world.player
+  const p = player !== undefined ? player : world.player
   if (!p || !p.alive || world.freezeTimer <= 0) return null
   const pc = centerCell(p)
   const from = tankCell(p)
@@ -241,7 +243,7 @@ export function freezeCooldownItem(
     const g = pickupGoal(world, pu)
     if (!g || g.cell === undefined) continue
     const vc = { col: g.cell % (GRID - 1), row: Math.floor(g.cell / (GRID - 1)) }
-    const len = routeLen(world, from, vc)
+    const len = routeLen(world, from, vc, p)
     if (len >= ROUTE_UNREACHABLE || len > maxCells) continue
     if (!best || len < best.len) best = { cell: g.cell, itemId: pu.id, len }
   }
@@ -382,7 +384,7 @@ function planScoreGoals(
     // 路线长度按**可站的拾取顶点**算（`pickupGoal` 可能把中心格挪到左上/上方一格；
     // 按中心格算会在贴墙/边角处把可达道具误判为不可达）。
     const vc = { col: (g.cell ?? 0) % (GRID - 1), row: Math.floor((g.cell ?? 0) / (GRID - 1)) }
-    const len = routeLen(world, from, vc)
+    const len = routeLen(world, from, vc, player)
     // 走不到的道具不参与打分：否则会「选中 → A* 失败 → 弹槽 → 下一拍又选中」死循环
     // （2026-12-12 实测 score 臂注入次数是缺省的 1.2–4 倍，最差片段 65 次注入 / 0 开枪）。
     if (len >= ROUTE_UNREACHABLE) continue
@@ -466,11 +468,16 @@ function planScoreGoals(
  * 不改变签名 ⇒ 调用方可以「签名没变就不重注入」，避免 `setGoals` 每拍清零追击状态
  * （defend1 的 dispatch(all) 教训：中途换人 85.4% vs 不换 91.2%）。
  */
-export function planFreezeGoals(world: World, opts: FreezePolicyOptions = {}): FreezePlan {
+export function planFreezeGoals(
+  world: World,
+  opts: FreezePolicyOptions = {},
+  /** 被控制坦克（缺省 `world.player`；P2/守卫各自指向自己）。 */
+  tank?: Tank | null,
+): FreezePlan {
   const o: FreezeOpts = { ...DEFAULTS, ...opts }
   const rem = freezeRemaining(world)
   const phase = freezePhaseOf(rem, o)
-  const player = world.player
+  const player = tank !== undefined ? tank : world.player
   const empty: FreezePlan = { phase, reason: 'none', goals: [], signature: '' }
   if (!player || !player.alive) return empty
 
@@ -538,17 +545,22 @@ export function planFreezeGoals(world: World, opts: FreezePolicyOptions = {}): F
       const from = tankCell(player)
       const bombGoal = pickupGoal(world, itemTarget.pu)
       const bombLen = bombGoal
-        ? routeLen(world, from, {
-            col: (bombGoal.cell ?? 0) % (GRID - 1),
-            row: Math.floor((bombGoal.cell ?? 0) / (GRID - 1)),
-          })
+        ? routeLen(
+            world,
+            from,
+            {
+              col: (bombGoal.cell ?? 0) % (GRID - 1),
+              row: Math.floor((bombGoal.cell ?? 0) / (GRID - 1)),
+            },
+            player,
+          )
         : ROUTE_UNREACHABLE
       let carrier: Tank | null = null
       let carrierLen = ROUTE_UNREACHABLE
       for (let i = 0; i < enemies.length; i++) {
         const e = enemies[i]!
         if (!e.bonus) continue
-        const l = routeLen(world, from, tankCell(e))
+        const l = routeLen(world, from, tankCell(e), player)
         if (l < carrierLen) {
           carrierLen = l
           carrier = e
@@ -732,7 +744,7 @@ function collectFreezeItems(world: World, player: Tank): FreezeItemInfo[] {
     if (cell < 0) continue
     const vcol = cell % 25
     const vrow = Math.floor(cell / 25)
-    const path = freezePath(world, from, { col: vcol, row: vrow })
+    const path = freezePath(world, from, { col: vcol, row: vrow }, player)
     out.push({
       pu,
       col,
@@ -785,9 +797,11 @@ function pickOnWayItem(
   items: readonly FreezeItemInfo[],
   dest: { col: number; row: number },
   excludeId: number,
+  /** 被控制坦克（缺省 `world.player`；P2/守卫各自指向自己）。 */
+  player?: Tank | null,
 ): FreezeItemInfo | null {
   if (items.length === 0) return null
-  const directPath = freezePath(world, from, dest)
+  const directPath = freezePath(world, from, dest, player)
   if (!directPath) return null
   const direct = directPath.length
   let best: FreezeItemInfo | null = null
@@ -796,7 +810,7 @@ function pickOnWayItem(
     const it = items[i]!
     if (it.pu.id === excludeId || !it.path) continue
     if (it.route * ROUTE_TICKS_PER_CELL > it.lifeTicks) continue
-    const rest = freezePath(world, { col: it.vcol, row: it.vrow }, dest)
+    const rest = freezePath(world, { col: it.vcol, row: it.vrow }, dest, player)
     if (!rest) continue
     const extra = it.route + rest.length - direct
     if (extra > FREEZE_ONWAY_DETOUR_CELLS) continue
@@ -839,7 +853,7 @@ function orderedFreezeEnemies(
   for (let i = 0; i < world.allTanks.length; i++) {
     const t = world.allTanks[i]!
     if (!t.alive || t.allegiance !== 'enemy') continue
-    const path = freezePath(world, from, tankCell(t))
+    const path = freezePath(world, from, tankCell(t), player)
     ranks.push({
       tank: t,
       tier: freezeEnemyTier(world, t, defendIds),
@@ -920,8 +934,10 @@ export function freezeAllHuntGoals(
   world: World,
   opts: AutoGoalOptions,
   normal: GoalTokenLike[],
+  /** 被控制坦克（缺省 `world.player`；P2/守卫各自指向自己）。 */
+  tank?: Tank | null,
 ): GoalTokenLike[] {
-  const player = world.player
+  const player = tank !== undefined ? tank : world.player
   if (!player || !player.alive) {
     const keep: GoalTokenLike[] = []
     for (let i = 0; i < normal.length; i++) {
@@ -947,7 +963,7 @@ export function freezeAllHuntGoals(
       row: Math.max(0, Math.min(GRID - 2, ec.row)),
     }
   }
-  const onWay = dest ? pickOnWayItem(world, from, items, dest, primaryItemId) : null
+  const onWay = dest ? pickOnWayItem(world, from, items, dest, primaryItemId, player) : null
   const keep: GoalTokenLike[] = []
   const seen = new Set<number>()
   const pushPickup = (g: GoalTokenLike): void => {

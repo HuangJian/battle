@@ -144,7 +144,7 @@ export function maybeBaseFallback(ctl: GoalController): void {
   if (!ctl.huntBaseFallback) return
   // 高价值道具（freeze/bomb/fence）已在 6 格内：取消基地兜底 120 拍锁，让目标层 PICKUP 接管。
   {
-    const pl = ctl.world.player
+    const pl = ctl.selfTank()
     if (pl && pl.alive) {
       const pcc = tankCell(pl)
       for (let i = 0; i < ctl.world.powerUps.length; i++) {

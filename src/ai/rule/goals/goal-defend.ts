@@ -324,7 +324,7 @@ export function defendStanceCell(
     holdNow &&
     awayFromThreat(pc.col, pc.row) &&
     // **站着不挨打才站**：当前格在下一拍实弹上就不站（整局 23 局转输里，DEAD 全是站桩吃弹）。
-    threatAt(world, pc, pc) < THREAT_BULLET_PENALTY &&
+    threatAt(world, pc, pc, undefined, player) < THREAT_BULLET_PENALTY &&
     cellCanHit(world, player, pc.col, pc.row, threat) &&
     isPassable(world.tileMap, pc.col, pc.row, false)
   ) {

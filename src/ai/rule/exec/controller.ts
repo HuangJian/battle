@@ -269,7 +269,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
     this.fireAimDir = null
     this.opfireFired = false
     if (this.world.state !== 'playing') return
-    const player = this.world.player
+    const player = this.selfTank()
     if (!player || !player.alive) return
     this.updateBaseAlert()
 
@@ -340,7 +340,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
       }
     }
     this.drive(player)
-    this.updateSuperItems(player)
+    if (this.superItems) this.updateSuperItems(player)
     // 反步护栏（g106 k=200–220）：路径首步是 down、输出却是 up/left 时，停一拍等下一拍重规划。
     // 对齐/换向的微移只能朝路径方向，否则就是「一格往返、基地没人管」。
     if (
@@ -890,6 +890,13 @@ export class GoalController extends ControllerDelegates implements InputLike {
   /** 执行器唯一提交点：moveDir/moveSrc/heldDir/heldTicks/replanTimer/firing/stats。 */
   commitSurvival(decision: SurvivalDecision): void {
     const st = this.survivalState
+    const self = this.selfTank()
+    if (!self) {
+      // 无控制对象（未出生 / 已阵亡）：只落原始请求，不做方向闸。
+      this.committedMoveDir = decision.moveDir
+      this.committedMoveSrc = decision.moveSrc
+      return
+    }
     let dir = decision.moveDir
     let moveSrc: MoveSrc = decision.moveSrc
     // 1) drive 草稿的 setMove 闸先落盘（等价旧 refresh：drive 的 setMove 先于 survival 层执行）。
@@ -898,7 +905,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
     if (driveGate) {
       driveGated = applyHoldGateRule(
         this.world,
-        this.world.player!,
+        self,
         this.draftGateDir,
         st,
         this.turnDefer,
@@ -911,7 +918,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
       if (decision.moveDir !== null) moveSrc = moveSrc || 'step'
       dir = applyHoldGateRule(
         this.world,
-        this.world.player!,
+        self,
         decision.moveDir,
         st,
         this.turnDefer,
@@ -943,7 +950,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
       if (decision.moveDir !== null) moveSrc = moveSrc || 'step'
       dir = applyHoldGateRule(
         this.world,
-        this.world.player!,
+        self,
         decision.moveDir,
         st,
         this.turnDefer,
@@ -1100,10 +1107,15 @@ export class GoalController extends ControllerDelegates implements InputLike {
       return
     }
     // 非草稿阶段（兼容直接调用）：按执行器 gate='hold' 口径提交。
+    const self = this.selfTank()
+    if (!self) {
+      this.committedMoveDir = dir
+      return
+    }
     if (dir !== null) this.committedMoveSrc = (this.committedMoveSrc || 'step') as MoveSrc
     const out = applyHoldGateRule(
       this.world,
-      this.world.player!,
+      self,
       dir,
       this.survivalState,
       this.turnDefer,
@@ -1119,7 +1131,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
    * 返回「本拍实际能走的方向」。
    */
   deferTurn(dir: Direction): Direction {
-    const p = this.world.player
+    const p = this.selfTank()
     if (!p) return dir
     const cd = this.world.rules?.turnCooldownMs ?? 0
     if (cd <= 0) return dir

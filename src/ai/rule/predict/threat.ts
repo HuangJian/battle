@@ -437,9 +437,11 @@ export function buildThreatCosts(
    * （cd 大）时火线格免费，A* 自然把跨线排进安全窗口，而不是到路口才判断。
    */
   laneTiming = false,
+  /** 被控制坦克（缺省 `world.player`；P2/守卫各自指向自己）。 */
+  player?: Tank | null,
 ): Float64Array {
   const buf = new Float64Array(GRID * GRID)
-  const p = world.player
+  const p = player !== undefined ? player : world.player
   if (!p || !p.alive) return buf
   const ps = p.speed > 0.1 ? p.speed : 1
 
@@ -520,8 +522,10 @@ export function threatAt(
   cell: Cell,
   fromCell: Cell,
   windowTicks = THREAT_STEP_WINDOW_TICKS,
+  /** 被控制坦克（缺省 `world.player`；P2/守卫各自指向自己）。 */
+  player?: Tank | null,
 ): number {
-  const p = world.player
+  const p = player !== undefined ? player : world.player
   if (!p || !p.alive) return 0
   const ps = p.speed > 0.1 ? p.speed : 1
   // 坦克是 2×2 足迹：子弹只要穿过**落点足迹**的任一格都算「会落在前进位置」。
@@ -671,9 +675,11 @@ export function buildCoverBonus(
   world: World,
   cooling = COVER_ROUTE_BONUS_COOLING,
   ready = COVER_ROUTE_BONUS_READY,
+  /** 被控制坦克（缺省 `world.player`；P2/守卫各自指向自己）。 */
+  player?: Tank | null,
 ): Float64Array {
   const buf = new Float64Array(GRID * GRID)
-  const p = world.player
+  const p = player !== undefined ? player : world.player
   if (!p || !p.alive) return buf
   let enemies = 0
   const tanks = world.allTanks

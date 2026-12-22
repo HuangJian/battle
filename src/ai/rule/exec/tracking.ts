@@ -33,6 +33,8 @@ import {
 /** `tracking.ts` 读写的那一组状态（`GoalController` 直接当 io 传进来）。 */
 export interface TrackingIO {
   readonly world: World
+  /** 本控制器控制的坦克（缺省 `world.player`；P2/守卫各自指向自己）。 */
+  selfTank(): Tank | null
   /** A1 重锚开关（`GoalControllerOptions.a1`）。 */
   readonly a1: boolean
   /** HUNT 宽松匹配（A/B，缺省关）：身份失配时退化为最近存活敌车，见 `pathing.nearestEnemy`。 */
@@ -117,7 +119,7 @@ export function resolveGoal(io: TrackingIO): void {
     let pick = !entity
       ? null
       : g.matchKey === undefined
-        ? pickEntityAtSlot(io.world, g.slot ?? 1)
+        ? pickEntityAtSlot(io.world, g.slot ?? 1, io.selfTank())
         : matchEntity(
             io.world,
             key,
@@ -143,7 +145,7 @@ export function resolveGoal(io: TrackingIO): void {
         : g.matchKey === undefined
           ? null
           : seed
-      : cellOf(io.world, g)
+      : cellOf(io.world, g, io.selfTank())
     if (!cell) {
       io.stats.unreachable += 1
       io.stats.switches += 1
@@ -164,7 +166,7 @@ export function resolveGoal(io: TrackingIO): void {
     io.stanceEnemyDir = 'up'
     // HUNT/ATTACK 不是开到敌人格，而是先占一个「背击>侧击>正面错开>正面对齐」的站位。
     if (pick && (g.type === GOAL_HUNT || g.type === GOAL_ATTACK)) {
-      const player = io.world.player
+      const player = io.selfTank()
       const stance = player ? io.chooseStance(player, pick) : null
       if (stance) io.goalCell = stance
     }
@@ -259,7 +261,7 @@ export function reanchor(io: TrackingIO): boolean {
   io.lastKnownCell = centerCell(best)
   let cell = tankCell(best)
   if (g.type === GOAL_HUNT || g.type === GOAL_ATTACK) {
-    const player = io.world.player
+    const player = io.selfTank()
     const stance = player ? io.chooseStance(player, best) : null
     if (stance) cell = stance
   }
@@ -296,7 +298,7 @@ export function checkHit(io: TrackingIO): void {
   // 瞄敌连续未中账本（用户口径 2026-12-21 g183）：**冰冻期**连续两发射向敌人却没命中
   // ⇒ 清空当前对齐站位并强制重规划；不弹槽换目标。
   // 非冰冻期只在「站定空放」时同样处理（移动中未中多为提前量/目标移动，不该频繁换站位）。
-  const playerMoving = io.world.player?.moving ?? false
+  const playerMoving = io.selfTank()?.moving ?? false
   const armed = io.world.freezeTimer > 0 || !playerMoving
   if (!armed) {
     io.aimMisses = 0

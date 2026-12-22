@@ -209,8 +209,10 @@ export function planGoals(
   input: GoalPlanInput = {},
 ): GoalPlan {
   const planner = input.planner ?? 'auto'
+  // self：目标层的「玩家」引用。缺省 world.player（既有调用逐字节不变）。
+  const tank = input.tank !== undefined ? input.tank : world.player
   if (planner === 'singlePrimary') {
-    const plan = planFreezeGoals(world, input.freezePolicy ?? {})
+    const plan = planFreezeGoals(world, input.freezePolicy ?? {}, tank)
     const goals = normalizeGoals(plan.goals)
     return {
       mode: 'freeze',
@@ -221,9 +223,9 @@ export function planGoals(
       detour: plan.detour,
     }
   }
-  const normal = normalizeGoals(inferGoalsInner(world, opts))
+  const normal = normalizeGoals(inferGoalsInner(world, opts, tank))
   if (planner === 'allHunt' || (planner === 'auto' && world.freezeTimer > 0)) {
-    const goals = normalizeGoals(freezeAllHuntGoals(world, opts, normal))
+    const goals = normalizeGoals(freezeAllHuntGoals(world, opts, normal, tank))
     const phase = freezePhaseOf(freezeRemaining(world), input.freezePolicy ?? {})
     return {
       mode: 'freeze',
@@ -242,7 +244,7 @@ export function planGoals(
     world.enemiesRemaining > 0 &&
     world.enemiesRemaining <= ENDGAME_ENEMIES
   ) {
-    const goals = normalizeGoals(endgameGoals(world, opts, normal))
+    const goals = normalizeGoals(endgameGoals(world, opts, normal, tank))
     return {
       mode: 'endgame',
       goals,
@@ -278,8 +280,9 @@ function endgameGoals(
   world: World,
   opts: AutoGoalOptions,
   normal: GoalTokenLike[],
+  tank?: Tank | null,
 ): GoalTokenLike[] {
-  const player = world.player
+  const player = tank !== undefined ? tank : world.player
   if (!player || !player.alive) {
     const keep: GoalTokenLike[] = []
     for (let i = 0; i < normal.length; i++) {
@@ -406,7 +409,11 @@ function huntAllGoals(
   return out
 }
 
-function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLike[] {
+function inferGoalsInner(
+  world: World,
+  opts: AutoGoalOptions = {},
+  tank?: Tank | null,
+): GoalTokenLike[] {
   const huntRadius = opts.huntRadius ?? DEFAULT_GOAL_OPTIONS.huntRadius
   const nearBaseDist = opts.nearBaseDist ?? DEFAULT_GOAL_OPTIONS.nearBaseDist
   const closeRadius = opts.closeRadius ?? DEFAULT_GOAL_OPTIONS.closeRadius
@@ -574,7 +581,8 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   /** 上一份目标集里的「小挪」NAVIGATE（`stanceHop`）：正在走向/已到达备用狙击位。 */
   const prevHopGoal = opts.prev?.find((g) => g.type === GOAL_NAVIGATE && g.stanceHop === true)
 
-  const player = world.player && world.player.alive ? world.player : null
+  const selfTank = tank !== undefined ? tank : world.player
+  const player = selfTank && selfTank.alive ? selfTank : null
   // **基地压力门**：用户口径「SHOOT 的前提是基地无威胁」。判据是基地受压程度，不是剩余敌人数。
   // **只拦「开新段」**：已经在位上（prev 的 SHOOT 覆盖玩家）时不看这一门——SHOOT 的结束条件
   // 已有四条（`defendThreats` / `baseThreatTank` / 炮口 / 基地安静门），压力计分带内的远车

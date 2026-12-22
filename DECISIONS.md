@@ -10851,3 +10851,29 @@ goal-runtime 去 `as unknown as` 强转——warn 总数不变，属编译器归
 （params spread）、builtin-result 1（goal-mask `.fill`）；note 2601 为信息性。
 **验证**：`bun run check` 3466 pass / 36 skip / 0 fail；`bun run build` 绿；定向 decision-core /
 eval-course-ckpt / godai-decision-state 17 pass；sampler codehash 2 pass。
+
+## §2026-12-22-rule-ai-drive-modes（躺赢 / 督战 / 天降神兵守卫统一改用 Rule AI）
+
+**背景**：用户口径「Rule AI 已经大幅领先于 God AI」——2100 局硬难度评测里 Rule AI
+（1421/2100 时代读数）已明显强于 God AI，但游戏内的三类自动代驾仍跑旧 God AI。
+
+**改动**：躺赢模式（coop P2）、督战单/双（P1/P2）、天降神兵守卫全部改走新增的
+`RuleAIInput`（`src/ai/RuleAIInput.ts`）。Rule AI 原本只认
+`world.player`，本次给它加 `controlledTank` 解析器（与 `GodAIInput.controlledTank` 同口径），
+并把执行器与目标层所有 self 引用（威胁图 / 寻路 / Dodge / 站位 / 目标选择）改为可注入坦克；
+缺省仍是 `world.player`，故 headless 评测口径逐字节不变。面板交付缺省收敛到
+`src/ai/rule/panel.ts`，游戏模式与评估工具共用一份。守卫不再使用 God 专属的
+§159/§160 避让覆盖，挡路避让由执行器 `allyBlockingStep` 负责；顺带修掉
+`allyBlockingStep` 不排除自身、导致 ally 驾驶坦克永远不动的问题。非玩家坦克
+（守卫）禁用超道具与地面拾取目标（库存分 P1/P2 两池，捡取只对玩家生效）。
+
+**影响面**：仅当 God AI 在评测局按下 F5 召唤守卫时轨迹才变（守卫大脑换人）。21 组合中
+4 组漂移（hard idx18 seed13 / chaos idx28 seed17 / hard idx18 seed37 / hard idx27 seed8），
+其余 17 组逐字节不变（含全部 classic 组）。新纪元 60-seed 三难度基线
+（eval-suite v7，35 关 × 60 seeds）：hard SUITE 0.5130 / win 69%（上一钉 0.5114 / 69%）·
+classic 0.7284 / 88%（持平）· chaos 0.4653 / 63%（上一钉 0.4692 / 64%）——均在噪声带内。
+golden 重钉 e963eb04 → ea7e7601（109,305 → 109,274 签名行）；freeze:check 绿。
+
+**验证**：typecheck / lint / fmt 绿；新增 tests/rule-ai-input.test.ts、
+tests/rule-ai-guard.test.ts（替换 godai-guard），更新 guard-ally / guard-replay /
+i18n-smoke；40 局 `--policy rule` 评测 JSONL 与 HEAD 逐字节一致（self 抽象零回归）。

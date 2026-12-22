@@ -69,9 +69,9 @@ export function cloneWorld(world: World): WorldSnapshot {
     playerLevel: world.playerLevel,
     // Lie-Back-Win-Mode: coop state
     coop: world.coop,
-    // 督战 (supervise) mode: God AI as player1
+    // 督战 (supervise) mode: Rule AI as player1
     spectate: world.spectate,
-    // 督战双玩家 (dual spectate): both P1 and P2 controlled by God AI
+    // 督战双玩家 (dual spectate): both P1 and P2 controlled by Rule AI
     spectateDual: world.spectateDual,
     player2: world.player2 ? cloneTank(world.player2) : null,
     lives2: world.lives2,

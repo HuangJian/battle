@@ -82,6 +82,7 @@ export class GoalDispatcher {
       {
         planner: 'singlePrimary',
         freezePolicy: { ...this.policy, mode, skipEnemyIds: st.skip },
+        tank: ctl.selfTank(),
       },
     )
     const changed = plan.signature !== st.lastSig
@@ -110,10 +111,10 @@ export class GoalDispatcher {
       this.cooldownDetour &&
       ctl.detourItem === null &&
       ctl.activeGoal?.type === GOAL_HUNT &&
-      world.player &&
-      !fireReady(world, world.player)
+      ctl.selfTank() &&
+      !fireReady(world, ctl.selfTank()!)
     ) {
-      const d = freezeCooldownItem(world)
+      const d = freezeCooldownItem(world, 4, ctl.selfTank())
       if (d) {
         const n = GRID - 1
         ctl.setDetour({ col: d.cell % n, row: Math.floor(d.cell / n) }, d.itemId)

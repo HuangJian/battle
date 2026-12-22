@@ -94,8 +94,8 @@ import { GodAIInput, DEFAULT_GOD_AI_PARAMS } from '../../src/ai/GodAIInput'
 import { GoalController } from '../../src/ai/rule/controller'
 import { inferGoals } from '../../src/ai/rule/auto-goal'
 import type { GoalTokenLike } from '../../src/ai/rule/types'
-import { BLIND_MIN_PROB, HOLD_REINJECT_TICKS, LEAD_MIN_PROB } from '../../src/ai/rule/tuning'
-import { THREAT_LANE_MAX_CELLS, THREAT_LANE_PENALTY } from '../../src/ai/rule/threat'
+import { HOLD_REINJECT_TICKS } from '../../src/ai/rule/tuning'
+import { PANEL_EVERY, PANEL_EXECUTOR_OPTIONS, PANEL_GOAL_OPTIONS } from '../../src/ai/rule/panel'
 import type { InputLike } from '../../src/game/Input'
 import type { GameEvent } from '../../src/types'
 import { IntentExecutor } from '../../src/nn/intent-executor'
@@ -558,117 +558,21 @@ export function isFireTick(ai: InputLike): boolean {
 /**
  * Rule AI 目标重算周期（拍）。与整局面板 `auto-goal-game.ts` 的缺省 `--every 12` 同口径。
  */
-export const RULE_EVERY = 12
+export const RULE_EVERY = PANEL_EVERY
 
 /**
- * 面板缺省的 Rule AI 执行器配置（`tools/sim/human-replay/auto-goal-game-run.ts::makeCtl`
- * 的交付版默认值，非 A/B 臂）。改这里前先对照该文件——两处漂移会让「面板读数」与
- * 「eval 读数」不可比。
- *
- * 说明：`baseFallback` / `iceCommit` 是执行器的基地兜底/冰期编排开关，缺省开；
- * `dodge` / `shootIdleClose` / `stanceMax` 缺省关（A/B 实测负）。
+ * 面板缺省的 Rule AI 执行器配置。静态部分收敛在 `src/ai/rule/panel.ts`
+ * （游戏模式与评估共用一份，避免「评测强、游戏弱」）；这里只负责构造。
  */
 export function buildRuleController(world: World): GoalController {
-  return new GoalController(world, {
-    replanEvery: 30,
-    stallAbandonTicks: 0,
-    dodge: false,
-    shootMinScore: BLIND_MIN_PROB,
-    shootIdleClose: 0,
-    leadMinProb: LEAD_MIN_PROB,
-    crossWait: true,
-    turnFire: true,
-    turnFireRelease: false,
-    threatAvoid: true,
-    threatLanePenalty: THREAT_LANE_PENALTY,
-    threatLaneCells: THREAT_LANE_MAX_CELLS,
-    threatHold: false,
-    threatStep: true,
-    stopFire: false,
-    holdFire: true,
-    turnDefer: true,
-    holdFireSafe: false,
-    holdFireSlackExit: false,
-    holdFireOpen: false,
-    fireStep: true,
-    fireStepToward: true,
-    laneStep: false,
-    laneWait: false,
-    coverStop: false,
-    laneTiming: false,
-    routeClear: false,
-    fireRoute: true,
-    coverRoute: false,
-    slackCombat: true,
-    breachFire: false,
-    huntLoose: false,
-    // 站位粘滞（缺省开，细化版）：与 `auto-goal-game-run.ts::makeCtl` 同步。
-    huntStanceStick: true,
-    baseFlatFace: 0,
-    stanceHold: 0,
-    stanceHoldRange: 0,
-    huntAnyTarget: true,
-    threatStepHunt: false,
-    muzzleGate: false,
-    muzzleGateTicks: 12,
-    huntRelaxMatch: true,
-    huntSafeStance: false,
-    huntEscort: false,
-    blockAim: false,
-    faceWaitBreak: false,
-    opfireHunt: false,
-    huntNearStance: true,
-    huntStanceMax: 0,
-    huntSoloTune: true,
-    huntEvade: true,
-    huntBaseFallback: true,
-    huntIceCommit: true,
-  })
+  return new GoalController(world, { ...PANEL_EXECUTOR_OPTIONS })
 }
 
 /**
- * 面板缺省的目标层参数（`auto-goal-game.ts` 的 parseArgs 缺省 = 当前交付版）：
- * 顺路拾取开（8/6/16/6）、**SHOOT 开**（开局 600 拍后、敌车目标 + 同目标 HUNT 副槽、命中 ≤12 拍）、
- * 开局哨位关、守位 LOS 开、`nearBaseDist` 16、`closeBonus` 6、`defendDist` 8、`ringDanger` 2、`stick` 0。
+ * 面板缺省的目标层参数（`src/ai/rule/panel.ts`；与整局面板 parseArgs 缺省一致）。
  */
 export function ruleGoalOptions(): Parameters<typeof inferGoals>[1] {
-  return {
-    pickupRadius: 8,
-    pickupFirstRadius: 6,
-    pickupWide: 16,
-    pickupDetour: 6,
-    shoot: true,
-    shootMode: 'enemy',
-    shootWithHunt: true,
-    shootMaxHitTicks: 12,
-    // 对齐臂默认（非接管上下文由 `shootAlignTakeoverOnly` 回落旧口径，行为不变）。
-    shootAfterTick: 0,
-    shootPressureMax: 0,
-    shootEndgameOff: 4,
-    shootStandMaxBase: 40,
-    shootExitPreBase: 20,
-    shootEntryPick: true,
-    shootEntryMinHp: 200,
-    shootEntryMaxRow: 23,
-    shootPostDefMinHp: 50,
-    shootPickGateW: 0,
-    shootPickBaseW: 0,
-    shootPickNearW: 0,
-    shootPickStepW: 2.5,
-    shootStaleTicks: 60,
-    shootStaleByHit: true,
-    shootAlignTakeoverOnly: true,
-    defendLos: true,
-    nearBaseDist: 16,
-    closeRadius: 5,
-    closeBonus: 6,
-    defendDist: 8,
-    ringDanger: 2,
-    stick: 0,
-    opening: false,
-    // 残血回防（与面板 `defaultGameTask` 同步）。
-    lowHpRetreat: 75,
-  }
+  return { ...PANEL_GOAL_OPTIONS }
 }
 
 /** 目标集签名（类型 + 目标 id/格 + priority）——用于「签名不变不重注入」。 */

@@ -5,10 +5,9 @@
 // orchestrator back-reference (`this.g`). Cross-slice entry points are
 // delegated on Game itself.
 // ================================================================
-import { LOW_POWER_STATES, MAX_LIVE_STEPS, TICK_MS, SEED_HASH } from '../constants'
+import { LOW_POWER_STATES, MAX_LIVE_STEPS, TICK_MS } from '../constants'
 import { spriteLibrary } from '../presentation/renderer/SpriteLibrary'
-import { RNG } from '../utils/RNG'
-import { GodAIInput } from '../ai/GodAIInput'
+import { RuleAIInput } from '../ai/RuleAIInput'
 import { AutoFireInput } from './AutoFireInput'
 import { cycleBattleSpeed } from './battleSpeed'
 import { probeTickAction, probeTerminalAction } from '../probe/lifecycle'
@@ -348,7 +347,7 @@ export class LoopController {
           //
           // MUST record `this.g.simulation.input` / `this.g.simulation.input2` —
           // the exact objects the tick above consumed — NOT the raw
-          // `this.g.input` / `this.g.godInput` fields. In Lie-Back-Win-Mode the
+          // `this.g.input` / `this.g.ruleInput` fields. In Lie-Back-Win-Mode the
           // human input is decorated by AutoFireInput, so the sim fires every
           // tick while the raw keyboard reports "not firing". Recording the
           // raw input dropped every auto-fired shot, desyncing playback from
@@ -371,10 +370,10 @@ export class LoopController {
             this.g.recorder.startNew(this.g.world)
             // Lie-Back-Win-Mode §3.4: re-arm auto-fire each stage.
             if (this.g.autoFireInput) this.g.autoFireInput.reset()
-            // §190: reset God AI per-stage caches (centralBreachRisk, stage-
+            // §190: reset Rule AI per-stage caches (centralBreachRisk, stage-
             // adapted params) for coop P2 and spectate P1/P2.
-            this.g.godInput?.reset()
-            this.g.godInput2?.reset()
+            this.g.ruleInput?.reset()
+            this.g.ruleInput2?.reset()
           }
 
           // Terminal branches (⑧) — the DECISION is the pure
@@ -473,7 +472,7 @@ export class LoopController {
   /**
    * Post-restore rebuild at the recovery fading→countdown boundary: reset
    * Presentation, restart recording from the deterministic restore boundary,
-   * silence audio, and re-wire God AI / auto-fire inputs to the restored
+   * silence audio, and re-wire Rule AI / auto-fire inputs to the restored
    * run profile (coop P2, spectate P1, or plain single-player).
    */
   rebuildAfterRestore(): void {
@@ -492,27 +491,26 @@ export class LoopController {
     // world as 'stage-start'.
     this.g.prevStageIndex = this.g.world.stageIndex
     // Lie-Back-Win-Mode: if the restored snapshot has coop enabled but
-    // godInput was cleared (e.g. loaded a coop snapshot from browser while
-    // coop was off), re-create the God AI input for player2.
-    if (this.g.world.coop && !this.g.godInput && this.g.world.player2) {
-      const rng = new RNG((this.g.world.seed ^ SEED_HASH) >>> 0)
-      this.g.godInput = new GodAIInput(this.g.world, undefined, rng, (w) => w.player2)
-      this.g.godInput.reset()
+    // ruleInput was cleared (e.g. loaded a coop snapshot from browser while
+    // coop was off), re-create the Rule AI input for player2.
+    if (this.g.world.coop && !this.g.ruleInput && this.g.world.player2) {
+      this.g.ruleInput = new RuleAIInput(this.g.world, undefined, (w) => w.player2)
+      this.g.ruleInput.reset()
       // Lie-Back-Win-Mode §3.4: re-create auto-fire on recovery restore.
       this.g.autoFireInput = new AutoFireInput(this.g.input)
       this.g.wireLiveInputs()
       this.g.audio.player2Id = this.g.world.player2?.id ?? null
       this.g.presentation.ui.controlCenter.setCoopState(true)
-    } else if (this.g.world.spectate && !this.g.godInput && this.g.world.player) {
-      // 督战: restored snapshot has spectate but godInput was cleared
+    } else if (this.g.world.spectate && !this.g.ruleInput && this.g.world.player) {
+      // 督战: restored snapshot has spectate but ruleInput was cleared
       // (e.g. loaded a spectate snapshot from the browser while spectate
-      // was off) — re-create the God AI for player1 (default
+      // was off) — re-create the Rule AI for player1 (default
       // controlledTank = `w.player`). No auto-fire: nobody is human here.
-      this.g.rearmSpectateGodInput()
+      this.g.rearmSpectateAI()
     } else if (!this.g.world.coop && !this.g.world.spectate) {
       // Snapshot restored without coop/spectate — ensure inputs are cleared.
-      this.g.godInput = null
-      this.g.godInput2 = null
+      this.g.ruleInput = null
+      this.g.ruleInput2 = null
       this.g.autoFireInput = null
       this.g.wireLiveInputs()
       this.g.audio.player2Id = null
@@ -614,14 +612,14 @@ export class LoopController {
   }
 
   /**
-   * Clear per-frame input edges (keyboard + both God AI caches).
+   * Clear per-frame input edges (keyboard + both Rule AI caches).
    */
   endFrameInputs(): void {
     this.g.input.endFrame()
-    // Lie-Back-Win-Mode: invalidate God AI per-tick caches.
-    this.g.godInput?.endFrame()
-    // 督战双玩家: invalidate second God AI per-tick caches.
-    this.g.godInput2?.endFrame()
+    // Lie-Back-Win-Mode: invalidate Rule AI per-tick caches.
+    this.g.ruleInput?.endFrame()
+    // 督战双玩家: invalidate second Rule AI per-tick caches.
+    this.g.ruleInput2?.endFrame()
   }
 
   /**

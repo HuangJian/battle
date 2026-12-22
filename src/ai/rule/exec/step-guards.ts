@@ -123,7 +123,7 @@ export function coverStepDir(ctl: GoalController, player: Tank): Direction | nul
       if (goal && dist > curDist + k) continue
       // 硬门：落点足迹不在任何敌方枪口射线上（否则站定 = 送命中）。
       if (ctl.laneCoversFootprint(cell)) continue
-      if (threatAt(ctl.world, cell, cur) >= THREAT_BULLET_PENALTY) continue
+      if (threatAt(ctl.world, cell, cur, undefined, player) >= THREAT_BULLET_PENALTY) continue
       // 偏好：连视线都不通的位置（+1000），其次才看远近。
       const score = (anyEnemySeesCell(ctl.world, cell) ? 1000 : 0) + dist
       if (score < bestScore) {
@@ -167,7 +167,7 @@ export function laneStepDir(ctl: GoalController, player: Tank, pref: Direction):
     const cell = { col: cur.col + w.dx, row: cur.row + w.dy }
     if (cell.col < 0 || cell.row < 0 || cell.col >= N || cell.row >= N) continue
     if (ctl.laneCoversLeading(cell, d)) continue
-    if (threatAt(ctl.world, cell, cur) >= THREAT_BULLET_PENALTY) continue
+    if (threatAt(ctl.world, cell, cur, undefined, player) >= THREAT_BULLET_PENALTY) continue
     const dist = goal ? Math.abs(cell.col - goal.col) + Math.abs(cell.row - goal.row) : 0
     if (goal && dist > limit) continue
     if (dist < bestDist) {
@@ -227,7 +227,7 @@ export function fireStepDir(ctl: GoalController, player: Tank, pref: Direction):
       const newDist = Math.abs(cell.col - goal.col) + Math.abs(cell.row - goal.row)
       if (newDist > curDist) continue
     }
-    if (threatAt(ctl.world, cell, cur) >= THREAT_BULLET_PENALTY) continue
+    if (threatAt(ctl.world, cell, cur, undefined, player) >= THREAT_BULLET_PENALTY) continue
     if (inEnemyLane(ctl.world, cell, THREAT_STEP_LANE_CELLS)) continue
     if (ctl.cellCanShoot(cell, d)) return d
   }
@@ -240,7 +240,7 @@ export function fireStepDir(ctl: GoalController, player: Tank, pref: Direction):
  */
 export function holdFireUnsafe(ctl: GoalController, player: Tank): boolean {
   const cur = tankCell(player)
-  if (threatAt(ctl.world, cur, cur) >= THREAT_BULLET_PENALTY) return true
+  if (threatAt(ctl.world, cur, cur, undefined, player) >= THREAT_BULLET_PENALTY) return true
   return inEnemyLane(ctl.world, cur, THREAT_STEP_LANE_CELLS)
 }
 

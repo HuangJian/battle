@@ -88,7 +88,8 @@ export function safeStep(
     // 冰面滑行惯性（用户口径 2026-12-20）：转向不会立刻改走向，必须按引擎轴锁 /
     // 减速 / snap 的逐拍轨迹判断，而不是只看目的格。非清场/守家/空间目标的移动都适用。
     if (onIce) return stepWouldBeHit(world, player, d)
-    if (threatAt(world, dest, cur, ctx.threatStepWindow) >= THREAT_BULLET_PENALTY) return true
+    if (threatAt(world, dest, cur, ctx.threatStepWindow, player) >= THREAT_BULLET_PENALTY)
+      return true
     // 炮口车道门：敌车弹还没出生、但马上要沿着这条线开火 ⇒ 不把车身送进这条车道。
     if (
       ctx.muzzleGate &&

@@ -68,7 +68,7 @@ export class World {
 
   // Entities
   player: Tank | null
-  player2: Tank | null = null // Lie-Back-Win-Mode: God AI controlled second player
+  player2: Tank | null = null // Lie-Back-Win-Mode: Rule AI controlled second player
   tanks: Tank[] // enemy tanks
   allies: Tank[] // 天降神兵 allied guard tanks (third faction, DECISIONS.md §31 Phase 2)
   bullets: Bullet[]
@@ -116,7 +116,7 @@ export class World {
   // Game state
   state: GameState
   score: number
-  score2: number // Lie-Back-Win-Mode: God AI score (Q1: separate scoring)
+  score2: number // Lie-Back-Win-Mode: Rule AI score (Q1: separate scoring)
   /**
    * Parallel P1 score read ONLY by the `dropOnScoreMilestone` drop rule.
    * Mirrors every point that historically landed in `score` — including
@@ -125,9 +125,9 @@ export class World {
    */
   dropMilestoneScore: number
   lives: number
-  lives2: number // Lie-Back-Win-Mode: God AI lives
+  lives2: number // Lie-Back-Win-Mode: Rule AI lives
   playerLevel: number
-  playerLevel2: number // Lie-Back-Win-Mode: God AI star level
+  playerLevel2: number // Lie-Back-Win-Mode: Rule AI star level
   highScore: number
   /** Enemies destroyed by the player this run (snapshot metadata). */
   killCount: number
@@ -285,11 +285,11 @@ export class World {
   baseMaxHp: number
 
   // --- Lie-Back-Win-Mode: cooperative mode state ---
-  /** Whether cooperative mode is active (God AI as P2). */
+  /** Whether cooperative mode is active (Rule AI as P2). */
   coop: boolean
-  /** 督战 (supervise) mode: God AI fights as PLAYER1, no human input at all. */
+  /** 督战 (supervise) mode: Rule AI fights as PLAYER1, no human input at all. */
   spectate: boolean
-  /** 督战双玩家模式: both P1 and P2 controlled by God AI, no human input. */
+  /** 督战双玩家模式: both P1 and P2 controlled by Rule AI, no human input. */
   spectateDual: boolean
   /** P2 spawn point in sub-block coords (经典位 col 16, row 24). */
   player2SpawnPoint: { col: number; row: number }
@@ -516,7 +516,7 @@ export class World {
     this.lives = this.difficulty.startLives
     this.lives2 = 0
     this.playerLevel = this.difficulty.playerStartLevel
-    // Symmetry with playerLevel: P2 (God AI / 督战双玩家) must start at the SAME
+    // Symmetry with playerLevel: P2 (Rule AI / 督战双玩家) must start at the SAME
     // star level as P1, otherwise it spawns with no star aura while P1 shows
     // playerStartLevel stars. Mid-game enable paths (Simulation coop /
     // spectateDual toggles) already set playerLevel2 = playerStartLevel before
@@ -718,7 +718,7 @@ export class World {
   }
 
   /**
-   * Spawn player2 (God AI tank) at the P2 spawn point.
+   * Spawn player2 (Rule AI tank) at the P2 spawn point.
    * Lie-Back-Win-Mode §3.8: symmetric to spawnPlayer.
    */
   spawnPlayer2(): void {
@@ -772,7 +772,7 @@ export class World {
    * this delegate keeps the historical `world.createTank(...)` call sites
    * (Simulation systems, tests, tools) stable.
    *
-   * @param playerSlot Which player tank is being created (1 = P1, 2 = P2/God AI).
+   * @param playerSlot Which player tank is being created (1 = P1, 2 = P2/Rule AI).
    */
   // ---- Per-player super-item inventory (DECISIONS.md §31) ----
 

@@ -117,7 +117,7 @@ World → 感知 → 态势分析 → 目标评估 → 决策 → 行动规划 �
 
 ### 4.1 God AI —— 会替你开车的队友
 
-`src/ai/god/` 是仓库里最大的子系统（~40 文件）：一套给 **P1/P2 玩家坦克代驾**的决策层。菜单里可开启"躺赢"模式让 God AI 打完整关；双打督战局里空出的座位也能交给它接管。
+`src/ai/god/` 是仓库里最大的子系统（~40 文件）：一套给 **P1/P2 玩家坦克代驾**的决策层。**2026-12-22 起，菜单里的躺赢 / 督战（含双玩家）与天降神兵守卫统一改用 Rule AI（`src/ai/rule/`）驾驶**；God AI 继续作为并列的评估对照臂与调优基座存在。
 
 - **管线**：`think.ts` 编排候选生成（`candidates/`，Hunt/Engage/Dodge/PickupHigh 等约 20 个评估器）→ `DecisionCore` 按权重契约择优 → `Navigator`/`PathCarve`/`pathfind.ts` 寻路 → `FireControl`/`ThreatAssessor` 火控与威胁规避 → `StrategyPlanner`/`CoveragePlanner` 战略层。
 - **参数面**：218 个调优参数分三表（`params.ts` / `params.interface.ts` / `params.tables.ts`）+ 关卡自适应（`stage-adapt.ts`），全部走 `world.rng`，完全确定。

@@ -14,6 +14,8 @@
  */
 
 import type { GoalTokenLike } from './goal'
+import type { World } from '../../../game/World'
+import type { Tank } from '../../../types'
 
 /** 规则环境变量快照（保留变量名与默认值语义，见 plan P1）。 */
 export interface RuleEnv {
@@ -776,7 +778,23 @@ export interface SurvivalOptions {
 
 /** 兼容聚合：字段与旧版逐项一致（158 字段）。 */
 export interface GoalControllerOptions
-  extends ExecutorOptions, CombatOptions, NavigationOptions, SurvivalOptions {}
+  extends ExecutorOptions, CombatOptions, NavigationOptions, SurvivalOptions {
+  /**
+   * 被控制的坦克解析器（缺省 `w => w.player`）。
+   *
+   * Rule AI 原本只服务玩家 1；躺赢（P2）/督战双玩家/天降神兵守卫要把决策层指向
+   * 另一辆坦克时，用本解析器覆盖「self」。返回 `null` = 本拍无控制对象（HOLD）。
+   * 与 `GodAIInput.controlledTank` 同一口径。
+   */
+  controlledTank?: (w: World) => Tank | null
+
+  /**
+   * 是否允许执行器按规则按 F5/F6（缺省 true）。
+   * 守卫/P2 等非玩家坦克关闭：超道具库存分 P1/P2 两池，而目标层的道具规则
+   * 只读 P1 库存；不让它们按，避免「读到 P1 有货、扣的是自己那格」。
+   */
+  superItems?: boolean
+}
 
 /** 目标层选项（原 AutoGoalOptions 104 字段，归入 GoalOptions）。 */
 export interface GoalOptions {

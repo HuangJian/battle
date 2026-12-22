@@ -13,24 +13,34 @@ import { tierBits } from '../contracts/goal-set'
 import type { GoalTokenLike } from '../contracts/goal'
 
 /** 按敌槽（1..4，像素距离排序）取敌人；槽越界/无敌人 ⇒ null。 */
-export function pickEntityAtSlot(world: World, slot: number): Tank | null {
-  const player = world.player
-  if (!player) return null
-  const enemies = enemiesByDistance(world, player)
+export function pickEntityAtSlot(
+  world: World,
+  slot: number,
+  /** 被控制坦克（缺省 `world.player`；P2/守卫各自指向自己）。 */
+  player?: Tank | null,
+): Tank | null {
+  const self = player !== undefined ? player : world.player
+  if (!self) return null
+  const enemies = enemiesByDistance(world, self)
   if (enemies.length === 0) return null
   const idx = Math.min(enemies.length - 1, Math.max(1, slot) - 1)
   return enemies[idx] ?? null
 }
 
 /** 目标 → 格（top-left 口径，与 `utils/pathfind` 的 `Cell` 一致）。 */
-export function cellOf(world: World, g: GoalTokenLike): Cell | null {
+export function cellOf(
+  world: World,
+  g: GoalTokenLike,
+  /** 被控制坦克（缺省 `world.player`；P2/守卫各自指向自己）。 */
+  player?: Tank | null,
+): Cell | null {
   const kind = g.targetKind ?? 1
   if (kind === 1) {
     const cell = g.cell ?? -1
     if (cell < 0 || cell >= N * N) return null
     return { col: cell % N, row: (cell / N) | 0 }
   }
-  const pick = pickEntityAtSlot(world, g.slot ?? 1)
+  const pick = pickEntityAtSlot(world, g.slot ?? 1, player)
   return pick ? tankCell(pick) : null
 }
 

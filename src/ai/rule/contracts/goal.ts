@@ -5,6 +5,7 @@
  * 根 `types.ts` / `freeze.ts` 保留兼容重导出。
  */
 import type { FreezePolicyOptions } from './options'
+import type { Tank } from '../../../types'
 
 export interface GoalTokenLike {
   type: number
@@ -70,6 +71,11 @@ export interface GoalPlan {
 
 export interface GoalPlanInput {
   prev?: readonly GoalTokenLike[]
+  /**
+   * 被控制坦克（缺省 `world.player`）。P2 / 守卫调用目标层时传入自己那辆，
+   * 目标选择（HUNT 距离、DEFEND 站位、SHOOT 选位）都以它为 self。
+   */
+  tank?: Tank | null
   /**
    * `auto`（缺省）：按 world.freezeTimer / 终局推断 normal/freeze/endgame；
    * `allHunt`：冰期全 HUNT（inferGoals freeze 分支显式传）；

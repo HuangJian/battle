@@ -231,19 +231,19 @@ describe('control center status lines (i18n)', () => {
     expect(t('cc.gameplay.menu', { difficulty: '经典', theme: '经典' })).toBe('经典 · 经典')
     // Tooltip keys also exist in zh.
     expect(t('cc.titleCollapse')).toBe('收起')
-    expect(t('cc.titleCoop')).toBe('切换躺赢模式（神级 AI 合作）')
+    expect(t('cc.titleCoop')).toBe('切换躺赢模式（规则 AI 合作）')
   })
 })
 
 describe('HUD strings (i18n)', () => {
   it('god-ally label and resume key resolve in both locales', () => {
     singleton.setLocale('en')
-    expect(t('hud.god')).toBe('GOD ALLY')
+    expect(t('hud.god')).toBe('RULE AI')
     expect(t('hud.resume')).toBe('Resume')
     expect(t('pause.title')).toBe('PAUSED')
 
     singleton.setLocale('zh')
-    expect(t('hud.god')).toBe('神队友')
+    expect(t('hud.god')).toBe('规则 AI')
     expect(t('hud.resume')).toBe('继续')
     expect(t('pause.title')).toBe('已暂停')
   })

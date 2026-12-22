@@ -25,9 +25,14 @@ export function dodgeProposal(
   if (ctx.goalType === GOAL_SHOOT) {
     if (ctx.goalTargetKind === 2 || ctx.standingAtGoal) return
   }
-  const d = dodgeL0(world, baseMove.dir, {
-    allowed: (dir) => turnWillCommit(world, player, dir),
-  })
+  const d = dodgeL0(
+    world,
+    baseMove.dir,
+    {
+      allowed: (dir) => turnWillCommit(world, player, dir),
+    },
+    player,
+  )
   if (!d.triggered || !d.dir) return
   out.triggered = true
   out.dir = d.dir
