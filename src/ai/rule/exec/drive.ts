@@ -53,7 +53,7 @@ import { CELL } from '../../../constants'
 import { tankBlockingStep } from '../core/grid'
 import { allyBlockingStep } from '../core/grid'
 import { pixelStepBlocked } from '../core/grid'
-import { freezeShotDir, soloDuelAdvantage } from '../predict/stance-eval'
+import { freezeCarveShotFrom, freezeShotDir, soloDuelAdvantage } from '../predict/stance-eval'
 import type { Tank } from '../../../types'
 import type { GoalController } from './controller'
 /**
@@ -90,7 +90,40 @@ export function freezeDrive(ctl: GoalController, player: Tank, enemy: Tank): boo
   const dx = stance.col * CELL - player.x
   const dy = stance.row * CELL - player.y
   if (Math.abs(dx) >= CELL || Math.abs(dy) >= CELL) return false
-  if (Math.abs(dx) <= 0.5 && Math.abs(dy) <= 0.5) return false
+  if (Math.abs(dx) <= 0.5 && Math.abs(dy) <= 0.5) {
+    // 已对齐站位但火线只隔 1–2 层普通砖墙（用户口径 s28-t69 0:41）：
+    // 原位朝墙开火拆砖，清出火线后再打冻住的目标。
+    const shotIntervalTicks = Math.max(
+      1,
+      Math.ceil((player.nextFireInterval > 0 ? player.nextFireInterval : 800) / TICK_MS),
+    )
+    const carve = freezeCarveShotFrom(
+      ctl.world,
+      player.x,
+      player.y,
+      player,
+      enemy,
+      undefined,
+      2,
+      shotIntervalTicks,
+    )
+    if (!carve) return false
+    if (player.dir !== carve.dir) {
+      // 转向同拍开火（引擎接受转向时会沿新朝向开火）；不转向就永远打不出拆砖枪。
+      ctl.forceMove(carve.dir)
+      if (fireReady(ctl.world, player)) {
+        ctl.firing = true
+        ctl.fireAimDir = carve.dir
+      }
+      return true
+    }
+    if (fireReady(ctl.world, player)) {
+      ctl.firing = true
+      ctl.fireAimDir = carve.dir
+    }
+    ctl.setMove(null)
+    return true
+  }
   let dir: Direction
   if (Math.abs(dx) >= Math.abs(dy)) dir = dx < 0 ? 'left' : 'right'
   else dir = dy < 0 ? 'up' : 'down'

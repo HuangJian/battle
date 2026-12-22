@@ -403,7 +403,17 @@ export function ownBaseBlocked(
       const t = tanks[i]!
       if (!t.alive || t.id === player.id || t.allegiance !== 'enemy') continue
       if ((t.spawnTimer ?? 0) > 0) continue
-      if (x < t.x + t.w && x + BULLET > t.x && y < t.y + t.h && y + BULLET > t.y) return false
+      if (x < t.x + t.w && x + BULLET > t.x && y < t.y + t.h && y + BULLET > t.y) {
+        // 移动中的敌车只在「沿弹道方向移动」时才算挡弹物：垂直/横向穿过弹带的敌车
+        // 会离开弹道（s28-t69 1:00 敌车向右横移、0.8px 擦过向下的 6px 弹带），
+        // 不能当作朝自家环墙/基地开火的豁免。沿弹道同轴追射/对撞仍可挡弹（守家）。
+        if (world.freezeTimer <= 0 && (t.moving || Math.hypot(t.vx, t.vy) > 0.05)) {
+          const parallel =
+            dx !== 0 ? Math.abs(t.vx) >= Math.abs(t.vy) : Math.abs(t.vy) >= Math.abs(t.vx)
+          if (!parallel) continue
+        }
+        return false
+      }
     }
   }
   return false

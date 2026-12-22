@@ -4,13 +4,13 @@
  * 被 `goals/shoot-stance.ts`（目标层选位器）与 `exec/stance-selector.ts`（运行期站位策略链）
  * 共同 import；纯函数、只读 World、零 RNG、不依赖 goals/exec（避免 goals → exec 倒置）。
  */
-import { BASE_POS, CELL, GRID, type Direction } from '../../../constants'
-import { DIR_DX, DIR_DY, dirIdx } from '../../../utils/direction'
+import { BASE_POS, BULLET, CELL, FIELD, GRID, type Direction } from '../../../constants'
+import { DIR_DX, DIR_DY, DIR_VECTORS, dirIdx } from '../../../utils/direction'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { isPassable } from '../../../utils/grid-search'
 import { walkDistField } from '../core/distance-field'
-import { predictHitTickAt } from '../core/shot-model'
+import { predictHitTickAt, shotSpawnAtX, shotSpawnAtY } from '../core/shot-model'
 import { cellShootsBase } from '../core/base-threat'
 import { isRingCell } from '../core/seal'
 import { baseInLine, centerCell, isShielded, tankCell } from '../core/grid'
@@ -18,7 +18,12 @@ import { SHOOT_DIRS, cellCanHit, dBaseOf, northLaneKind } from '../core/goal-geo
 import { laneAhead } from '../core/seal'
 import { enemyLaneCoversBox, laneCoverCountOnBox, singleNonPowerLaneCover } from './threat'
 import { predictEnemyPath } from './predict'
-import { AIM_DIRS, ENDGAME_ENEMIES, HUNT_BASE_THREAT_MAX_CELLS } from '../contracts/tuning'
+import {
+  AIM_DIRS,
+  AIM_HORIZON_TICKS,
+  ENDGAME_ENEMIES,
+  HUNT_BASE_THREAT_MAX_CELLS,
+} from '../contracts/tuning'
 
 /**
  * 这一辆现在是否在玩家的火线上、几拍后命中（无距离限制）。无解 / 先撞墙 ⇒ -1。
@@ -1028,6 +1033,103 @@ export function freezeShotFrom(
 }
 
 /** 冰期当前位置（含转向 snap）能打到目标敌人的朝向。 */
+export interface FreezeCarveShot {
+  dir: Direction
+  tick: number
+  bricks: number
+  cost: number
+}
+
+/**
+ * 冰期对齐炮位（允许 1–2 层普通砖墙先拆后打，用户口径 s28-t69 0:41）：
+ * 从 `(x,y)` 出发逐方向模拟 6px 弹带，忽略普通砖（记录需几发清掉）但绝不打穿
+ * 钢/基地/自家环墙；命中冻住的敌人时返回命中拍与拆砖层数。
+ * `cost = bricks * shotIntervalTicks + tick`，供行/列对齐路线比较。
+ */
+export function freezeCarveShotFrom(
+  world: World,
+  x: number,
+  y: number,
+  player: Tank,
+  enemy: Tank,
+  onlyDir?: Direction,
+  maxBricks = 2,
+  shotIntervalTicks = 0,
+): FreezeCarveShot | null {
+  const bv = player.bulletSpeed
+  if (!(bv > 0)) return null
+  const grid = world.tileMap.grid
+  let best: FreezeCarveShot | null = null
+  for (let i = 0; i < AIM_DIRS.length; i++) {
+    const dir = AIM_DIRS[i]!
+    if (onlyDir && dir !== onlyDir) continue
+    const probe = { x, y, w: player.w, h: player.h } as Tank
+    if (baseInLine(world, probe, dir)) continue
+    const v = DIR_VECTORS[dir]
+    let bx = shotSpawnAtX(x, player.w, dir)
+    let by = shotSpawnAtY(y, player.h, dir)
+    let bricks = 0
+    const cleared = new Set<number>()
+    let hitTick = -1
+    for (let t = 1; t <= AIM_HORIZON_TICKS; t++) {
+      bx += v.dx * bv
+      by += v.dy * bv
+      if (bx < 0 || bx > FIELD || by < 0 || by > FIELD) break
+      const c0 = Math.floor(bx / CELL)
+      const r0 = Math.floor(by / CELL)
+      const c1 = Math.floor((bx + BULLET - 1) / CELL)
+      const r1 = Math.floor((by + BULLET - 1) / CELL)
+      let blocked = false
+      let needsClear = false
+      for (let rr = r0; rr <= r1 && !blocked; rr++) {
+        for (let cc = c0; cc <= c1; cc++) {
+          if (rr < 0 || rr >= GRID || cc < 0 || cc >= GRID) {
+            blocked = true
+            break
+          }
+          const tile = grid[rr]![cc]!
+          if (tile === 'steel' || tile === 'base') {
+            blocked = true
+            break
+          }
+          // 自家环墙砖与基地同等保护：绝不为清火线打自家环墙。
+          if (tile === 'brick' && isRingCell(cc, rr)) {
+            blocked = true
+            break
+          }
+          if (tile === 'brick') {
+            const key = rr * GRID + cc
+            if (!cleared.has(key)) {
+              needsClear = true
+              cleared.add(key)
+            }
+          }
+        }
+      }
+      if (blocked) break
+      if (needsClear) {
+        bricks += 1
+        if (bricks > maxBricks) break
+      }
+      if (
+        bx < enemy.x + enemy.w &&
+        bx + BULLET > enemy.x &&
+        by < enemy.y + enemy.h &&
+        by + BULLET > enemy.y
+      ) {
+        hitTick = t
+        break
+      }
+    }
+    if (hitTick < 0) continue
+    const cost = bricks * shotIntervalTicks + hitTick
+    if (!best || cost < best.cost || (cost === best.cost && hitTick < best.tick)) {
+      best = { dir, tick: hitTick, bricks, cost }
+    }
+  }
+  return best
+}
+
 export function freezeShotDir(
   world: World,
   player: Tank,

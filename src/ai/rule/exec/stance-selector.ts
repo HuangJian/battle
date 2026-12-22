@@ -13,7 +13,7 @@ import type { GoalController } from './controller'
  * 冰期炮位、目标覆盖与状态缓存（`StanceState`）。纯读 World，不改 World；只通过 deps
  * 读取 controller 的目标/统计状态与少量共享谓词（goals/goalIdx/trackedId/fenceActive/...）。
  */
-import { BASE_POS, BULLET, CELL, GRID, type Direction } from '../../../constants'
+import { BASE_POS, BULLET, CELL, GRID, TICK_MS, type Direction } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import type { Cell } from '../../../utils/grid-search'
@@ -89,8 +89,8 @@ import {
   findBaseAheadThreat,
   flankBackCrossesFireLane,
   findStanceBaseThreat,
+  freezeCarveShotFrom,
   freezeShotDir,
-  freezeShotFrom,
   soloDuelAdvantage,
 } from '../predict/stance-eval'
 import { GOAL_HUNT, type GoalControllerStats, type GoalTokenLike } from '../contracts/types'
@@ -507,17 +507,24 @@ export class StanceSelector {
     if (freezeShotDir(this.world, player, enemy)) return tankCell(player)
     const ec = (enemy.x / CELL) | 0
     const er = (enemy.y / CELL) | 0
+    const shotIntervalTicks = Math.max(
+      1,
+      Math.ceil((player.nextFireInterval > 0 ? player.nextFireInterval : 800) / TICK_MS),
+    )
     if (
       this.state.stanceCell &&
       this.state.stanceLockEnemy === enemy.id &&
       this.state.stanceEnemyCol === ec &&
       this.state.stanceEnemyRow === er &&
-      freezeShotFrom(
+      freezeCarveShotFrom(
         this.world,
         this.state.stanceCell.col * CELL,
         this.state.stanceCell.row * CELL,
         player,
         enemy,
+        undefined,
+        2,
+        shotIntervalTicks,
       )
     ) {
       return this.state.stanceCell
@@ -537,9 +544,31 @@ export class StanceSelector {
       if (!isPassable(this.world.tileMap, col, row, false)) return
       const d = walk[idx]!
       if (d < 0 || d > 24) return
-      const shot = freezeShotFrom(this.world, col * CELL, row * CELL, player, enemy)
+      const px = col * CELL
+      const py = row * CELL
+      // 不能选到敌车车身重叠的位置（冻住的车原地占位）。
+      if (
+        px < enemy.x + enemy.w &&
+        px + player.w > enemy.x &&
+        py < enemy.y + enemy.h &&
+        py + player.h > enemy.y
+      ) {
+        return
+      }
+      // 用户口径 s28-t69 0:41：行/列对齐统一比耗时；火线仅隔 1–2 层普通砖墙时
+      // 允许先对齐再拆砖清线（拆砖耗时 = 层数 × 射击间隔）。
+      const shot = freezeCarveShotFrom(
+        this.world,
+        px,
+        py,
+        player,
+        enemy,
+        undefined,
+        2,
+        shotIntervalTicks,
+      )
       if (!shot) return
-      const score = d * ticksPerCell + shot.tick
+      const score = d * ticksPerCell + shot.cost
       if (score < bestScore) {
         bestScore = score
         bestCell = { col, row }

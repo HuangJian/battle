@@ -89,6 +89,26 @@
   - 被否决/收紧：Rule1 不检查下半区敌车/无砖/Steel Web 火线门时 1851 且 Steel Web −5（`tmp/rule-hard-s34.jsonl`）；只做 Rule2 240 局 187（Battlement −3）、只做 Rule1 240 局 185；两规则在 Battlement/Checkers 有 interplay，必须同时启用。
 - **回归**：`tests/nn/rule-ai-s34-fixes.test.ts` 7 条（中路驻守格/带外拉回/DEFEND·PICKUP 让位/下半区让位/Steel Web 无火线门/`midLaneLowerHalfHunt`/Navigation+GoalController 下半区路径不绕顶）。**未 commit/push**。
 
+### hard-s28-t69 回放三问题行为口径（2026-12-22）
+
+- **用户口径**（`reports/replays/hard-s28-base-l2-t69-seed43895761.replay`，Thicket / local=27 / seed=43895761，eval pool id=1462）：
+  ① 0:08 追击 `southStrikeThreat` 敌车：如身位落后于目标且横向距离 ≤2 格，应并道后背击。
+  ② 0:41 freeze 期间对 hunt 目标比较行对齐 vs 列对齐耗时，选最快能打击到敌人的路线；仅隔 1–2 块普通砖墙时可先对齐再拆砖清出火线。
+  ③ 任何时刻 player 都不应向自家环墙/基地开火。
+- **实现**：
+  - `goals/south-lane.ts::southBackstabPlan`：左列差门放宽到 `colDiff<=3`（2×2 车体横向 footprint 间隔 ≤2），但仅限**基地满血**且玩家中心在敌车中心北侧（落后）；基地已受损时 3 列背击让位底行回防，同列/≤2 列旧口径不变。
+  - `predict/stance-eval.ts::freezeCarveShotFrom`：逐方向模拟 6px 弹带，忽略 1–2 层普通砖并记录拆砖层数；钢/基地/自家环墙砖直接阻断；`cost = bricks * shotIntervalTicks + hitTick`。`exec/stance-selector.ts::freezeStanceCell` 统一按 `walkDist*ticksPerCell + cost` 比较行/列对齐并排除与敌车车身重叠候选；`exec/drive.ts::freezeDrive` 到位后朝砖开火拆线，转向同拍开火避免原地抖动。
+  - `core/grid.ts::ownBaseBlocked`：移动中的敌车仅在**沿弹道同轴移动**时才可阻挡朝环墙/基地的弹道；垂直/横向穿过弹带（s28-t69 1:00 仅 0.8px 擦过向下的 6px 弹带）不再算豁免。
+- **回归归因（防重开）**：
+  - 首版「所有移动敌车都不算挡弹」满池 1781/2100（−75），负翻转 id103/id1993 为底行追射同轴移动敌车被误禁；收紧为仅排除非同轴移动后恢复。
+  - 3 列背击无基地满血门：Thicket id552（baseHp=20）在 1424 拍被背击抢走底行回防优先级导致 base_destroyed；加 `baseHp < baseMaxHp` 让位门后 552 恢复 stage_clear。
+  - 试过把 3 列「落后」收紧为至少半格（8px），但延迟了 id1462 0:08 背击启动，目标局从 stage_clear 变 gameover，已否决。
+- **验收**（基线 `tmp/rule-hard-s34-t98.jsonl` = **1856/2100**，`--seed0 43895720`）：
+  - 目标局 id1462：`gameover t=4133 kills=11 lives=2 baseAlive=0` → **`stage_clear t=4538 kills=20 lives=3 baseAlive=1 damage=200 powerUps=5`**。
+  - 翻转局 `rerun`（`tmp/rule-flips-s28-v5.jsonl`）：`fixed=100 still_lost=33 held_gain=42 regressed=16`，**net_vs_ref=+9**（newWins 142 vs refWins 133）。
+  - 满池 2100 带 `--reuse-jsonl tmp/rule-flips-s28-v5.jsonl`：**1863/2100**（vs 基线净 +7；逐局翻转 +48 / −41；gameover 236（基线 243）；`tmp/rule-hard-s28-final.jsonl`）。
+  - 回归 `tests/nn/rule-ai-s28-t69-fixes.test.ts` 7 条；15 个相关 Rule AI 测试文件 183 pass；`bun run build` 绿；`bun run check` 3580 pass / 9 skip / 6 fail（6 条为既有无关失败：5 条 super-item/guard + 5000 分掉落里程碑，来自工作树并行未提交改动）。**未 commit/push**。
+
 ---
 
 ## 2. 承重默认值及其理由

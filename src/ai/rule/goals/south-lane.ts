@@ -585,8 +585,17 @@ export function southBackstabPlan(
   if (!southStrikeThreat(world, threat)) return null
   const ec = landing % 25
   const pCellCol = Math.floor(player.x / CELL)
-  // 只处理近邻列（与 g11 入列追击同宽）：横向最多 2 列。
-  if (Math.abs(pCellCol - ec) > 2) return null
+  const colDiff = Math.abs(pCellCol - ec)
+  // 既有 ≤2 列并道背击保持原口径；s28-t69 0:08 放宽到 footprint 间隔 ≤2（左列差 3）：
+  // 只在「基地满血 + 身位落后于目标」（玩家中心在目标中心北侧）时触发；
+  // 基地已受损时优先底行回防，不让 3 列背击抢走守家优先级（Thicket id552 回归）。
+  if (colDiff > 3) return null
+  if (
+    colDiff === 3 &&
+    (world.baseHp < world.baseMaxHp ||
+      player.y + player.h / 2 >= threat.y + threat.h / 2 + BACKSTAB_EPS)
+  )
+    return null
   // 同列但玩家在敌车南侧（迎面）时不绕后，交给常规对枪/走位链；同列后方可直接跟车背击。
   if (pCellCol === ec && player.y + player.h > threat.y + BACKSTAB_EPS) return null
   const ey = threat.y
