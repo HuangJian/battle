@@ -240,6 +240,9 @@ export function orderedCandidates(
   overrides: Partial<Record<ActionId, number>> | undefined,
 ): Candidate[] {
   if (!overrides) return base
+  const out: Candidate[] = []
+  for (let i = 0; i < base.length; i++) out.push(base[i]!)
   const eff = (c: Candidate): number => overrides[c.id] ?? c.weight
-  return base.slice().sort((a, b) => eff(b) - eff(a))
+  out.sort((a, b) => eff(b) - eff(a))
+  return out
 }

@@ -506,6 +506,172 @@ const KNOWN_MEAN_KEYS = [
 type MeanKey = (typeof KNOWN_MEAN_KEYS)[number]
 
 /** 可选均值列的可判定均值：`0` 局有键 ⇒ `null`（显示 `N/A`），不把缺席读成 0。 */
+
+function aggMeanSum(a: LabelAgg, k: MeanKey): number {
+  switch (k) {
+    case 'dangerTicks':
+      return a.dangerTicks
+    case 'threatTicks':
+      return a.threatTicks
+    case 'dmgFirst600':
+      return a.dmgFirst600
+    case 'backHits':
+      return a.backHits
+    case 'sideHits':
+      return a.sideHits
+    case 'frontHitsExempt':
+      return a.frontHitsExempt
+    case 'farHits':
+      return a.farHits
+    case 'geoFallback':
+      return a.geoFallback
+    case 'onLaneTicks':
+      return a.onLaneTicks
+    case 'onLaneExemptTicks':
+      return a.onLaneExemptTicks
+    case 'onLaneMoveTicks':
+      return a.onLaneMoveTicks
+    case 'onLaneHoldFireTicks':
+      return a.onLaneHoldFireTicks
+    case 'stopTicks':
+      return a.stopTicks
+    case 'fireHeldTicks':
+      return a.fireHeldTicks
+    case 'idleTicks':
+      return a.idleTicks
+    case 'nearEnemy4Ticks':
+      return a.nearEnemy4Ticks
+    case 'damageBursts':
+      return a.damageBursts
+    case 'maxDamage120':
+      return a.maxDamage120
+    case 'damageWhileLow':
+      return a.damageWhileLow
+    case 'encl1Ticks':
+      return a.encl1Ticks
+    case 'encl2Ticks':
+      return a.encl2Ticks
+    case 'encl3pTicks':
+      return a.encl3pTicks
+    case 'enclMax':
+      return a.enclMax
+    case 'aimHits':
+      return a.aimHits
+    case 'aimHitDistSum':
+      return a.aimHitDistSum
+    case 'aimBricks':
+      return a.aimBricks
+    case 'aimIgnited':
+      return a.aimIgnited
+    case 'aimMisses':
+      return a.aimMisses
+    case 'hurtWeight':
+      return a.hurtWeight
+    case 'enclWeightTicks':
+      return a.enclWeightTicks
+    case 'cornerWeightTicks':
+      return a.cornerWeightTicks
+  }
+}
+
+function addAggMean(a: LabelAgg, k: MeanKey, v: number): void {
+  switch (k) {
+    case 'dangerTicks':
+      a.dangerTicks += v
+      return
+    case 'threatTicks':
+      a.threatTicks += v
+      return
+    case 'dmgFirst600':
+      a.dmgFirst600 += v
+      return
+    case 'backHits':
+      a.backHits += v
+      return
+    case 'sideHits':
+      a.sideHits += v
+      return
+    case 'frontHitsExempt':
+      a.frontHitsExempt += v
+      return
+    case 'farHits':
+      a.farHits += v
+      return
+    case 'geoFallback':
+      a.geoFallback += v
+      return
+    case 'onLaneTicks':
+      a.onLaneTicks += v
+      return
+    case 'onLaneExemptTicks':
+      a.onLaneExemptTicks += v
+      return
+    case 'onLaneMoveTicks':
+      a.onLaneMoveTicks += v
+      return
+    case 'onLaneHoldFireTicks':
+      a.onLaneHoldFireTicks += v
+      return
+    case 'stopTicks':
+      a.stopTicks += v
+      return
+    case 'fireHeldTicks':
+      a.fireHeldTicks += v
+      return
+    case 'idleTicks':
+      a.idleTicks += v
+      return
+    case 'nearEnemy4Ticks':
+      a.nearEnemy4Ticks += v
+      return
+    case 'damageBursts':
+      a.damageBursts += v
+      return
+    case 'maxDamage120':
+      a.maxDamage120 += v
+      return
+    case 'damageWhileLow':
+      a.damageWhileLow += v
+      return
+    case 'encl1Ticks':
+      a.encl1Ticks += v
+      return
+    case 'encl2Ticks':
+      a.encl2Ticks += v
+      return
+    case 'encl3pTicks':
+      a.encl3pTicks += v
+      return
+    case 'enclMax':
+      a.enclMax += v
+      return
+    case 'aimHits':
+      a.aimHits += v
+      return
+    case 'aimHitDistSum':
+      a.aimHitDistSum += v
+      return
+    case 'aimBricks':
+      a.aimBricks += v
+      return
+    case 'aimIgnited':
+      a.aimIgnited += v
+      return
+    case 'aimMisses':
+      a.aimMisses += v
+      return
+    case 'hurtWeight':
+      a.hurtWeight += v
+      return
+    case 'enclWeightTicks':
+      a.enclWeightTicks += v
+      return
+    case 'cornerWeightTicks':
+      a.cornerWeightTicks += v
+      return
+  }
+}
+
 export function meanKnown(sum: number, known: number): number | null {
   return known > 0 ? sum / known : null
 }
@@ -514,7 +680,7 @@ function addKnownMeans(a: LabelAgg, r: EvalCourseRow): void {
   for (const k of KNOWN_MEAN_KEYS) {
     const v = r[k]
     if (typeof v === 'number' && Number.isFinite(v)) {
-      a[k] += v
+      addAggMean(a, k, v)
       a.known[k] = (a.known[k] ?? 0) + 1
     }
   }
@@ -637,7 +803,7 @@ function summarize(
   for (const a of agg.values()) {
     // 可选均值列统一走 known 分母（缺键 ⇒ `N/A`）；主表里的 kills/hits 等是**求和**，不受影响。
     const f = (k: MeanKey, digits = 2): string => {
-      const v = meanKnown(a[k], a.known[k] ?? 0)
+      const v = meanKnown(aggMeanSum(a, k), a.known[k] ?? 0)
       return v === null ? 'N/A' : v.toFixed(digits)
     }
     process.stderr.write(
