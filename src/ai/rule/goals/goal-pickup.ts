@@ -8,7 +8,7 @@
  *
  * 纯函数、只读 `World`、零 RNG。
  */
-import { BASE_POS, CELL, GRID, TICK_MS } from '../../../constants'
+import { BASE_POS, CELL, GRID, POWERUP_TIMEOUT_MS, TICK_MS } from '../../../constants'
 import { DIR_VECTORS } from '../../../utils/direction'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
@@ -709,12 +709,22 @@ export function highPriorityPickupBeforeBaseBreak(world: World, player: Tank): P
  * 一次开火装填耗时；取 4 个可重叠 2×2 顶点中最小者。用于 DEFEND 期高价值道具与
  * 「defend 目标拆家耗时」竞速（旧 `walkDistField` 把砖当不可走 ⇒ 砖后道具恒判不可达）。
  */
-export function pickupReachTicks(world: World, player: Tank, col: number, row: number): number {
-  if (!player.alive) return Infinity
+interface PickupRoute {
+  cell: number
+  ticks: number
+  d: number
+}
+
+/** 某个道具中心格的最近可达顶点与拾取耗时（拍）；完全不可达返回 null。 */
+function bestPickupRoute(world: World, player: Tank, col: number, row: number): PickupRoute | null {
+  if (!player.alive) return null
   const speed = player.speed > 0.2 ? player.speed : 1
   const from = tankCell(player)
   const fireTicks = Math.max(1, Math.ceil((player.nextFireInterval || 500) / TICK_MS))
-  let best = Infinity
+  const pc = centerCell(player)
+  const d = Math.abs(col - pc.col) + Math.abs(row - pc.row)
+  let bestCell = -1
+  let bestTicks = Infinity
   for (let vi = 0; vi < PICKUP_VERTEX_OFFSETS.length; vi++) {
     const off = PICKUP_VERTEX_OFFSETS[vi]!
     const vc = col + off[0]
@@ -746,7 +756,62 @@ export function pickupReachTicks(world: World, player: Tank, col: number, row: n
       prevBrick = hasBrick
     }
     const ticks = Math.ceil((path.length * CELL) / speed) + brickSegs * fireTicks
-    if (ticks < best) best = ticks
+    if (ticks < bestTicks) {
+      bestTicks = ticks
+      bestCell = vr * 25 + vc
+    }
+  }
+  if (bestCell < 0) return null
+  return { cell: bestCell, ticks: bestTicks, d }
+}
+
+export function pickupReachTicks(world: World, player: Tank, col: number, row: number): number {
+  const route = bestPickupRoute(world, player, col, row)
+  return route ? route.ticks : Infinity
+}
+
+/**
+ * 用户口径 2026-12-22（hard-s34 0:33）：freeze 强制拾取。
+ *   · 无 DEFEND 目标（`defending=false`）：任何能赶在消失前拿到的 freeze 都必须捡，
+ *     不受 `pickupWide` / `pickupFirstRadius` / 基地安静门 / `rushDash` 限制；
+ *   · 有 DEFEND 目标：仅当 `pickupReachTicks < enemyBaseKillTicks(defendTanks, accurate)`
+ *     时必捡（严格小于；拆家更快则让位守家）。
+ * 纯只读、零 RNG；`pickupRadius: 0`（战斗期拾取全关）由调用方守门。
+ */
+export function mandatoryFreezePickup(
+  world: World,
+  player: Tank,
+  defendTanks: readonly Tank[] | null,
+  defending: boolean,
+): PickupTarget | null {
+  if (!player.alive) return null
+  let kill = Infinity
+  if (defending) {
+    kill = enemyBaseKillTicks(world, defendTanks, true)
+    if (!Number.isFinite(kill) || kill <= 0) return null
+  }
+  let best: PickupTarget | null = null
+  let bestTicks = Infinity
+  let bestD = Infinity
+  let bestId = Infinity
+  for (let i = 0; i < world.powerUps.length; i++) {
+    const pu = world.powerUps[i]!
+    if (!pu.alive || pu.type !== 'freeze') continue
+    const col = Math.floor((pu.x + pu.w / 2) / CELL)
+    const row = Math.floor((pu.y + pu.h / 2) / CELL)
+    const route = bestPickupRoute(world, player, col, row)
+    if (!route) continue
+    const lifeTicks = Math.max(0, (POWERUP_TIMEOUT_MS - pu.lifeTimer) / TICK_MS)
+    if (route.ticks >= lifeTicks) continue
+    if (defending && route.ticks >= kill) continue
+    const better =
+      route.ticks < bestTicks ||
+      (route.ticks === bestTicks && (route.d < bestD || (route.d === bestD && pu.id < bestId)))
+    if (!better) continue
+    bestTicks = route.ticks
+    bestD = route.d
+    bestId = pu.id
+    best = { cell: route.cell, type: pu.type, d: route.d }
   }
   return best
 }

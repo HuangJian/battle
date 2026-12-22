@@ -236,6 +236,35 @@ oracle 可达格 **88.2% / 203 拍 / 死 6**；P1d 预测 **77.9% / 3,307 拍 / 
 **证据**：`plan/executor-first-curriculum.plan.md`、`docs/nn/experiments.md §264`、
 `tmp/goal-{oracle-real,layer-real,layer-pe12,layer-pe120}/floor.json`。
 
+## §2026-12-22-hard-s34-t98-freeze-and-defend-priority
+**来源**：`reports/replays/hard-s34-base-l3-t98-seed43895751.replay`（stage 33 Battlement / seed 43895751，eval pool id=1118）两处用户指认。
+
+**问题①（0:33，战略道具 freeze 不捡）**：freeze 掉落在 player 北边 10+ 格外，基地无威胁、无 DEFEND 目标，player 却没捡。
+**问题②（0:43，底行横向敌车 vs 上半区游荡敌车）**：底行有敌车横向移动，player 却向北边上半区横向移动的敌车开火。
+
+**用户口径**：
+1. **无 DEFEND 目标时 freeze 必须要捡**；有 DEFEND 目标时，只要「捡 freeze 耗时 < 敌人拆基地耗时」也必须要捡。
+2. **DEFEND 目标的 HUNT 优先级远大于上半区游荡敌车**。
+
+**实现**：
+1. `goal-pickup.ts` 新增 `mandatoryFreezePickup(world, player, defendTanks, defending)`（并把 `pickupReachTicks` 的顶点/路径估算抽为内部 `bestPickupRoute`）：
+   - `defending=false`：任何能赶在消失前拿到的 `freeze` 都必捡（不限 `pickupWide` / `pickupFirstRadius` / 基地安静门 / `rushDash`，不受火线路径安全拦）；
+   - `defending=true`：只用真正的 defend 目标（`defendList`，空则 `allDefendList`）的 `enemyBaseKillTicks(..., accurate=true)` 做严格竞速（`pickupReachTicks < kill`，无迟滞 margin）；拆家更快则返回 `null` 让位守家。
+   - `goal-planner.ts` 在拾取分支前计算 `freezeOverride`：绕过 `criticalBaseDuel` / `rushDash` / 常规守家/价值分支，强制 `PICKUP priority=1`（先于 DEFEND/HUNT/SHOOT）；无活敌/无 `best` 早退路径同样先查 freeze（`pickupRadius: 0` 仍关闭全部战斗期拾取，不破坏 A/B 开关）。
+2. `target-priority.ts` 在所有排序后特例（R1/nearLead/southmost）之后加守卫：若队首是「非 defend、非 base_now、不威胁基地、上半区（中心行 < 13）」的游荡敌车，且队列中存在 defend 目标，则把第一个 defend 目标提回队首；下半区南下直击/底行横向（g165 0:36）仍保留最南端接管口径。
+
+**回放诊断（重要）**：录像播放使用 `parseReplayFile` → `reconcileSnapshotStage` 把 `initialSnapshot.stageIndex` 设为 33（eval 录制实跑是 `loadStageData(stage, 0)`），分数缩放 `1.05^stageIndex` 改变 5000 分掉落里程碑，播放世界 0:33 掉的是 `freeze@25,1`，录制实跑同拍掉的是 `decoy@24,11`；0:43 播放世界底行 `#127 fast@18,25right` 是 defend 目标，而录制实跑世界 `#127@25,18up` 是普通目标。
+- 回放是 open-loop 录制输入，Rule AI 改动无法改变看录像时的已录输入；闭环 eval `trace --id 1118` 改前/改后逐字节相同（`gameover ticks=5906 kills=15`）。
+- 在播放世界接管验证：T1980 起 `goals=[PICKUP freeze p1 cell=49, SHOOT]`，player 一路北上，T2180 捡到 freeze（`frz=20000`）；T2570 起 `goals=[DEFEND, HUNT #127 defend]`、策略 `bottom-row-lane`，先向左移动/向左开火（不向北开火），T2670 击杀 `#127` 后按无 defend 规则转捡 freeze。
+
+**验收**：
+- 新回归 `tests/nn/rule-ai-s34-t98-fixes.test.ts` 6 条（0:33 实景/18 格外 freeze/defend 竞速胜/defend 竞速负/0:43 实景/rankTargets 上半区游荡车不得压 defend）；其中无 defend 强制 freeze 与 rankTargets 守卫先红后绿。
+- 修订旧契约 `tests/nn/rule-ai-fire-contracts.test.ts` §46 规则 4：基地受威胁且无 DEFEND 目标时 freeze 由旧 `priority=0` 改为新口径 `priority=1`（并在测试名注明 2026-12-22 修订）。
+- 相关 12 个 Rule AI 测试文件共 171 条全通过；`bun run build` 绿（lint + typecheck + vite build）。
+- 满池 2100 局（`--seed0 43895720`，基线 `tmp/rule-hard-s34-v2.jsonl` 1855/2100）：**1856/2100**（净 +1；翻转 +17/-16；Battlement 42→43，Riverbed 42→44，Thicket 43→41 等；`tmp/rule-hard-s34-t98.jsonl`）；`rule-pool-debug rerun` 复核翻转：`fixed=0 still_lost=16 held_gain=17 regressed=0`。
+- `bun run check`：格式/lint/typecheck 绿；测试 3569 pass / 9 skip / 6 fail，6 条均为既有无关失败（5 条 super-item/guard UI 用例 + `tests/simulation.test.ts` 5000 分掉落里程碑用例，不涉及 Rule AI；工作树仅有本任务 5 个文件变更）。
+- **未 commit/push**。
+
 ## §2026-12-21-g183-freeze-blank-fire-and-defend-priority
 **来源**：`reports/replays/g183-t2500-rule-takeoff.replay`（x222 第 183 局、tail=2500 接管）两处用户指认。
 

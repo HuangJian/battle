@@ -27,7 +27,7 @@ import {
   positionPlayer,
   seedWorld,
 } from '../helpers'
-import { GoalController, GOAL_HUNT, GOAL_PICKUP } from '../../src/ai/rule'
+import { GoalController, GOAL_DEFEND, GOAL_HUNT, GOAL_PICKUP } from '../../src/ai/rule'
 import { inferGoals } from '../../src/ai/rule/goals/goal-planner'
 import { PICKUP_FIRST_TYPES } from '../../src/ai/rule/goals/goal-pickup'
 import { advanceGoal, type TrackingIO } from '../../src/ai/rule/exec/tracking'
@@ -170,7 +170,7 @@ describe('§46 规则 4/5：高价值道具拾取优先与并存', () => {
     expect(goals[0]!.type).toBe(GOAL_PICKUP)
   })
 
-  it('规则 4：基地安静时 freeze 在 6–pickupWide(16) 格也 priority=1；基地受威胁则不优先但仍共存', () => {
+  it('规则 4（2026-12-22 hard-s34 修订）：基地安静时 freeze 在 6–pickupWide(16) 格 priority=1；无 DEFEND 目标时基地受威胁也必捡 priority=1', () => {
     const safe = newWorld()
     positionPlayer(safe, 5, 5, 'right')
     placeEnemy(safe, 20, 5, 'basic', 'down')
@@ -178,7 +178,8 @@ describe('§46 规则 4/5：高价值道具拾取优先与并存', () => {
     const safePickup = inferGoals(safe, {}).find((g) => g.type === GOAL_PICKUP)
     expect(safePickup!.priority).toBe(1)
 
-    // 基地受威胁：新增 dBase=10（≤pickupQuietBase=12）的敌车 ⇒ baseSafe=false
+    // 基地受威胁但无 DEFEND 目标（新增 dBase≤pickupQuietBase 的敌车 ⇒ baseSafe=false）：
+    // 用户口径 2026-12-22（hard-s34 0:33）「无 defend 目标时 freeze 必须要捡」⇒ priority=1。
     const threat = newWorld()
     positionPlayer(threat, 5, 5, 'right')
     placeEnemy(threat, 20, 5, 'basic', 'down')
@@ -186,10 +187,11 @@ describe('§46 规则 4/5：高价值道具拾取优先与并存', () => {
     expect(dBaseOf(near)).toBeLessThanOrEqual(12)
     threat.powerUps.push(makePowerUp(14, 5, 'freeze'))
     const threatGoals = inferGoals(threat, {})
+    expect(threatGoals.some((g) => g.type === GOAL_DEFEND)).toBe(false)
     const threatPickup = threatGoals.find((g) => g.type === GOAL_PICKUP)
     expect(threatPickup).toBeDefined()
-    expect(threatPickup!.priority ?? 0).toBe(0)
-    expect(threatGoals.some((g) => g.type === GOAL_HUNT)).toBe(true)
+    expect(threatPickup!.priority).toBe(1)
+    expect(threatGoals[0]!.type).toBe(GOAL_PICKUP)
   })
 
   it('规则 5：非极高价值道具不置 priority，PICKUP 与 HUNT 同集并存（先顺路拿再回 HUNT）', () => {

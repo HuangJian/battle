@@ -82,6 +82,7 @@ import {
   pickupReachTicks,
   southHalfPickupWindow,
   isCriticalBaseDuel,
+  mandatoryFreezePickup,
   safeDefendPickup,
   safeShootPickup,
   safeValuePickup,
@@ -788,6 +789,13 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     }
   }
   if (!best) {
+    // 用户口径 2026-12-22（hard-s34 0:33）：无 DEFEND 目标时 freeze 必须要捡（不受拾取半径限制）。
+    if (player && pickupRadius > 0) {
+      const freeze = mandatoryFreezePickup(world, player, null, false)
+      if (freeze) {
+        return [{ type: GOAL_PICKUP, targetKind: 1, slot: 0, cell: freeze.cell, priority: 1 }]
+      }
+    }
     // **清场后的 bonus window**（`pickupWindowEntered`）：场上还有道具时游戏保持 `playing`，
     // 人类会把剩下的道具捡完 —— 全部捡完立刻 `stageclear`；目标层返回 [] 只能原地等满
     // 601 拍窗口。x202 倒数 100 拍（202 局）：规则臂 HOLD 占 27.9% 的拍、61 局；同窗胜场
@@ -830,8 +838,20 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     player && pickupRadius > 0 && !criticalBaseDuel && baseUnderPressure
       ? highPriorityPickupBeforeBaseBreak(world, player)
       : null
+  // 用户口径 2026-12-22（hard-s34 0:33）：无 DEFEND 目标时 freeze 必捡；有 DEFEND 目标时
+  // 拾取耗时 < DEFEND 目标拆基地耗时也必捡（严格竞速，不受 rushDash / 半径 / 火线门限制）。
+  const freezeDefendTanks = defending ? (defendList.length > 0 ? defendList : allDefendList) : null
+  const freezeOverride =
+    player && pickupRadius > 0
+      ? mandatoryFreezePickup(world, player, freezeDefendTanks, defending)
+      : null
   let racePick = false
-  if (player && pickupRadius > 0 && !criticalBaseDuel && (!rushDash || racePickup)) {
+  if (
+    player &&
+    pickupRadius > 0 &&
+    (!criticalBaseDuel || freezeOverride) &&
+    (!rushDash || racePickup || freezeOverride)
+  ) {
     // 基地安静（「高价值道具优先 / 放宽半径」的前提）：
     // 没有车进到 `pickupQuietBase` 以内，且 `baseThreatTank === null`。
     let baseSafe = baseThreatTank(world) === null
@@ -883,15 +903,18 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     // 剂量饱和（2026-12-14）：折扣 4/8/12/16 与高价值半径 16/24 扫下来，炸弹拾取恒为 24 ——
     // 剩余缺口是**掉落供应**（掉落 = 击杀产物：人类同窗 24 个炸弹掉落 vs 规则 15），不是选择。
     const ruleEnv = resolveRuleEnv()
-    let target: PickupTarget | null
+    let target: PickupTarget | null = freezeOverride
     let safeValue = false
     const defendPick =
       (defending && world.baseHp < world.baseMaxHp) || southDirectThreat || quickReturn
     // DEFEND 期（即使基地满血、旧分支不接管）：≤4 格内的安全高防守价值道具先拾取。
     // 旧分支（基地受损/南下直击）保持 ≤12 格口径；满血仅对 ≤4 格新口径给出 priority=1，
     // 找不到时继续走旧拾取分支，避免改变满血守家的既有行为。
-    const nearDefendPick = defending && !defendPick ? safeDefendPickup(world, player, 4, 4) : null
-    if (nearDefendPick) {
+    const nearDefendPick =
+      defending && !defendPick && !freezeOverride ? safeDefendPickup(world, player, 4, 4) : null
+    if (freezeOverride) {
+      // 强制 freeze 目标已选定；跳过常规半径/守家/价值分支。
+    } else if (nearDefendPick) {
       target = nearDefendPick
     } else if (defendPick) {
       // 用户口径 2026-12-17（g36 0:04）：DEFEND（及有南下转直击敌车的紧迫防守）期只捡
@@ -960,7 +983,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
       southPriority = true
     }
     // g101 0:02：高优先级道具的赶路时间 < 敌方拆家时间 ⇒ 直接胜出（priority=1）。
-    if (racePickup) {
+    if (racePickup && !freezeOverride) {
       target = racePickup
       racePick = true
     }
@@ -972,6 +995,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     let defendValueRaceWin = false
     if (
       target !== null &&
+      !freezeOverride &&
       target.d <= 8 &&
       (defending || southDirectThreat || quickReturn) &&
       !racePickup &&
@@ -1019,7 +1043,9 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     }
     if (target) {
       pickup = { type: GOAL_PICKUP, targetKind: 1, cell: target.cell, slot: 0 }
-      if (defendValueNoRace) {
+      if (freezeOverride) {
+        pickup.priority = 1
+      } else if (defendValueNoRace) {
         pickup.priority = -1
       } else {
         // 用户口径（2026-12-13，HUNT 切换规则 4 / 5）：
@@ -1347,7 +1373,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
       // 原位 SHOOT 站了 3 秒，盾一消就立刻转 HUNT）。盾是有限的，没靶时应用于推进，
       // 不是用来发呆；有当前火线（hasLine）时照旧站定射击。
       const shieldCamp = player !== null && isShielded(player) && !anyInLine(world, player, tanks)
-      if (nearBlock || spotMuzzled || pickupSafe || shieldCamp) {
+      if (nearBlock || spotMuzzled || pickupSafe || shieldCamp || freezeOverride !== null) {
         // 贴身敌车 / 被敌人火线覆盖（无对枪优势）/ 高价值道具 / 护盾空站 ⇒ 撤出狙击位
         exitShoot()
         goals.push(hunt)

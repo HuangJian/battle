@@ -5,7 +5,7 @@
  * 同 tier 按 score 降序（= 旧 threatScore 升序取负）、id 升序。nearLead 写入准入/打分后置提升。
  * 纯函数、只读 World；候选写入调用方传入的 `out` 数组（复用以避免长期分配）。
  */
-import { BASE_POS, CELL } from '../../../constants'
+import { BASE_POS, CELL, GRID } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { cellShootsBase } from '../core/base-threat'
@@ -423,6 +423,22 @@ export function rankTargets(
             const [sm] = out.splice(i, 1)
             out.unshift(sm!)
           }
+          break
+        }
+      }
+    }
+  }
+  // 用户口径 2026-12-22（hard-s34 0:43）：defend 目标 HUNT 优先级远大于上半区游荡敌车。
+  // R1 / nearLead / southmost 等排序后特例不得把上半区非 defend 游荡车顶到 defend 目标之前；
+  // 逼近底行的南下直击/底行横向（g165 0:36）仍按既有最南端接管口径。
+  if (out.length > 1 && out[0]!.tier !== 'defend' && out[0]!.tier !== 'base_now') {
+    const top = out[0]!
+    const topRow = centerCell(top.tank).row
+    if (!top.threatensBase && topRow < Math.ceil(GRID / 2)) {
+      for (let i = 1; i < out.length; i++) {
+        if (out[i]!.tier === 'defend' || out[i]!.defend) {
+          const [def] = out.splice(i, 1)
+          out.unshift(def!)
           break
         }
       }
