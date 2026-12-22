@@ -125,6 +125,181 @@ body {
   gap: 16px;
 }
 
+/* ================================================================
+   Player side panels — flank the playfield (P1 left / P2 right).
+   Player-specific stats live here; global run info stays in the HUD.
+   Panels keep their layout while hidden (visibility, not display) so the
+   canvas size never jumps between menu and gameplay.
+
+   Visual contract: every panel is a top-aligned stack of stat rows.
+   Labels are tiny tracked-out caps, values are large mono numerals —
+   clearly different roles — with generous gaps between rows so the
+   panels read as calm sidebars instead of a dense strip. Both panels
+   share the same row order (title → SCORE → LIVES → STAR → shield slot)
+   so 1UP and 2UP align symmetrically.
+   ================================================================ */
+.play-row {
+  display: flex;
+  align-items: stretch;
+}
+
+.hud-side {
+  flex: 0 0 124px;
+  width: 124px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 12px 12px 14px;
+  overflow: hidden;
+  background: var(--theme-panel-bg);
+  border: 1px solid var(--theme-panel-border);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--transition),
+    visibility var(--transition);
+}
+
+.hud-side.visible {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* Seams share the game-container border: drop the inner edge, round only
+   the outer bottom corner so the row reads as one frame. */
+.hud-side-left {
+  border-right: none;
+  border-radius: 0 0 0 var(--radius);
+}
+
+.hud-side-right {
+  border-left: none;
+  border-radius: 0 0 var(--radius) 0;
+}
+
+/* Panel header — hairline separates it from the stat rows below. */
+.hud-side-title {
+  align-self: stretch;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--theme-panel-border);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 3px;
+  color: var(--theme-accent-primary);
+}
+
+.hud-side .hud-item {
+  align-items: flex-start;
+  gap: 2px;
+}
+
+/* Label vs value: small muted caps over big bright numerals. */
+.hud-side .hud-label {
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 1.6px;
+  color: var(--theme-text-muted);
+}
+
+.hud-side .hud-value {
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.05;
+}
+
+/* P2 values keep the old God-gold tone (the `.is-empty` rule below wins
+   while no P2 is active). */
+.hud-side-right .hud-value {
+  color: #f0c040;
+}
+
+/* Inventory count = one item SVG icon + `×N`. */
+.hud-side-count {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.hud-side-icons {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+
+.hud-side-icon {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+  flex: none;
+}
+
+/* Player buffs (shield / boat / frenzy) sit BELOW the inventory as the last
+   block, so appearing/disappearing never shifts the stats above; a hairline
+   separates them from the inventory and a small min-height keeps the panel's
+   bottom edge from jumping on the first tick. */
+.hud-side-buffs {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  min-height: 22px;
+  padding-top: 11px;
+  border-top: 1px solid var(--theme-panel-border);
+}
+
+.buff-icon-img {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+  flex: none;
+  filter: drop-shadow(0 0 3px color-mix(in srgb, currentColor 60%, transparent));
+}
+
+.buff-boat {
+  color: #3d9bf5;
+}
+
+.buff-frenzy {
+  color: var(--theme-accent-secondary);
+}
+
+/* Super inventory sits below its own hairline, same row rhythm as above. */
+.hud-side-supers {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 9px;
+  width: 100%;
+  padding-top: 11px;
+  border-top: 1px solid var(--theme-panel-border);
+}
+
+.hud-side-supers[hidden] {
+  display: none;
+}
+
+.hud-side-supers .hud-label {
+  font-size: 8px;
+  letter-spacing: 1.2px;
+}
+
+.hud-side-supers .hud-value {
+  font-size: 17px;
+}
+
+/* Inactive P2 (no co-op / dual supervise): muted placeholder values. */
+.hud-side.is-empty .hud-value,
+.hud-side.is-empty .hud-label {
+  color: var(--theme-text-muted);
+}
+
 .hud-item {
   display: flex;
   flex-direction: column;
@@ -1332,6 +1507,58 @@ body.theme-modern .ui-menu {
     gap: 10px;
   }
 
+  /* Keep both side panels usable on narrow windows instead of starving the
+     playfield: shrink the panels, not the canvas further. */
+  .hud-side {
+    flex-basis: 94px;
+    width: 94px;
+    padding: 10px 8px 12px;
+    gap: 8px;
+  }
+
+  .hud-side-title {
+    font-size: 10px;
+    letter-spacing: 2px;
+    padding-bottom: 5px;
+  }
+
+  .hud-side .hud-value {
+    font-size: 16px;
+  }
+
+  .hud-side .hud-label {
+    font-size: 8px;
+    letter-spacing: 1px;
+  }
+
+  .hud-side-buffs {
+    gap: 5px;
+    min-height: 20px;
+  }
+
+  .hud-side-icons {
+    gap: 2px;
+  }
+
+  .hud-side-icon {
+    width: 20px;
+    height: 20px;
+  }
+
+  .buff-icon-img {
+    width: 20px;
+    height: 20px;
+  }
+
+  .hud-side-supers {
+    gap: 7px;
+    padding-top: 8px;
+  }
+
+  .hud-side-supers .hud-value {
+    font-size: 14px;
+  }
+
   .menu-panel {
     padding: 24px 20px;
     gap: 20px;
@@ -1348,6 +1575,14 @@ body.theme-modern .ui-menu {
 
   .game-canvas {
     height: min(65vh, 500px);
+  }
+}
+
+/* Narrow windows: the panel is shorter than the full inventory list; keep the
+   core P1 stats and drop the super-item rows rather than overflow/clip. */
+@media (max-width: 640px) {
+  .hud-side-supers {
+    display: none;
   }
 }
 

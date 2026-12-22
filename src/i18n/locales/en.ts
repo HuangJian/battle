@@ -37,6 +37,8 @@ export const en: Catalog = {
 
   // ---- HUD labels ----
   'hud.score': 'SCORE',
+  'hud.player1': '1UP',
+  'hud.player2': '2UP',
   'hud.hi': 'HI',
   'hud.star': 'STAR',
   'hud.stage': 'STAGE',

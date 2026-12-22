@@ -247,4 +247,15 @@ describe('HUD strings (i18n)', () => {
     expect(t('hud.pauseHint')).toBe('P 继续')
     expect(t('pause.title')).toBe('已暂停')
   })
+
+  it('player side-panel titles resolve in both locales', () => {
+    // P1/P2 flanking panels: static data-i18n labels must exist in both
+    // catalogs, otherwise the panels render the literal keys.
+    singleton.setLocale('en')
+    expect(t('hud.player1')).toBe('1UP')
+    expect(t('hud.player2')).toBe('2UP')
+    singleton.setLocale('zh')
+    expect(t('hud.player1')).toBe('1P')
+    expect(t('hud.player2')).toBe('2P')
+  })
 })

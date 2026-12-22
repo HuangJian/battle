@@ -211,6 +211,16 @@ export class PresentationLayer {
       }
     }
 
+    // Player side panels flank the canvas (P1 left / P2 right). They are
+    // always laid out, so reserve their widths here to keep the playfield
+    // clear and the canvas square.
+    let sidesW = 0
+    for (const el of [this.ui.sideLeftEl, this.ui.sideRightEl]) {
+      if (!el) continue
+      const w = Math.round(el.getBoundingClientRect().width)
+      if (w > 0) sidesW += w
+    }
+
     const hud = this.ui.hudBarEl
     const footer = this.ui.footerEl
 
@@ -222,13 +232,13 @@ export class PresentationLayer {
       const hudH = hud.offsetHeight
       const footerH = footer.offsetHeight
 
-      const availW = Math.max(0, window.innerWidth - PAD_X * 2 - leftReserve)
+      const availW = Math.max(0, window.innerWidth - PAD_X * 2 - leftReserve - sidesW)
       const availH = Math.max(0, window.innerHeight - PAD_Y * 2 - hudH - footerH)
       side = Math.max(1, Math.floor(Math.min(availW, availH)))
 
-      // HUD/footer match the canvas' framed width (canvas + 1px game-container
-      // border on each side), never the whole window.
-      const frameW = side + 2
+      // HUD/footer span the whole middle row (both side panels + framed
+      // canvas), never the whole window.
+      const frameW = sidesW + side + 2
       hud.style.width = frameW + 'px'
       footer.style.width = frameW + 'px'
       canvas.style.width = side + 'px'

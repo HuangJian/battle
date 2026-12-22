@@ -33,6 +33,8 @@ export const zh: Catalog = {
 
   // ---- HUD labels ----
   'hud.score': '得分',
+  'hud.player1': '1P',
+  'hud.player2': '2P',
   'hud.hi': '最高',
   'hud.star': '星级',
   'hud.stage': '关卡',

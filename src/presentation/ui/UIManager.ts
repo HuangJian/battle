@@ -10,6 +10,7 @@ import { PerfOverlay } from './PerfOverlay'
 import { ReplayController } from './ReplayController'
 import { ProbeBar } from './ProbeBar'
 import { HudView } from './HudView'
+import { PlayerHud } from './PlayerHud'
 import { MenuScreen, type MenuActions } from './MenuScreen'
 import { ControlsPanel } from './ControlsPanel'
 import { OverlayManager } from './OverlayManager'
@@ -39,6 +40,8 @@ export class UIManager {
 
   // ---- Composed UI slices ----
   private hud: HudView
+  /** Player-specific side panels flanking the playfield (P1 left / P2 right). */
+  readonly playerHud: PlayerHud
   private menu: MenuScreen
   private controls: ControlsPanel
   private overlays: OverlayManager
@@ -58,6 +61,8 @@ export class UIManager {
 
   private toastEl: HTMLElement
   private toastTimer = 0
+  /** Middle layout row: [P1 panel] [game container] [P2 panel]. */
+  private playRow: HTMLElement
 
   private lastThemeKey = ''
 
@@ -83,6 +88,15 @@ export class UIManager {
     // browser overlay) instead of requiring a manual click. See Game.refocusGame.
     this.canvas.tabIndex = 0
     gameContainer.appendChild(this.canvas)
+
+    // Middle row: player panels flank the playfield (P1 left / P2 right).
+    // Both panels stay laid out even when hidden so the canvas size is stable.
+    this.playerHud = new PlayerHud()
+    this.playRow = document.createElement('div')
+    this.playRow.className = 'play-row'
+    this.playRow.appendChild(this.playerHud.leftEl)
+    this.playRow.appendChild(gameContainer)
+    this.playRow.appendChild(this.playerHud.rightEl)
 
     // Overlay (covers canvas)
     this.overlay = this.createElement('div', 'ui-overlay')
@@ -153,7 +167,7 @@ export class UIManager {
     // Assemble
     this.root.appendChild(this.hud.el)
     gameContainer.appendChild(this.overlay)
-    this.root.appendChild(gameContainer)
+    this.root.appendChild(this.playRow)
     this.root.appendChild(this.footer)
 
     // Replay Controller (video player style)
@@ -210,9 +224,9 @@ export class UIManager {
     this.updateSuperKeyLabels()
   }
 
-  /** Re-render the HUD super-item labels (bindings + locale changed). */
+  /** Re-render the super-item key labels (bindings + locale changed). */
   private updateSuperKeyLabels(): void {
-    this.hud.updateSuperKeyLabels(this.controls.currentBindings)
+    this.playerHud.updateSuperKeyLabels(this.controls.currentBindings)
   }
 
   /** Apply theme colors as CSS variables — only when theme key changes */
@@ -276,8 +290,10 @@ export class UIManager {
       this.menu.closeStageDropdown()
     }
 
-    // Show/hide HUD based on state
-    this.hud.setVisible(!(screen === 'menu' || screen === 'victory'))
+    // Show/hide HUD + player side panels based on state (both hide together).
+    const chromeVisible = !(screen === 'menu' || screen === 'victory')
+    this.hud.setVisible(chromeVisible)
+    this.playerHud.setVisible(chromeVisible)
 
     // Pause indicator (HUD .paused badge + Take Over button) is toggled in
     // update() so it also covers replay pause, where world.state stays
@@ -319,8 +335,9 @@ export class UIManager {
     // Same for the Snapshot Browser — it owns the overlay while open.
     if (this.snapshotBrowser.isOpen()) return
 
-    // HUD bar sync (change-guarded internally).
+    // HUD bar + player side panels (change-guarded internally).
     this.hud.syncWorld(world)
+    this.playerHud.syncWorld(world)
 
     // Menu state — only update when in menu
     if (world.state === 'menu') {
@@ -436,6 +453,14 @@ export class UIManager {
    *  space when sizing the canvas. Read-only access only. */
   get hudBarEl(): HTMLElement {
     return this.hud.el
+  }
+  /** Left player panel (P1) — PresentationLayer reserves its width. */
+  get sideLeftEl(): HTMLElement {
+    return this.playerHud.leftEl
+  }
+  /** Right player panel (P2) — PresentationLayer reserves its width. */
+  get sideRightEl(): HTMLElement {
+    return this.playerHud.rightEl
   }
   get footerEl(): HTMLElement {
     return this.footer
