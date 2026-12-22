@@ -247,7 +247,9 @@ export function DataTable<T>(props: DataTableProps<T>) {
       const an = typeof av === 'string' ? Number(av) : Number.NaN
       const bn = typeof bv === 'string' ? Number(bv) : Number.NaN
       const cmp =
-        !Number.isNaN(an) && !Number.isNaN(bn) ? an - bn : String(av).localeCompare(String(bv))
+        !Number.isNaN(an) && !Number.isNaN(bn)
+          ? an - bn
+          : String(av as string).localeCompare(String(bv as string))
       return cmp * mult
     })
   })()

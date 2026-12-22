@@ -1558,7 +1558,7 @@ export class GodAIInput implements InputLike {
   restoreDecisionState(state: GodAIDecisionState): void {
     if (!state || state.version !== 1) {
       throw new Error(
-        `GodAIDecisionState: unsupported version ${(state as { version?: unknown })?.version}`,
+        `GodAIDecisionState: unsupported version ${(state as { version?: unknown })?.version as string}`,
       )
     }
     const fields = state.fields

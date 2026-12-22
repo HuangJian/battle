@@ -30,7 +30,7 @@ export function findRepoRoot(fromDir: string): string {
 
 /** 递归收集目录下所有普通文件（跳过符号链接与消失中的文件）。 */
 export function walkAotSources(dir: string, out: string[]): void {
-  let entries: Dirent[] = []
+  let entries: Dirent[]
   try {
     entries = readdirSync(dir, { withFileTypes: true })
   } catch {

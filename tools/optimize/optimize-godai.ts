@@ -906,7 +906,7 @@ async function optimize(
   process.stderr.write(`Optimization complete. Best fitness: ${bestFitness.toFixed(1)}\n`)
   process.stderr.write(`Best params:\n`)
   for (const spec of SEARCH_SPACE) {
-    process.stderr.write(`  ${spec.name}: ${bestParams[spec.name]}\n`)
+    process.stderr.write(`  ${spec.name}: ${bestParams[spec.name] as string}\n`)
   }
   process.stderr.write(`${'='.repeat(70)}\n\n`)
 
@@ -1258,7 +1258,7 @@ if (import.meta.main) {
     const dv = BASE_PARAMS[spec.name]
     const ov = result.bestParams[spec.name]
     const delta = typeof dv === 'number' && typeof ov === 'number' ? ov - dv : '?'
-    logLines.push(`| ${spec.name} | ${dv} | ${ov} | ${delta} |`)
+    logLines.push(`| ${spec.name} | ${dv as string} | ${ov as string | number} | ${delta} |`)
   }
   logLines.push(``)
   logLines.push(`## Generation History`)

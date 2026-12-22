@@ -67,7 +67,6 @@ export function bottomRowInterceptCell(
   // ① 封路拦截格：底行横车（含最近 100 拍横过）或南下直射前驱。
   const horizontal = bottomRowLaneThreat(tm, threat, world.frame)
   if (horizontal || downLaneFiringThreat(world, threat)) {
-    let side = 0
     let coverRow = BASE_POS.row
     if (horizontal) {
       // 与 `bottomRowLaneThreat` 同口径的弹丸行（车心 - 2px）。
@@ -76,7 +75,7 @@ export function bottomRowInterceptCell(
     }
     // 哪一侧以「威胁相对基地的位置」为准，不看它当前朝哪：底行右行车仍会回头打基地
     // （g19 k=1320：688 在基地右侧朝右，旧的 v.dx 判据得出 side=-1，候选区间为空）。
-    side = ec.col < BASE_POS.col ? -1 : ec.col > BASE_POS.col + 1 ? 1 : 0
+    const side = ec.col < BASE_POS.col ? -1 : ec.col > BASE_POS.col + 1 ? 1 : 0
     if (side !== 0) {
       // 威胁在左（-1）：候选在威胁右侧、环墙左墙(col 11)之外；在右（1）：环墙右墙(col 14)之外、威胁左侧。
       const lo = side < 0 ? eCell.col + 2 : BASE_POS.col + 3

@@ -52,7 +52,7 @@ function extractClassBody(src: string): string {
 }
 
 const MEMBER_RE =
-  /^  (?:private |readonly |public )?(?:get |set )?([A-Za-z_$][\w$]*)\s*(\()?(\?)?\s*[:=]?/
+  /^ {2}(?:private |readonly |public )?(?:get |set )?([A-Za-z_$][\w$]*)\s*(\()?(\?)?\s*[:=]?/
 const COMMENT_RE = /^\s*(\/\/|\*|\/\*)/
 
 function stripComments(s: string): string {

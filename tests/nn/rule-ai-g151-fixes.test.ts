@@ -129,7 +129,8 @@ describe('g151 ② 0:37 摇摆：urgent 时入列追击让位底行拦截', () =
     const ctl = new GoalController(w, { replanEvery: 30 })
     ctl.setGoals(goals)
     const cell = ctl.chooseStance(p, e)
-    const st = (ctl as any).stanceSelector.state
+    const st = (ctl as unknown as { stanceSelector: { state: Record<string, unknown> } })
+      .stanceSelector.state
     expect(st.lastStrategy).not.toBe('south-column-chase')
     // 稳定交给 g17 底行封路格（与 rush-block 基地侧候选格不来回切换），继续向南。
     expect(st.lastStrategy).toBe('south-approach-block')
@@ -148,7 +149,8 @@ describe('g151 ② 0:37 摇摆：urgent 时入列追击让位底行拦截', () =
     const ctl = new GoalController(w, { replanEvery: 30 })
     ctl.setGoals(goals)
     ctl.chooseStance(p, e)
-    const st = (ctl as any).stanceSelector.state
+    const st = (ctl as unknown as { stanceSelector: { state: Record<string, unknown> } })
+      .stanceSelector.state
     expect(st.lastStrategy).toBe('south-backstab')
     // 路线先上移到 (8,7) 错开身位，等敌车过线后再并入 col6（不是直接横切被挡）。
     expect(st.stanceCell).toEqual({ col: 8, row: 7 })

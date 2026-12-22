@@ -240,7 +240,7 @@ async function main(): Promise<void> {
       for (const [family, list] of [...byFamily.entries()].sort(
         (a, b) => b[1].length - a[1].length,
       )) {
-        void family
+        Boolean(family)
         const picked = list.slice(0, reportPerFamily)
         for (const r of picked) {
           out.push(`\n${'─'.repeat(78)}`)

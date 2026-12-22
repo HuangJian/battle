@@ -44,7 +44,7 @@ function setupWorld(difficulty: 'hard' | 'classic'): { world: World; input: GodA
   clearArena(world)
   input.hasBase = world.tileMap.hasBase()
   input._baseUnderThreatCache = false
-  void sim
+  Boolean(sim)
   return { world, input }
 }
 

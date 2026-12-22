@@ -137,7 +137,7 @@ describe('unfreezeJob：四种 hub 答复必须可区分', () => {
         { url: '/admin/unfreeze?job_id=job-ok-1', method: 'POST', auth: 'Bearer tok-x' },
       ])
     } finally {
-      hub.srv.stop(true)
+      void hub.srv.stop(true)
     }
   })
 
@@ -151,7 +151,7 @@ describe('unfreezeJob：四种 hub 答复必须可区分', () => {
       expect(r.ok).toBe(false)
       expect(hub.seen).toEqual([])
     } finally {
-      hub.srv.stop(true)
+      void hub.srv.stop(true)
     }
   })
 
@@ -161,7 +161,7 @@ describe('unfreezeJob：四种 hub 答复必须可区分', () => {
       await hubUnfreeze(`http://127.0.0.1:${hub.srv.port}/`, 'tok-x', 'a+b&c')
       expect(hub.seen[0]!.url).toBe('/admin/unfreeze?job_id=a%2Bb%26c')
     } finally {
-      hub.srv.stop(true)
+      void hub.srv.stop(true)
     }
   })
 
@@ -175,7 +175,7 @@ describe('unfreezeJob：四种 hub 答复必须可区分', () => {
       expect(r.message).toContain('未知 job: missing-9')
       expect(r.detail?.[0]).toContain('先看队列里那一行的 frozen 块')
     } finally {
-      hub.srv.stop(true)
+      void hub.srv.stop(true)
     }
   })
 
@@ -187,7 +187,7 @@ describe('unfreezeJob：四种 hub 答复必须可区分', () => {
       expect(r.ok).toBe(false)
       expect(r.message).toContain('未被冻结')
     } finally {
-      hub.srv.stop(true)
+      void hub.srv.stop(true)
     }
   })
 
@@ -216,7 +216,7 @@ describe('unfreezeJob：四种 hub 答复必须可区分', () => {
       expect(r.message).toContain('非法')
       expect(hub.seen).toEqual([]) // 一个请求都没发
     } finally {
-      hub.srv.stop(true)
+      void hub.srv.stop(true)
     }
   })
 })
@@ -239,7 +239,7 @@ describe('路由接线：unfreeze-job', () => {
       expect((await ok!.json()) as { ok: boolean }).toEqual(expect.objectContaining({ ok: true }))
       expect(hub.seen[0]!.url).toBe('/admin/unfreeze?job_id=job-ok-2')
     } finally {
-      hub.srv.stop(true)
+      void hub.srv.stop(true)
     }
     // hub 不可达：仍 200 + ok:false（横幅一句人话，而不是 5xx）
     writeFileSync(

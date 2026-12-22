@@ -37,7 +37,7 @@ function setupWorld(params: Partial<typeof DEFAULT_GOD_AI_PARAMS> = {}): {
   const sim = new Simulation(world, new Input())
   world.startGame('classic', 'modern', 0)
   clearArena(world)
-  void sim
+  Boolean(sim)
   input.reset()
   return { world, input }
 }

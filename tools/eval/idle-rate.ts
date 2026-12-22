@@ -301,8 +301,6 @@ export function pool(results: ReplayIdleResult[]): Pooled {
   let nullTicks = 0
   let aliveTicks = 0
   let idleTicks = 0
-  let stopTotal = 0
-  let stopInThreat = 0
   const layerTicks: Record<Layer, number> = { threat: 0, ice: 0, clean: 0 }
   const layerStop: Record<Layer, number> = { threat: 0, ice: 0, clean: 0 }
   const layerIdle: Record<Layer, number> = { threat: 0, ice: 0, clean: 0 }
@@ -324,8 +322,8 @@ export function pool(results: ReplayIdleResult[]): Pooled {
     idleRuns.push(...r.idleRunLens)
   }
   // stopInThreat pooled from layer stop counts (threat layer only).
-  stopTotal = layerStop.threat + layerStop.ice + layerStop.clean
-  stopInThreat = layerStop.threat
+  const stopTotal = layerStop.threat + layerStop.ice + layerStop.clean
+  const stopInThreat = layerStop.threat
 
   const layersOut = {} as Pooled['layers']
   for (const l of ['threat', 'ice', 'clean'] as Layer[]) {
@@ -461,4 +459,4 @@ function analyzeIntentOnly(text: string, file: string): ReplayIdleResult {
   }
 }
 
-if (import.meta.main) main()
+if (import.meta.main) void main()

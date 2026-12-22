@@ -161,7 +161,7 @@ export async function probePushFleetHealth(
         out.set(id, null)
         return
       }
-      let healthy: boolean | null = null
+      let healthy: boolean | null
       try {
         healthy = await httpOk(`${url}/ping`, key, timeoutMs)
       } catch {

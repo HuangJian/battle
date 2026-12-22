@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import type { StageJson } from '../../src/nn/config-stage'
 /**
  * diag-resim.ts — 诊断重仿驱动（plan/diag-lane-instrument.plan.md §1）。
  * 同权重同种子本地重跑 verdict 对局，逐局记录危险遥测（encl/threat/onLane/back/Edhit），
@@ -30,7 +31,14 @@ function req(name: string): string {
 }
 
 /** 去 // 行注释（关卡文件无 URL，调用前已断言无 ://；字符串内 // 不处理——关卡无此用例）。 */
-function parseCourseJsonc(text: string): any {
+interface CourseCfg {
+  stages: unknown[]
+  difficulty?: string
+  max_ticks?: number
+  player?: { lives?: number; level?: number }
+  [k: string]: unknown
+}
+function parseCourseJsonc(text: string): CourseCfg {
   if (text.includes('://')) throw new Error('[diag-resim] course contains ://, refuse naive strip')
   const body = stripTrailingCommas(
     text
@@ -61,11 +69,11 @@ if (
 }
 
 const course = parseCourseJsonc(readFileSync(coursePath, 'utf8'))
-const rawStages: any[] = course.stages
+const rawStages = course.stages as unknown[]
 if (!Array.isArray(rawStages) || rawStages.length < 4)
   throw new Error('[diag-resim] need ≥4 stages')
 // 与 main() 同式：课程 13×13 瓦格经 decodeStageGrid 解码后传 runEvalOne（loadIndex 0）。
-const stages: any[] = [0, 1, 2, 3].map((si) => decodeStageGrid(rawStages[si], si))
+const stages = [0, 1, 2, 3].map((si) => decodeStageGrid(rawStages[si] as string | StageJson, si))
 const difficulty: string = course.difficulty ?? 'hard'
 const maxTicks: number = course.max_ticks ?? 12900
 // 与 eval-course-ckpt.ts:713-714 同式：命数/星级在 course.player 下（顶层无此键，误读即 3 命神仙局）。
@@ -73,7 +81,7 @@ const lives: number | null = typeof course.player?.lives === 'number' ? course.p
 const level: number | null = typeof course.player?.level === 'number' ? course.player.level : null
 const weightsText = readFileSync(weightsPath, 'utf8')
 
-const pick = (r: any, k: string) => (r as any)[k] ?? null
+const pick = (r: object, k: string) => (r as Record<string, unknown>)[k] ?? null
 const t0 = Date.now()
 const lines: string[] = []
 // 分片语义：g 跑 [skip, skip+games)，seed/关映射只看 g ⇒ 分片拼接与串行逐字节一致。
@@ -81,7 +89,7 @@ for (let g0 = 0; g0 < games; g0++) {
   const g = skip + g0
   const si = g % 4
   const seed = seed0 + Math.floor(g / 4)
-  const r: any = runEvalOne(
+  const r = runEvalOne(
     0,
     stages[si],
     seed,

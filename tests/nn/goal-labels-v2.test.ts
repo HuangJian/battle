@@ -48,7 +48,7 @@ describe('export-goal-labels-v2 的 DEFEND+SHOOT 修正', () => {
       [HUNT, label(HUNT, 9)],
     ])
     fixDefendShootLabels(noDefend)
-    expect([...noDefend.keys()].sort()).toEqual([SHOOT, HUNT])
+    expect([...noDefend.keys()].sort((a, b) => a - b)).toEqual([SHOOT, HUNT])
 
     const noShoot = new Map<number, Label>([[DEFEND, label(DEFEND, 12)]])
     fixDefendShootLabels(noShoot)

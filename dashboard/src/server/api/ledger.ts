@@ -327,11 +327,11 @@ function latestBcCodeSnapshot(course: string): BcCodeSnapshotRow | null {
   const m = best.manifest
   const s = best.sidecar
   return {
-    jobId: String(m.job_id ?? ''),
-    snapshotSha: String(m.code_sha256 ?? ''),
+    jobId: String((m.job_id ?? '') as string),
+    snapshotSha: String((m.code_sha256 ?? '') as string),
     workspaceSha: typeof s.workspace_sha === 'string' ? s.workspace_sha : '',
     stale: typeof s.stale === 'boolean' ? s.stale : null,
-    commit: String(m.commit ?? ''),
+    commit: String((m.commit ?? '') as string),
     ts: typeof s.ts === 'number' && Number.isFinite(s.ts) ? s.ts : best.mt / 1000,
   }
 }

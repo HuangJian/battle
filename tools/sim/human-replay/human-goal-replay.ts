@@ -385,7 +385,7 @@ function runScenario(
   }
   // 命中归因与人类臂一致：只认本场景内（注入后）开火的弹。快照里的旧弹不算。
   const bulletBorn = new Map<number, number>()
-  let hitNow = false
+  let hitNow
   for (let k = 1; k <= base.budget; k++) {
     if (traceOn) {
       const p = world.player
@@ -634,4 +634,4 @@ function main(): void {
   console.log(md)
 }
 
-void main()
+main()

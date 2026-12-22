@@ -126,11 +126,11 @@ export class ControllerDelegates extends ControllerState {
   }
 
   holdTurnFire(player: Tank): void {
-    void holdTurnFireFn(this as unknown as GoalController, player)
+    holdTurnFireFn(this as unknown as GoalController, player)
   }
 
   endTurnFire(): void {
-    void endTurnFireFn(this as unknown as GoalController)
+    endTurnFireFn(this as unknown as GoalController)
   }
 
   blindScoreFor(player: Tank, enemies: Tank[], dir: Direction): number {
@@ -162,7 +162,7 @@ export class ControllerDelegates extends ControllerState {
   }
 
   classifyBlocked(player: Tank, enemies: readonly Tank[]): void {
-    void classifyBlockedFn(this as unknown as GoalController, player, enemies)
+    classifyBlockedFn(this as unknown as GoalController, player, enemies)
   }
 
   footprintBlocked(enemy: Tank, t: number): boolean {
@@ -202,7 +202,7 @@ export class ControllerDelegates extends ControllerState {
   }
 
   driveImpl(player: Tank): void {
-    void driveImplFn(this as unknown as GoalController, player)
+    driveImplFn(this as unknown as GoalController, player)
   }
 
   freezeDrive(player: Tank, enemy: Tank): boolean {
@@ -279,15 +279,15 @@ export class ControllerDelegates extends ControllerState {
   }
 
   updateBaseAlert(): void {
-    void updateBaseAlertFn(this as unknown as GoalController)
+    updateBaseAlertFn(this as unknown as GoalController)
   }
 
   maybeBaseFallback(): void {
-    void maybeBaseFallbackFn(this as unknown as GoalController)
+    maybeBaseFallbackFn(this as unknown as GoalController)
   }
 
   maybeRescueBase(): void {
-    void maybeRescueBaseFn(this as unknown as GoalController)
+    maybeRescueBaseFn(this as unknown as GoalController)
   }
 
   stallCheck(player: Tank): boolean {
@@ -295,7 +295,7 @@ export class ControllerDelegates extends ControllerState {
   }
 
   updateDetour(player: Tank): void {
-    void updateDetourFn(this as unknown as GoalController, player)
+    updateDetourFn(this as unknown as GoalController, player)
   }
 
   fenceActive(): boolean {
@@ -371,7 +371,7 @@ export class ControllerDelegates extends ControllerState {
   }
 
   updateSuperItems(player: Tank): void {
-    void updateSuperItemsFn(this as unknown as GoalController, player)
+    updateSuperItemsFn(this as unknown as GoalController, player)
   }
 
   wasItemPressed(kind?: 'guard' | 'frenzy' | 'rewind'): boolean {

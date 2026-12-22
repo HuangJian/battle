@@ -1130,7 +1130,9 @@ describe('auto-goal 纯规则目标识别', () => {
     expect(hunts.length).toBe(3)
     expect(hunts.every((g) => g.defend === true)).toBe(true)
     expect(hunts.map((g) => g.slot)).toEqual([1, 2, 3])
-    expect(hunts.map((g) => g.trackId).sort()).toEqual([a.id, b.id, c.id].sort())
+    expect(hunts.map((g) => g.trackId).sort((x, y) => (x ?? 0) - (y ?? 0))).toEqual(
+      [a.id, b.id, c.id].sort((x, y) => (x ?? 0) - (y ?? 0)),
+    )
     expect(hunts.some((g) => g.trackId === far.id)).toBe(false)
   })
 

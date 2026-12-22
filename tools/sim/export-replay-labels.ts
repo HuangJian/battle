@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import type { Direction } from '../../src/constants'
 /**
  * export-replay-labels.ts — 人类 probe replay → BC 语料 shards（与 export-godai-labels 同构）。
  *
@@ -97,8 +98,8 @@ function collectReplayFiles(inputs: string[]): string[] {
   return out
 }
 
-function loadVerdicts(path: string): Map<string, any> {
-  const m = new Map<string, any>()
+function loadVerdicts(path: string): Map<string, { best?: { band?: string }; kills?: number }> {
+  const m = new Map<string, { best?: { band?: string }; kills?: number }>()
   for (const line of readFileSync(path, 'utf8').split('\n')) {
     const l = line.trim()
     if (!l) continue
@@ -110,13 +111,13 @@ function loadVerdicts(path: string): Map<string, any> {
 
 function convertOne(
   file: string,
-  verdicts: Map<string, any> | null,
+  verdicts: Map<string, { best?: { band?: string }; kills?: number }> | null,
   minKills: number,
   tickMax: number,
   dropTick0: boolean,
-): { ok: boolean; detail: string; samples?: Sample[]; meta?: any } {
-  const parsed: any = parseReplayFile(readFileSync(file, 'utf8'))
-  if (parsed.error || !parsed.replay) return { ok: false, detail: `parse 失败` }
+): { ok: boolean; detail: string; samples?: Sample[]; meta?: unknown } {
+  const parsed = parseReplayFile(readFileSync(file, 'utf8'))
+  if ('error' in parsed || !('replay' in parsed)) return { ok: false, detail: `parse 失败` }
   const rp = parsed.replay
   const md = rp.metadata ?? {}
   const rpSeed: number = rp.seed
@@ -137,19 +138,24 @@ function convertOne(
   world.rng.reseed(rp.seed)
   const dkey = md.difficulty || 'classic'
   world.difficultyKey = dkey
-  world.difficulty = (DIFFICULTIES as any)[dkey] ?? (DIFFICULTIES as any)['classic']
-  world.rules = (RULES as any)[dkey] ?? DEFAULT_RULES
-  world.loadStageData((STAGES as any[])[md.stage] ?? (STAGES as any[])[0], 0)
+  world.difficulty =
+    (DIFFICULTIES as Record<string, (typeof DIFFICULTIES)[keyof typeof DIFFICULTIES]>)[dkey] ??
+    (DIFFICULTIES as Record<string, (typeof DIFFICULTIES)[keyof typeof DIFFICULTIES]>)['classic']
+  world.rules = (RULES as Record<string, (typeof RULES)[keyof typeof RULES]>)[dkey] ?? DEFAULT_RULES
+  world.loadStageData(
+    (STAGES as (typeof STAGES)[number][])[md.stage] ?? (STAGES as (typeof STAGES)[number][])[0],
+    0,
+  )
   restoreWorld(world, rp.initialSnapshot)
   const input = new ReplayInput(rp.frames)
-  const sim = new Simulation(world, input as any)
-  sim.input = input as any
-  sim.input2 = (input as any).input2 ?? null
+  const sim = new Simulation(world, input)
+  sim.input = input
+  sim.input2 = input.input2 ?? null
   world.state = 'playing'
 
   const encoder = new ObsEncoder()
   const samples: Sample[] = []
-  let prevDir: any = null
+  let prevDir: Direction | null = null
   let prevGuard = false
   let prevFrenzy = false
   // tickHashes 全对账（verify-replay 同契约）：phase = 完成 tick 数。
@@ -160,10 +166,10 @@ function convertOne(
   while (tick < total) {
     // obs(t)：本 tick 输入消费**之前**的世界状态（与 godai 同采样点，plan §1.3）。
     encoder.encode(world)
-    const dir = (input as any).getMoveDirection ? (input as any).getMoveDirection() : null
-    const firing = (input as any).isFiring ? !!(input as any).isFiring() : false
-    const guard = (input as any).wasItemPressed ? !!(input as any).wasItemPressed('guard') : false
-    const frenzy = (input as any).wasItemPressed ? !!(input as any).wasItemPressed('frenzy') : false
+    const dir = input.getMoveDirection ? input.getMoveDirection() : null
+    const firing = input.isFiring ? !!input.isFiring() : false
+    const guard = input.wasItemPressed ? !!input.wasItemPressed('guard') : false
+    const frenzy = input.wasItemPressed ? !!input.wasItemPressed('frenzy') : false
     const { isDecision, condition } = decisionTick(
       tick,
       world,
@@ -186,7 +192,7 @@ function convertOne(
         !!world.tileMap.getBasePos() &&
         (ringFrac < 1 ||
           world.tanks.some(
-            (e: any) =>
+            (e) =>
               e.alive &&
               e.spawnTimer <= 0 &&
               e.allegiance === 'enemy' &&
@@ -206,9 +212,9 @@ function convertOne(
       })
     }
     sim.tick()
-    if (typeof (input as any).advance === 'function') (input as any).advance()
+    if (typeof (input as unknown as Record<string, unknown>).advance === 'function') input.advance()
     tick++
-    if (typeof (world as any).consumeEvents === 'function') (world as any).consumeEvents()
+    if (typeof world.consumeEvents === 'function') world.consumeEvents()
     if (hashIdx < recorded.length && tick % interval === 0) {
       if (worldTickHash(world) !== recorded[hashIdx]) {
         return { ok: false, detail: `fidelity-skip：tick ${tick} hash 失配` }
@@ -272,7 +278,14 @@ function main(): void {
       skipped++
       continue
     }
-    const md = r.meta
+    const md = r.meta as {
+      stage: number
+      seed: number
+      difficulty?: string
+      lives?: number
+      killCount?: number
+      totalTicks?: number
+    }
     let name = `shard_h_s${md.stage}_seed${md.seed}`
     if (usedNames.has(name)) {
       let k = 2
@@ -304,7 +317,7 @@ function main(): void {
     writeNpy(`${dir}/actions.npy`, actions, [N, 2], 'u1')
     writeNpy(`${dir}/masks.npy`, masks, [N, MASK_DIM], 'u1')
     writeNpy(`${dir}/conditions.npy`, conditions, [N], 'u1')
-    const manifest: Record<string, any> = {
+    const manifest: Record<string, unknown> = {
       schemaMajor: OBS_SCHEMA_MAJOR,
       obsSchemaMajor: OBS_SCHEMA_MAJOR,
       schemaFingerprint: SCHEMA_FINGERPRINT,
@@ -317,7 +330,7 @@ function main(): void {
       difficulty: md.difficulty ?? null,
       lives: md.lives ?? null,
       kills: md.killCount ?? null,
-      ticks: md.totalTicks ?? r.meta.totalTicks ?? null,
+      ticks: md.totalTicks ?? (r.meta as { totalTicks?: number }).totalTicks ?? null,
       session: session || null,
       nearMissFrames: r.samples.filter((s) => s.nearMiss).length,
     }

@@ -43,6 +43,7 @@ const DIFFS = EVAL_DIFFICULTY_KEYS
 // `tools/diag/recapture-score-truth.ts` are kept — re-enable this gate only
 // after a deliberate, re-calibrated God-AI baseline exists.
 // ---------------------------------------------------------------------------
+// eslint-disable-next-line bun:test/no-disabled-tests -- retired baseline; harness kept for recalibration
 test.skip(
   'God-AI score gate (classic+hard+chaos, godai-score v7, worker pool)',
   async () => {

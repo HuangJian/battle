@@ -248,14 +248,14 @@ export function dedupKeyOf(row: {
 export function loadDedupKeys(dataRoot: string): Set<string> {
   const out = new Set<string>()
   const dir = gamesDir(dataRoot)
-  let files: string[] = []
+  let files: string[]
   try {
     files = readdirSync(dir).filter((f) => f.endsWith('.jsonl'))
   } catch {
     return out
   }
   for (const f of files) {
-    let text = ''
+    let text
     try {
       text = readFileSync(path.join(dir, f), 'utf-8')
     } catch {
@@ -286,14 +286,14 @@ export function loadDedupKeys(dataRoot: string): Set<string> {
 export function loadRows(dataRoot: string): EvalGameRow[] {
   const out: EvalGameRow[] = []
   const dir = gamesDir(dataRoot)
-  let files: string[] = []
+  let files: string[]
   try {
     files = readdirSync(dir).filter((f) => f.endsWith('.jsonl'))
   } catch {
     return out
   }
   for (const f of files) {
-    let text = ''
+    let text
     try {
       text = readFileSync(path.join(dir, f), 'utf-8')
     } catch {

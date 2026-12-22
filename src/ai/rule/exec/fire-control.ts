@@ -670,9 +670,9 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
       // 冻结解会打空（人类 80.1% 的瞄准命中率靠的是提前量）。
       const speed = eSpeed
       const frozenSafe = frozen >= 0 && speed * frozen <= FROZEN_SAFE_PX
-      let tick = -1
+      let tick
       let straight = false
-      let prob = 0
+      let prob
       if (frozenSafe) {
         tick = frozen
         straight = true
@@ -799,7 +799,6 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
           bestStraight = false
           bestProb = loose.prob
           bestScore = 0
-          bestTick = Infinity
           break
         }
       }

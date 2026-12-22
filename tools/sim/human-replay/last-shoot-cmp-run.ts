@@ -111,7 +111,7 @@ function primaryOf(sig: string): string {
 function loadHumanSigs(path: string): Map<number, string> {
   const out = new Map<number, string>()
   let prev = 'HOLD'
-  let text = ''
+  let text
   try {
     text = readFileSync(path, 'utf8')
   } catch {
@@ -187,11 +187,11 @@ export function runCmp(task: CmpTask): CmpRow | null {
   let playerHpAtStart = -1
   let enemiesLeftAtStart = -1
   let snap: ReturnType<typeof cloneWorld> | null = null
-  let hTicks = 0
+  let hTicks
   let hDBaseSum = 0
   let hDBaseN = 0
   let hFirstBaseHit = -1
-  let hKilled = 0
+  let hKilled
   let hPrevKilled = 0
   let hPrevBase = 0
   let hPrevHp = 0
@@ -264,7 +264,7 @@ export function runCmp(task: CmpTask): CmpRow | null {
   let rDBaseN = 0
   let rFirstBaseHit = -1
   const baseHp0 = w.baseHp
-  let rKilled = w.enemiesTotal - w.enemiesRemaining
+  const rKilled = w.enemiesTotal - w.enemiesRemaining
   let rPrevKilled = rKilled
   let rPrevBase = w.baseHp
   let rPrevHp = w.player?.hp ?? 0
@@ -274,7 +274,7 @@ export function runCmp(task: CmpTask): CmpRow | null {
   let agreeSet = 0
   let agreePrimary = 0
   let cmpTicks = 0
-  let k = 0
+  let k
   for (k = 1; k <= budget; k++) {
     const t = seg.start + k
     const inSeg = t <= seg.end

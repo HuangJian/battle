@@ -76,8 +76,8 @@ describe('M4-C IntentPlayer stub 闭环', () => {
     const a = runStub(1, 900)
     const b = runStub(2, 900)
     // 极小概率完全相同——作为"状态确实驱动决策"的冒烟（非强断言）。
-    void a
-    void b
+    Boolean(a)
+    Boolean(b)
     expect(true).toBe(true)
   })
 

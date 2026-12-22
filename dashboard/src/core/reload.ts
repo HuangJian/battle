@@ -154,13 +154,13 @@ export function createSupervisor(
         for (const f of w.spec.sentinels) w.last.set(f, snap(f))
         reloaded.push(w.spec)
       } catch (e) {
-        warn(`${w.spec.name} 重启失败: ${e instanceof Error ? e.message : e}`)
+        warn(`${w.spec.name} 重启失败: ${e instanceof Error ? e.message : (e as string)}`)
       }
     }
     return reloaded
   }
 
-  let timer: ReturnType<typeof setInterval> | null = null
+  const timer: ReturnType<typeof setInterval> | null = null
   async function loop(): Promise<void> {
     while (running) {
       if (!ticking) {
@@ -178,7 +178,7 @@ export function createSupervisor(
   // 循环在后台跑（不 await——监督器是 fire-and-forget 的后台任务）。默认不
   // 钉住主进程：--kill 等同步流程跑完 main() 即可退出，监督循环随进程结束。
   const loopPromise = loop().catch((e) => log(`supervisor loop crashed: ${e}`))
-  void (loopPromise as unknown as { unref?: () => void }).unref?.()
+  ;(loopPromise as unknown as { unref?: () => void }).unref?.()
 
   return {
     watch,

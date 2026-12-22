@@ -262,7 +262,7 @@ export function navigateTowardsImpl(self: GodAIInput, target: Cell): Direction |
     })
   }
 
-  let result: Direction | null = null
+  let result: Direction | null
   if (!path || path.length === 0) {
     result = null
   } else {

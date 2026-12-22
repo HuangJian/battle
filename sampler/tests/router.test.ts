@@ -498,6 +498,7 @@ describe('router：/v1/task 校验顺序', () => {
     })
     const res = await h.handle(req(taskQuery(), { headers: AUTH }))
     expect(res.status).toBe(200)
+    // eslint-disable-next-line @typescript-eslint/await-thenable -- Bun async matcher is thenable at runtime
     await expect(res.arrayBuffer()).rejects.toThrow('boom')
     expect(h.calls.released).toBe(1)
   })

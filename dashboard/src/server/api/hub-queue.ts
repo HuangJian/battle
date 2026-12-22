@@ -95,7 +95,7 @@ export function summarizeHubQueue(
 
 /** 现探一次（`/admin/queue`；序列化前的对象）。探测抛错只掉这一拍，不回 500。 */
 export async function buildHubQueueSummary(): Promise<HubQueueSummary> {
-  let live: { url: string; queue: HubQueueView } | null = null
+  let live: { url: string; queue: HubQueueView } | null
   try {
     // 共享 single-hub：课程只是探测入口参数（候选清单来自账本），空串与总览同口径。
     live = await liveHub(loadConfigSafe(), '')

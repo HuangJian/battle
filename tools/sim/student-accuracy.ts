@@ -71,7 +71,9 @@ export function shardSampleStrides(
     ![c, h, w, s].every((v) => Number.isInteger(v) && v > 0) ||
     n !== n2
   ) {
-    throw new Error(`shard 形状非法（obs=[${obsShape}] scalars=[${scShape}]），拒绝静默错读`)
+    throw new Error(
+      `shard 形状非法（obs=[${obsShape as unknown as string}] scalars=[${scShape as unknown as string}]），拒绝静默错读`,
+    )
   }
   return { obsStride: c * h * w, scStride: s }
 }
@@ -99,7 +101,7 @@ function main(): void {
 
   const text = readFileSync(weightsPath, 'utf8')
   const model: ModelLike = buildModelFromText(text)
-  const archKind = (JSON.parse(text) as any).arch?.kind
+  const archKind = (JSON.parse(text) as { arch?: { kind?: string } }).arch?.kind
   process.stderr.write(`[student-accuracy] model arch=${archKind} weights=${weightsPath}\n`)
   process.stderr.write(
     `[student-accuracy] inCh=${model.inCh} board=${model.board} scalarDim=${model.scalarDim}\n`,
@@ -134,12 +136,12 @@ function main(): void {
     const [, nCh, nH, nW] = obsNpy.shape
     if (nCh !== model.inCh || nH !== model.board || nW !== model.board)
       throw new Error(
-        `[student-accuracy] ${dir} obs 形状 [${obsNpy.shape}] 与模型输入 ` +
+        `[student-accuracy] ${dir} obs 形状 [${obsNpy.shape as unknown as string}] 与模型输入 ` +
           `(inCh=${model.inCh} board=${model.board}) 不一致，拒绝评估`,
       )
     if (scNpy.shape[1] !== model.scalarDim)
       throw new Error(
-        `[student-accuracy] ${dir} scalars 形状 [${scNpy.shape}] 与模型输入 ` +
+        `[student-accuracy] ${dir} scalars 形状 [${scNpy.shape as unknown as string}] 与模型输入 ` +
           `(scalarDim=${model.scalarDim}) 不一致，拒绝评估`,
       )
     const { obsStride, scStride } = shardSampleStrides(obsNpy.shape, scNpy.shape)

@@ -982,4 +982,4 @@ function main(): void {
   }
 }
 
-if (import.meta.main) void main()
+if (import.meta.main) main()

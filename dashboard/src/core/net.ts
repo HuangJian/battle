@@ -256,7 +256,7 @@ function isTailscaleV4(ip: string): boolean {
  *  连坐掉（x3-step 事故：训练循环连续 403 自杀退出、云机空转）。走 tailnet 后
  *  每台云机是独立 IP，不再互相连坐，也少一跳公网。 */
 export function tailscaleIp(): string {
-  let ifaces: Record<string, unknown[] | undefined> = {}
+  let ifaces: Record<string, unknown[] | undefined>
   try {
     ifaces = networkInterfaces() as unknown as Record<string, unknown[] | undefined>
   } catch {

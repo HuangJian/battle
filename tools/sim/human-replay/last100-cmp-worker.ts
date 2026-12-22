@@ -3,7 +3,7 @@ import { runLast100, type Last100Row, type Last100Task } from './last100-cmp-run
 
 self.onmessage = (event: MessageEvent<Last100Task>) => {
   const task = event.data
-  let row: Last100Row | null = null
+  let row: Last100Row | null
   try {
     row = runLast100(task)
   } catch (err) {

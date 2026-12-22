@@ -154,7 +154,7 @@ function runViaController(
     frames: rec.result.frames,
   } as unknown as Replay
   const pb = new PlaybackController(replay)
-  pb.start(world, new Simulation(world, null as any))
+  pb.start(world, new Simulation(world, null as unknown as InputLike))
   const sim = (pb as unknown as { simulation: Simulation }).simulation
 
   if (seekFrac !== undefined) {
@@ -253,7 +253,7 @@ describe('PlaybackController.seekTo reproduces the timeline (no fast-forward des
       frames: rec.result.frames,
     } as unknown as Replay
     const pb = new PlaybackController(replay)
-    pb.start(world, new Simulation(world, null as any))
+    pb.start(world, new Simulation(world, null as unknown as InputLike))
     const sim = (pb as unknown as { simulation: Simulation }).simulation
     pb.seekTo(world, sim, 0.5)
     // After seeking to ~50%, the underlying input cursor should sit at the
@@ -293,7 +293,7 @@ describe('PlaybackController seek leaves no audio backlog (DECISIONS #78)', () =
       frames: rec.result.frames,
     } as unknown as Replay
     const pb = new PlaybackController(replay)
-    pb.start(world, new Simulation(world, null as any))
+    pb.start(world, new Simulation(world, null as unknown as InputLike))
     const sim = (pb as unknown as { simulation: Simulation }).simulation
     pb.seekTo(world, sim, frac)
     return world.events.items.length
@@ -325,7 +325,7 @@ describe('PlaybackController seek leaves no audio backlog (DECISIONS #78)', () =
       frames: rec.result.frames,
     } as unknown as Replay
     const pb = new PlaybackController(replay)
-    pb.start(world, new Simulation(world, null as any))
+    pb.start(world, new Simulation(world, null as unknown as InputLike))
     const sim = (pb as unknown as { simulation: Simulation }).simulation
     // renderFn / captureFn are no-ops here; only the catch-up audio side matters.
     pb.buildKeyframes(

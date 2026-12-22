@@ -644,14 +644,14 @@ if (import.meta.main) {
     const stats = computeStats(stage)
     const output = { stage, validation, stats }
     if (outputFile) {
-      Bun.write(outputFile, JSON.stringify([stage], null, pretty ? 2 : 0))
+      void Bun.write(outputFile, JSON.stringify([stage], null, pretty ? 2 : 0))
       process.stderr.write(`[level-gen] Wrote 1 stage to ${outputFile}\n`)
     }
     console.log(pretty ? JSON.stringify(output, null, 2) : JSON.stringify(output))
   } else {
     const stages = generateStages(count, difficulty, theme, seed)
     if (outputFile) {
-      Bun.write(outputFile, JSON.stringify(stages, null, pretty ? 2 : 0))
+      void Bun.write(outputFile, JSON.stringify(stages, null, pretty ? 2 : 0))
       process.stderr.write(`[level-gen] Wrote ${stages.length} stages to ${outputFile}\n`)
     }
     const results = stages.map((s) => {

@@ -308,11 +308,11 @@ export function planBaseIntercept(world: World, player: Tank): BaseInterceptPlan
       }
     }
 
-    let targetCol = curCol
-    let targetRow = curRow
-    let targetTick = 0
-    let targetAligned = false
-    let arrived = false
+    let targetCol
+    let targetRow
+    let targetTick
+    let targetAligned
+    let arrived
     if (bestAlignCol >= 0) {
       targetCol = bestAlignCol
       targetRow = bestAlignRow

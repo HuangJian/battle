@@ -49,7 +49,7 @@ function setupWorld(
   // must run in a pool world (where the §121 default 2 actually applies).
   world.startGame(difficulty, 'modern', 0)
   clearArena(world)
-  void sim
+  Boolean(sim)
   input.reset()
   return { world, input }
 }

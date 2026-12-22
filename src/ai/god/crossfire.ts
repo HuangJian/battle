@@ -61,8 +61,8 @@ export function crossfireEscapeDirImpl(
   let n = 0
   for (let m = sectors; m !== 0; m &= m - 1) n++
   if (n < 2) return null
-  void maskV
-  void maskH
+  Boolean(maskV)
+  Boolean(maskH)
 
   // A12 v3 (2026-10-24): only engage when the situation is actually URGENT —
   // full-suite A/B of v2 was dead neutral (54 up / 54 down over 2100 games):

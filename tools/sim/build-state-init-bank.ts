@@ -171,8 +171,10 @@ function collectReplayFiles(inputs: string[]): string[] {
 }
 
 /** 目录内（或显式 `--verdicts`）的裁决表：`stage/seed` → verdict。 */
-export function loadVerdicts(path: string): Map<string, any> {
-  const m = new Map<string, any>()
+export function loadVerdicts(
+  path: string,
+): Map<string, { best?: { band?: string }; kills?: number }> {
+  const m = new Map<string, { best?: { band?: string }; kills?: number }>()
   for (const line of readFileSync(path, 'utf8').split('\n')) {
     const l = line.trim()
     if (!l) continue
@@ -199,18 +201,18 @@ export interface ConvertOpts {
  */
 export function convertOne(
   file: string,
-  verdicts: Map<string, any> | null,
+  verdicts: Map<string, { best?: { band?: string }; kills?: number }> | null,
   opts: ConvertOpts,
 ): { ok: true; game: BankGame; wrote: string[] } | { ok: false; reason: string; wrote: string[] } {
   const wrote: string[] = []
-  let parsed: any
+  let parsed: ReturnType<typeof parseReplayFile>
   try {
     parsed = parseReplayFile(readFileSync(file, 'utf8'))
   } catch (e) {
     return { ok: false, reason: `parse 抛错：${(e as Error).message}`, wrote }
   }
-  if (parsed.error || !parsed.replay) return { ok: false, reason: 'parse 失败', wrote }
-  const rp = parsed.replay as any
+  if ('error' in parsed || !('replay' in parsed)) return { ok: false, reason: 'parse 失败', wrote }
+  const rp = parsed.replay
   const md = rp.metadata ?? {}
   const seed: number = rp.seed
   const total: number = rp.totalTicks ?? 0
@@ -247,14 +249,19 @@ export function convertOne(
   world.rng.reseed(seed)
   const dkey = md.difficulty || 'classic'
   world.difficultyKey = dkey
-  world.difficulty = (DIFFICULTIES as any)[dkey] ?? (DIFFICULTIES as any)['classic']
-  world.rules = (RULES as any)[dkey] ?? DEFAULT_RULES
-  world.loadStageData((STAGES as any[])[stage] ?? (STAGES as any[])[0], 0)
+  world.difficulty =
+    (DIFFICULTIES as Record<string, (typeof DIFFICULTIES)[keyof typeof DIFFICULTIES]>)[dkey] ??
+    (DIFFICULTIES as Record<string, (typeof DIFFICULTIES)[keyof typeof DIFFICULTIES]>)['classic']
+  world.rules = (RULES as Record<string, (typeof RULES)[keyof typeof RULES]>)[dkey] ?? DEFAULT_RULES
+  world.loadStageData(
+    (STAGES as (typeof STAGES)[number][])[stage] ?? (STAGES as (typeof STAGES)[number][])[0],
+    0,
+  )
   restoreWorld(world, rp.initialSnapshot)
   const input = new ReplayInput(rp.frames)
-  const sim = new Simulation(world, input as any)
-  sim.input = input as any
-  sim.input2 = (input as any).input2 ?? null
+  const sim = new Simulation(world, input)
+  sim.input = input
+  sim.input2 = input.input2 ?? null
   world.state = 'playing'
 
   const id = `s${stage}-${seed}`
@@ -267,9 +274,9 @@ export function convertOne(
   let hashIdx = 0
   while (tick < total) {
     sim.tick()
-    ;(input as any).advance()
+    input.advance()
     tick++
-    for (const e of world.consumeEvents() as any[]) {
+    for (const e of world.consumeEvents()) {
       if (e.type === 'player_damage') human.damageTaken += e.damage ?? 0
       else if (e.type === 'bullet_fired' && e.bullet?.isPlayer) human.shots++
       else if (e.type === 'enemy_hit') human.enemyHits++
@@ -385,7 +392,10 @@ function main(argv: string[] = process.argv.slice(2)): void {
   const snapshotsDir = join(outDir, 'snapshots')
   mkdirSync(snapshotsDir, { recursive: true })
   const explicitVerdicts = verdictsPath ? loadVerdicts(verdictsPath) : null
-  const verdictsCache = new Map<string, Map<string, any> | null>()
+  const verdictsCache = new Map<
+    string,
+    Map<string, { best?: { band?: string }; kills?: number }> | null
+  >()
   const games: BankGame[] = []
   const seenIds = new Map<string, string>()
   const skipped: { file: string; reason: string }[] = []

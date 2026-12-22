@@ -263,8 +263,8 @@ export function runOne(
     settle(tick, false)
 
     // 有效性掩码 + 采样（fine：cell 级；coarse：块级 logsumexp，块内执行 argmax）。
-    let a = -1
-    let lp = -Infinity
+    let a
+    let lp
     let chosenCell = -1
     if (coarse) {
       const blockLogits = new Float32Array(COARSE_DIM)

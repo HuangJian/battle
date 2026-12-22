@@ -80,7 +80,6 @@ async function ensurePerGameLabels(dir: string, rawLabels: string, games: number
     if (g !== cur) {
       if (out) {
         const closing = out
-        out = null
         closing.end()
         await once(closing, 'finish')
       }
@@ -92,7 +91,6 @@ async function ensurePerGameLabels(dir: string, rawLabels: string, games: number
   }
   if (out) {
     const closing = out
-    out = null
     closing.end()
     await once(closing, 'finish')
   }

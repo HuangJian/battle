@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- lint suppression: toy-arm configs are dynamic Record shapes */
 /**
  * ab-arm-compare.ts — 新臂 vs 旧臂 A/B 对照（plan/dodge-item-reward-v2.md Step 10）。
  *
@@ -139,7 +140,7 @@ async function main() {
         try {
           // 检查是否已完成
           await Promise.race([pool[i], new Promise((_, r) => setTimeout(() => r('pending'), 0))])
-          pool.splice(i, 1)
+          void pool.splice(i, 1)
         } catch {
           /* still pending */
         }

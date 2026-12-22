@@ -782,7 +782,7 @@ function cmdRerun(): void {
     if (rw) refWins++
     if (cur && cw) curWins++
     if (nw) newWins++
-    let tag = ''
+    let tag
     if (cur) {
       if (rw && !cw) {
         if (nw) {

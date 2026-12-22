@@ -1354,7 +1354,7 @@ export interface GoalOptions {
 }
 
 /** 兼容聚合：工具/测试仍 import AutoGoalOptions。 */
-export interface AutoGoalOptions extends GoalOptions {}
+export type AutoGoalOptions = GoalOptions
 
 /** 冰期策略选项（5 模式 near/score/combat/underfoot/item + 阈值）。 */
 export interface FreezePolicyOptions {

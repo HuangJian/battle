@@ -225,7 +225,7 @@ describe('sampler-agent 接线（源级钉子）', () => {
     expect(src.includes('workers: CPUS,')).toBe(true)
     // 解析后从冻结的 CLI_CONFIG 解构成 const（W3a 清掉模块级 let）。
     expect(src.includes('} = CLI_CONFIG')).toBe(true)
-    expect(/\n  workers,\n  poolIdleMs,/.test(src)).toBe(true)
+    expect(/\n {2}workers,\n {2}poolIdleMs,/.test(src)).toBe(true)
     expect(src.includes("import { physicalCores } from '../tools/lib/cores'")).toBe(true)
     // 两处口径已统一为物理核：effectiveCores 不再出现在 agent 里
     expect(src.includes('effectiveCores')).toBe(false)

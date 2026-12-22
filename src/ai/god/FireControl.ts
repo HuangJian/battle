@@ -591,7 +591,7 @@ function enemySlidesOffLineByArrivalImpl(
     if (Math.abs(perpOffset) > TANK) continue
 
     // Signed perpendicular speed: positive = sliding AWAY from the line.
-    let awaySpeed = 0
+    let awaySpeed
     if (vertical) {
       if (t.dir === 'right' && perpOffset >= 0) awaySpeed = t.speed
       else if (t.dir === 'left' && perpOffset <= 0) awaySpeed = t.speed

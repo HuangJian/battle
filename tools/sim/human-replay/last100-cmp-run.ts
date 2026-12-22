@@ -342,7 +342,7 @@ interface HumanLabels {
 }
 
 function loadLabels(path: string, frames: number, start: number): HumanLabels | null {
-  let text = ''
+  let text
   try {
     text = readFileSync(path, 'utf8')
   } catch {
@@ -764,13 +764,13 @@ export function runLast100(task: Last100Task): Last100Row | null {
   let baseHpAtStart = -1
   let playerHpAtStart = -1
   let playerDBaseAtStart = -1
-  let hWin = false
-  let hBaseDead = false
-  let hDead = false
-  let hEndTicks = 0
-  let hKills = 0
-  let hBaseHpEnd = 0
-  let hHpEnd = 0
+  let hWin
+  let hBaseDead
+  let hDead
+  let hEndTicks
+  let hKills
+  let hBaseHpEnd
+  let hHpEnd
   const trace: string[] = []
 
   if (cachedArm) {
@@ -798,11 +798,11 @@ export function runLast100(task: Last100Task): Last100Row | null {
     let hDBaseSum = 0
     let hDBaseN = 0
     let hFirstBaseHit = -1
-    let hKilled = 0
+    let hKilled
     let hPrevKilled = 0
     let hPrevBase = 0
     let hPrevHp = 0
-    let hTicks = 0
+    let hTicks
     const hPhases = new PhaseRec()
     const hKinds: Record<string, { hits: number; dmg: number; kills: number }> = {}
     const hFate = { fired: 0, hit: 0, brick: 0, cancel: 0, expire: 0 }
@@ -1090,12 +1090,11 @@ export function runLast100(task: Last100Task): Last100Row | null {
   let rInjects = injectGoals.length > 0 ? 1 : 0
   let rReplans = 0
   let rDeaths = 0
-  let rKilled = w.enemiesTotal - w.enemiesRemaining
+  const rKilled = w.enemiesTotal - w.enemiesRemaining
   let rPrevKilled = rKilled
   let rPrevBase = w.baseHp
   let rPrevHp = w.player?.hp ?? 0
   let rPrevFireTicks = ctl.stats.firingTicks
-  let rEndedAtHumanEnd = false
   const rPhases = new PhaseRec()
   const rKinds: Record<string, { hits: number; dmg: number; kills: number }> = {}
   const rFate = { fired: 0, hit: 0, brick: 0, cancel: 0, expire: 0 }
@@ -1118,7 +1117,7 @@ export function runLast100(task: Last100Task): Last100Row | null {
   const baseHp0 = w.baseHp
   /** 连续「目标层有目标、执行器无目标」拍数：冻结恢复（见 `HOLD_REINJECT_TICKS`）。 */
   let holdRun = 0
-  let k = 0
+  let k
   const rRow: number[] = Array.from({ length: 26 }, () => 0)
   // 规则臂预算（用户口径 2026-12-14）：人类**没赢**的局放宽到「剩余敌人数 × 300 拍」；人类赢了的局同预算。
   const recorder = task.replayOut || task.replayDir ? new InputRecorder() : null
@@ -1599,7 +1598,7 @@ export function runLast100(task: Last100Task): Last100Row | null {
       replayFile = target
     }
   }
-  rEndedAtHumanEnd = (w.state as string) !== 'playing' && k <= hEndTicks
+  const rEndedAtHumanEnd = (w.state as string) !== 'playing' && k <= hEndTicks
   if (k < hEndTicks) {
     rKillsH = enemiesLeftAtStart - w.enemiesRemaining
     rBaseHpAtHumanEnd = w.baseHp

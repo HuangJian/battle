@@ -492,7 +492,8 @@ describe('g36 ⑥ 0:08 底行对枪落点与 10 拍安全切入时机', () => {
     e.vy = e.speed
     e.vx = 0
     const ctl = new GoalController(w)
-    const st = (ctl as any).stanceSelector.state
+    const st = (ctl as unknown as { stanceSelector: { state: Record<string, unknown> } })
+      .stanceSelector.state
     // 非 south-intercept：不接管（走常规站位链）
     ctl.chooseStance(p, e)
     expect(st.lastStrategy).not.toBe('south-landing-duel')
@@ -548,7 +549,8 @@ describe('g36 ⑥ 0:08 底行对枪落点与 10 拍安全切入时机', () => {
       },
     ])
     // 抖动前置（g36 0:08）：玩家已在 south-intercept 底行来回横移 ≥24 拍且朝向翻转过。
-    const st = (ctl as any).stanceSelector.state
+    const st = (ctl as unknown as { stanceSelector: { state: Record<string, unknown> } })
+      .stanceSelector.state
     st.lastStrategy = 'south-intercept'
     st.southInterceptSince = w.frame - 30
     st.southInterceptDir = 'left'

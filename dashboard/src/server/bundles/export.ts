@@ -231,7 +231,7 @@ export function readTaskBundleStatus(
       expired,
       elapsedSec: rawRunning && at > 0 ? Math.max(0, Math.floor(Date.now() / 1000 - at)) : 0,
       exitCode: Number(j.exit_code ?? 0) || 0,
-      reason: String(j.reason ?? '').slice(0, 600),
+      reason: String((j.reason ?? '') as string).slice(0, 600),
       at,
       iters: Number(j.iters ?? 0) || 0,
       runIters: Number(j.run_iters ?? 0) || 0,
@@ -324,9 +324,9 @@ export function taskBundleMeta(course: string): TaskBundleMeta | null {
     const j = parsed as Record<string, unknown>
     if (j.magic !== bundleMetaMagic) return null
     return {
-      codeSha256: String(j.code_sha256 ?? ''),
-      tsCodeSha256: String(j.ts_code_sha256 ?? ''),
-      commit: String(j.commit ?? ''),
+      codeSha256: String((j.code_sha256 ?? '') as string),
+      tsCodeSha256: String((j.ts_code_sha256 ?? '') as string),
+      commit: String((j.commit ?? '') as string),
       it: Number(j.it ?? 0) || 0,
     }
   } catch {

@@ -41,7 +41,7 @@ const HUB = 'https://hub.trycloudflare.com'
 
 function adapterWith(sources: string[]): { adapter: FrameAdapter; writes: string[] } {
   const writes: string[] = []
-  let list = [...sources]
+  const list = [...sources]
   const adapter: FrameAdapter = {
     site: 'colab',
     ready: true,

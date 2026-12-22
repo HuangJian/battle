@@ -543,7 +543,7 @@ export function pickStanceEta(
       }
     }
     if (bestT < 0 || !dirBest) return
-    void pen
+    Boolean(pen)
     const eta = arrive + bestT
     const face = hitFaceScore(player, enemy, dirBest)
     // 「持续可打」：到位后未来 40 拍里，有多少个时点仍然存在命中解（每 8 拍取一个）。

@@ -25,7 +25,7 @@ function setupWorld(difficulty = 'classic'): { world: World; input: GodAIInput }
   const sim = new Simulation(world, new Input())
   world.startGame(difficulty, 'modern', 0)
   clearArena(world)
-  void sim
+  Boolean(sim)
   input.reset()
   return { world, input }
 }

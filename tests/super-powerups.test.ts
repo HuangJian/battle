@@ -455,7 +455,9 @@ describe('Super power-up — 栅栏 (fence) 20s steel ring reverts to brick (DEC
     const rsim = new Simulation(restored, new Input())
 
     expect(restored.fenceRevertAll).toBe(false)
-    expect(restored.fenceCells.slice().sort()).toEqual(world.fenceCells.slice().sort())
+    expect(restored.fenceCells.slice().sort((a, b) => a - b)).toEqual(
+      world.fenceCells.slice().sort((a, b) => a - b),
+    )
 
     restored.frame = restored.fenceExpireFrame!
     rsim.systems.powerUps.updateFence()

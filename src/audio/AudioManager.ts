@@ -71,7 +71,7 @@ export class AudioManager {
 
   resume(): void {
     if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume()
+      void this.ctx.resume()
     }
   }
 
@@ -222,10 +222,10 @@ export class AudioManager {
     // A brute-force way to silence everything: suspend and resume.
     // Any scheduled sources that haven't finished will be cut off.
     try {
-      this.ctx.suspend()
+      void this.ctx.suspend()
       // Resume on next microtask so future sounds work
       setTimeout(() => {
-        this.ctx?.resume()
+        void this.ctx?.resume()
       }, 0)
     } catch {
       /* ignore */

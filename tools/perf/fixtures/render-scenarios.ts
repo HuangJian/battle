@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- lint suppression: cross-API canvas/bullet test fixtures */
 /**
  * render-scenarios.ts — deterministic render benchmark worlds.
  *

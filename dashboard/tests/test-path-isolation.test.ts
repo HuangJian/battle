@@ -83,7 +83,7 @@ describe('测试路径隔离（helpers/isolate-paths.ts 预载）', () => {
   })
 
   it('备份库是空的（真实那 20 门课不许被读进来）', () => {
-    let names: string[] = []
+    let names: string[]
     try {
       names = readdirSync(courseMetricsDir())
     } catch {

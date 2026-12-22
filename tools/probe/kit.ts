@@ -398,7 +398,8 @@ export function gameLinks(manifest: ProbeManifest, base: string): string[] {
   return manifest.games.map((g) => `${root}${probeGameHref(manifest.course, g.game)}`)
 }
 
-const dash = (v: unknown): string => (v === null || v === undefined || v === '' ? '—' : String(v))
+const dash = (v: unknown): string =>
+  v === null || v === undefined || v === '' ? '—' : String(v as string)
 
 /**
  * The operator sheet: links + the verdict table + the band legend + what the pack

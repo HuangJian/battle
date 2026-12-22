@@ -133,7 +133,7 @@ describe('replay-to-shard --serve（长驻池入口）', () => {
       expect(await nextMarker()).toBe('__SERVE_READY__')
 
       // ① 第一局：与一次性转换逐字节相同
-      proc.stdin.write(`${JSON.stringify(convTask(shardB, join(root, 'out-b')))}\n`)
+      void proc.stdin.write(`${JSON.stringify(convTask(shardB, join(root, 'out-b')))}\n`)
       await waitOk()
       for (const f of OBS_FILES) {
         expect(readFileSync(join(root, 'out-b', f)).equals(readFileSync(join(oneShotOut, f)))).toBe(
@@ -142,7 +142,7 @@ describe('replay-to-shard --serve（长驻池入口）', () => {
       }
 
       // ② 同一个 worker 第二局（池的收益全在这里：不重新付启动成本）
-      proc.stdin.write(`${JSON.stringify(convTask(shardC, join(root, 'out-c')))}\n`)
+      void proc.stdin.write(`${JSON.stringify(convTask(shardC, join(root, 'out-c')))}\n`)
       await waitOk()
       for (const f of OBS_FILES) {
         expect(readFileSync(join(root, 'out-c', f)).equals(readFileSync(join(oneShotOut, f)))).toBe(
@@ -151,17 +151,17 @@ describe('replay-to-shard --serve（长驻池入口）', () => {
       }
 
       // ③ 未知 mode：响亮报错，worker 不倒
-      proc.stdin.write(`${JSON.stringify(['nope', '--shard-dir', shardA])}\n`)
+      void proc.stdin.write(`${JSON.stringify(['nope', '--shard-dir', shardA])}\n`)
       const errLine = await nextMarker()
       expect(errLine.startsWith('__SERVE_ERR__')).toBe(true)
       expect(errLine.includes('unknown mode')).toBe(true)
 
       // ④ 坏行：同样只报错
-      proc.stdin.write('{not json\n')
+      void proc.stdin.write('{not json\n')
       expect(await nextMarker()).toBe('__SERVE_ERR__ bad-json')
 
       // ⑤ 出过错之后仍能正常服务（第 ⑤ 步 = 第 ③④ 步的反探针）
-      proc.stdin.write(`${JSON.stringify(convTask(shardA, join(root, 'out-a2')))}\n`)
+      void proc.stdin.write(`${JSON.stringify(convTask(shardA, join(root, 'out-a2')))}\n`)
       await waitOk()
       expect(
         readFileSync(join(root, 'out-a2', 'obs.npy')).equals(

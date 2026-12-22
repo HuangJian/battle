@@ -290,7 +290,7 @@ export async function nodeProbeResults(cfg: RlConfig): Promise<Map<string, NodeP
   const rows = await Promise.all(
     (cfg.nodes ?? []).map(async (n): Promise<[string, NodeProbeResult] | null> => {
       if (!n.enabled) return null
-      let online: boolean | null = null
+      let online: boolean | null
       let codeHash: string | null = null
       let cpus: number | null = null
       let disk: DiskFactsView | null = null

@@ -99,7 +99,7 @@ export interface StorageLike {
 
 /** 迁移一条旧键：合法 → 写新键 + 删旧键；非法 → 保留旧键 + 返回 false（调用方 console.warn）。 */
 export function migrateLegacyKey(storage: StorageLike, rule: LegacyKeyRule): boolean {
-  let raw: string | null = null
+  let raw: string | null
   try {
     raw = storage.getItem(rule.old)
   } catch {

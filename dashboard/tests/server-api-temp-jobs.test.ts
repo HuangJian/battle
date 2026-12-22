@@ -288,7 +288,7 @@ describe('hubJobStatus', () => {
     try {
       expect(await hubJobStatus(`http://127.0.0.1:${srv.port}`, '', JID)).toBe('pending')
     } finally {
-      srv.stop(true)
+      void srv.stop(true)
     }
   })
 })
@@ -303,7 +303,7 @@ describe('hubJobLiveLog', () => {
     try {
       expect(await hubJobLiveLog(`http://127.0.0.1:${srv.port}`, '', JID)).toBe('live-tail')
     } finally {
-      srv.stop(true)
+      void srv.stop(true)
     }
   })
 })
@@ -370,7 +370,7 @@ describe('GET /api/temp-jobs 路由', () => {
       const body = (await r.json()) as { rows: Array<{ jid: string }> }
       expect(body.rows[0]?.jid).toBe(JID)
     } finally {
-      server.stop(true)
+      void server.stop(true)
     }
   })
 })

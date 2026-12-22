@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- cross-API canvas shim: DOM/OffscreenCanvas/napi-rs/SvgCanvas types are incompatible by design */
 /**
  * headless-canvas.ts — headless rendering harness substrate for render-bench.
  *
@@ -24,15 +25,15 @@ import { SpriteLibrary } from '../../src/presentation/renderer/SpriteLibrary'
 // ---------------------------------------------------------------------------
 
 export function installHeadlessShims(): void {
-  if ((globalThis as any).__RENDER_BENCH__) {
+  if ((globalThis as unknown as Record<string, unknown>).__RENDER_BENCH__) {
     throw new Error('[headless-canvas] render-bench shim already installed (double init?)')
   }
-  ;(globalThis as any).__RENDER_BENCH__ = true
+  ;(globalThis as unknown as Record<string, unknown>).__RENDER_BENCH__ = true
   // utils/canvas.ts:23 branches on `typeof OffscreenCanvas !== 'undefined'`. Under
   // Bun there is none, so we provide the Skia-backed one. In a real browser this
   // branch is never reached because this module is never imported by app code.
-  if (typeof (globalThis as any).OffscreenCanvas === 'undefined') {
-    ;(globalThis as any).OffscreenCanvas = createCanvas
+  if (typeof (globalThis as unknown as Record<string, unknown>).OffscreenCanvas === 'undefined') {
+    ;(globalThis as unknown as Record<string, unknown>).OffscreenCanvas = createCanvas
   }
 }
 

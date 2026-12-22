@@ -31,7 +31,7 @@ function setupWorld(params: Partial<typeof DEFAULT_GOD_AI_PARAMS> = {}): {
   const sim = new Simulation(world, new Input())
   world.startGame('hard', 'modern', 0)
   clearArena(world)
-  void sim
+  Boolean(sim)
   world.enemiesRemaining = 20 // keep canHunt false → normal hunt branch
   input.hasBase = world.tileMap.hasBase()
   input.reset()

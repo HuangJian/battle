@@ -145,17 +145,17 @@ describe('export-eval-game --serve', () => {
 
       // ① 与一次性调用等价（除 elapsedSec）
       const a = taskArgs(weights, join(work, 'a'), join(work, 'a.pack'), 11)
-      proc.stdin.write(JSON.stringify(a.slice(1)) + '\n')
+      void proc.stdin.write(JSON.stringify(a.slice(1)) + '\n')
       await waitOk()
       sameReport(expected, readManifest(join(work, 'a.pack')))
 
       // ② 坏行：响亮报错，worker 不倒
-      proc.stdin.write('{not json\n')
+      void proc.stdin.write('{not json\n')
       expect(await nextMarker()).toBe('__SERVE_ERR__ bad-json')
 
       // ③ 换 seed 的第二局：按本局成包、worker 仍活着
       const b = taskArgs(weights, join(work, 'b'), join(work, 'b.pack'), 12)
-      proc.stdin.write(JSON.stringify(b.slice(1)) + '\n')
+      void proc.stdin.write(JSON.stringify(b.slice(1)) + '\n')
       await waitOk()
       expect(readManifest(join(work, 'b.pack')).seed).toBe(12)
       expect(proc.exitCode).toBe(null)

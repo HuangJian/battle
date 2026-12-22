@@ -485,6 +485,7 @@ describe('D. restartComponent：停旧 → 等端口 → 起新 → 账本', () 
     }
     const first = restartComponent('selfNode', '', io)
     const second = restartComponent('selfNode', '', io)
+    // eslint-disable-next-line @typescript-eslint/await-thenable -- Bun async matcher is thenable at runtime
     await expect(second).rejects.toThrow('动作进行中')
     expect((await first).ok).toBe(true)
     try {

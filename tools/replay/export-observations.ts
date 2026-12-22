@@ -325,14 +325,14 @@ export function exportReplay(text: string, fileLabel: string, skipVerify: boolea
     let collectedThisTick = 0
     for (const e of world.consumeEvents()) {
       if (e.type === 'tank_destroyed') {
-        if ((e as any).by === 'player' && tel.firstKillTick === undefined) tel.firstKillTick = t
-        if ((e as any).tank?.isPlayer) tel.playerDeaths++
-      } else if (e.type === 'bullet_fired' && (e as any).bullet?.isPlayer) {
+        if (e.by === 'player' && tel.firstKillTick === undefined) tel.firstKillTick = t
+        if (e.tank?.isPlayer) tel.playerDeaths++
+      } else if (e.type === 'bullet_fired' && e.bullet?.isPlayer) {
         tel.playerShots++
       } else if (e.type === 'powerup_collected') {
         collectedThisTick++
         tel.powerUpsCollected++
-        if ((e as any).powerUp === 'star') tel.starsCollected++
+        if ((e as unknown as Record<string, unknown>).powerUp === 'star') tel.starsCollected++
       }
     }
     {
@@ -405,8 +405,8 @@ export function exportReplay(text: string, fileLabel: string, skipVerify: boolea
       cellsVisited: tel.cellsVisited.size,
       deaths: [],
     } satisfies Omit<RunTelemetry, 'deaths'> & { deaths: never[] },
-  } as any
-  const scored = scoreRun(scorable, RL_SCORE_CONFIG as any)
+  } as unknown as Parameters<typeof scoreRun>[0]
+  const scored = scoreRun(scorable, RL_SCORE_CONFIG as unknown as Parameters<typeof scoreRun>[1])
   const gatedScore = outcome === 'base_destroyed' ? scored.score * 0.1 : scored.score
   const phiFinal = phiNow(makeCounters(tel, world, t, baseAliveFinal))
   const n = phis.length
@@ -554,7 +554,7 @@ async function main(): Promise<void> {
     mkdirSync(detB, { recursive: true })
     const lines: { text: string; label: string }[] = []
     for (const f of files) {
-      const content = await (Bun.file(f) as any).text()
+      const content = await Bun.file(f).text()
       const ls = String(content)
         .split('\n')
         .filter((l: string) => l.trim().length > 0)
@@ -597,7 +597,7 @@ async function main(): Promise<void> {
   const perFile: string[] = []
 
   for (const f of files) {
-    const content = await (Bun.file(f) as any).text()
+    const content = await Bun.file(f).text()
     const lines = String(content)
       .split('\n')
       .filter((l: string) => l.trim().length > 0)
@@ -618,7 +618,15 @@ async function main(): Promise<void> {
         continue
       }
       kept++
-      const m = res.meta as any
+      const m = res.meta as {
+        nSamples?: number
+        filteredItemFrames?: number
+        encodeMs?: number
+        ticks?: number
+        stage?: number
+        outcome?: string
+        [k: string]: unknown
+      }
       totalSamples += m.nSamples ?? 0
       totalFilteredItem += m.filteredItemFrames ?? 0
       totalEncodeMs += m.encodeMs ?? 0
@@ -664,5 +672,5 @@ async function main(): Promise<void> {
 }
 
 if (import.meta.main) {
-  main()
+  void main()
 }

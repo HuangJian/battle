@@ -3,7 +3,7 @@ import { runLongShoot, type LongShootRow, type LongShootTask } from './long-shoo
 
 self.onmessage = (event: MessageEvent<LongShootTask>) => {
   const task = event.data
-  let row: LongShootRow | null = null
+  let row: LongShootRow | null
   try {
     row = runLongShoot(task)
   } catch (err) {

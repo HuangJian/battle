@@ -34,7 +34,7 @@ async function main(): Promise<void> {
   let phantom = 0
 
   for (const f of files) {
-    const content = await (Bun.file(f) as any).text()
+    const content = await Bun.file(f).text()
     const lines = String(content)
       .split('\n')
       .filter((l: string) => l.trim().length > 0)
@@ -81,5 +81,5 @@ async function main(): Promise<void> {
 }
 
 if (import.meta.main) {
-  main()
+  void main()
 }

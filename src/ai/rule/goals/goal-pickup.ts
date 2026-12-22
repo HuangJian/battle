@@ -607,7 +607,7 @@ export function enemyBaseKillTicks(world: World): number {
           bulletSpeed,
       ),
     )
-    let approachTicks = 0
+    let approachTicks
     if (lane === 'base') {
       approachTicks = 0
     } else if (lane === 'ring' || lane === 'wall') {

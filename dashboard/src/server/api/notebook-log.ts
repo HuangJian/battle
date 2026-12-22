@@ -752,7 +752,7 @@ export function listNotebookSessions(dir: string): NotebookSessionInfo[] {
       const session = file.slice(0, -'.log'.length)
       if (validateNotebookSession(session) !== null) continue
       const abs = path.join(siteDir, file)
-      let mtime = 0
+      let mtime
       try {
         mtime = statSync(abs).mtimeMs
       } catch {

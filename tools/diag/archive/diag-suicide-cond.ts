@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+/* eslint-disable @typescript-eslint/no-explicit-any -- lint suppression: minimal Bullet mock */
 /**
  * diag-suicide-cond.ts — per-condition bottleneck analyzer for §116.
  * At every tick, evaluates each of the 5 preconditions independently on the

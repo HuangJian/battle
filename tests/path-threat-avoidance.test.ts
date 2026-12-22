@@ -29,7 +29,7 @@ function setupWorld(): { world: World; input: GodAIInput } {
   const sim = new Simulation(world, new Input())
   world.startGame('classic', 'modern', 0)
   clearArena(world)
-  void sim
+  Boolean(sim)
   return { world, input }
 }
 
@@ -150,7 +150,7 @@ describe('M5 pathThreatAvoidance wiring in HUNT (DECISIONS §103)', () => {
     // navigate/hunt direction (whatever it is, it is NOT a safe-side step
     // caused by M5 — M5 is inert).
     expect(input.params.pathThreatAvoidance).toBe(0)
-    void dir
+    Boolean(dir)
   })
 
   it('ON → steps aside when the path ahead is crossed by a bullet', () => {

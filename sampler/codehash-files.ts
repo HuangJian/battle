@@ -62,7 +62,7 @@ export function collectCodeHashEntries(
   manifestPath: string = CODE_HASH_MANIFEST,
 ): { relPath: string; content: Buffer }[] {
   const out: { relPath: string; content: Buffer }[] = []
-  let text = ''
+  let text
   try {
     text = String(fs.readFileSync(manifestPath, 'utf8'))
   } catch {
@@ -80,7 +80,7 @@ export function collectCodeHashEntries(
     } catch (e) {
       // 慢路径（仅这份条目读不出来时）：区分「本来就不该收」与真 I/O 故障。
       // 静默吞掉 EACCES/EBUSY 会给出一个「少文件」的错 hash —— 比崩掉更危险，故照旧上抛。
-      let isFile = false
+      let isFile
       try {
         isFile = fs.statSync(p).isFile()
       } catch {

@@ -1,3 +1,4 @@
+import type { StageData } from '../../src/types'
 /**
  * export-eval-game.ts — 干净评估：固定语料贪心单局 runner（RL checkpoint 实力评分）。
  *
@@ -1578,7 +1579,7 @@ function ruleTraceEvent(e: GameEvent): string {
 
 /** 单局 Rule AI 逐拍 trace 入口：固定 policy='rule'，除 trace 钩子外与 worker 缺省口径一致。 */
 export function runRuleTraceOne(opts: {
-  stage: any
+  stage: StageData
   seed: number
   difficulty: string
   maxTicks: number
@@ -1641,7 +1642,7 @@ export function runRuleTraceOne(opts: {
 
 export function runEvalOne(
   stageIdx: number,
-  stage: any,
+  stage: StageData,
   seed: number,
   difficulty: string,
   maxTicks: number,
@@ -1992,7 +1993,7 @@ export function runEvalOne(
     },
     openingMoveOnly,
   )
-  const sim = new Simulation(world, ai as any)
+  const sim = new Simulation(world, ai as InputLike)
   // 调用方已对 arena 传 loadIndex=0（killScore 缩放不进 arena，见 main 解析处）
   world.loadStageData(stage, stageIdx)
   // v4.0：reset 当前输入（GodAIInput 的关卡自适应在 reset() 里做——此前固定
@@ -2075,7 +2076,7 @@ export function runEvalOne(
   const encoder = new ObsEncoder()
 
   const tel: Telemetry = {
-    enemyTotal: (stage as any)?.enemyCount ?? ENEMIES_PER_STAGE,
+    enemyTotal: (stage as { enemyCount?: number })?.enemyCount ?? ENEMIES_PER_STAGE,
     startLives,
     playerDeaths: 0,
     playerShots: 0,
@@ -2374,7 +2375,7 @@ export function runEvalOne(
         model!.forward(encoder.obs, encoder.scalars, encoder.extra)
         if (t === 0 && EVAL_DEBUG) {
           console.error(
-            `[dbg] weightsSha=${new Bun.CryptoHasher('sha256').update(weightsText).digest('hex').slice(0, 12)} move=[${Array.from(model!.moveLogits).map((x) => x.toFixed(2))}] fire=[${Array.from(model!.fireLogits).map((x) => x.toFixed(2))}]`,
+            `[dbg] weightsSha=${new Bun.CryptoHasher('sha256').update(weightsText).digest('hex').slice(0, 12)} move=[${Array.from(model!.moveLogits).map((x) => x.toFixed(2)) as unknown as string}] fire=[${Array.from(model!.fireLogits).map((x) => x.toFixed(2)) as unknown as string}]`,
           )
         }
         // v6：掩码 9 宽（move4/fire3/hold2）；legacy 7 宽（move5/fire2）。
@@ -3034,7 +3035,7 @@ export function runEvalOne(
         if ((e as { bulletId?: number }).bulletId !== undefined)
           settleHurtShot((e as { bulletId?: number }).bulletId as number)
       } else if (e.type === 'bullet_fired') {
-        const eb = (e as any).bullet as Bullet
+        const eb = (e as unknown as Record<string, unknown>).bullet as Bullet
         if (eb.isPlayer) {
           tel.playerShots++
           // metrics v9：登记开火时刻 shooter 格（命中侧以 bulletId 反查）。
@@ -3130,8 +3131,8 @@ export function runEvalOne(
       } else if (e.type === 'powerup_collected') {
         collectedThisTick++
         tel.powerUpsCollected++
-        if ((e as any).powerUp === 'star') tel.starsCollected++
-        const put = (e as any).powerUp
+        if ((e as unknown as Record<string, unknown>).powerUp === 'star') tel.starsCollected++
+        const put = (e as unknown as Record<string, unknown>).powerUp
         if (put === 'bomb') tel.puGotBomb++
         else if (put === 'tank') tel.puGotTank++
         else if (put === 'freeze') tel.puGotFreeze++
@@ -3245,7 +3246,7 @@ export function runEvalOne(
     }
     // 停滞检出（与 export-rl-rollout 同式；上报取整局 max streak）。
     // metrics v9：「本 tick 位移≠0」= 中心格变化（`stuck-detect` 同口径）。
-    let movedThisTick = false
+    let movedThisTick
     {
       const pcx = Math.floor(((world.player?.x ?? 0) + 16) / CELL)
       const pcy = Math.floor(((world.player?.y ?? 0) + 16) / CELL)
@@ -3393,7 +3394,7 @@ export function runEvalOne(
       cellsVisited: tel.cellsVisited.size,
       deaths: [],
     } satisfies Omit<RunTelemetry, 'deaths'> & { deaths: never[] },
-  } as any
+  } as unknown as Parameters<typeof scoreRun>[0]
   const scored = scoreRun(scorable, V7_SCORE_CONFIG)
 
   const dims: Record<string, { value: number | null; raw: number }> = {}

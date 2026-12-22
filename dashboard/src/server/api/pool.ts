@@ -220,10 +220,10 @@ function nodeHistoryRow(
   if (disabled) {
     status = 'disabled'
   } else if (ping) {
-    const codeHash = String(ping.codeHash ?? '')
+    const codeHash = String((ping.codeHash ?? '') as string)
     version = codeHash ? codeHash.slice(0, 7) : ''
     versionOk = codeHash.length > 0 ? codeHash === localHash : null
-    spec = ping.cpus ? `${ping.cpus} 核` : '?核'
+    spec = ping.cpus ? `${ping.cpus as string} 核` : '?核'
     status = poolStatus(h) // 在线但无结算历史（窗口内无 recent）→ 'nodata' 灰显
   } else {
     status = h.recent.length === 0 ? 'noping' : poolStatus(h)

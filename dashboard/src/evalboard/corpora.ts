@@ -60,7 +60,7 @@ export function loadCorpora(repoRoot: string): CorporaDoc {
     if (!Number.isInteger(c.games_per_stage) || c.games_per_stage <= 0)
       throw new Error(`corpus ${c.id}: games_per_stage 非法 (${c.games_per_stage})`)
     if (c.policy !== undefined && c.policy !== 'nn' && c.policy !== 'god')
-      throw new Error(`corpus ${c.id}: policy 非法 (${c.policy})`)
+      throw new Error(`corpus ${c.id}: policy 非法 (${c.policy as string})`)
   }
   return doc
 }

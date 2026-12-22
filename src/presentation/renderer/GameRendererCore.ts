@@ -66,10 +66,10 @@ export class GameRendererCore {
   /** Count of drawImage/fill/strokeRect calls in the most recent frame. */
   debugDrawCalls = 0
   private _countDraws = false
-  private _origDrawImage: ((...a: any[]) => void) | null = null
-  private _origFillRect: ((...a: any[]) => void) | null = null
-  private _origFill: ((...a: any[]) => void) | null = null
-  private _origStrokeRect: ((...a: any[]) => void) | null = null
+  private _origDrawImage: CanvasRenderingContext2D['drawImage'] | null = null
+  private _origFillRect: CanvasRenderingContext2D['fillRect'] | null = null
+  private _origFill: CanvasRenderingContext2D['fill'] | null = null
+  private _origStrokeRect: CanvasRenderingContext2D['strokeRect'] | null = null
 
   // ---- Terrain cache (static: brick/steel/ice/base, NO water, NO grid) ----
   terrainCache: CanvasImageSource
@@ -268,25 +268,25 @@ export class GameRendererCore {
    */
   setDrawCallCounting(on: boolean): void {
     if (on === this._countDraws) return
-    const ctx = this.ctx as unknown as Record<string, any>
+    const ctx = this.ctx as unknown as Record<string, unknown>
     if (on) {
-      this._origDrawImage = (this.ctx.drawImage as any).bind(this.ctx)
-      this._origFillRect = (this.ctx.fillRect as any).bind(this.ctx)
-      this._origFill = (this.ctx.fill as any).bind(this.ctx)
-      this._origStrokeRect = (this.ctx.strokeRect as any).bind(this.ctx)
-      ctx.drawImage = (...a: any[]) => {
+      this._origDrawImage = this.ctx.drawImage.bind(this.ctx)
+      this._origFillRect = this.ctx.fillRect.bind(this.ctx)
+      this._origFill = this.ctx.fill.bind(this.ctx)
+      this._origStrokeRect = this.ctx.strokeRect.bind(this.ctx)
+      ctx.drawImage = (...a: Parameters<CanvasRenderingContext2D['drawImage']>) => {
         this.debugDrawCalls++
         this._origDrawImage!(...a)
       }
-      ctx.fillRect = (...a: any[]) => {
+      ctx.fillRect = (...a: Parameters<CanvasRenderingContext2D['fillRect']>) => {
         this.debugDrawCalls++
         this._origFillRect!(...a)
       }
-      ctx.fill = (...a: any[]) => {
+      ctx.fill = (...a: Parameters<CanvasRenderingContext2D['fill']>) => {
         this.debugDrawCalls++
         this._origFill!(...a)
       }
-      ctx.strokeRect = (...a: any[]) => {
+      ctx.strokeRect = (...a: Parameters<CanvasRenderingContext2D['strokeRect']>) => {
         this.debugDrawCalls++
         this._origStrokeRect!(...a)
       }

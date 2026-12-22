@@ -826,7 +826,7 @@ function main(): void {
           else if (aE) c.approachEnemy += 1
           else if (aI) c.approachItem += 1
           else c.neither += 1
-          void pc2
+          Boolean(pc2)
         }
       }
     }

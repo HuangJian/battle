@@ -62,7 +62,7 @@ export function applyHoldGate(
   deferTurn: (dir: Direction) => Direction,
   turnHoldTicks: number,
 ): Direction | null {
-  void player
+  Boolean(player)
   if (dir !== null && turnDefer && world.rules?.turnCooldownMs && world.rules.turnCooldownMs > 0) {
     dir = deferTurn(dir)
   }

@@ -57,7 +57,10 @@ class FixtureInput implements InputLike {
 const CUT = 300
 
 /** 造一个「中段世界」快照文件（真跑仿真 → cloneWorld → 包 wrapper），返回其 hash。 */
-function writeSnapshot(dir: string, over: { tickHash?: string; patch?: (s: any) => void } = {}) {
+function writeSnapshot(
+  dir: string,
+  over: { tickHash?: string; patch?: (s: { lives: number }) => void } = {},
+) {
   const world = new World()
   world.rng.reseed(4242)
   world.difficultyKey = 'classic'
@@ -70,7 +73,7 @@ function writeSnapshot(dir: string, over: { tickHash?: string; patch?: (s: any) 
   for (let i = 0; i < CUT; i++) sim.tick()
   expect(world.state).toBe('playing')
   expect(world.player?.alive).toBe(true)
-  const snap: any = cloneWorld(world)
+  const snap = cloneWorld(world)
   if (over.patch) over.patch(snap)
   const path = join(dir, `s0-4242-t${CUT}.json`)
   writeFileSync(
@@ -458,7 +461,9 @@ describe('P1b 长驻池（--serve）≡ 一次性调用（含起始分布注入�
       }
       expect(await nextMarker()).toBe('__SERVE_READY__')
       for (const seed of SEEDS) {
-        proc.stdin.write(JSON.stringify(argv(join(dir, `pooled-${seed}`), seed).slice(1)) + '\n')
+        void proc.stdin.write(
+          JSON.stringify(argv(join(dir, `pooled-${seed}`), seed).slice(1)) + '\n',
+        )
         const marker = await nextMarker()
         if (marker !== '__SERVE_OK__') throw new Error(`serve 未报 OK：${marker}`)
       }

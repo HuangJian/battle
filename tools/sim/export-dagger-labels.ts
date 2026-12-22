@@ -1,3 +1,5 @@
+import type { Direction } from '../../src/constants'
+import type { StageData } from '../../src/types'
 /**
  * export-dagger-labels.ts — DAgger 在线蒸馏采集器 (plan P1.5, 修复射击漂移).
  *
@@ -46,7 +48,6 @@ import { STAGES } from '../../src/config/stages'
 import { GodAIInput, DEFAULT_GOD_AI_PARAMS } from '../../src/ai/GodAIInput'
 import { RNG } from '../../src/utils/RNG'
 import { START_LIVES } from '../../src/constants'
-import type { Direction } from '../../src/constants'
 import {
   ObsEncoder,
   decisionTick,
@@ -111,7 +112,7 @@ interface RunResult {
 
 function runOne(
   stageIdx: number,
-  stage: any,
+  stage: StageData,
   seed: number,
   difficulty: string,
   maxTicks: number,
@@ -154,7 +155,7 @@ function runOne(
 
   const encoder = new ObsEncoder()
   const acc = newAcc()
-  let prevDir: any = null
+  let prevDir: Direction | null = null
   /** 教师最近一次非 null 方向（F4：STOP 标签不能用学生的朝向，那可能正朝墙）。 */
   let lastTeacherDir: Direction | null = null
   let prevGuard = false

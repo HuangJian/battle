@@ -324,9 +324,9 @@ self.onmessage = (ev: MessageEvent<EvalCourseWorkerPayload & { id?: number }>): 
         thCostDirectAimed: res.thCostDirectAimed,
       })
     }
-    ;(self as any).postMessage({ results: rows, ...(p.id !== undefined ? { id: p.id } : {}) })
+    self.postMessage({ results: rows, ...(p.id !== undefined ? { id: p.id } : {}) })
   } catch (e) {
-    ;(self as any).postMessage({
+    self.postMessage({
       results: [],
       error: `${p.label}: ${(e as Error).message}`,
       ...(p.id !== undefined ? { id: p.id } : {}),

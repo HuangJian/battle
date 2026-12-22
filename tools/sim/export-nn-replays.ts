@@ -1,3 +1,4 @@
+import type { StageData } from '../../src/types'
 /**
  * export-nn-replays.ts — write .replay files for the whole-world RL student
  * policy (buildModelFromText + masked argmax, v7-pure), on curriculum-arena or
@@ -80,7 +81,7 @@ interface RunOut {
 }
 
 function runOne(
-  stage: any,
+  stage: StageData,
   loadIndex: number,
   seed: number,
   difficulty: string,
@@ -138,7 +139,7 @@ function runOne(
 
     for (const e of world.consumeEvents()) {
       if (e.type === 'tank_destroyed') {
-        if ((e as any).by === 'player' && firstKillTick === undefined) firstKillTick = t - 1
+        if (e.by === 'player' && firstKillTick === undefined) firstKillTick = t - 1
       }
     }
 

@@ -523,7 +523,7 @@ export function parseOfflineStalled(body: unknown): OfflineStalledView[] | null 
       holderRaw &&
       typeof holderRaw === 'object' &&
       typeof (holderRaw as Record<string, unknown>).worker_id === 'string'
-        ? String((holderRaw as Record<string, unknown>).worker_id ?? '')
+        ? String(((holderRaw as Record<string, unknown>).worker_id ?? '') as string)
         : ''
     out.push({
       course,

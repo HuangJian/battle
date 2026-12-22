@@ -45,7 +45,7 @@ function makeWorld(baseHp = 34): World {
 }
 
 /** freezeDrive 的最小 ctl 替身：只实现它用到的接口。 */
-function stubCtl(w: World): any {
+function stubCtl(w: World): Record<string, unknown> & { world: World } {
   return {
     world: w,
     firing: false,
@@ -129,7 +129,13 @@ describe('g20 0:39 edge-intercept 不抢活跃直击位', () => {
     phantom.vx = 0
     phantom.vy = phantom.speed
     const ctl = new GoalController(w, { replanEvery: 30 })
-    const sel = (ctl as any).stanceSelector
+    const sel = (
+      ctl as unknown as {
+        stanceSelector: {
+          edgeInterceptCell: (player: Tank, enemy: Tank) => { col: number; row: number } | null
+        }
+      }
+    ).stanceSelector
     const cell = sel.edgeInterceptCell(p, tracked)
     expect(cell).toBeNull()
     // 对照：tracked 不是活跃直击（换成静态远目标）时，幻影仍会被截击。

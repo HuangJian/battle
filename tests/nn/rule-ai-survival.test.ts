@@ -167,8 +167,8 @@ describe('hold / force gate 语义', () => {
     expect(priv.turnFireFired).toBe(true)
     expect(ctl.stats.dodges).toBe(1)
     expect(ctl.stats.dodgePerp).toBe(1)
-    void p
-    void TICK_MS
+    Boolean(p)
+    Boolean(TICK_MS)
   })
 })
 

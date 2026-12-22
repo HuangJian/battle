@@ -107,8 +107,8 @@ export function runHumanGoalTask(task: HumanGoalTask): HumanGoalRow {
   const goalTypes: Record<string, number> = {}
   let playerDeaths = 0
   let injects = 0
-  let unmappable = 0
-  let k = 0
+  const unmappable = 0
+  let k
   if (task.goalMode === 'oracle') {
     // 目标层 oracle：主 HUNT 换成人类当时在打的那辆车（在本世界重锚），其余仍由 inferGoals 决定。
     let lastSig = ''
@@ -161,7 +161,6 @@ export function runHumanGoalTask(task: HumanGoalTask): HumanGoalRow {
     task.goalMode === 'all'
       ? build.specs
       : filterSpecs(build.specs, task.goalMode).filter((s) => s.goals.length > 0)
-  unmappable = build.unmappable
   let specIdx = 0
   for (k = 1; k <= maxTicks; k++) {
     if (k - 1 === specs[specIdx]?.tick) {

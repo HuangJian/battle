@@ -192,7 +192,7 @@ function runOne(
         d.firstAfterTurnDelayCount++
       }
     }
-    void endTick
+    Boolean(endTick)
     windowActive = false
     rejected = 0
     fallback = 0

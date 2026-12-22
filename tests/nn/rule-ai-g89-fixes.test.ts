@@ -98,8 +98,8 @@ describe('g89 replay fixes', () => {
     e.nextFireInterval = 800
     e.lastFire = -1_000_000
     expect(readyMuzzleDir(w2, w2.player!, { clearancePx: 32 })).toBeNull()
-    void BASE_POS
-    void CELL
+    Boolean(BASE_POS)
+    Boolean(CELL)
   })
 
   it('非直击基地弹仍正常规避（不回归）', () => {

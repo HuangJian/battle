@@ -82,7 +82,7 @@ export function predictEnemyPath(enemy: Tank, ticks: number, world: World): Path
   const stepY = Math.abs(enemy.vy) > 0.05 ? enemy.vy : v.dy * (enemy.speed || 1)
   let x = enemy.x
   let y = enemy.y
-  let stopped = false
+  const stopped = false
   for (let i = 1; i <= ticks - frozenTicks; i++) {
     if (!stopped) {
       const nx = x + stepX
@@ -90,7 +90,6 @@ export function predictEnemyPath(enemy: Tank, ticks: number, world: World): Path
       if (footprintBlocked(world, nx, ny, enemy.w, enemy.h)) {
         // 撞墙**不再假装它停在墙边**：AI 每拍重选方向，撞砖后会转向（只有撞地图边界才真停）。
         // 按「停住」继续外推会造出 80 拍的假等待 —— 那正是「等一个永远不来的时机」的根因。
-        stopped = true
         break
       }
       x = nx

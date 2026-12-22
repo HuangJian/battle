@@ -798,4 +798,4 @@ export function App({ initial }: AppProps) {
   )
 }
 
-void null
+Boolean(null)

@@ -81,7 +81,7 @@ async function main(): Promise<void> {
     )}${'p95(ms)'.padStart(10)}${'draw/f'.padStart(9)}${'saveRest/f'.padStart(11)}${'determ'.padStart(9)}`,
   )
 
-  const allResults: Record<string, any> = {}
+  const allResults: Record<string, { deterministic: boolean; [k: string]: unknown }> = {}
 
   // ONE render surface for the whole bench. The SpriteCache (≈36 rasterized
   // sprites) and the three offscreen caches are the expensive native resources
@@ -113,7 +113,7 @@ async function main(): Promise<void> {
       // prior scene's world would be traversed during the next scene's render.
       ctx.particles.clear()
       ctx.camera.reset()
-      ;(ctx.anim as any).components?.clear?.()
+      ;(ctx.anim as unknown as { components?: { clear?: () => void } }).components?.clear?.()
       def.populate(ctx)
       const counts = ctx.target.counts
 
@@ -186,7 +186,7 @@ async function main(): Promise<void> {
       const snapTanks = snapCtx.world.allTanks
       updateVisualState(snapCtx.world, snapCtx.anim, snapTanks)
       snapCtx.renderer.render(snapCtx.world, snapTanks)
-      const png = snapCtx.target.realCanvas.encode('png')
+      const png = (snapCtx.target.realCanvas as { encode: (f: string) => Uint8Array }).encode('png')
       const outDir = join(import.meta.dir, 'results')
       mkdirSync(outDir, { recursive: true })
       const outPath = join(outDir, `${name}.png`)
@@ -210,7 +210,9 @@ async function main(): Promise<void> {
   writeFileSync(join(outDir, `render-bench${dprTag}.json`), JSON.stringify(allResults, null, 2))
 
   // CI gate: draw-call/saveRestore streams must be byte-identical across repeats.
-  const allDeterministic = Object.values(allResults).every((r: any) => r.deterministic)
+  const allDeterministic = Object.values(allResults).every(
+    (r: { deterministic: boolean }) => r.deterministic,
+  )
   if (!allDeterministic) {
     console.error('\n[render-bench] FAIL: draw-call stream not deterministic across repeats')
     process.exit(1)
@@ -218,4 +220,4 @@ async function main(): Promise<void> {
   console.log('\n[render-bench] OK: all scenes deterministic')
 }
 
-main()
+void main()

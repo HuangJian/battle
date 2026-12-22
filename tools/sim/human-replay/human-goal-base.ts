@@ -239,7 +239,7 @@ for (const f of files) {
   let injects = 0
   let unmappable = 0
   const labelTypes: Record<string, number> = {}
-  let k = 0
+  let k
   for (k = 1; k <= budget; k++) {
     const tick = meta.startTick + k
     const labels = labelsAt(gl, tick)

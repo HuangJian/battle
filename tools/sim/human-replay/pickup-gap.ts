@@ -356,7 +356,7 @@ function runArm(
   const playerBullets = new Set<number>()
   let lastSignX = 0
   let lastSignY = 0
-  let k = 0
+  let k
   for (k = 1; k <= budget; k++) {
     const p0 = world.player
     if (p0 && p0.alive && (p0.spawnTimer ?? 0) <= 0) m.aliveTicks += 1
@@ -1010,8 +1010,8 @@ async function parentMain(): Promise<void> {
       stderr: 'inherit',
       windowsHide: true,
     })
-    proc.stdin.write(chunk.join('\n') + '\n')
-    proc.stdin.end()
+    void proc.stdin.write(chunk.join('\n') + '\n')
+    void proc.stdin.end()
     return proc
   })
   const texts = await Promise.all(procs.map((p) => new Response(p.stdout).text()))

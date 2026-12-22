@@ -213,7 +213,7 @@ interface HumanLabels {
 
 /** 逐拍人类签名 + 接管拍为止最后一份非 FREEZE 标签（注入用）。同 `last100-cmp-run` 口径。 */
 function loadLabels(path: string, frames: number, start: number): HumanLabels | null {
-  let text = ''
+  let text
   try {
     text = readFileSync(path, 'utf8')
   } catch {
@@ -459,7 +459,7 @@ export function runLongShoot(task: LongShootTask): LongShootRow | null {
     if (hw.state !== 'playing') break
   }
   if (!snap) return null
-  void hLast
+  Boolean(hLast)
 
   // ---- 规则臂：同一快照，注入 t0 的人类目标集，跑到段尾 ----
   const w = setupWorld(replay)
@@ -584,7 +584,7 @@ export function runLongShoot(task: LongShootTask): LongShootRow | null {
   const recorder = task.replayOut ? new InputRecorder() : null
   if (recorder) recorder.startNew(w)
   const budget = end - t0
-  let k = 0
+  let k
   for (k = 1; k <= budget; k++) {
     const t = t0 + k
     if (w.fireDone > fireDoneSeen) {
@@ -844,7 +844,7 @@ export function runLongShoot(task: LongShootTask): LongShootRow | null {
     }
     rBasePrev = w.baseHp
     rHpPrev = p?.hp ?? 0
-    void sPrev
+    Boolean(sPrev)
     if (task.trace === true && t >= task.start) {
       const enemies = w.allTanks
         .filter((e) => e.alive && e.allegiance === 'enemy' && (e.spawnTimer ?? 0) <= 0)

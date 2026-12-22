@@ -34,7 +34,7 @@ export function readCurriculumLedger(
     for (const [k, v] of Object.entries(data.levels ?? {})) {
       levels[k] = {
         level: k,
-        status: String(v.status ?? 'pending'),
+        status: String((v.status ?? 'pending') as string),
         count: typeof v.count === 'number' ? v.count : undefined,
         hypothesis: typeof v.hypothesis === 'string' ? v.hypothesis : undefined,
         teacherWR: typeof v.teacherWR === 'number' ? v.teacherWR : undefined,

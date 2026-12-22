@@ -397,7 +397,6 @@ export class LoopController {
           } else if (terminal.kind === 'finalize') {
             this.g.finalizeRecording('clear')
           } else if (terminal.kind === 'recover') {
-            enteredGameOver = true
             // Determine specific defeat cause for the four-state ReplayType
             const defeatType = this.g.world.tileMap.isBaseDestroyed() ? 'base' : 'died'
             this.g.finalizeRecording(defeatType)

@@ -279,7 +279,9 @@ export const SCALAR_NAMES = [
   'nearestEnemyBeyond',
 ] as const
 if (SCALAR_NAMES.length !== SCALAR_DIM) {
-  throw new Error(`SCALAR_NAMES must have ${SCALAR_DIM} entries, got ${SCALAR_NAMES.length}`)
+  throw new Error(
+    `SCALAR_NAMES must have ${SCALAR_DIM as string} entries, got ${SCALAR_NAMES.length as unknown as string}`,
+  )
 }
 
 // ---- v3 ch11 弹速档（C10）：live bulletSpeed（px/tick）→ 4 序数档 ----

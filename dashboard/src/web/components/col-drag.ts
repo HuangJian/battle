@@ -56,7 +56,7 @@ export function colDragProps(o: ColDragOptions): ColDragProps {
     },
     onDrop: (e) => {
       e.preventDefault()
-      let from = ''
+      let from
       try {
         from = e.dataTransfer?.getData(DRAG_TYPE) ?? ''
       } catch {

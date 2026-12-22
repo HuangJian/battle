@@ -51,7 +51,7 @@ function setupWorld(params: Partial<typeof DEFAULT_GOD_AI_PARAMS> = {}): {
   for (const r of [24, 25]) {
     for (const c of [12, 13]) world.tileMap.grid[r][c] = 'base'
   }
-  void sim
+  Boolean(sim)
   input.hasBase = world.tileMap.hasBase()
   input.reset()
   return { world, input }

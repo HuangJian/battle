@@ -112,7 +112,7 @@ describe('getHubAdmin：探针失败保旧探（P1-11）', () => {
     let down = false
     globalThis.fetch = (async (input: string | URL | Request) => {
       if (down) throw new Error('ECONNREFUSED 127.0.0.1:18787')
-      const u = String(input)
+      const u = String(input as string)
       if (u.includes('/admin/queue')) {
         return new Response(
           JSON.stringify({
