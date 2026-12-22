@@ -72,6 +72,23 @@
 - **否决/回退记录**（本轮实测，不再重犯）：`southPick` 全类型去 6 格上限 1829（2093：22 格外 fence 拖走 30+ 秒）；`bestSouthStrike`/禁 SHOOT 1810（丢掉 SHOOT 站位秒杀）；`hunt.defend = isDefendThreat` 1836（非 defend 主目标丢守家语义）；G2 无满血门 1843；G2 无迟滞门 1843（#509 抖动）；`SOUTH_STRIKE_MIN_ROW=10` 1838；全局收紧转弯枪 −36。
 - **验收**：新回归 `tests/nn/rule-ai-s19-replay-fixes.test.ts` 9 条 + 既有 5 个 Rule AI 测试文件共 121 条通过；回放 `--stage 18 --seed 43895733`：`stage_clear tick=5390 kills=20 lives=3 baseAlive=true damage=158 powerUps=6`（胜）。满池 2100 局 `--seed0 43895720`：**1848/2100**（基线 g165 1840，净 +8；翻转 负150/正158）；分项：仅规则3 执行层 `tmp/rule-hard-s19-exec-only.jsonl` = 1844（+4 vs 基线），规则1+2+3（G2 关）`tmp/rule-hard-s19-final4.jsonl` = 1849（+5 vs 规则3），G2 开/关 1848 vs 1849（负2/正1，−1 在噪声带内）；`tmp/rule-hard-s19-final7.jsonl` 为最终口径（与 final6 同分 1848）。`bun run check` 3556 pass / 10 skip / 5 fail（5 条均为并行 UI 改动遗留的 `new-powerups`/`guard-ally`/`super-powerups` 既有失败，Rule AI 相关 0 fail，`rule-ai 模块边界` 哨兵通过）；`bun run build` 绿（lint + typecheck + vite build）；未 commit/push。
 
+### hard-s34 回放两问题行为口径（2026-12-22）
+
+- **用户口径**（`reports/replays/hard-s34-base-l3-t43-seed43895764.replay`，Battlement / local=33 / seed=43895764）：
+  ① s34 是中路无钢图，player 没有据守中路，被敌人从中路涌入。中路无钢图没有 DEFEND 或 PICKUP 目标时，player 应该在中路附近 SHOOT 或 HUNT，防止敌车凿穿中路。
+  ② 0:21 时刻 player hunt 底行目标时从地图顶部绕行，后面回防中路路线复杂、回防不及时基地被毁。中路无钢图 player hunt 下半区两边的敌人时，需要在下半区寻路；没有现成通路就开墙清路，便于击杀该目标后及时回防中路。
+- **实现**：
+  - `goals/mid-lane.ts`：新增 `LOWER_HALF_HUNT_ROW=13`、`midLaneApproachThreat`（中心列 11..14 的最逼近基地敌车，不要求已朝下/已打穿环墙）、`midLanePostCell`、`midLaneLowerHalfHunt`。`midLanePostCell` 先要求全图有 ≥4 块砖（空场/测试 arena 不触发）且可走候选里最长向上弹道 ≥3 格（Steel Web 初始中路被砖封死最长 1 格 ⇒ 返回 null，交给普通 hunt/凿墙）；有中路逼近敌车时在中路肩带（top-left col 11..13）选「能打到它、尽量位于它与基地之间」的最近格，否则选正上方弹道最空的格（同分取更近玩家/更靠下/中列），复用 `walkDistField` 可走距离。
+  - `exec/stance-selector.ts`：新增 `tryMidLanePost`（排在 g14 `tryMidLaneGuard` 之后、`soloDuel`/通用站位之前），仅在 `midLaneNoSteel` + 目标集无 DEFEND/PICKUP + **场上无敌车进入下半区** 时返回 `lastStrategy='mid-lane-post'`；结果按 6 拍 / 地形 revision 缓存避免每拍 `walkDistField`。有下半区敌车时让位给下半区 hunt（由规则②走下半区路线）。
+  - `nav/navigation.ts`：`ReplanRequest` 增 `lowerHalfRoute?: boolean`；启用时把 top-left row < 12（中心行 <13）的格子加 `LOWER_HALF_ROUTE_PENALTY=4096` 并入威胁成本（复用缓冲），A* 会尽快进入下半区、之后只在下半区绕行/凿砖（`breakBrick` 沿既有 carve 链）。
+  - `exec/drive.ts::replan`：HUNT/ATTACK 目标在下半区且 `midLaneNoSteel`（且非 detour）时置 `lowerHalfRoute:true`。
+- **满池与分项评估**（基线 `tmp/rule-hard-s19-final7.jsonl` = 1848/2100，`--seed0 43895720`）：
+  - 回放 id=1573：`gameover t=2593 k=5 base=0` → **`stage_clear t=5409 kills=20/20 lives=3 base=120`**（damage 216, powerUps 7）。
+  - 首版满池（无 Steel Web 向上火线门）`tmp/rule-hard-s34.jsonl` = **1851/2100**（+3）；240 局分项：Rule2-only 187、Rule1-only 185、both 194（Steel Web Rule1 单独 −3，初始中路被砖封死却把玩家钉在墙下）。
+  - 最终版（加 ≥3 格向上火线门）满池 `tmp/rule-hard-s34-v2.jsonl` = **1855/2100**（vs 基线 net +7，翻转 33 胜 / 26 负；其他 31 关逐局 ticks/outcome 0 差异），分关：Battlement 38→42、Steel Web 56→58、Riverbed 41→42、Checkers 56→56。
+  - 被否决/收紧：Rule1 不检查下半区敌车/无砖/Steel Web 火线门时 1851 且 Steel Web −5（`tmp/rule-hard-s34.jsonl`）；只做 Rule2 240 局 187（Battlement −3）、只做 Rule1 240 局 185；两规则在 Battlement/Checkers 有 interplay，必须同时启用。
+- **回归**：`tests/nn/rule-ai-s34-fixes.test.ts` 7 条（中路驻守格/带外拉回/DEFEND·PICKUP 让位/下半区让位/Steel Web 无火线门/`midLaneLowerHalfHunt`/Navigation+GoalController 下半区路径不绕顶）。**未 commit/push**。
+
 ---
 
 ## 2. 承重默认值及其理由

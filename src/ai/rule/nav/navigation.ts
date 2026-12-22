@@ -353,7 +353,18 @@ export interface ReplanRequest {
   shielded: boolean
   /** 精确顶层格目标（不启用邻格回退；见 `GoalTokenLike.exactCell`）。 */
   exactCell?: boolean
+  /**
+   * 中路无钢图 hunt 下半区敌人：路线强制走下半区（s34 用户口径 2026-12-22）。
+   * 上半区格子在 A* 里加上大额惩罚 ⇒ 先尽快进入下半区、之后只在下半区绕行/凿砖；
+   * 已有成本图（威胁/车体）照常叠加。
+   */
+  lowerHalfRoute?: boolean
 }
+
+/** 下半区足迹最小 top-left 行：中心行 ≥ ceil(GRID/2) ⇔ top-left 行 ≥ ceil(GRID/2)-1。 */
+const LOWER_HALF_PATH_ROW = Math.ceil(GRID / 2) - 1
+/** 上半区单格惩罚：远大于一条普通路线的砖块成本，保证「最少上半区步数」优先。 */
+const LOWER_HALF_ROUTE_PENALTY = 4096
 
 export interface ReplanOutcome {
   isBrick: boolean
@@ -384,6 +395,7 @@ export class Navigation {
   private mergedCache: Float64Array | null = null
   private bodyFrame = -1
   private bodyRevision = -1
+  private lowerHalfMerged: Float64Array | null = null
 
   /** 缓存重建计数（诊断/测试用；不影响路径）。 */
   readonly cacheCounts = { threat: 0, bonus: 0, cover: 0, body: 0 }
@@ -466,6 +478,18 @@ export class Navigation {
     return m
   }
 
+  /** 下半区路线偏置：上半区足迹加 `LOWER_HALF_ROUTE_PENALTY`（复用缓冲，避免每拍分配）。 */
+  private withLowerHalfBias(base: Float64Array | null): Float64Array {
+    if (!this.lowerHalfMerged) this.lowerHalfMerged = new Float64Array(GRID * GRID)
+    const m = this.lowerHalfMerged
+    for (let r = 0; r < GRID; r++) {
+      const bias = r < LOWER_HALF_PATH_ROW ? LOWER_HALF_ROUTE_PENALTY : 0
+      const off = r * GRID
+      for (let c = 0; c < GRID; c++) m[off + c] = (base ? base[off + c]! : 0) + bias
+    }
+    return m
+  }
+
   /**
    * 重规划一次：成本组装（威胁/开火/掩体/车体）→ `chooseAim` → 冰期无砖回退。
    * 不写 controller 状态：返回 `path`（null = 不可达）与 `isBrick`（controller 设 carveCell）。
@@ -478,6 +502,9 @@ export class Navigation {
     let threatCosts = this.threatAvoid && !req.shielded ? this.threatCache : null
     if (this.avoidTankBody && (req.goalType === GOAL_HUNT || req.goalType === GOAL_ATTACK)) {
       threatCosts = this.mergeBodyCosts(world, threatCosts)
+    }
+    if (req.lowerHalfRoute) {
+      threatCosts = this.withLowerHalfBias(threatCosts)
     }
     let plan = chooseAim(
       world,

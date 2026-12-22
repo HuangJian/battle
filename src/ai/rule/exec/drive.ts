@@ -29,6 +29,7 @@ import { AIM_DIRS } from '../contracts/tuning'
 import { shootClassAt } from '../predict/lead'
 import { baseInLine } from '../core/grid'
 import { GOAL_SHOOT } from '../contracts/types'
+import { midLaneLowerHalfHunt } from '../goals/mid-lane'
 import { completeGoal } from './tracking'
 import { isBrick } from '../core/grid'
 import { GOAL_CARVE } from '../contracts/types'
@@ -208,6 +209,16 @@ export function unlockStep(
 export function replan(ctl: GoalController, from: Cell, to: Cell, detour = false): boolean {
   ctl.stats.replans += 1
   const curToken = ctl.goals[ctl.goalIdx]
+  const tracked =
+    ctl.trackedId === null
+      ? undefined
+      : ctl.world.allTanks.find((t) => t.id === ctl.trackedId && t.alive)
+  // 中路无钢图 hunt 下半区敌人：路线强制走下半区（s34 用户口径 2026-12-22）——
+  // 无现成通路时按 A* 凿砖开路，击杀后能沿下半区短路线回防中路。
+  const lowerHalfRoute =
+    !detour &&
+    (curToken?.type === GOAL_HUNT || curToken?.type === GOAL_ATTACK) &&
+    midLaneLowerHalfHunt(ctl.world, tracked)
   const outcome = ctl.navigation.replan(ctl.world, {
     from,
     to,
@@ -216,6 +227,7 @@ export function replan(ctl: GoalController, from: Cell, to: Cell, detour = false
     goalType: curToken?.type ?? GOAL_NONE,
     shielded: ctl.shielded(ctl.world.player),
     exactCell: curToken?.exactCell === true,
+    lowerHalfRoute,
   })
   ctl.carveCell = outcome.isBrick ? to : null
   const plan = outcome.path

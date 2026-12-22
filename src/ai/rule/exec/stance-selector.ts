@@ -56,7 +56,13 @@ import {
   edgeInterceptThreat,
   southLanePriorityThreat,
 } from '../goals/defend-threat'
-import { midLaneDirectThreat, midLaneGuardCell } from '../goals/mid-lane'
+import {
+  LOWER_HALF_HUNT_ROW,
+  midLaneDirectThreat,
+  midLaneGuardCell,
+  midLaneNoSteel,
+  midLanePostCell,
+} from '../goals/mid-lane'
 import { laneAhead, ringBricksLeft, sealPlate } from '../core/seal'
 import {
   alignedLaneClear,
@@ -269,6 +275,9 @@ export class StanceSelector {
   private readonly world: World
   private readonly opts: StanceOptions
   private readonly deps: StanceSelectorDeps
+  private midPostCell: Cell | null = null
+  private midPostFrame = -1
+  private midPostRevision = -1
 
   constructor(deps: StanceSelectorDeps) {
     this.deps = deps
@@ -278,6 +287,9 @@ export class StanceSelector {
 
   /** 与 controller 旧 reset 同步（只清旧 reset 清过的字段，不碰 pathCache/southIntercept 历史口径）。 */
   reset(): void {
+    this.midPostCell = null
+    this.midPostFrame = -1
+    this.midPostRevision = -1
     this.state.stanceTick = 0
     this.state.stanceCell = null
     this.state.stanceFace = 0
@@ -629,6 +641,10 @@ export class StanceSelector {
     // 可直击基地 ⇒ 必须驻扎中路对枪/挡枪（护盾期同样生效，不被通用 pickStance 拉去北侧）。
     const midGuard = this.tryMidLaneGuard(player)
     if (midGuard) return midGuard
+    // 用户口径 2026-12-22（s34 Battlement）：中路无钢图、没有 DEFEND/PICKUP 目标 ⇒
+    // 驻守中路附近（shoot/hunt），不追到地图边角放空中路。
+    const midPost = this.tryMidLanePost(player, enemy)
+    if (midPost) return midPost
     // 规则 4（用户口径）：非 DEFEND、非终局侧翼时，对单个非 power 敌车有火力优势 ⇒
     // 对齐行列对枪，不因「怕挨打」缩回基地或错开半格。
     const soloDuel =
@@ -1036,6 +1052,44 @@ export class StanceSelector {
     this.state.southInterceptEnemy = -1
     this.state.lastStrategy = 'south-approach-block'
     return this.done(block)
+  }
+
+  /** 0c. 中路无钢图、无 DEFEND/PICKUP 目标 ⇒ 驻守中路附近（2026-12-22 s34 用户口径）。
+   *  站位结果按 6 拍 / 地形 revision 缓存，避免每拍 walkDistField 分配。 */
+  private tryMidLanePost(player: Tank, enemy: Tank): StanceDecision | null {
+    if (this.opts.baseFlatFace > 0) return null
+    if (!midLaneNoSteel(this.world)) return null
+    const goals = this.deps.goals()
+    for (let i = 0; i < goals.length; i++) {
+      const ty = goals[i]!.type
+      if (ty === GOAL_DEFEND || ty === GOAL_PICKUP) return null
+    }
+    // 有敌车进入下半区 ⇒ 交给下半区 hunt（Rule2 走下半区路线/凿墙），不把玩家钉在中路。
+    const tanks = this.world.allTanks
+    for (let i = 0; i < tanks.length; i++) {
+      const t = tanks[i]!
+      if (!t.alive || t.allegiance !== 'enemy') continue
+      if (centerCell(t).row >= LOWER_HALF_HUNT_ROW) return null
+    }
+    const frame = this.world.frame
+    const rev = this.world.tileMap.revision
+    if (this.midPostFrame < 0 || frame - this.midPostFrame >= 6 || rev !== this.midPostRevision) {
+      this.midPostCell = midLanePostCell(this.world, player)
+      this.midPostFrame = frame
+      this.midPostRevision = rev
+    }
+    const cell = this.midPostCell
+    if (!cell) return null
+    this.state.stanceEnemyCol = (enemy.x / CELL) | 0
+    this.state.stanceEnemyRow = (enemy.y / CELL) | 0
+    this.state.stanceEnemyDir = enemyFacing(enemy)
+    this.state.stanceTick = 0
+    this.state.stanceCell = cell
+    this.state.stanceFace = 0
+    this.state.stanceLockEnemy = enemy.id
+    this.state.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
+    this.state.lastStrategy = 'mid-lane-post'
+    return this.done(cell)
   }
 
   /** 0b. 中路无钢关卡：中路敌车纵向可直击基地 ⇒ 驻扎中路对枪/挡枪（g14 0:12 用户口径）。 */
