@@ -1,0 +1,284 @@
+/**
+ * report-html-rule-pool.test.ts ↔ tools/sim/report-html.ts（Rule AI 满池分支）
+ *
+ * 覆盖 Rule AI 2100 局报告的纯逻辑：JSONL 解析、按关聚合、基线逐局翻转、
+ * HTML 渲染标记与转义。数据形状与 eval-course-ckpt-worker 的 EvalCourseRow 对齐
+ * （见该文件字段注释），但不 import 那个带 main() 的入口。
+ */
+import { describe, expect, it } from 'bun:test'
+import { STAGES } from '../../src/config/stages'
+import {
+  aggregateRulePool,
+  buildHtml,
+  buildRulePoolHtml,
+  diffRulePools,
+  parseRulePoolJsonl,
+  type DiffAgg,
+  type RuleGameRow,
+} from '../../tools/sim/report-html'
+
+function row(p: Partial<RuleGameRow> & { id: number }): RuleGameRow {
+  return {
+    outcome: 'stage_clear',
+    win: true,
+    cleared: true,
+    ticks: 0,
+    kills: 0,
+    enemyHits: 0,
+    playerShots: 0,
+    playerHits: 0,
+    playerDamageTaken: 0,
+    powerUpsCollected: 0,
+    baseAlive: 1,
+    lives: 3,
+    seed: 0,
+    ...p,
+  }
+}
+
+/** 2 关 × 2 种子 = 4 局的确定性小池。 */
+const POOL: RuleGameRow[] = [
+  row({
+    id: 0,
+    stageId: 2000,
+    stageName: 'Alpha',
+    seed: 1,
+    ticks: 1000,
+    kills: 20,
+    enemyHits: 50,
+    playerShots: 100,
+    playerHits: 3,
+    playerDamageTaken: 300,
+  }),
+  row({
+    id: 1,
+    stageId: 2001,
+    stageName: 'Beta',
+    seed: 1,
+    outcome: 'max_ticks',
+    win: false,
+    cleared: false,
+    ticks: 2000,
+    kills: 5,
+    enemyHits: 10,
+    playerShots: 40,
+    playerHits: 1,
+    playerDamageTaken: 100,
+  }),
+  row({
+    id: 2,
+    stageId: 2000,
+    stageName: 'Alpha',
+    seed: 2,
+    ticks: 1200,
+    kills: 18,
+    enemyHits: 40,
+    playerShots: 80,
+    playerHits: 2,
+    playerDamageTaken: 200,
+    baseAlive: 0,
+  }),
+  row({
+    id: 3,
+    stageId: 2001,
+    stageName: 'Beta',
+    seed: 2,
+    ticks: 900,
+    kills: 20,
+    enemyHits: 60,
+    playerShots: 120,
+    playerHits: 0,
+    playerDamageTaken: 0,
+  }),
+]
+
+describe('parseRulePoolJsonl', () => {
+  it('逐行解析，空行/CRLF 容忍', () => {
+    const text = `${JSON.stringify(POOL[0])}\n\n${JSON.stringify(POOL[1])}\r\n`
+    const rows = parseRulePoolJsonl(text)
+    expect(rows).toHaveLength(2)
+    expect(rows[0]?.id).toBe(0)
+    expect(rows[1]?.outcome).toBe('max_ticks')
+  })
+
+  it('空文本得到空数组', () => {
+    expect(parseRulePoolJsonl('')).toEqual([])
+    expect(parseRulePoolJsonl('\n \n')).toEqual([])
+  })
+})
+
+describe('aggregateRulePool', () => {
+  it('总计与逐关聚合（含种子数、超时、基地毁）', () => {
+    const agg = aggregateRulePool(POOL)
+    expect(agg.stageCount).toBe(2)
+    expect(agg.seeds).toBe(2)
+    expect(agg.totals).toMatchObject({
+      games: 4,
+      wins: 3,
+      kills: 63,
+      hits: 160,
+      shots: 340,
+      beHits: 6,
+      damage: 600,
+      ticksSum: 5100,
+      timeouts: 1,
+      gameovers: 0,
+      baseDown: 1,
+      lifeLoss: 0,
+    })
+    expect(agg.stages.map((s) => s.name)).toEqual(['Alpha', 'Beta'])
+    expect(agg.stages[0]).toMatchObject({ index: 0, games: 2, wins: 2, baseDown: 1, kills: 38 })
+    expect(agg.stages[1]).toMatchObject({ index: 1, games: 2, wins: 1, timeouts: 1 })
+  })
+
+  it('stageId 缺席时按 id % stageCount 归关，关名缺省为「第 N 关」', () => {
+    const rows = [
+      row({ id: 0, stageId: undefined, stageName: undefined }),
+      row({ id: 1, stageId: undefined, stageName: undefined }),
+      row({ id: 2, stageId: undefined, stageName: undefined }),
+    ]
+    const agg = aggregateRulePool(rows, { stageCount: 3 })
+    expect(agg.stageCount).toBe(3)
+    expect(agg.stages.map((s) => s.name)).toEqual(['第 1 关', '第 2 关', '第 3 关'])
+    expect(agg.totals.games).toBe(3)
+  })
+
+  it('baseAlive 缺席不计入基地毁', () => {
+    const rows = [row({ id: 0, baseAlive: undefined }), row({ id: 1, baseAlive: 1 })]
+    expect(aggregateRulePool(rows).totals.baseDown).toBe(0)
+  })
+
+  it('终局三分类互斥：拆家（baseAlive=0）/ 命尽（gameover 且基地尚在）/ 超时', () => {
+    const rows = [
+      row({ id: 0, outcome: 'gameover', win: false, cleared: false, baseAlive: 0 }),
+      row({ id: 1, outcome: 'gameover', win: false, cleared: false, baseAlive: 1 }),
+      row({ id: 2, outcome: 'max_ticks', win: false, cleared: false, baseAlive: 1 }),
+      row({ id: 3, outcome: 'stage_clear', win: true, baseAlive: 1 }),
+    ]
+    const t = aggregateRulePool(rows).totals
+    expect(t.baseDown).toBe(1) // 拆家
+    expect(t.lifeLoss).toBe(1) // 命尽
+    expect(t.timeouts).toBe(1)
+    expect(t.gameovers).toBe(2) // = 拆家 + 命尽
+    expect(t.wins + t.timeouts + t.lifeLoss + t.baseDown).toBe(t.games)
+  })
+})
+
+describe('diffRulePools', () => {
+  it('按 id 配对，分出 lost / gained，lost 在前', () => {
+    const baseline = POOL.map((r) =>
+      r.id === 1
+        ? { ...r, win: true, outcome: 'stage_clear' }
+        : r.id === 2
+          ? { ...r, win: false, outcome: 'gameover' }
+          : r,
+    )
+    const flips = diffRulePools(POOL, baseline, 2)
+    expect(flips.map((f) => [f.id, f.kind])).toEqual([
+      [1, 'lost'],
+      [2, 'gained'],
+    ])
+    expect(flips[0]).toMatchObject({
+      stageIndex: 1,
+      stageName: 'Beta',
+      seed: 1,
+      refOutcome: 'stage_clear',
+      curOutcome: 'max_ticks',
+    })
+  })
+
+  it('基线缺局/多局不影响其余配对', () => {
+    const flips = diffRulePools(POOL, [POOL[0]!, POOL[1]!], 2)
+    expect(flips).toHaveLength(0)
+  })
+})
+
+describe('buildRulePoolHtml', () => {
+  const meta = {
+    label: 'g-test',
+    course: 'classic35',
+    difficulty: 'hard',
+    seed0: 43895720,
+    source: 'tmp/rule-hard-test.jsonl',
+    generatedAt: '2026-12-22T00:00:00.000Z',
+  }
+
+  it('渲染总体概览与逐关表；无基线时不出现翻转区', () => {
+    const html = buildRulePoolHtml(POOL, meta)
+    expect(html).toContain('Rule AI 满池仿真报告 — g-test')
+    expect(html).toContain('2 关 × 2 种子 = 4 局')
+    expect(html).toContain('3/4（75.0%）')
+    expect(html).toContain('Alpha')
+    expect(html).toContain('Beta')
+    expect(html).toContain('47.1%') // 命中率 160/340
+    expect(html).toContain(
+      '<th title="outcome=gameover 且 baseAlive=1：命数耗尽、基地尚在">命尽</th>',
+    )
+    expect(html).toContain('<th title="baseAlive=0：基地被打掉">拆家</th>')
+    expect(html).toContain('<div class="statL">命尽</div>')
+    expect(html).toContain('<div class="statL">拆家</div>')
+    expect(html).not.toContain('败局')
+    expect(html).not.toContain('基地毁')
+    expect(html).not.toContain('sec-flips')
+    expect(html).not.toContain('基线对比')
+  })
+
+  it('关名做 HTML 转义', () => {
+    const html = buildRulePoolHtml([row({ id: 0, stageId: 2000, stageName: '<img src=x>' })], meta)
+    expect(html).toContain('&lt;img src=x&gt;')
+    expect(html).not.toContain('<img src=x>')
+  })
+
+  it('给出基线时渲染翻转区与指标 Δ', () => {
+    // id1 负翻转；id2 / id3 新胜 ⇒ 净 +1
+    const baseline = POOL.map((r) => {
+      if (r.id === 1) return { ...r, win: true, outcome: 'stage_clear' }
+      if (r.id === 2 || r.id === 3) return { ...r, win: false, outcome: 'gameover' }
+      return r
+    })
+    const html = buildRulePoolHtml(POOL, { ...meta, baseline, baselineLabel: 'bf-abc' })
+    expect(html).toContain('基线对比（逐局翻转）')
+    expect(html).toContain('负翻转 <b class="down">1</b>')
+    expect(html).toContain('新胜 <b class="up">2</b>')
+    expect(html).toContain('净 <b class="up">+1</b>')
+    expect(html).toContain('badge lost')
+    expect(html).toContain('badge gained')
+    // 末列「导出录像命令」：按钮携带该局的一键复制命令（同 runEvalOne 链路）
+    expect(html).toContain('<th>导出录像命令</th>')
+    expect(html).toContain(
+      'data-cmd="bun tools/sim/export-eval-game.ts --policy rule --stage 1 --seed 1 --difficulty hard --replay reports/replays"',
+    )
+    expect(html).toContain('navigator.clipboard.writeText')
+  })
+
+  it('空池不抛错并给出占位', () => {
+    const html = buildRulePoolHtml([], meta)
+    expect(html).toContain('无数据')
+    expect(html).toContain('0/0')
+  })
+})
+
+describe('buildHtml（既有 God AI 扫描回归）', () => {
+  it('共享 CSS/排序 JS 抽取后输出仍完整', () => {
+    const stageAgg = { wins: 1, killsSum: 2, baseDestroyed: 0, gameovers: 0, timeouts: 0, total: 2 }
+    const aggs: DiffAgg[] = [
+      {
+        name: 'hard',
+        stages: STAGES.map(() => ({ ...stageAgg })),
+        wins: STAGES.length,
+        killsSum: STAGES.length * 2,
+        baseDestroyed: 0,
+        gameovers: 0,
+        timeouts: 0,
+        total: STAGES.length * 2,
+        wallMs: 1,
+      },
+    ]
+    const html = buildHtml(aggs, [0], { seedsCount: 2, maxTicks: 36000 }, [], { modeSuffix: '' })
+    expect(html).toContain('God AI 胜率扫描报告')
+    expect(html).toContain('.grid{display:grid;grid-template-columns:repeat(1,1fr);gap:16px}')
+    expect(html).toContain('makeSortable')
+    expect(html).toContain('sort-asc')
+    expect(html).not.toContain('__GRID_COLS__')
+  })
+})

@@ -223,6 +223,7 @@ bun tools/sim/rule-pool-debug.ts rerun --ref tmp/rule-hard-<baseline>.jsonl \
 - 与基线做**逐局配对**比较：胜/负翻转数、`gameover`、`baseAlive`、玩家死亡、平均 ticks/kills/playerDamageTaken。
 - 验收：胜局数 ≥ 基线（例：`1688/2100` vs `1620/2100`）。
 - 仅在门 B 净胜后跑；耗时约 2~4 分钟，按 AGENTS 用后台跑；**跑的过程中不要改 `src/`**。否则 worker 加载的代码版本不一致，结果作废。
+- 跑完这条 jsonl 就是 §6 第 5 步 HTML 报告的输入：commit 后用 `tools/sim/rule-pool-report.ts --cur <本次jsonl> --baseline <基线jsonl>` 出一页报告（也可先出报告再看翻转）。
 
 ---
 
@@ -271,9 +272,20 @@ bun tools/sim/rule-pool-debug.ts rerun --ref tmp/rule-hard-<baseline>.jsonl \
    - commit hash + 标题、日期；
    - 本次 2100 局胜局数/胜率（`--seed0 43895720 --games 2100` 口径）；
    - 相对上一基线的翻转数（WL / LW 与净胜局数）；
-   - 各局结果 jsonl 路径（如 `tmp/rule-hard-<tag>.jsonl`）。
+   - 各局结果 jsonl 路径（如 `tmp/rule-hard-<tag>.jsonl`）——**同一条 jsonl 也是第 5 步 HTML 报告的输入**。
    - 账本和 jsonl 都放 `tmp/`、**不进 git 仓库、随时可能被清理**；若被清理，下次需要时重跑 2100 局仿真并补记（见 §1 第 0 条）。
-5. **汇报要诚实**：只报告实际跑过的命令和观察到的结果；没跑过的（如其它设备 UI）明确说未验证。
+5. **commit 后生成满池 2100 局 HTML 报告**（2026-12-22 用户口径）：commit 落地后，用本次满池 jsonl + 上一基线 jsonl 生成一页 HTML 报告（总体概览、逐关表现、对基线的逐局翻转：负翻转/新胜/净胜），随汇报附上：
+   ```bash
+   bun tools/sim/rule-pool-report.ts \
+     --cur tmp/rule-hard-<tag>.jsonl \
+     --baseline tmp/rule-hard-<baseline>.jsonl \
+     --course classic35 --difficulty hard --seed0 43895720 \
+     --label "<commit-short> <变更说明>"
+   ```
+   - **只读 jsonl、不跑仿真**（聚合/翻转逻辑在 `tools/sim/report-html.ts`）。
+   - 输出统一 `reports/html/rule-pool-<commit>.html`：**文件名带 git commit short hash**（缺省取 `git rev-parse --short HEAD`，可用 `--commit` 显式覆盖；`--out` 可整体改写路径）；这样报告不受 `tmp/` 清理影响，且一眼对上代码版本。
+   - `--label` 缺省为 jsonl 文件名；无基线可省略 `--baseline`，此时报告不含「基线对比」卡片。
+6. **汇报要诚实**：只报告实际跑过的命令和观察到的结果；没跑过的（如其它设备 UI）明确说未验证。
 
 ---
 
@@ -301,6 +313,7 @@ bun tools/sim/rule-pool-debug.ts rerun --ref tmp/rule-hard-<baseline>.jsonl \
 - [ ] `bun run check` 绿 + `bun run build` 绿 + `bun fmt` 过
 - [ ] 已按 Rule AI 归档规则落测试 / `docs/rule-ai-decisions.md` / progress，并写 memory 日志；未 commit/push
 - [ ] commit 时已在 `tmp/rule-ai-pool-history.md` 追加本次 2100 局胜率、翻转数与结果 jsonl 路径（tmp 不进 git）
+- [ ] commit 后已用 `tools/sim/rule-pool-report.ts --cur <本次jsonl> --baseline <基线jsonl>` 生成满池 HTML 报告到 `reports/html/rule-pool-<commit>.html`（文件名带 commit hash），并随汇报附上路径
 
 ---
 
@@ -382,3 +395,4 @@ heredoc / 内联引号 / `$(cat <<EOF)`——解析器会先抛错或静默改�
 | `tools/sim/rule-pool-debug.ts` | `flips` 负翻转严重度排序、`trace` 单局逐 tick Rule AI 行为 trace、`rerun` 翻转局缓存与净胜判定 |
 | `tools/sim/export-eval-game.ts` | `runEvalOne` 可选 `ruleTrace` 钩子 + `runRuleTraceOne` 单局 trace 入口（不影响默认评估） |
 | `tools/sim/eval-course-ckpt.ts` | `--ids`/`--ids-file` 只跑指定 game id；`--reuse-jsonl` 满池复用已跑翻转局并合并输出 |
+| `tools/sim/rule-pool-report.ts` | commit 后把满池 jsonl（可选基线 jsonl）渲染成 HTML 报告，默认输出 `reports/html/rule-pool-<commit>.html`（文件名带 commit hash）；聚合/翻转逻辑在 `tools/sim/report-html.ts` |
