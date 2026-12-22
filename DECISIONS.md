@@ -10825,3 +10825,29 @@ classic **0.7284** / 88% · chaos **0.4692** / 64%（上一钉 0.4858/0.7183/0.4
 **被否决**：保留双扣只在第二扣补救援（船期仍 10s、根因不修）；按旧 replay 版本分流双扣（留待需要时
 再做 replay epoch 兼容）。**验证**：`bun run check` 3483 pass / 9 skip / 0 fail、`bun run build` 绿、
 `bun run freeze:check` 绿。
+
+## §2026-12-21-explain-slow-cleanup（explain 报告：slow uses 299→274、warn 42→39）
+
+**背景**：用户指令「处理 `bun compile --explain=json tools/sim/eval-course-ckpt.ts` 报告的问题，
+先 slow 再 warn 最后 note」。先清 `uses` 最多的 warn 根因，再回退无指标收益的试验。
+
+**保留的修复（行为逐字节不变）**：
+1. `tools/sim/eval-course-ckpt.ts`：`LabelAgg` 是数字字段 + `known/outcomes` 对象的混合形状，
+   `a[k]` 动态索引触发 other-value（7 slow uses）。改用 `aggMeanSum/addAggMean` 显式 switch，
+   warn 42→41、uses −7。
+2. `sampler/codehash-files.ts`：`readFileSync` 结果 `String(...)` 一次；`readdirSync` 的 Dirent
+   复制成 `{ name, isDir, isLink }` 自有字面量。去 builtin-result（15 uses），warn 41→40。
+3. `src/ai/god/DecisionCore.ts`：`orderedCandidates` 的 `base.slice().sort(...)` 改
+   push 复制 + 原地 sort（同序同结果），去 exposed-object（3 uses），warn 40→39。
+4. `src/game/TankFactory.ts`：`genId` 改从 `./ids` 导入、`World` 改 `import type`，
+   断开 World↔TankFactory 运行时循环（note −2，无行为变化）。
+
+**已试验并回退（无指标收益/反而变差）**：branchCounts 显式 switch、决策状态 capture/restore
+显式字段化、controlledTank 回调改 spec+方法（warn 仅从 GodAIInput 挪到 drive.ts）、
+obs-encoder 手动填 255、`goal-mask` 拆分 `.fill`（warn 42→44 同前轮结论）、NNInput 决策状态显式化、
+goal-runtime 去 `as unknown as` 强转——warn 总数不变，属编译器归因噪声。
+
+**剩余 39 warn 构成**：missing-field 33、other-value 3、exposed-object 1（World）、changed-shape 1
+（params spread）、builtin-result 1（goal-mask `.fill`）；note 2601 为信息性。
+**验证**：`bun run check` 3466 pass / 36 skip / 0 fail；`bun run build` 绿；定向 decision-core /
+eval-course-ckpt / godai-decision-state 17 pass；sampler codehash 2 pass。

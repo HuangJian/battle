@@ -181,7 +181,7 @@ async function main(): Promise<void> {
       (only.size > 0 ? ` only=${tasks.length}` : ''),
   )
   const pool = new WorkerPool<GateTask, GateRow>(
-    new URL('./eval-option-low-gate-worker.ts', import.meta.url).href,
+    () => new Worker(new URL('./eval-option-low-gate-worker.ts', import.meta.url).href),
     workers,
     'option-low-gate',
   )

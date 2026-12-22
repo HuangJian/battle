@@ -201,7 +201,7 @@ async function main(): Promise<void> {
     rows = tasks.map((t) => runHumanGoalTask(t))
   } else {
     const pool = new WorkerPool<HumanGoalTask, HumanGoalRow>(
-      new URL('./human-goal-game-worker.ts', import.meta.url).href,
+      () => new Worker(new URL('./human-goal-game-worker.ts', import.meta.url).href),
       args.jobs,
       'human-goal-game',
     )

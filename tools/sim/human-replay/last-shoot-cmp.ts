@@ -66,7 +66,7 @@ for (let g = 0; g < Math.min(games, lines.length); g++) {
 }
 
 const pool = new WorkerPool<CmpTask, { id: number; row: CmpRow | null }>(
-  new URL('./last-shoot-cmp-worker.ts', import.meta.url).href,
+  () => new Worker(new URL('./last-shoot-cmp-worker.ts', import.meta.url).href),
   jobs,
   'last-shoot-cmp',
 )

@@ -22,7 +22,7 @@ const WORKER_URL = new URL('./sim-worker.ts', import.meta.url).href
 
 export class SimWorkerPool extends WorkerPool<SimTask, SimTaskResult> {
   constructor(size: number = defaultWorkerCount()) {
-    super(WORKER_URL, size, 'sim-worker')
+    super(() => new Worker(WORKER_URL), size, 'sim-worker')
   }
 }
 

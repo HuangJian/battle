@@ -64,7 +64,7 @@ export function collectCodeHashEntries(
   const out: { relPath: string; content: Buffer }[] = []
   let text = ''
   try {
-    text = fs.readFileSync(manifestPath, 'utf8')
+    text = String(fs.readFileSync(manifestPath, 'utf8'))
   } catch {
     return out
   }
@@ -92,12 +92,18 @@ export function collectCodeHashEntries(
     out.push({ relPath: path.relative(REPO_ROOT, p), content })
   }
   const walk = (dir: string): void => {
-    let entries: fs.Dirent[]
+    const entries: { name: string; isDir: boolean; isLink: boolean }[] = []
     try {
       const raw = fs.readdirSync(dir, { withFileTypes: true })
-      // 复制进自有数组：AOT 编译器不信任 readdirSync 的 builtin 返回形状。
-      entries = []
-      for (let i = 0; i < raw.length; i++) entries.push(raw[i])
+      // 复制进自有字面量：AOT 编译器不信任 readdirSync 的 builtin 返回形状。
+      for (let i = 0; i < raw.length; i++) {
+        const e = raw[i]
+        entries.push({
+          name: String(e.name),
+          isDir: Boolean(e.isDirectory()),
+          isLink: Boolean(e.isSymbolicLink()),
+        })
+      }
     } catch {
       return // 目录不存在（旧版 existsSync 守卫同义）
     }
@@ -105,8 +111,8 @@ export function collectCodeHashEntries(
       if (isSkippedCodeHashDir(e.name)) continue
       const p = path.join(dir, e.name)
       // 符号链接按旧语义跟随（旧版 statSync 会解引用，dirent 不会）
-      let isDir = e.isDirectory()
-      if (!isDir && e.isSymbolicLink()) {
+      let isDir = e.isDir
+      if (!isDir && e.isLink) {
         try {
           isDir = fs.statSync(p).isDirectory()
         } catch {

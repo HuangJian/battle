@@ -67,15 +67,19 @@ export class WorkerPool<TTask extends { id: number }, TResult extends { id: numb
   readonly size: number
 
   constructor(
-    /** URL of the worker script (new URL('./x-worker.ts', import.meta.url).href). */
-    private readonly workerUrl: string,
+    /**
+     * Creates one worker (e.g. `() => new Worker(new URL('./x-worker.ts', import.meta.url).href)`).
+     * Must stay a factory: AOT's static analyzer needs to see the literal `new Worker(...)`
+     * at the call site to bundle the worker entry.
+     */
+    private readonly spawnWorker: () => Worker,
     size: number = defaultWorkerCount(),
     /** Label used in error messages (e.g. 'sim-worker'). */
     private readonly label = 'worker',
   ) {
     this.size = Math.max(1, size)
     for (let i = 0; i < this.size; i++) {
-      this.workers.push(new Worker(this.workerUrl))
+      this.workers.push(this.spawnWorker())
     }
   }
 
