@@ -19,7 +19,7 @@ import {
   SMALL_EXPLOSION_MS,
   BIG_EXPLOSION_MS,
 } from '../constants'
-import { stageClearScore } from '../config/score'
+import { stageClearScore, STAGE_KILL_DUEL_BONUS } from '../config/score'
 import { genId } from './World'
 import type { Tank } from '../types'
 import type { World } from './World'
@@ -214,6 +214,22 @@ export class EffectsSystem {
   }
 
   /**
+   * Stage-clear duel bonus: with a second player in the fight, the higher
+   * per-stage kill count earns STAGE_KILL_DUEL_BONUS in its OWN pool.
+   * Ties earn nothing; solo play has no duel and no bonus.
+   */
+  private awardKillDuelBonus(w: World): void {
+    if (!w.coop && !w.spectateDual) return
+    if (w.killCountP1 === w.killCountP2) return
+    const winner: 1 | 2 = w.killCountP1 > w.killCountP2 ? 1 : 2
+    // Do NOT credit the pool yet: the medal animation runs for 5s and the
+    // host settles the bonus via `world.settleDuelBonus()` when it finishes,
+    // so the score visibly counts up at that moment.
+    w.pendingDuelBonus = { winner, amount: STAGE_KILL_DUEL_BONUS }
+    w.pushEvent({ type: 'duel_bonus', winner, amount: STAGE_KILL_DUEL_BONUS })
+  }
+
+  /**
    * Stage clear — all (non-extra) enemies defeated. Accompanying "balance"
    * enemies (isExtra) are outside the per-stage count and must NOT block
    * stage clear (§31 Phase 2). Opens the bonus-collection window when
@@ -233,7 +249,8 @@ export class EffectsSystem {
           : STAGE_CLEAR_DELAY_MS
         w.pickupWindowTimer = 0
         w.pickupWindowEntered = false
-        w.score += stageClearScore(w.stageIndex, w.rules)
+        w.addPlayerScore(stageClearScore(w.stageIndex, w.rules))
+        this.awardKillDuelBonus(w)
         w.pushEvent({ type: 'stage_clear', stage: w.stageIndex })
         return
       }
@@ -259,7 +276,8 @@ export class EffectsSystem {
         w.state = 'stageclear'
         w.stageClearTimer = POWERUP_PICKUP_END_DELAY_MS
         w.pickupWindowEntered = false
-        w.score += stageClearScore(w.stageIndex, w.rules)
+        w.addPlayerScore(stageClearScore(w.stageIndex, w.rules))
+        this.awardKillDuelBonus(w)
         w.pushEvent({ type: 'stage_clear', stage: w.stageIndex })
         return
       }

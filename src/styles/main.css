@@ -176,12 +176,20 @@ body {
    share the same row order (title → SCORE → LIVES → STAR → shield slot)
    so 1UP and 2UP align symmetrically.
    ================================================================ */
+/* The middle row is exactly the framed canvas, centered by .game-wrapper.
+   Player panels hang outside it (absolutely positioned), so their presence
+   never shifts the canvas or its size. */
 .play-row {
+  position: relative;
   display: flex;
   align-items: stretch;
 }
 
 .hud-side {
+  position: absolute;
+  /* Reach up exactly one HUD bar so the panel tops align with the HUD top. */
+  top: calc(-1 * var(--hud-h, 0px));
+  bottom: 0;
   flex: 0 0 124px;
   width: 124px;
   display: flex;
@@ -207,14 +215,21 @@ body {
   visibility: visible;
 }
 
+/* P2 panel is removed from layout entirely when no partner exists. */
+.hud-side[hidden] {
+  display: none;
+}
+
 /* Seams share the game-container border: drop the inner edge, round only
    the outer bottom corner so the row reads as one frame. */
 .hud-side-left {
+  right: 100%;
   border-right: none;
   border-radius: 0 0 0 var(--radius);
 }
 
 .hud-side-right {
+  left: 100%;
   border-left: none;
   border-radius: 0 0 var(--radius) 0;
 }
@@ -306,6 +321,92 @@ body {
 
 .buff-frenzy {
   color: var(--theme-accent-secondary);
+}
+
+/* Stage kill strip — pinned to the panel's very bottom with its label. */
+.hud-side-kills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+.hud-side-kills-label {
+  width: 100%;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  color: var(--theme-text-muted);
+}
+
+.hud-side-kill-icon {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+
+.hud-side-kills-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  width: 100%;
+}
+
+.hud-kill-entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.hud-kill-entry.is-empty {
+  opacity: 0.35;
+}
+
+.hud-kill-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--theme-text-secondary);
+}
+
+/* Stage-clear duel bonus: medal flies from the playfield to the winner's
+   SCORE row — a body-level fixed element driven by WAAPI (PlayerHud). */
+.hud-duel-medal {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 16px;
+  pointer-events: none;
+  /* Near-solid plate so it never blends with the field/labels behind it. */
+  background: color-mix(in srgb, var(--theme-accent-primary) 26%, var(--theme-panel-bg));
+  border: 2px solid var(--theme-accent-primary);
+  border-radius: 12px;
+  box-shadow:
+    0 0 22px color-mix(in srgb, var(--theme-accent-primary) 55%, transparent),
+    inset 0 0 10px color-mix(in srgb, var(--theme-accent-primary) 30%, transparent);
+  will-change: transform, opacity;
+}
+
+.hud-medal-badge {
+  font-size: 28px;
+  line-height: 1;
+  color: var(--theme-accent-primary);
+  text-shadow: 0 0 10px color-mix(in srgb, var(--theme-accent-primary) 80%, transparent);
+}
+
+.hud-medal-amount {
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  color: var(--theme-text-primary);
 }
 
 /* Super inventory sits below its own hairline, same row rhythm as above. */
@@ -1615,6 +1716,11 @@ body.theme-modern .ui-menu {
   .hud-enemy-icon {
     width: 20px;
     height: 20px;
+  }
+
+  .hud-side-kill-icon {
+    width: 14px;
+    height: 14px;
   }
 
   /* Keep both side panels usable on narrow windows instead of starving the

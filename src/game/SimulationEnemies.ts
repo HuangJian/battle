@@ -64,7 +64,6 @@ export class EnemiesSystem {
    */
   activateGuard(p: Tank): void {
     const w = this.d.world
-    if (w.guardStock <= 0) return
 
     let activeGuards = 0
     for (const a of w.allies) {
@@ -72,7 +71,7 @@ export class EnemiesSystem {
     }
     const extraCount = activeGuards === 0 ? 1 : 2
 
-    w.guardStock--
+    // Stock consumption (own pool, then partner share) happens in the caller.
     this.spawnGuard(p)
     for (let i = 0; i < extraCount; i++) this.spawnAccompanyingEnemy(p)
   }
@@ -510,9 +509,14 @@ export class EnemiesSystem {
    */
   triggerSacrificeAoE(player: Tank): void {
     const w = this.d.world
-    if (w.sacrificeStock <= 0) return
-
-    const radiusCells = SACRIFICE_BASE_RADIUS_CELLS + (w.sacrificeStock - 1)
+    const isP2 = player === w.player2
+    let stock = w.superStock('sacrifice', isP2)
+    if (stock <= 0) {
+      // Own pool empty: borrow one shared unit from the partner (>3 rule).
+      if (!w.consumeSuperItem('sacrifice', isP2)) return
+      stock = 1
+    }
+    const radiusCells = SACRIFICE_BASE_RADIUS_CELLS + (stock - 1)
     const radiusPx = radiusCells * CELL
     const cx = player.x + player.w / 2
     const cy = player.y + player.h / 2
@@ -527,7 +531,8 @@ export class EnemiesSystem {
         t.alive = false
         w._needsCleanup = true
         this.d.effects.createExplosion(t.x + t.w / 2, t.y + t.h / 2, 'big')
-        recordEnemyKill(w, t)
+        // Route the blast's kills to the sacrificing player's own pool.
+        recordEnemyKill(w, t, { toScore2: player === w.player2 })
         w.pushEvent({ type: 'tank_destroyed', tank: t, by: 'player' })
       }
     }
@@ -536,7 +541,7 @@ export class EnemiesSystem {
     destroyBrickAoE(w, cx, cy, radiusPx)
 
     this.d.effects.createExplosion(cx, cy, 'big')
-    w.sacrificeStock = 0
+    w.setSuperStock('sacrifice', isP2, 0)
   }
 
   // ================================================================

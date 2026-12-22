@@ -198,6 +198,8 @@ export class Game {
     this.presentation.ui.onSpectateTakeover = () => this.takeOverFromSpectate()
     // HUD "P Resume" keychip — mouse equivalent of the keyboard pause toggle.
     this.presentation.ui.onResumeClick = () => this.resumeFromPause()
+    // Duel bonus settles only once its medal animation has finished.
+    this.presentation.ui.onDuelBonusSettled = () => this.world.settleDuelBonus()
 
     // Reflect the persisted Performance Mode in the UI (DPR is already applied
     // via the PresentationLayer constructor; here we set the render-FPS cap

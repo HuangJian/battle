@@ -54,6 +54,9 @@ export interface SpawnEntry {
   spawnIndex: number
 }
 
+/** Super power-ups that live in a per-player inventory (DECISIONS.md §31). */
+export type SuperItemKind = 'guard' | 'frenzy' | 'sacrifice' | 'rewind'
+
 /**
  * World — the complete runtime game state.
  * No hidden state outside this object.
@@ -114,6 +117,13 @@ export class World {
   state: GameState
   score: number
   score2: number // Lie-Back-Win-Mode: God AI score (Q1: separate scoring)
+  /**
+   * Parallel P1 score read ONLY by the `dropOnScoreMilestone` drop rule.
+   * Mirrors every point that historically landed in `score` — including
+   * bomb / mine area-effect points that are hidden from the visible pool —
+   * so the drop economy (and deterministic trajectories) stay frozen.
+   */
+  dropMilestoneScore: number
   lives: number
   lives2: number // Lie-Back-Win-Mode: God AI lives
   playerLevel: number
@@ -121,6 +131,27 @@ export class World {
   highScore: number
   /** Enemies destroyed by the player this run (snapshot metadata). */
   killCount: number
+  /**
+   * Per-player stage kill counts (P1 / P2). Reset on every stage load and
+   * compared at stage clear: the higher count earns the duel bonus
+   * (`STAGE_KILL_DUEL_BONUS`) in its own score pool. Snapshot-safe.
+   */
+  killCountP1: number
+  killCountP2: number
+  /**
+   * Stage-clear duel bonus waiting for its medal animation before landing in
+   * the winner's pool. Set at stage clear, consumed by `settleDuelBonus()`
+   * when the HUD medal finishes. Snapshot-safe.
+   */
+  pendingDuelBonus: { winner: 1 | 2; amount: number } | null
+
+  /**
+   * Kinds of the enemies each player killed THIS stage, in kill order.
+   * Drives the per-panel icon strip; bomb / mine kills are excluded.
+   * Snapshot-safe.
+   */
+  stageKillsP1: TankKind[]
+  stageKillsP2: TankKind[]
   /** Total gameplay time this run (ms) — advanced only while playing. */
   playTimeMs: number
 
@@ -308,6 +339,15 @@ export class World {
   empTimer: number
   /** Rewind stock: number of 时光宝盒 items in inventory. */
   rewindStock: number
+  /**
+   * P2's OWN super-item inventory (Lie-Back-Win / dual supervise). The four
+   * `*Stock` fields above are P1's. Each player uses their own first; a
+   * partner holding MORE than 3 may share one unit with an empty partner.
+   */
+  guardStock2: number
+  frenzyStock2: number
+  sacrificeStock2: number
+  rewindStock2: number
   /** Signal flag: set by Simulation.activateRewind, consumed by Game.ts to
    *  trigger RecoveryController.beginManualRewind(). Cleared by Game.ts.
    *  Lives on the World (no hidden state outside it — AGENTS §2.2). */
@@ -338,11 +378,17 @@ export class World {
     this.state = 'menu'
     this.score = 0
     this.score2 = 0
+    this.dropMilestoneScore = 0
     this.lives = START_LIVES
     this.lives2 = 0
     this.playerLevel = 0
     this.playerLevel2 = 0
     this.killCount = 0
+    this.killCountP1 = 0
+    this.killCountP2 = 0
+    this.stageKillsP1 = []
+    this.stageKillsP2 = []
+    this.pendingDuelBonus = null
     this.playTimeMs = 0
     this.highScore = this.loadHighScore()
     this.freezeTimer = 0
@@ -386,6 +432,11 @@ export class World {
     this.fenceRevertAll = false
     this.empTimer = 0
     this.rewindStock = 0
+    // P2's own super inventory starts empty too.
+    this.guardStock2 = 0
+    this.frenzyStock2 = 0
+    this.sacrificeStock2 = 0
+    this.rewindStock2 = 0
     this.rewindPending = false
     this.mines = []
   }
@@ -461,6 +512,7 @@ export class World {
     this.theme = THEMES[themeKey] ?? THEMES[DEFAULT_THEME]
     this.score = 0
     this.score2 = 0
+    this.dropMilestoneScore = 0
     this.lives = this.difficulty.startLives
     this.lives2 = 0
     this.playerLevel = this.difficulty.playerStartLevel
@@ -471,6 +523,7 @@ export class World {
     // spawning P2, so this just makes the initial run-start consistent with them.
     this.playerLevel2 = this.difficulty.playerStartLevel
     this.killCount = 0
+    // Per-stage duel counters are reset in loadStageData (called below).
     this.playTimeMs = 0
     this.coop = false
     this.spectate = false
@@ -482,6 +535,11 @@ export class World {
     this.guardStock = 0
     this.frenzyStock = 0
     this.sacrificeStock = 0
+    // P2's own inventory too.
+    this.guardStock2 = 0
+    this.frenzyStock2 = 0
+    this.sacrificeStock2 = 0
+    this.rewindStock2 = 0
     this.loadStage(startStage)
   }
 
@@ -519,6 +577,14 @@ export class World {
 
     this.stageIndex = index
     this.enemiesSpawned = 0
+    // Edge guard: if a snapshot restore landed mid-animation, the pending
+    // bonus' medal is gone — pay it out now instead of dropping it.
+    this.settleDuelBonus()
+    // Per-stage duel counters: fresh comparison for the new stage.
+    this.killCountP1 = 0
+    this.killCountP2 = 0
+    this.stageKillsP1 = []
+    this.stageKillsP2 = []
     // Gap A (plan/God-AI-Curriculum §3): respect per-stage enemy count.
     this.enemiesTotal = stage.enemyCount ?? ENEMIES_PER_STAGE
     this.enemiesRemaining = this.enemiesTotal
@@ -708,6 +774,80 @@ export class World {
    *
    * @param playerSlot Which player tank is being created (1 = P1, 2 = P2/God AI).
    */
+  // ---- Per-player super-item inventory (DECISIONS.md §31) ----
+
+  /** A player's OWN stock of a super item (`player2=false` → P1). */
+  superStock(kind: SuperItemKind, player2 = false): number {
+    if (kind === 'guard') return player2 ? this.guardStock2 : this.guardStock
+    if (kind === 'frenzy') return player2 ? this.frenzyStock2 : this.frenzyStock
+    if (kind === 'sacrifice') return player2 ? this.sacrificeStock2 : this.sacrificeStock
+    return player2 ? this.rewindStock2 : this.rewindStock
+  }
+
+  /** Adjust a player's stock by `delta` (pickup = +1, use = -1). */
+  addSuperStock(kind: SuperItemKind, player2: boolean, delta: number): void {
+    if (kind === 'guard') {
+      if (player2) this.guardStock2 += delta
+      else this.guardStock += delta
+    } else if (kind === 'frenzy') {
+      if (player2) this.frenzyStock2 += delta
+      else this.frenzyStock += delta
+    } else if (kind === 'sacrifice') {
+      if (player2) this.sacrificeStock2 += delta
+      else this.sacrificeStock += delta
+    } else {
+      if (player2) this.rewindStock2 += delta
+      else this.rewindStock += delta
+    }
+  }
+
+  /** Overwrite a player's stock (sacrifice consumes its whole pool). */
+  setSuperStock(kind: SuperItemKind, player2: boolean, value: number): void {
+    this.addSuperStock(kind, player2, value - this.superStock(kind, player2))
+  }
+
+  /**
+   * Consume one super item for `player2`: their OWN stock first. When they
+   * have none, a partner holding MORE THAN 3 shares exactly one unit (the
+   * partner keeps at least 3), so an empty player can still use the item.
+   * Returns whether a unit was consumed.
+   */
+  consumeSuperItem(kind: SuperItemKind, player2 = false): boolean {
+    if (this.superStock(kind, player2) > 0) {
+      this.addSuperStock(kind, player2, -1)
+      return true
+    }
+    if (this.superStock(kind, !player2) > 3) {
+      this.addSuperStock(kind, !player2, -1)
+      return true
+    }
+    return false
+  }
+
+  /** Credit P1's visible pool AND the drop-milestone mirror. */
+  addPlayerScore(points: number): void {
+    this.score += points
+    this.dropMilestoneScore += points
+  }
+
+  /** Credit the hidden drop-milestone mirror (area-effect kills etc.). */
+  addMilestoneScore(points: number): void {
+    this.dropMilestoneScore += points
+  }
+
+  /**
+   * Land a pending duel bonus into the winner's pool. Called by the host once
+   * the HUD medal animation has finished, so the score visibly counts up at
+   * that moment rather than before it.
+   */
+  settleDuelBonus(): void {
+    const p = this.pendingDuelBonus
+    if (!p) return
+    this.pendingDuelBonus = null
+    if (p.winner === 1) this.addPlayerScore(p.amount)
+    else this.score2 += p.amount
+  }
+
   createTank(kind: TankKind, x: number, y: number, dir: Direction, playerSlot = 1): Tank {
     return createTank(this, kind, x, y, dir, playerSlot)
   }

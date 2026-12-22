@@ -25,6 +25,7 @@ import { rollSpeedJitter, spawnBulletSpeedPxPerTick } from '../config/speed'
 import { hasStarPerk } from '../config/rules'
 import { nextFireIntervalMs } from '../config/fire-rate'
 import { recordEnemyKill } from './KillPipeline'
+import { killerIsP2 } from './killCredit'
 import { genId } from './World'
 import { snap, aabb } from '../utils/helpers'
 import type { Bullet, Tank, TerrainType } from '../types'
@@ -744,7 +745,8 @@ export class CombatSystem {
       w.pushEvent({ type: 'tank_destroyed', tank, by: 'enemy', byId: bullet.ownerId })
     } else {
       // Lie-Back-Win-Mode Q1: route kill score to the shooter's pool.
-      const isGodKill = w.coop && bullet.ownerId === w.player2?.id
+      // Co-op AND dual supervise both have a P2 whose kills feed score2.
+      const isGodKill = killerIsP2(w, bullet.ownerId)
       // Accompanying "balance" enemies (isExtra) are outside the per-stage
       // 20-enemy count, so they never decrement enemiesRemaining / block
       // stage clear — but they still count as a normal kill for score
@@ -801,11 +803,13 @@ export class CombatSystem {
         drops.push({ x: tank.x, y: tank.y })
       }
       // Score milestone: every `dropOnScoreMilestone` points crossed in
-      // this single kill can drop several power-ups at once.
+      // this single kill can drop several power-ups at once. Uses the
+      // milestone mirror so hidden (unscored) area-effect kills keep the
+      // historical drop economy identical.
       if (r.dropOnScoreMilestone > 0) {
-        const beforeScore = w.score - gained
+        const beforeScore = w.dropMilestoneScore - gained
         const milestones =
-          Math.floor(w.score / r.dropOnScoreMilestone) -
+          Math.floor(w.dropMilestoneScore / r.dropOnScoreMilestone) -
           Math.floor(beforeScore / r.dropOnScoreMilestone)
         for (let i = 0; i < milestones; i++) drops.push({ x: tank.x, y: tank.y })
       }

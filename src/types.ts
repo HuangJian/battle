@@ -316,6 +316,9 @@ export type GameEvent =
     }
   | { type: 'base_destroyed'; by: TankKind }
   | { type: 'stage_clear'; stage: number }
+  /** Stage-clear duel bonus awarded: the winner's PlayerHud plays a 3s medal
+   *  animation. Pure presentation signal (never feeds gameplay). */
+  | { type: 'duel_bonus'; winner: 1 | 2; amount: number }
   /** 玩家被击中（致死命中，或 3★ 星盾消耗——两者都由本事件记一笔）。
    *  `bulletId` = additive 只读观测（携带者弹 id，2026-10-01 aim-dodge-levers
    *  `hurtWeight` 归因键）；非弹源（炸弹/地雷）不填。

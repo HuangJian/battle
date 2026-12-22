@@ -1,4 +1,4 @@
-import type { Tank, Bullet, PowerUp, Mine, PowerUpType, TerrainType } from '../types'
+import type { Tank, Bullet, PowerUp, Mine, PowerUpType, TerrainType, TankKind } from '../types'
 import type { Direction } from '../constants'
 import type { SpawnEntry } from '../game/World'
 
@@ -96,10 +96,22 @@ export interface WorldSnapshot {
 
   // Game state
   score: number
+  /** Drop-milestone mirror (see World.dropMilestoneScore). */
+  dropMilestoneScore: number
   lives: number
   playerLevel: number
   highScore: number
   killCount: number
+  /** Per-player stage kill counts for the clear-time duel bonus. Optional so
+   *  pre-bonus snapshots stay loadable (restored as 0). */
+  killCountP1?: number
+  killCountP2?: number
+  /** Killed-enemy kinds per player this stage (icon strip). Optional so
+   *  pre-strip snapshots stay loadable (restored as []). */
+  stageKillsP1?: TankKind[]
+  stageKillsP2?: TankKind[]
+  /** Duel bonus awaiting its medal animation (settled by the host). */
+  pendingDuelBonus?: { winner: 1 | 2; amount: number } | null
   playTimeMs: number
 
   // Run profile — active difficulty/theme keys. Persisted so a loaded save
@@ -197,6 +209,13 @@ export interface WorldSnapshot {
   empTimer: number // 电磁静默: enemy silence timer
   rewindStock: number // 时光宝盒: inventory count
   mines: Mine[] // 地雷: active mines
+
+  /** P2's own super-item inventory (per-player stocks). Optional so
+   *  pre-split snapshots stay loadable (restored as 0). */
+  guardStock2?: number
+  frenzyStock2?: number
+  sacrificeStock2?: number
+  rewindStock2?: number
 }
 
 /**

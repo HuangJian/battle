@@ -211,15 +211,9 @@ export class PresentationLayer {
       }
     }
 
-    // Player side panels flank the canvas (P1 left / P2 right). They are
-    // always laid out, so reserve their widths here to keep the playfield
-    // clear and the canvas square.
-    let sidesW = 0
-    for (const el of [this.ui.sideLeftEl, this.ui.sideRightEl]) {
-      if (!el) continue
-      const w = Math.round(el.getBoundingClientRect().width)
-      if (w > 0) sidesW += w
-    }
+    // Player side panels flank the canvas but are absolutely positioned, so
+    // they never consume layout width: the playfield stays centered and its
+    // size is identical whether a panel is visible or not.
 
     const hud = this.ui.hudBarEl
     const footer = this.ui.footerEl
@@ -232,13 +226,15 @@ export class PresentationLayer {
       const hudH = hud.offsetHeight
       const footerH = footer.offsetHeight
 
-      const availW = Math.max(0, window.innerWidth - PAD_X * 2 - leftReserve - sidesW)
+      // Side panels use --hud-h to extend up to the HUD's top edge.
+      this.root.style.setProperty('--hud-h', `${hudH}px`)
+
+      const availW = Math.max(0, window.innerWidth - PAD_X * 2 - leftReserve)
       const availH = Math.max(0, window.innerHeight - PAD_Y * 2 - hudH - footerH)
       side = Math.max(1, Math.floor(Math.min(availW, availH)))
 
-      // HUD/footer span the whole middle row (both side panels + framed
-      // canvas), never the whole window.
-      const frameW = sidesW + side + 2
+      // HUD/footer match the framed canvas only (side panels hang outside).
+      const frameW = side + 2
       hud.style.width = frameW + 'px'
       footer.style.width = frameW + 'px'
       canvas.style.width = side + 'px'
@@ -270,6 +266,9 @@ export class PresentationLayer {
           break
         case 'stage_clear':
           this.effects.triggerFlash('#ffffff', 0.4)
+          break
+        case 'duel_bonus':
+          this.ui.showDuelBonus(event.winner, event.amount)
           break
         case 'player_hit':
           this.camera.shakeScreen(10)

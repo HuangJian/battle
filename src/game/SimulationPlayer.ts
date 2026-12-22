@@ -65,15 +65,18 @@ export class PlayerSystem {
     const firing = input.isFiring()
 
     // --- Active super-item release (F5 天降神兵 / F6 狂暴宣泄) ---
-    // Super items are human-only (God AI wasItemPressed returns false).
-    if (input.wasItemPressed('guard') && w.guardStock > 0) {
+    // Super items are human-only (God AI wasItemPressed returns false). Each
+    // player uses their OWN stock first; an empty player may draw one shared
+    // unit from a partner holding more than 3 (World.consumeSuperItem).
+    const actingAsP2 = p === w.player2
+    if (input.wasItemPressed('guard') && w.consumeSuperItem('guard', actingAsP2)) {
       this.d.enemies.activateGuard(p)
     }
-    if (input.wasItemPressed('frenzy') && w.frenzyStock > 0) {
+    if (input.wasItemPressed('frenzy') && w.consumeSuperItem('frenzy', actingAsP2)) {
       this.activateFrenzy(p)
     }
     // Rewind (时光宝盒): triggered by F7
-    if (input.wasItemPressed('rewind') && w.rewindStock > 0) {
+    if (input.wasItemPressed('rewind') && w.consumeSuperItem('rewind', actingAsP2)) {
       this.activateRewind(p)
     }
 
@@ -208,10 +211,9 @@ export class PlayerSystem {
     w.pushEvent({ type: 'bullet_fired', bullet })
   }
 
-  /** Activate a 狂暴宣泄 barrage (consume one from inventory). */
+  /** Activate a 狂暴宣泄 barrage (stock consumed by the caller). */
   activateFrenzy(p: Tank): void {
     const w = this.d.world
-    w.frenzyStock--
     const interval = Math.max(1, p.nextFireInterval / 5)
     p.frenzyInterval = interval
     p.frenzyShotsLeft = FRENZY_SHOTS
@@ -227,11 +229,10 @@ export class PlayerSystem {
    */
   private activateRewind(_p: Tank): void {
     const w = this.d.world
-    if (w.rewindStock <= 0) return
     if (w.state !== 'playing') return
+    // Stock consumption (own pool, then partner share) happens in the caller.
     // Signal Game.ts to trigger RecoveryController.beginManualRewind()
     // (actual rewind logic is in Game.ts, not Simulation — AGENTS §2.1)
-    w.rewindStock--
     w.rewindPending = true
   }
 
@@ -421,7 +422,9 @@ export class PlayerSystem {
             tank.alive = false
             w._needsCleanup = true
             this.d.effects.createExplosion(tank.x + tank.w / 2, tank.y + tank.h / 2, 'big')
-            recordEnemyKill(w, tank)
+            // Mine kills: stage accounting yes, but no score and no player
+            // duel credit (area effect, not a shot kill).
+            recordEnemyKill(w, tank, { countsForDuel: false, awardScore: false })
             w.pushEvent({ type: 'tank_destroyed', tank, by: 'player' })
           }
         }

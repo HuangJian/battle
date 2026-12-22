@@ -35,6 +35,7 @@ export const zh: Catalog = {
   'hud.score': '得分',
   'hud.player1': '1P',
   'hud.player2': '2P',
+  'hud.stageKills': '本局战绩',
   'hud.hi': '最高',
   'hud.star': '星级',
   'hud.stage': '关卡',

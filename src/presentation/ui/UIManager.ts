@@ -60,6 +60,8 @@ export class UIManager {
   onReplayTakeover: (() => void) | null = null
   /** Callback for the HUD "P Resume" keychip (set by Game). */
   onResumeClick: (() => void) | null = null
+  /** Callback when the duel-bonus medal finishes and the bonus should settle. */
+  onDuelBonusSettled: ((winner: 1 | 2, amount: number) => void) | null = null
 
   private toastEl: HTMLElement
   private toastTimer = 0
@@ -94,6 +96,10 @@ export class UIManager {
     // Middle row: player panels flank the playfield (P1 left / P2 right).
     // Both panels stay laid out even when hidden so the canvas size is stable.
     this.playerHud = new PlayerHud()
+    // The medal animation reports completion back to the host (Game), which
+    // settles the pending duel bonus into the winner's score pool.
+    this.playerHud.onDuelBonusSettled = (winner, amount) =>
+      this.onDuelBonusSettled?.(winner, amount)
     this.playRow = document.createElement('div')
     this.playRow.className = 'play-row'
     this.playRow.appendChild(this.playerHud.leftEl)
@@ -413,6 +419,11 @@ export class UIManager {
   /** Show the live battle-speed chip (hidden at ×1). */
   setBattleSpeed(speed: number): void {
     this.hud.setBattleSpeed(speed)
+  }
+
+  /** Play the stage-clear duel-bonus medal flight on the winner's score row. */
+  showDuelBonus(winner: 1 | 2, amount: number): void {
+    this.playerHud.showDuelBonus(winner, amount, this.canvas)
   }
 
   /** Toggle the developer Performance Observatory overlay (Alt+D hotkey / Control
