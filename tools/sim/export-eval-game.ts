@@ -61,6 +61,7 @@ import {
 } from '../../src/nn/obs-encoder'
 import { buildModelFromText } from '../../src/nn/infer'
 import { consumesTargetMode, evalSpecFingerprint } from './eval-spec'
+import { courseStagesOf, parseCourseJsonc } from './eval-course-ckpt'
 import {
   brickAheadWithin,
   brickBlocksAdvance,
@@ -3701,6 +3702,11 @@ export function main(argv: string[]): void {
   let packPath = ''
   // M1d：课程自定义关 stageJson（13×13 瓦格，decodeStageGrid 解码）+ lives/level 覆盖。
   let stageJson = ''
+  // --course <name>：从课程文件按 0-based 关序取 stage JSON 并解码，loadIndex 归零
+  // ——与 eval-course-ckpt-worker 的满池口径逐字节一致（world.stageIndex=0，
+  // 而不是把 --stage 当真实关序传给 STAGES[stageIdx] 让 stageIndex 进 killScore 的
+  // levelFactor → 分数里程碑掉落分叉）。报告单局导出命令用它复现满池局。
+  let courseName = ''
   let livesOverride = ''
   let playerLevelOverride = ''
   // x2 事件 rung（plan/new-era-stop.plan.md §6 R2）：显式开启才加 threat-ONSET；
@@ -3897,6 +3903,7 @@ export function main(argv: string[]): void {
     else if (argv[i] === '--pack') packPath = argv[++i]
     // M1d：课程自定义关 stageJson + lives/level 覆盖（与 export-rl-rollout 同规）
     else if (argv[i] === '--stage-json') stageJson = argv[++i]
+    else if (argv[i] === '--course') courseName = argv[++i]
     else if (argv[i] === '--lives-override') livesOverride = argv[++i]
     else if (argv[i] === '--player-level') playerLevelOverride = argv[++i]
     else if (argv[i] === '--replay') replayDir = argv[++i]
@@ -3964,8 +3971,51 @@ export function main(argv: string[]): void {
   // arena 编号命名空间（goal-nn 卡 A1/A2）：si >= 1000 经 ARENA_LADDER 解析，
   // 门禁贪心评估（S 级通关率）在 arena 上进行。stageIndex 传 0（同
   // export-rl-rollout 的修复——1.05^index 缩放经里程碑掉落反哺玩法）。
+  // --course <name>：从课程文件按 0-based 关序取 stage JSON，令后续 `custom` 分支
+  // 以 loadIndex=0 / world.stageIndex=0 跑，与 eval-course-ckpt-worker 满池口径等价。
+  // 与 --stage-json 互斥（两者都走自定义关解码，同时给会响亮拒）。
+  let courseLives: number | null = null
+  let courseLevel: number | null = null
+  let json = stageJson
+  if (courseName) {
+    if (stageJson) {
+      console.error('[export-eval-game] --course 与 --stage-json 不得同时给')
+      process.exit(2)
+    }
+    const coursePath =
+      courseName.endsWith('.jsonc') || courseName.endsWith('.json')
+        ? courseName
+        : `nn-training/levels/${courseName}.jsonc`
+    const course = parseCourseJsonc(readFileSync(coursePath, 'utf8')) as {
+      stages?: unknown[]
+      level?: string
+      player?: { lives?: number; level?: number }
+    }
+    const stages = courseStagesOf(course as never) ?? []
+    const s = stages[stageIdx]
+    if (!s) {
+      console.error(`[export-eval-game] --course ${courseName} 无 0-based 关序 ${stageIdx}`)
+      process.exit(2)
+    }
+    json = JSON.stringify(s)
+    // 课程 player 覆盖（仅当命令行未显式给 --lives-override / --player-level）
+    const lvPath = course.level
+      ? course.level.endsWith('.jsonc') || course.level.endsWith('.json')
+        ? course.level
+        : `nn-training/levels/${course.level}.jsonc`
+      : ''
+    const lv = lvPath
+      ? (parseCourseJsonc(readFileSync(lvPath, 'utf8')) as {
+          player?: { lives?: number; level?: number }
+        })
+      : null
+    const player = course.player ?? lv?.player
+    if (player?.lives !== undefined) courseLives = player.lives
+    if (player?.level !== undefined) courseLevel = player.level
+  }
   // M1d 守卫①：--stage-json 先解码（短路 arena/真实关解析）；守卫②：自定义关 index 0。
-  const custom = stageJson ? decodeStageGrid(stageJson, stageIdx, seed) : null
+  // --course 用 2000+stageIdx 作为 stageId，与满池 worker 一致（stage.id 不进 gameplay）。
+  const custom = json ? decodeStageGrid(json, courseName ? 2000 + stageIdx : stageIdx, seed) : null
   const stage = custom ?? (isArenaId(stageIdx) ? resolveArenaStage(stageIdx)! : STAGES[stageIdx])
   const loadIndex = custom ? 0 : isArenaId(stageIdx) ? 0 : stageIdx
   mkdirSync(outDir, { recursive: true })
@@ -4062,8 +4112,8 @@ export function main(argv: string[]): void {
     goalWeightsText,
     promiseTicks,
     isArenaId(stageIdx) ? stageIdx : 0,
-    livesOverride ? parseInt(livesOverride, 10) : null,
-    playerLevelOverride ? parseInt(playerLevelOverride, 10) : null,
+    livesOverride ? parseInt(livesOverride, 10) : courseLives,
+    playerLevelOverride ? parseInt(playerLevelOverride, 10) : courseLevel,
     replayDir,
     stageIdx,
     decisionEvents,

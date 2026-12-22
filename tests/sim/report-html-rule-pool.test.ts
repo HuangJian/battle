@@ -243,10 +243,13 @@ describe('buildRulePoolHtml', () => {
     expect(html).toContain('净 <b class="up">+1</b>')
     expect(html).toContain('badge lost')
     expect(html).toContain('badge gained')
-    // 末列「导出录像命令」：按钮携带该局的一键复制命令（同 runEvalOne 链路）
+    // 末列「导出录像命令」：按钮携带该局的一键复制命令（同 runEvalOne 链路）。
+    // 必须带 --course classic35：否则 export-eval-game 走 STAGES[stageIndex] 令
+    // world.stageIndex=stageIndex，经 killScore 的 levelFactor 改分数里程碑掉落，
+    // 复现结果与满池（loadIndex=0）不符。
     expect(html).toContain('<th>导出录像命令</th>')
     expect(html).toContain(
-      'data-cmd="bun tools/sim/export-eval-game.ts --policy rule --stage 1 --seed 1 --difficulty hard --replay reports/replays"',
+      'data-cmd="bun tools/sim/export-eval-game.ts --policy rule --course classic35 --stage 1 --seed 1 --difficulty hard --replay reports/replays"',
     )
     expect(html).toContain('navigator.clipboard.writeText')
   })

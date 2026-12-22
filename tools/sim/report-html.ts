@@ -792,11 +792,24 @@ function deltaSpan(now: number, was: number, digits = 1, suffix = ''): string {
  * 单局录像导出命令：与满池 worker 同一条 `runEvalOne` 链路（export-eval-game，
  * `--replay` 录制整局输入）；`--stage` 为 0-based 关序。缺省 difficulty=max-ticks
  * 即 classic35 口径（hard / 36000）。
+ *
+ * 必须带 `--course <name>`：满池 worker 以 `loadIndex=0`（world.stageIndex=0）
+ * 调 runEvalOne；若导出命令只给 `--stage <stageIndex>`，export-eval-game 会走
+ * STAGES[stageIndex] 并把 `world.stageIndex=stageIndex`，经 killScore 的
+ * levelFactor(1.05^(stageIndex+1)) → 分数里程碑掉落分叉，导致复现结果与满池
+ * 不符（例如 Battlement seed43895761 满池 gameover t3691，不带 --course 复现
+ * 成 stage_clear t5359）。带 --course 后按课程解码 + loadIndex=0，逐字节等价。
  */
-function replayExportCommand(stageIndex: number, seed: number, difficulty: string): string {
+function replayExportCommand(
+  stageIndex: number,
+  seed: number,
+  difficulty: string,
+  course?: string,
+): string {
   return [
     'bun tools/sim/export-eval-game.ts',
     '--policy rule',
+    ...(course ? [`--course ${course}`] : []),
     `--stage ${stageIndex}`,
     `--seed ${seed}`,
     `--difficulty ${difficulty}`,
@@ -884,7 +897,7 @@ export function buildRulePoolHtml(rows: readonly RuleGameRow[], meta: RulePoolMe
     .map((f) => {
       const dt = f.curTicks - f.refTicks
       const dk = f.curKills - f.refKills
-      const cmd = replayExportCommand(f.stageIndex, f.seed, difficulty)
+      const cmd = replayExportCommand(f.stageIndex, f.seed, difficulty, meta.course)
       return `<tr><td>${f.id}</td><td>${f.stageIndex + 1}</td><td>${escHtml(f.stageName)}</td><td>${f.seed}</td>
         <td><span class="badge ${f.kind}">${f.kind === 'lost' ? '负翻转' : '新胜'}</span></td>
         <td>${escHtml(f.refOutcome)}</td><td>${escHtml(f.curOutcome)}</td>
