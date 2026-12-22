@@ -14,7 +14,7 @@ import { GOAL_ATTACK } from '../contracts/types'
 import { GOAL_SHOOT } from '../contracts/types'
 import { baseOrRingInLine } from '../core/grid'
 import { bottomRowLaneThreat } from '../goals/defend-threat'
-import { southStrikeThreat } from '../goals/south-lane'
+import { southRowsToBottom, southStrikeThreat } from '../goals/south-lane'
 import { laneAhead } from '../core/seal'
 import { leadProbability } from '../predict/lead'
 import { AIM_PREDICT_MAX_TICKS } from '../contracts/tuning'
@@ -553,6 +553,61 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
   if (goalType !== GOAL_SHOOT && goalType !== GOAL_HUNT && goalType !== GOAL_ATTACK) return false
   const tracked =
     ctl.trackedId === null ? undefined : ctl.world.allTanks.find((t) => t.id === ctl.trackedId)
+  // 用户口径 2026-12-22（hard-s19 0:32）：紧急回防 = 回防底行 defend target，
+  // 或跟踪目标为距底行 ≤3 行的 southStrikeThreat。
+  const defendTravel =
+    ctl.world.freezeTimer <= 0 &&
+    ctl.defendingBottomRowTravel(player, tracked?.alive ? tracked : undefined)
+  const trackedNearSouth =
+    ctl.world.freezeTimer <= 0 &&
+    goalType === GOAL_HUNT &&
+    tracked !== undefined &&
+    tracked.alive &&
+    southStrikeThreat(ctl.world, tracked) &&
+    southRowsToBottom(tracked) <= 3 &&
+    // 必须确实在"回防赶路"（守位在玩家南侧且尚未到站）；已在家门/底行防守时
+    // 不算紧急回防，否则会误禁家门口对枪（#566）。
+    ctl.goalCell !== null &&
+    !ctl.standingAtGoal(player) &&
+    centerCell(player).row < ctl.goalCell.row
+  const urgentReturn = defendTravel || trackedNearSouth
+  // 「赶路途中」转弯开火命中门（2026-12-22）：仅对赶路/守家/空间目标生效；
+  // 普通 HUNT/SHOOT 对枪保留既有 frozen 兜底与 loose 口径（全局收紧满池 −36）。
+  const strictTurnFire = urgentReturn || ctl.spatialGoal(goalType) || ctl.inDefendPeriod()
+  const travelDir = urgentReturn ? ctl.travelDirOf(player) : null
+  const urgentAllowedTurn = (enemy: Tank): boolean =>
+    isDefendThreat(ctl.world, enemy) ||
+    (southStrikeThreat(ctl.world, enemy) && southRowsToBottom(enemy) <= 3)
+  // 赶路途中向非捷径方向转弯开火后停住（用户口径 2026-12-22）：保持朝向原地停住，
+  // 等转弯冷却结束再转回原路径方向（不再继续向东/侧向前进）。
+  if (ctl.travelTurnFireDir !== null) {
+    const backDir = ctl.travelTurnFireReturnDir
+    if (!urgentReturn || backDir === null) {
+      ctl.travelTurnFireDir = null
+      ctl.travelTurnFireReturnDir = null
+      ctl.travelTurnFireTicks = 0
+    } else if (!turnWillCommit(ctl.world, player, backDir)) {
+      // 转向冷却未结束：原地停住（不前进），等引擎允许转回原方向。
+      ctl.travelTurnFireTicks += 1
+      // 冰面：停住期间清掉横向提交，避免 ice-commit 继续把车往转弯方向送。
+      ctl.survivalState.iceCommitDir = null
+      ctl.survivalState.iceCommitUntil = -1
+      ctl.setMove(null)
+      ctl.firing = false
+      ctl.fireAimDir = null
+      return true
+    } else {
+      // 冷却结束：交还 drive 转回原方向（不在这里继续原地锁死）。
+      ctl.travelTurnFireDir = null
+      ctl.travelTurnFireReturnDir = null
+      ctl.travelTurnFireTicks = 0
+      ctl.travelTurnFireCd = TURNFIRE_COOLDOWN_TICKS
+      ctl.replanTimer = 0
+      ctl.survivalState.heldDir = null
+      ctl.survivalState.heldTicks = 0
+      return false
+    }
+  }
 
   const bv = nextShotSpeed(ctl.world, player)
   let bestDir: Direction | null = null
@@ -601,10 +656,6 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
   // 回防路上 `huntAnyTarget` 会把北/侧方无威胁敌车也塞进 targets，玩家于是掉头停步打它
   // （k=190/239/287 三次回头），回防被拖慢、基地/环墙接连挨打。
   // 只禁“转头”且只限底行威胁的南下赶路：全 DEFEND 范围全禁 -54 胜、仅禁转头 -22 胜。
-  const defendTravel =
-    ctl.world.freezeTimer <= 0 &&
-    ctl.defendingBottomRowTravel(player, tracked?.alive ? tracked : undefined)
-  const travelDir = defendTravel ? ctl.travelDirOf(player) : null
   // SHOOT「见到谁打谁」；HUNT 由 `huntAnyTarget` 开关控制（A/B，缺省只打跟踪目标）。
   if (goalType === GOAL_SHOOT || (goalType === GOAL_HUNT && ctl.huntAnyTarget)) {
     for (const t of ctl.world.allTanks) {
@@ -625,18 +676,18 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
       evy = ev.dy * enemy.speed
     }
     const eSpeed = Math.hypot(evx, evy)
-    // 赶路途中：其它南下转直击敌车允许转头打一枪（打完继续赶路）；普通无威胁车仍只走
-    // 当前行进方向的前向枪。用户口径 2026-12-22。
-    const forwardOnly =
-      defendTravel &&
-      (!tracked || enemy.id !== tracked.id) &&
-      !isDefendThreat(ctl.world, enemy) &&
-      !southStrikeThreat(ctl.world, enemy)
+    // 赶路途中（2026-12-22）：紧急回防时非 defend / 非近底 southStrikeThreat 只走
+    // 当前行进方向的前向枪；其它允许的目标在转弯时也必须按弹速+敌速能命中才开火。
+    const forwardOnly = urgentReturn && !urgentAllowedTurn(enemy)
     const noTurn = noTurnEnemy(enemy)
     for (let i = 0; i < AIM_DIRS.length; i++) {
       const dir = AIM_DIRS[i]!
       if (baseInLine(ctl.world, player, dir)) continue
       if (forwardOnly && dir !== travelDir) continue
+      // 转弯停住结束后回到原方向赶路：冷却期内不再向任何目标转弯开火
+      //（包括刚才允许的目标，避免回到原方向后立刻再次停住循环）。
+      if (urgentReturn && travelDir !== null && dir !== travelDir && ctl.travelTurnFireCd > 0)
+        continue
       if (southChaseNoTurn && otherEnemy(enemy) && dir !== player.dir) continue
       // 冰期转向拍引擎会把垂直轴 snap 到 16 倍数（SimulationCombat.updateMovement）：
       // 用 snap 后的假想车体位置判命中，避免「原地算有解、一转向被 snap 进砖列」浪费冷却。
@@ -687,9 +738,10 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
         prob = live <= AIM_PREDICT_MAX_TICKS ? 1 : leadProbability(ctl.world, enemy, live)
         if (live > AIM_PREDICT_MAX_TICKS && prob < ctl.leadMinProb) continue
       } else if (frozen >= 0) {
+        // 用户口径 2026-12-22：转弯开火必须按弹速+敌速能命中；frozen 兜底（0.3）只许
+        // 沿当前朝向补枪（静止/慢速目标走上面的 frozenSafe 分支不受影响）。
+        if (strictTurnFire && dir !== player.dir) continue
         if (ctl.dodgedShotHitsBase(player, dir, enemy)) continue
-        // 南下回防期（southReturnNoTurn）：低概率冻结兜底枪（无匀速解）不值得为它转头离开
-        // 回防路线（g196 0:10：转头朝 21 格外的 basic 打 0.3 概率空枪 ⇒ 撞格线来回振荡延误回防）。
         if (noTurn && dir !== player.dir) continue
         // 敌人会走出冻结框、又没有匀速解：仍按当面打（低概率），不白丢这一拍。
         tick = frozen
@@ -785,12 +837,37 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
       for (const enemy of targets) {
         // 出生无敌期不打「差半格」的松枪：没有精确命中拍可校验，等落地后再打。
         if ((enemy.spawnTimer ?? 0) > 0) continue
-        const forwardOnly =
-          defendTravel && (!tracked || enemy.id !== tracked.id) && !isDefendThreat(ctl.world, enemy)
+        const forwardOnly = urgentReturn && !urgentAllowedTurn(enemy)
         const loose = looseShotDir(ctl.world, player, enemy, ctl.shootLooseCells)
+        let turnLiveOk = true
+        if (strictTurnFire && loose && loose.dir !== player.dir) {
+          let evx = enemy.vx
+          let evy = enemy.vy
+          if (Math.hypot(evx, evy) < 0.05 && enemy.moving) {
+            const ev = DIR_VECTORS[enemy.dir]
+            evx = ev.dx * enemy.speed
+            evy = ev.dy * enemy.speed
+          }
+          turnLiveOk =
+            predictHitTickAt(
+              ctl.world,
+              player.x,
+              player.y,
+              player.w,
+              player.h,
+              bv,
+              enemy,
+              loose.dir,
+              false,
+              0,
+              evx,
+              evy,
+            ) >= 0
+        }
         if (
           loose &&
           (!forwardOnly || loose.dir === travelDir) &&
+          turnLiveOk &&
           !(noTurnEnemy(enemy) && loose.dir !== player.dir) &&
           !baseInLine(ctl.world, player, loose.dir) &&
           !ctl.dodgedShotHitsBase(player, loose.dir, enemy)
@@ -854,8 +931,10 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
   if (goalType === GOAL_HUNT && !ready) {
     return false
   }
+  const stopForTravelTurn = urgentReturn && travelDir !== null && bestDir !== travelDir
   if (player.dir === bestDir) {
-    ctl.setDraftMoveDir(null)
+    if (stopForTravelTurn) ctl.setMove(null)
+    else ctl.setDraftMoveDir(null)
     ctl.survivalState.heldDir = null
     ctl.survivalState.heldTicks = 0
   } else {
@@ -863,6 +942,11 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
   }
   ctl.firing = true
   ctl.fireAimDir = bestDir
+  if (stopForTravelTurn) {
+    ctl.travelTurnFireDir = bestDir
+    ctl.travelTurnFireReturnDir = travelDir
+    ctl.travelTurnFireTicks = 0
+  }
   if (ready) {
     ctl.stats.shots += 1
     // 标定：任何「非当面命中（frozen 解）」都是提前量射击，记录其估算概率。
@@ -1087,10 +1171,35 @@ export function committedShotCanHit(ctl: GoalController, player: Tank, dir: Dire
   for (let i = 0; i < tanks.length; i++) {
     const e = tanks[i]!
     if (!e.alive || e.allegiance !== 'enemy' || (e.spawnTimer ?? 0) > 0) continue
+    // 直行顺路枪保持旧口径（g165 赶路前向枪）；只有转弯开火受 2026-12-22 口径收紧。
     if (
-      predictHitTick(ctl.world, player, player.bulletSpeed, e, dir, true) >= 0 ||
-      predictHitTick(ctl.world, player, player.bulletSpeed, e, dir, false) >= 0
+      dir === player.dir &&
+      (predictHitTick(ctl.world, player, player.bulletSpeed, e, dir, true) >= 0 ||
+        predictHitTick(ctl.world, player, player.bulletSpeed, e, dir, false) >= 0)
     ) {
+      return true
+    }
+    // 用户口径 2026-12-22：转弯开火要按弹速+敌速能命中；frozen 只放行敌人位移≤8px，
+    // 不再放行 0.3 概率的 frozen 兜底枪。
+    const frozen = predictHitTick(ctl.world, player, player.bulletSpeed, e, dir, true)
+    if (frozen >= 0) {
+      let evx = e.vx
+      let evy = e.vy
+      if (Math.hypot(evx, evy) < 0.05 && e.moving) {
+        const ev = DIR_VECTORS[e.dir]
+        evx = ev.dx * e.speed
+        evy = ev.dy * e.speed
+      }
+      if (Math.hypot(evx, evy) * frozen <= FROZEN_SAFE_PX) return true
+    }
+    let evx = e.vx
+    let evy = e.vy
+    if (Math.hypot(evx, evy) < 0.05 && e.moving) {
+      const ev = DIR_VECTORS[e.dir]
+      evx = ev.dx * e.speed
+      evy = ev.dy * e.speed
+    }
+    if (predictHitTick(ctl.world, player, player.bulletSpeed, e, dir, false, 0, evx, evy) >= 0) {
       return true
     }
   }

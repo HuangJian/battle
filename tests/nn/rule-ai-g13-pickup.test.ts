@@ -64,7 +64,8 @@ describe('g13 DEFEND 高价值防守道具优先', () => {
   it('DEFEND 期 ≤4 格安全 EMP（即使 DEFEND 由远处压家敌车触发）⇒ PICKUP priority=1', () => {
     const w = makeWorld(34, 120)
     positionPlayer(w, 9, 11, 'up')
-    placeEnemy(w, 12, 18, 'fast', 'down') // 直击基地的 DEFEND 威胁
+    // 直击基地的 DEFEND 威胁（远处：拆家 70+ 拍 > 4 格拾取，满足 2026-12-22 竞速口径）。
+    placeEnemy(w, 12, 4, 'fast', 'down')
     placeEnemy(w, 12, 0, 'armor', 'down') // 令首选站位 (11,9) 不安全
     w.powerUps.push(makePowerUp(10, 8, 'emp'))
     const goals = inferGoals(w, PICKUP_OPTS)

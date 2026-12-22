@@ -65,6 +65,7 @@ import {
 import { dBaseOf, northLaneClear, northLaneKind } from '../core/goal-geom'
 import { pickOpeningCell } from './goal-opening'
 import {
+  DEFEND_VALUE_PICKUPS,
   HIGH_VALUE_PICKUPS,
   HIGH_VALUE_PICKUPS_ALERT,
   LOWER_HALF_ROW,
@@ -73,10 +74,12 @@ import {
   NO_PICKUPS,
   PICKUP_FIRST_TYPES,
   bestPickup,
+  enemyBaseKillTicks,
   highPriorityPickupBeforeBaseBreak,
   nearestLowerHalfPickup,
   nearestPickup,
   nearestPickupOnWay,
+  pickupReachTicks,
   southHalfPickupWindow,
   isCriticalBaseDuel,
   safeDefendPickup,
@@ -856,17 +859,23 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     // 只在玩家自己也已在下半区时启用：玩家在北部前线时不为下半区道具南下拉扯。
     const southWindow =
       baseSafe &&
+      !southDirectThreat &&
+      !quickReturn &&
+      !rushDash &&
       // 基地基本完好（≥70%）：基地残血时优先守家，不为下半区道具离开/中断防守。
       world.baseHp > 0 &&
       world.baseHp * 100 >= world.baseMaxHp * 70 &&
       southHalfPickupWindow(world) &&
       player !== null &&
       centerCell(player).row >= LOWER_HALF_ROW
-    // 下半区全拾取也受「不算太远」距离门约束：取 min(pickupRadius, 6)，避免为远处
-    // 道具从基地附近横穿半张图（Brickworks 实测 d=8 的 repair 会拖垮前期节奏）。
+    // 用户口径 2026-12-22（hard-s19 0:23）：敌人全在北半区、基地无威胁时，
+    // 下半区高价值道具（freeze/bomb/fence/emp）放宽到宽半径 pickupWide（16 格，
+    // 覆盖回放 13 格外的 fence）；其余道具仍保持 6 格门。全类型无上限横穿半图
+    // 实测满池 −15（2093：22 格外 fence 拖走 30+ 秒），16 格门同样覆盖回放。
     const southPick =
       player && southWindow
-        ? nearestLowerHalfPickup(world, player, Math.min(pickupRadius, 6))
+        ? (nearestLowerHalfPickup(world, player, pickupWide, HIGH_VALUE_PICKUPS_ALERT) ??
+          nearestLowerHalfPickup(world, player, Math.min(pickupRadius, 6)))
         : null
     // 先看半径内的；没有则看「去目标路上顺手」的（宽半径 + 绕路上限）。
     // 价值优先（`pickupValueBonus`）：炸弹/EMP/冻结折算掉 `valueBonus` 格距离，
@@ -955,18 +964,82 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
       target = racePickup
       racePick = true
     }
+    // 用户口径 2026-12-22：DEFEND 期 8 格内高价值道具优先级高于 defend，
+    // **除非** defend 目标拆毁基地的耗时 < 玩家拣到该道具耗时。
+    // 竞速对象 = 真正的 defend 目标（defendList；否则 rush/quick 目标；再否则主目标）；
+    // 拆家耗时含冰冻期（敌人被冻住不能推进）；拾取耗时按允许拆砖的路径估算。
+    let defendValueNoRace = false
+    let defendValueRaceWin = false
+    if (
+      target !== null &&
+      target.d <= 8 &&
+      (defending || southDirectThreat || quickReturn) &&
+      !racePickup &&
+      DEFEND_VALUE_PICKUPS.has(target.type) &&
+      // 只在基地已实际受损时覆盖既有优先级（满血 DEFEND 多属预防性标记，旧口径
+      // baseSafe/pickupWide 已能处理；实测满血时强推/强降 G2 净 −6，#81/#44 均满血）。
+      world.baseHp < world.baseMaxHp &&
+      player
+    ) {
+      let tcol = target.cell % 25
+      let trow = (target.cell / 25) | 0
+      // target.cell 是 25×25 顶点：反查属于哪个道具的 2×2 顶点集（(tcol,trow) 是该道具
+      // 4 个顶点之一 ⇔ 道具中心格在 (tcol|tcol+1, trow|trow+1)）。
+      for (let i = 0; i < world.powerUps.length; i++) {
+        const pu = world.powerUps[i]!
+        if (!pu.alive) continue
+        const col = Math.floor((pu.x + pu.w / 2) / CELL)
+        const row = Math.floor((pu.y + pu.h / 2) / CELL)
+        if ((col === tcol || col === tcol + 1) && (row === trow || row === trow + 1)) {
+          tcol = col
+          trow = row
+          break
+        }
+      }
+      let raceTanks: readonly Tank[] = []
+      if (defending) {
+        if (defendList.length > 0) raceTanks = defendList
+        else if (allDefendList.length > 0) raceTanks = allDefendList
+      }
+      if (raceTanks.length === 0) {
+        const one = rushThreat ?? quickTarget ?? best
+        if (one) raceTanks = [one]
+      }
+      const kill = enemyBaseKillTicks(world, raceTanks, true)
+      const pickTicks = pickupReachTicks(world, player, tcol, trow)
+      // 迟滞门（2026-12-22）：两个估算都只是数量级近似，差值 ≤16 拍（~0.27s）时判为
+      // 势均力敌，保持既有优先级口径；否则在边界上逐拍 p1 ↔ p-1 抖动（#509 f1875：
+      // kill=111 vs pick=112 一拍翻一次，玩家在守位与炸弹之间来回折返）。
+      // 迟滞门（2026-12-22）：两个估算都只是数量级近似，差值很小（≤ max(4, 5%) 拍）时
+      // 判为势均力敌，保持既有优先级口径；否则在边界上逐拍 p1 ↔ p-1 抖动（#509 f1875：
+      // kill=111 vs pick=112 一拍翻一次，玩家在守位与炸弹之间来回折返）。
+      const margin = Math.max(4, Math.ceil(pickTicks * 0.05))
+      if (kill + margin < pickTicks) defendValueNoRace = true
+      else if (kill > pickTicks + margin) defendValueRaceWin = true
+    }
     if (target) {
       pickup = { type: GOAL_PICKUP, targetKind: 1, cell: target.cell, slot: 0 }
-      // 用户口径（2026-12-13，HUNT 切换规则 4 / 5）：
-      //   · freeze / bomb / fence = 极高价值：近处（≤`pickupFirstRadius`）照旧先拿；**基地撑得住**
-      //     时放宽到 `pickupWide`；
-      //   · 其它道具：不置 1 ⇒ 与 HUNT 并存（执行器先顺路拿，再回 HUNT）。
-      if (PICKUP_FIRST_TYPES.has(target.type)) {
-        if (target.d <= pickupFirstRadius || (baseSafe && target.d <= pickupWide))
+      if (defendValueNoRace) {
+        pickup.priority = -1
+      } else {
+        // 用户口径（2026-12-13，HUNT 切换规则 4 / 5）：
+        //   · freeze / bomb / fence = 极高价值：近处（≤`pickupFirstRadius`）照旧先拿；**基地撑得住**
+        //     时放宽到 `pickupWide`；
+        //   · 其它道具：不置 1 ⇒ 与 HUNT 并存（执行器先顺路拿，再回 HUNT）。
+        if (PICKUP_FIRST_TYPES.has(target.type)) {
+          if (target.d <= pickupFirstRadius || (baseSafe && target.d <= pickupWide))
+            pickup.priority = 1
+        }
+        if (
+          safeValue ||
+          defendPick ||
+          nearDefendPick ||
+          racePick ||
+          southPriority ||
+          defendValueRaceWin
+        )
           pickup.priority = 1
       }
-      if (safeValue || defendPick || nearDefendPick || racePick || southPriority)
-        pickup.priority = 1
     }
   }
   // 残血不贴脸：先退到「能打到威胁的基地侧格」，下一份目标集会自然回到 HUNT。

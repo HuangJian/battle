@@ -811,13 +811,13 @@ describe('auto-goal 纯规则目标识别', () => {
     }
   })
 
-  it('DEFEND 期 freeze 在 6–12 格且安全可达 ⇒ PICKUP priority=1 先于 DEFEND（新口径 12 格）', () => {
+  it('DEFEND 期 6–12 格 freeze：defend 目标拆家更快（23 拍 < 拾取）⇒ 不升 priority=1，守完再捡（2026-12-22 口径）', () => {
     const w = makeWorld()
     placeEnemy(w, BASE_POS.col, BASE_POS.row - 6, 'fast', 'down')
     placeItem(w, 10, 20, 9004, 'freeze') // 玩家 (3,20) ⇒ 7 格
     const goals = inferGoals(w)
-    expect(goals.map((g) => g.type)).toEqual([GOAL_PICKUP, GOAL_DEFEND, GOAL_HUNT])
-    expect(goals[0]!.priority).toBe(1)
+    expect(goals.map((g) => g.type)).toEqual([GOAL_DEFEND, GOAL_HUNT, GOAL_PICKUP])
+    expect(goals[2]!.priority).toBe(-1)
   })
 
   it('DEFEND 期中价值（star）不捡 ⇒ 只剩 DEFEND + HUNT', () => {
@@ -909,9 +909,9 @@ describe('auto-goal 纯规则目标识别', () => {
     expect(types).not.toContain(GOAL_PICKUP)
   })
 
-  it('DEFEND 期 ≤12 格高防守价值道具可捡（g36 新口径，不受 pickupFirstRadius 限制）', () => {
+  it('DEFEND 期 8 格内高防守价值道具：拆家更快时不抢 priority=1；基地安静后常规高价值半径仍可捡', () => {
     const w = makeWorld()
-    placeItem(w, 13, 20, 9002, 'bomb') // 玩家 (3,20) 中心 ⇒ 10 格
+    placeItem(w, 11, 20, 9002, 'bomb') // 玩家 (3,20) ⇒ 8 格内
     placeEnemy(w, 1, 1, 'basic', 'up') // 远车：基地安静时仍有主目标
     const threat = placeEnemy(w, BASE_POS.col, BASE_POS.row - 6, 'fast', 'down')
     const opts = {
@@ -922,22 +922,23 @@ describe('auto-goal 纯规则目标识别', () => {
       pickupValueBonus: 4,
     }
     const defended = inferGoals(w, opts)
-    expect(defended.map((g) => g.type)).toContain(GOAL_PICKUP)
-    expect(defended[0]!.priority).toBe(1)
+    // 2026-12-22：defend 目标拆家 23 拍 < 10 格拾取，不抢 DEFEND/HUNT。
+    expect(defended.some((g) => g.type === GOAL_PICKUP && g.priority === 1)).toBe(false)
     threat.alive = false // 基地安静 ⇒ 常规高价值半径仍可捡
     expect(inferGoals(w, opts).map((g) => g.type)).toContain(GOAL_PICKUP)
   })
 
   it('基地受威胁时 fence 按高价值计分（基地安静时不）', () => {
-    // 受威胁：星 2 格（2 分）vs fence 5 格（5−4=1 分）⇒ fence。
+    // 受威胁（2026-12-22 竞速口径）：用远处压家威胁让 fence 拾取快于拆家 ⇒ fence 优先。
     const w = makeWorld()
-    placeEnemy(w, BASE_POS.col, BASE_POS.row - 6, 'fast', 'down')
+    placeEnemy(w, BASE_POS.col, 0, 'fast', 'down')
     placeItem(w, 5, 20, 9002, 'star')
     placeItem(w, 8, 20, 9003, 'fence')
     const threat = inferGoals(w, { ringDanger: -1, pickupValueBonus: 4 }).find(
       (g) => g.type === GOAL_PICKUP,
     )!
-    expect(threat.cell).toBe(20 * 25 + 8)
+    // 竞速拾取取最近可达顶点：fence 中心 (8,20) ⇒ 顶点 (7,20) 比 (8,20) 少走一格。
+    expect(threat.cell).toBe(20 * 25 + 7)
     // 安静：fence 不进高价值集 ⇒ 取更近的星。
     const calm = makeWorld()
     placeEnemy(calm, 1, 1, 'basic', 'up')

@@ -34,6 +34,10 @@ export interface GoalRuntimeIO extends TrackingIO {
   turnFireDir: Direction | null
   turnFireTicks: number
   turnFireFired: boolean
+  travelTurnFireDir: Direction | null
+  travelTurnFireReturnDir: Direction | null
+  travelTurnFireTicks: number
+  travelTurnFireCd: number
   holdFireRun: number
   laneStepCd: number
   laneWaitRun: number
@@ -86,6 +90,10 @@ export class GoalRuntime {
     io.turnFireDir = null
     io.turnFireTicks = 0
     io.turnFireFired = false
+    io.travelTurnFireDir = null
+    io.travelTurnFireReturnDir = null
+    io.travelTurnFireTicks = 0
+    io.travelTurnFireCd = 0
     io.holdFireRun = 0
     io.laneStepCd = 0
     io.laneWaitRun = 0

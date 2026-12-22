@@ -27,6 +27,10 @@ import {
   southStrikeThreat,
 } from './south-lane'
 
+/** 南下直击车进 south_lane tier 的最低中心行（与 SOUTH_LANE_MIN_ROW 同口径：刚进下半区/
+ *  还在顶部的车不抢主目标；#688 的 row9 走廊边车会把主 HUNT 从基地旁拉走）。 */
+export const SOUTH_STRIKE_MIN_ROW = 9
+
 export type ThreatTier =
   'base_now' | 'defend' | 'base_ahead' | 'south_lane' | 'passer' | 'close' | 'general'
 
@@ -193,7 +197,18 @@ export function rankTargets(
       tier = 'defend'
     } else if (gateAhead && isBaseAheadThreat(world, t, ctx.baseAheadTicks, ctx.baseAheadCells)) {
       tier = 'base_ahead'
-    } else if (southLanePriorityThreat(world, t) || deepSouth) {
+    } else if (
+      southLanePriorityThreat(world, t) ||
+      (southStrikeThreat(world, t) && centerCell(t).row >= SOUTH_STRIKE_MIN_ROW) ||
+      deepSouth
+    ) {
+      // 用户口径 2026-12-22（hard-s19 0:28）：southStrikeThreat 的 HUNT 优先级高于
+      // 其它非 defend 目标。`southStrikeThreat` 是 `southLanePriorityThreat` 的超集
+      // （含走廊 ±5/±6 与底行横射位），把中心行 ≥ `SOUTH_STRIKE_MIN_ROW` 的南下直击车
+      // 也纳入 south_lane tier，压过 passer / close / general；北端（row < 9）刚出生/还在
+      // 顶部的车不抢主目标（#688：row4 的车把主 HUNT 从基地旁拉到地图顶端；#785：row8 的
+      // 车在 DEFEND 期抢走主 HUNT 导致守家失位），
+      // defend / base_now / base_ahead 仍在 south_lane 之上。
       tier = 'south_lane'
     } else if (!ctx.nearBase && pc && dist <= closeRadius) {
       tier = 'close'

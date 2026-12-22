@@ -9,6 +9,7 @@
  * 纯函数、只读 `World`、零 RNG。
  */
 import { BASE_POS, CELL, GRID, TICK_MS } from '../../../constants'
+import { DIR_VECTORS } from '../../../utils/direction'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { walkDistField } from '../core/distance-field'
@@ -18,6 +19,7 @@ import { laneAhead, sealsLane } from '../core/seal'
 import { predictEnemyPath } from '../predict/predict'
 import { resolveRuleEnv } from '../contracts/options'
 import { isPassable } from '../../../utils/grid-search'
+import { planPath } from '../nav/navigation'
 
 /** 近距离时优先于 DEFEND 的道具类型（用户 2026-12-12 口径）。 */
 export const PICKUP_FIRST_TYPES: ReadonlySet<string> = new Set(['freeze', 'bomb', 'fence'])
@@ -96,6 +98,7 @@ export function nearestLowerHalfPickup(
   world: World,
   player: Tank,
   maxDist = Infinity,
+  types?: ReadonlySet<string>,
 ): PickupTarget | null {
   if (!player.alive || maxDist <= 0) return null
   const pc = centerCell(player)
@@ -107,6 +110,7 @@ export function nearestLowerHalfPickup(
   for (let i = 0; i < world.powerUps.length; i++) {
     const pu = world.powerUps[i]!
     if (!pu.alive) continue
+    if (types && !types.has(pu.type)) continue
     const col = Math.floor((pu.x + pu.w / 2) / CELL)
     const row = Math.floor((pu.y + pu.h / 2) / CELL)
     if (row < LOWER_HALF_ROW) continue
@@ -587,11 +591,17 @@ const PICKUP_VERTEX_OFFSETS: ReadonlyArray<readonly [number, number]> = [
  *   · 其他：按中心格到基地的曼哈顿距离 / 敌车速度估走到位时间 + 首发飞行 + 装填。
  * 纯只读、零 RNG、不分配（除 `laneAhead` 内部）。
  */
-export function enemyBaseKillTicks(world: World): number {
+export function enemyBaseKillTicks(
+  world: World,
+  only?: readonly Tank[] | null,
+  accurate = false,
+): number {
   if (world.baseHp <= 0) return 0
+  const freezeTicks = accurate && world.freezeTimer > 0 ? Math.ceil(world.freezeTimer / TICK_MS) : 0
+  const list = only ?? world.allTanks
   let soonest = Infinity
-  for (let i = 0; i < world.allTanks.length; i++) {
-    const e = world.allTanks[i]!
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i]!
     if (!e.alive || e.allegiance !== 'enemy') continue
     const damage = Math.max(1, e.damage || 1)
     let shots = Math.max(1, Math.ceil(world.baseHp / damage))
@@ -608,9 +618,22 @@ export function enemyBaseKillTicks(world: World): number {
       ),
     )
     let approachTicks = 0
+    // 2026-12-22 修正（`accurate` 模式，仅 DEFEND 期 8 格高价值竞速使用）：`laneAhead` 对
+    // 「朝向正前方任意砖/钢」都返回 wall，远在地图上半区、朝侧面打墙的车也会落进 wall
+    // 分支并被当成「一发破墙就能打基地」（approach=0），使拆家耗时被严重低估（#2081：
+    // row15 左行的装甲车估 174 拍，实际基地 900 拍后才掉血）。只有炮口轴线与基地对齐
+    // （纵向车道在基地列、横向车道在基地行）时，挡路的墙才等价于「破一发就直击」；
+    // #1696：row23 col1 朝下的车旧口径因 row>=BASE_POS.row-1 被误判对齐。环墙本身由
+    // `lane==='ring'` 分支覆盖。默认模式保持既有 `highPriorityPickupBeforeBaseBreak`
+    // 口径（改口径会让赛跑拾取过度触发，满池实测 −2）。
+    const wallLeadsToBase = accurate
+      ? e.dir === 'up' || e.dir === 'down'
+        ? c.col >= BASE_POS.col - 1 && c.col <= BASE_POS.col + 1
+        : c.row >= BASE_POS.row && c.row <= BASE_POS.row + 1
+      : true
     if (lane === 'base') {
       approachTicks = 0
-    } else if (lane === 'ring' || lane === 'wall') {
+    } else if (lane === 'ring' || (lane === 'wall' && wallLeadsToBase)) {
       // 先打掉挡路的墙（环墙/砖）
       shots += 1
       approachTicks = 0
@@ -620,7 +643,7 @@ export function enemyBaseKillTicks(world: World): number {
         ((Math.abs(c.col - BASE_POS.col) + Math.abs(c.row - BASE_POS.row)) * CELL) / speed,
       )
     }
-    const eta = spawnTicks + approachTicks + flightTicks + (shots - 1) * fireTicks
+    const eta = spawnTicks + freezeTicks + approachTicks + flightTicks + (shots - 1) * fireTicks
     if (eta < soonest) soonest = eta
   }
   return soonest
@@ -677,6 +700,53 @@ export function highPriorityPickupBeforeBaseBreak(world: World, player: Tank): P
     bestD = d
     bestId = pu.id
     best = { cell: v, type: pu.type, d }
+  }
+  return best
+}
+
+/**
+ * 玩家拾取某个道具的估算耗时（拍，2026-12-22）：允许拆砖的 A* 路径长度 + 每段砖墙
+ * 一次开火装填耗时；取 4 个可重叠 2×2 顶点中最小者。用于 DEFEND 期高价值道具与
+ * 「defend 目标拆家耗时」竞速（旧 `walkDistField` 把砖当不可走 ⇒ 砖后道具恒判不可达）。
+ */
+export function pickupReachTicks(world: World, player: Tank, col: number, row: number): number {
+  if (!player.alive) return Infinity
+  const speed = player.speed > 0.2 ? player.speed : 1
+  const from = tankCell(player)
+  const fireTicks = Math.max(1, Math.ceil((player.nextFireInterval || 500) / TICK_MS))
+  let best = Infinity
+  for (let vi = 0; vi < PICKUP_VERTEX_OFFSETS.length; vi++) {
+    const off = PICKUP_VERTEX_OFFSETS[vi]!
+    const vc = col + off[0]
+    const vr = row + off[1]
+    if (vc < 0 || vr < 0 || vc >= GRID - 1 || vr >= GRID - 1) continue
+    // 走 nav 唯一入口（module-boundary 哨兵：findPath 只允许 nav/navigation.ts 调用）；
+    // freeze 口径 = breakBrick + 船期压水 + 顶点夹边，正是拆砖可达性估算所需。
+    const pr = planPath(world, { from, to: { col: vc, row: vr }, mode: 'freeze' })
+    if (!Number.isFinite(pr.cost)) continue
+    const path = pr.path
+    let c = from.col
+    let r = from.row
+    let brickSegs = 0
+    let prevBrick = false
+    for (let i = 0; i < path.length; i++) {
+      const v = DIR_VECTORS[path[i]!]!
+      c += v.dx
+      r += v.dy
+      let hasBrick = false
+      for (let rr = r; rr <= r + 1 && !hasBrick; rr++) {
+        for (let cc = c; cc <= c + 1; cc++) {
+          if (world.tileMap.get(cc, rr) === 'brick') {
+            hasBrick = true
+            break
+          }
+        }
+      }
+      if (hasBrick && !prevBrick) brickSegs += 1
+      prevBrick = hasBrick
+    }
+    const ticks = Math.ceil((path.length * CELL) / speed) + brickSegs * fireTicks
+    if (ticks < best) best = ticks
   }
   return best
 }

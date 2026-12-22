@@ -143,8 +143,8 @@ describe('g36 ② DEFEND 期只捡安全可达且 ≤12 格的高防守价值道
 
   it('DEFEND 期：star 不进 PICKUP；bomb 进 PICKUP 且 priority=1', () => {
     const w = makeWorld()
-    // 基地裸奔弹道上的车（(12,18) 朝下）⇒ DEFEND
-    const enemy = placeEnemy(w, 12, 18, 'fast', 'down')
+    // 基地裸奔弹道上的车（(12,0) 朝下）⇒ DEFEND（拆家 90+ 拍 > 5 格拾取，满足 2026-12-22 竞速口径）
+    const enemy = placeEnemy(w, 12, 0, 'fast', 'down')
     w.powerUps.push(makePowerUp(4, 18, 'star'))
     const starOnly = inferGoals(w, { ...SHOOT_OPTS, ringDanger: -1 })
     expect(starOnly.map((g) => g.type)).toContain(GOAL_DEFEND)

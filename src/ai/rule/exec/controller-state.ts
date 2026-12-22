@@ -259,6 +259,11 @@ export class ControllerState {
   turnFireDir: Direction | null = null
   turnFireTicks = 0
   turnFireCooldown = 0
+  /** 赶路途中转向开火停住（2026-12-22）：开火朝向 + 要返回的原方向 + 剩余停住拍数 + 冷却拍数。 */
+  travelTurnFireDir: Direction | null = null
+  travelTurnFireReturnDir: Direction | null = null
+  travelTurnFireTicks = 0
+  travelTurnFireCd = 0
   /** 本次转头是否已经开出那一发（「打完整发就收」用）。 */
   turnFireFired = false
   /** true = 打完整发立刻回原路径方向（引擎在冷却内自动 halt）；false = 保持到冷却满。 */

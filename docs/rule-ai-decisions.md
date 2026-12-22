@@ -61,6 +61,17 @@
 - 工具坑（已修）：`rule-pool-debug rerun` 曾在 AOT 独立可执行模式下直接复用 `tmp/aot/eval-course-ckpt.exe`，改 `src/` 后仍跑旧代码（本轮出现过一次「rerun 净 +20、满池 −13」的假阳性）。2026-12-22 起 `tools/lib/aot-default.ts::aotBinaryFresh` 在 spawn 前校验源码指纹，失活时自动经 `tools/aot-run.ts` 重编译；`NO_AOT=1` 逃生口保留。回归 `tests/aot-binary-freshness.test.ts`。
 
 
+### hard-s19 回放三问题行为口径（2026-12-22，最终版）
+
+- **用户口径**（`reports/replays/hard-s19-base-l3-t38-seed43895733.replay`）：① 所有敌人在上半区、基地无威胁时道具捡尽捡；DEFEND 期 8 格内高价值 pickup 优先级高于 defend（除非 defend 目标拆毁基地耗时 < 玩家拣到该道具耗时）。② `southStrikeThreat` 的 HUNT 优先级高于其它非 defend 目标。③ 紧急回防（底行 defend target 或距底行 ≤3 行 `southStrikeThreat`）时，对非 defend / 非近底 `southStrikeThreat` 不转弯开火；其它转弯开火必须按弹速+敌速确认能命中；赶路途中向非捷径转弯开火后停住，等转向冷却结束再转回原方向。
+- **实现（最终）**：
+  - `goals/goal-pickup.ts`：`nearestLowerHalfPickup` 增 `types` 过滤；`enemyBaseKillTicks(world, only?, accurate=false)` 增可选目标列表 + `accurate` 模式（计入 `freezeTimer`；`wall` 分支仅当炮口轴线与基地对齐——纵向车道在基地列 `BASE_POS.col±1`、横向车道在基地行 `BASE_POS.row..+1`——才按「一发破墙直击」，否则按曼哈顿接近估时；默认模式保持既有 `highPriorityPickupBeforeBaseBreak` 口径，改默认会让赛跑拾取过度触发，满池 −2）；新增 `pickupReachTicks`（4 个 2×2 顶点取最小：`breakBrick` A* 路径长度×CELL/速度 + 连续砖段×装填拍）。
+  - `goals/goal-planner.ts`：`southWindow` 增 `!southDirectThreat && !quickReturn && !rushDash`；`southPick` 高价值（`HIGH_VALUE_PICKUPS_ALERT`）宽半径 `pickupWide`（16 格），其余仍 `min(pickupRadius,6)`；DEFEND/南下紧迫期 8 格内 `DEFEND_VALUE_PICKUPS` 与 defend 目标竞速：`enemyBaseKillTicks(world, raceTanks, true)` vs `pickupReachTicks`，竞速对象 = `defendList` → `allDefendList` → `rushThreat/quickTarget/best`；带迟滞门 `margin = max(4, ceil(pickTicks*5%))`（防边界逐拍 p1↔p-1 抖动：#509 kill=111 vs pick=112 来回折返）；**仅基地已实际受损（`baseHp < baseMaxHp`）才覆盖既有优先级**（满血 DEFEND 多属预防性标记，实测满血强推/强降净 −6，#81/#44 均满血）；守家更快时 `pickup.priority=-1`（排在 DEFEND/HUNT 后），拾取更快时 `priority=1`。
+  - `goals/target-priority.ts`：`south_lane` tier 增 `southStrikeThreat && centerCell.row >= SOUTH_STRIKE_MIN_ROW(=9)`；不加 SHOOT 抑制、不改 `hunt.defend`。剂量门 9 vs 10：row9 走廊车偶抢主目标（#688），但 row10 整体更差（1838 vs 1848），取 9。
+  - `exec/fire-control.ts`：`urgentReturn = defendTravel || trackedNearSouth`（`trackedNearSouth` 需 HUNT、南威胁 ≤3 行、尚未到站且守位在南侧）；`urgentAllowedTurn = isDefendThreat || (southStrikeThreat && 距底行 ≤3)`；紧急回防时非允许目标只准行进方向前向枪；其它转弯枪（exact frozen 兜底、loose）要求 live 预测命中（`strictTurnFire = urgentReturn || spatialGoal || inDefendPeriod`，普通 HUNT 对枪保留 frozen 兜底）；`committedShotCanHit` 仅收紧转弯（直行前向枪保留 g165 旧口径）；赶路非捷径转弯枪触发 `travelTurnFireDir/ReturnDir` 停住，用 `turnWillCommit` 等转向冷却真实结束后交还 drive，`travelTurnFireCd` 冷却期禁所有转弯枪；状态字段在 `controller-state.ts`/`controller.ts`/`goal-runtime.ts` 清理。
+- **否决/回退记录**（本轮实测，不再重犯）：`southPick` 全类型去 6 格上限 1829（2093：22 格外 fence 拖走 30+ 秒）；`bestSouthStrike`/禁 SHOOT 1810（丢掉 SHOOT 站位秒杀）；`hunt.defend = isDefendThreat` 1836（非 defend 主目标丢守家语义）；G2 无满血门 1843；G2 无迟滞门 1843（#509 抖动）；`SOUTH_STRIKE_MIN_ROW=10` 1838；全局收紧转弯枪 −36。
+- **验收**：新回归 `tests/nn/rule-ai-s19-replay-fixes.test.ts` 9 条 + 既有 5 个 Rule AI 测试文件共 121 条通过；回放 `--stage 18 --seed 43895733`：`stage_clear tick=5390 kills=20 lives=3 baseAlive=true damage=158 powerUps=6`（胜）。满池 2100 局 `--seed0 43895720`：**1848/2100**（基线 g165 1840，净 +8；翻转 负150/正158）；分项：仅规则3 执行层 `tmp/rule-hard-s19-exec-only.jsonl` = 1844（+4 vs 基线），规则1+2+3（G2 关）`tmp/rule-hard-s19-final4.jsonl` = 1849（+5 vs 规则3），G2 开/关 1848 vs 1849（负2/正1，−1 在噪声带内）；`tmp/rule-hard-s19-final7.jsonl` 为最终口径（与 final6 同分 1848）。`bun run check` 3556 pass / 10 skip / 5 fail（5 条均为并行 UI 改动遗留的 `new-powerups`/`guard-ally`/`super-powerups` 既有失败，Rule AI 相关 0 fail，`rule-ai 模块边界` 哨兵通过）；`bun run build` 绿（lint + typecheck + vite build）；未 commit/push。
+
 ---
 
 ## 2. 承重默认值及其理由

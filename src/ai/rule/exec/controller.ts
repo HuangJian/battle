@@ -177,6 +177,10 @@ export class GoalController extends ControllerDelegates implements InputLike {
     this.turnFireTicks = 0
     this.turnFireFired = false
     this.turnFireCooldown = 0
+    this.travelTurnFireDir = null
+    this.travelTurnFireReturnDir = null
+    this.travelTurnFireTicks = 0
+    this.travelTurnFireCd = 0
     this.holdFireRun = 0
     this.stuck = 0
     this.depth = 0
@@ -283,10 +287,14 @@ export class GoalController extends ControllerDelegates implements InputLike {
       this.turnFireDir = null
       this.turnFireTicks = 0
       this.turnFireFired = false
+      this.travelTurnFireDir = null
+      this.travelTurnFireReturnDir = null
+      this.travelTurnFireTicks = 0
       this.runDodgeOnly(player)
       return
     }
     if (this.turnFireCooldown > 0) this.turnFireCooldown -= 1
+    if (this.travelTurnFireCd > 0) this.travelTurnFireCd -= 1
     if (this.depth > 4) return
     // 命中判定：跟踪目标 hp 下降/命中计数上升 ⇒ 记命中；击杀才弹槽（SHOOT 与 HUNT 同口径）。
     checkHit(this)
