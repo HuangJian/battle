@@ -275,6 +275,7 @@ export class PlayerSystem {
     // Lifespan expiry (absolute frame)
     tank.guardExpireFrame = w.frame + DECOY_LIFESPAN_FRAMES
     w.allies.push(tank)
+    w._entityVersion++
   }
 
   /**

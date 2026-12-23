@@ -109,6 +109,8 @@ describe('auto-goal 纯规则目标识别', () => {
       w.tileMap.grid[k]![6] = 'steel'
       w.tileMap.grid[k]![10] = 'steel'
     }
+    // 直接改写 grid 绕过了 TileMap 写入口：rebuildBaseCache 同步 bump revision（派生缓存契约）。
+    w.tileMap.rebuildBaseCache()
     expect(expectAtCell(w, p, w.allTanks, 3, 20, 120)).toBe(0)
   })
 

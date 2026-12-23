@@ -45,6 +45,7 @@ describe('统一弹道模型的弹丸矩形口径', () => {
     expect(openShot).toBeGreaterThan(0)
     // 在弹丸矩形覆盖的相邻格放钢 ⇒ 必须判无解
     world.tileMap.grid[2]![16] = 'steel'
+    world.tileMap.rebuildBaseCache()
     const blocked = predictHitTick(world, p, p.bulletSpeed, enemy, 'up', true)
     expect(blocked).toBe(-1)
   })
@@ -54,6 +55,7 @@ describe('统一弹道模型的弹丸矩形口径', () => {
     const enemy = placeEnemy(world, 16, 1, 'basic', 'right')
     const p = world.player!
     world.tileMap.grid[2]![16] = 'brick'
+    world.tileMap.rebuildBaseCache()
     const blocked = predictHitTick(world, p, p.bulletSpeed, enemy, 'up', true)
     expect(blocked).toBe(-1)
   })

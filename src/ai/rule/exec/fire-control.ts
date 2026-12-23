@@ -7,7 +7,14 @@ import { hitFaceScore } from '../predict/aim'
 import { centerCell } from '../core/grid'
 import { hitAfterSpawnInvuln } from '../predict/aim'
 import { FROZEN_SAFE_PX } from '../contracts/tuning'
-import { predictHitTickAt, shotSpawnAtX, shotSpawnAtY } from '../core/shot-model'
+import {
+  predictHitTickAt,
+  shotReachPossible,
+  shotSpawnAtX,
+  shotSpawnAtY,
+  shotSpawnXAtDir,
+  shotSpawnYAtDir,
+} from '../core/shot-model'
 import { SOUTH_CHASE_MIN_DIST } from '../goals/defend-threat'
 import { southLanePriorityThreat } from '../goals/defend-threat'
 import { GOAL_ATTACK } from '../contracts/types'
@@ -34,7 +41,7 @@ import { shotSolution } from '../predict/aim'
 import { TURNFIRE_LATERAL_CELLS } from '../contracts/tuning'
 import { nextShotSpeed } from '../core/shot-model'
 import { ROUTE_CLEAR_CELLS } from '../contracts/tuning'
-import { DIR_VECTORS } from '../../../utils/direction'
+import { DIR_DX, DIR_DY, DIR_VECTORS } from '../../../utils/direction'
 import { tankCell } from '../core/grid'
 import { predictHitTick } from '../core/shot-model'
 import { OPFIRE_LATERAL_CELLS } from '../contracts/tuning'
@@ -564,10 +571,18 @@ export function dodgedShotHitsBase(
   return true
 }
 
+/** 按 id 找坦克（免 `.find` 闭包分配；找不到 = undefined）。 */
+function findTankById(tanks: readonly Tank[], id: number): Tank | undefined {
+  for (let i = 0; i < tanks.length; i++) {
+    if (tanks[i]!.id === id) return tanks[i]
+  }
+  return undefined
+}
+
 export function tryDirectFire(ctl: GoalController, player: Tank, goalType: number): boolean {
   if (goalType !== GOAL_SHOOT && goalType !== GOAL_HUNT && goalType !== GOAL_ATTACK) return false
   const tracked =
-    ctl.trackedId === null ? undefined : ctl.world.allTanks.find((t) => t.id === ctl.trackedId)
+    ctl.trackedId === null ? undefined : findTankById(ctl.world.allTanks, ctl.trackedId)
   // 用户口径 2026-12-22（hard-s19 0:32）：紧急回防 = 回防底行 defend target，
   // 或跟踪目标为距底行 ≤3 行的 southStrikeThreat。
   const defendTravel =
@@ -673,7 +688,9 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
   // 只禁“转头”且只限底行威胁的南下赶路：全 DEFEND 范围全禁 -54 胜、仅禁转头 -22 胜。
   // SHOOT「见到谁打谁」；HUNT 由 `huntAnyTarget` 开关控制（A/B，缺省只打跟踪目标）。
   if (goalType === GOAL_SHOOT || (goalType === GOAL_HUNT && ctl.huntAnyTarget)) {
-    for (const t of ctl.world.allTanks) {
+    const all = ctl.world.tanks
+    for (let i = 0; i < all.length; i++) {
+      const t = all[i]!
       if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
       if (tracked && t.id === tracked.id) continue
       targets.push(t)
@@ -681,6 +698,11 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
   }
   if (targets.length === 0) return false
   const onIce = ctl.world.isTankOnIce(player)
+  // baseInLine 只依赖 (player, dir)：每个方向只判一次，目标循环内复用（结果等价）。
+  const bUp = baseInLine(ctl.world, player, 'up')
+  const bDown = baseInLine(ctl.world, player, 'down')
+  const bLeft = baseInLine(ctl.world, player, 'left')
+  const bRight = baseInLine(ctl.world, player, 'right')
   for (const enemy of targets) {
     // 目标速度：优先 vx/vy；引擎未写速度但 moving 时用朝向×速度兜底（g87 口径）。
     let evx = enemy.vx
@@ -691,13 +713,17 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
       evy = ev.dy * enemy.speed
     }
     const eSpeed = Math.hypot(evx, evy)
+    const enemyX0 = enemy.x
+    const enemyY0 = enemy.y
+    const enemyW = enemy.w
+    const enemyH = enemy.h
     // 赶路途中（2026-12-22）：紧急回防时非 defend / 非近底 southStrikeThreat 只走
     // 当前行进方向的前向枪；其它允许的目标在转弯时也必须按弹速+敌速能命中才开火。
     const forwardOnly = urgentReturn && !urgentAllowedTurn(enemy)
     const noTurn = noTurnEnemy(enemy)
     for (let i = 0; i < AIM_DIRS.length; i++) {
       const dir = AIM_DIRS[i]!
-      if (baseInLine(ctl.world, player, dir)) continue
+      if (dir === 'up' ? bUp : dir === 'down' ? bDown : dir === 'left' ? bLeft : bRight) continue
       if (forwardOnly && dir !== travelDir) continue
       // 转弯停住结束后回到原方向赶路：冷却期内不再向任何目标转弯开火
       //（包括刚才允许的目标，避免回到原方向后立刻再次停住循环）。
@@ -717,25 +743,51 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
       }
       // 统一弹道模型（`shot-model`）：真实炮口出生点 + 6px 弹丸 AABB + 先地形后坦克。
       // 冻结解（把敌人当静止目标）优先；否则匀速外推解。
-      const frozen = predictHitTickAt(ctl.world, sx, sy, player.w, player.h, bv, enemy, dir, true)
-      const live = predictHitTickAt(
-        ctl.world,
-        sx,
-        sy,
-        player.w,
-        player.h,
-        bv,
-        enemy,
+      const diR = dir === 'up' ? 0 : dir === 'down' ? 1 : dir === 'left' ? 2 : 3
+      const rdx = DIR_DX[diR]!
+      const rdy = DIR_DY[diR]!
+      const bxShot = shotSpawnXAtDir(sx, player.w, rdx)
+      const byShot = shotSpawnYAtDir(sy, player.h, rdy)
+      const frozenPossible = shotReachPossible(
+        bxShot,
+        byShot,
         dir,
-        false,
+        enemyX0,
+        enemyY0,
         0,
-        evx,
-        evy,
+        0,
+        enemyW,
+        enemyH,
       )
+      const frozen = frozenPossible
+        ? predictHitTickAt(ctl.world, sx, sy, player.w, player.h, bv, enemy, dir, true)
+        : -1
       // 「当面命中」只有敌人位移 ≤ FROZEN_SAFE_PX 时才安全：子弹飞到前敌人已走出命中框时，
       // 冻结解会打空（人类 80.1% 的瞄准命中率靠的是提前量）。
       const speed = eSpeed
       const frozenSafe = frozen >= 0 && speed * frozen <= FROZEN_SAFE_PX
+      // frozenSafe 分支只用冻结解，live 解纯计算无副作用 ⇒ 跳过这次预测。
+      let live = -1
+      if (
+        !frozenSafe &&
+        speed > 0 &&
+        shotReachPossible(bxShot, byShot, dir, enemyX0, enemyY0, evx, evy, enemyW, enemyH)
+      ) {
+        live = predictHitTickAt(
+          ctl.world,
+          sx,
+          sy,
+          player.w,
+          player.h,
+          bv,
+          enemy,
+          dir,
+          false,
+          0,
+          evx,
+          evy,
+        )
+      }
       let tick
       let straight = false
       let prob
@@ -923,7 +975,13 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
           (!forwardOnly || loose.dir === travelDir) &&
           turnLiveOk &&
           !(noTurnEnemy(enemy) && loose.dir !== player.dir) &&
-          !baseInLine(ctl.world, player, loose.dir) &&
+          !(loose.dir === 'up'
+            ? bUp
+            : loose.dir === 'down'
+              ? bDown
+              : loose.dir === 'left'
+                ? bLeft
+                : bRight) &&
           !ctl.dodgedShotHitsBase(player, loose.dir, enemy)
         ) {
           bestDir = loose.dir

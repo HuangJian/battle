@@ -18,7 +18,7 @@
  */
 import { BASE_POS, BULLET, CELL, GRID } from '../../../constants'
 import { DIR_DX, DIR_DY, dirIdx } from '../../../utils/direction'
-import { shotSpawnAtX, shotSpawnAtY } from './shot-model'
+import { shotBandKey, shotSpawnAtX, shotSpawnAtY } from './shot-model'
 import type { World } from '../../../game/World'
 import type { Bullet, Tank } from '../../../types'
 import type { Cell } from '../../../utils/grid-search'
@@ -86,21 +86,58 @@ const hitRank = (h: LaneHit): number => (h === 'base' ? 3 : h === 'ring' ? 2 : h
  *   · 没有任何砖而撞到基地格 ⇒ `'base'`（**裸奔**，一发就能拆家）；
  *   · 走到界外什么都没撞到 ⇒ `'none'`。
  */
+/**
+ * laneAhead 纯 memo：结果只取决于「出生点矩形覆盖的列/行格 + 方向 + 地形 revision」。
+ * 用格键（而非像素坐标）⇒ 移动中的敌车只要还在同一格内即可跨拍命中（像素浮点不入键）。
+ */
+const LA_CACHE_SIZE = 256
+const _laDi = new Int8Array(LA_CACHE_SIZE).fill(-1)
+const _laBand = new Int32Array(LA_CACHE_SIZE)
+const _laTm: Array<World['tileMap'] | null> = Array.from({ length: LA_CACHE_SIZE }, () => null)
+const _laRev = new Int32Array(LA_CACHE_SIZE)
+const _laHit = new Int8Array(LA_CACHE_SIZE)
+const LA_HIT_NAMES: readonly LaneHit[] = ['none', 'base', 'ring', 'wall']
+const LA_HIT_CODE: Record<string, number> = { none: 0, base: 1, ring: 2, wall: 3 }
+
 export function laneAhead(world: World, enemy: Tank): LaneHit {
-  // 扁平方向数组取代 `DIR_VECTORS[dir]`：AOT（Bun 1.5 `--explain`）读不出
-  // Record 索引的返回形状，热路径每次 `v.dx/v.dy` 都会退化成慢速属性查找。
-  const di = dirIdx(enemy.dir)
+  const di = enemy.dir === 'up' ? 0 : enemy.dir === 'down' ? 1 : enemy.dir === 'left' ? 2 : 3
   const dx = DIR_DX[di]!
   const dy = DIR_DY[di]!
   if (dx === 0 && dy === 0) return 'none'
-  const sx = shotSpawnAtX(enemy.x, enemy.w, enemy.dir)
-  const sy = shotSpawnAtY(enemy.y, enemy.h, enemy.dir)
+  const band = shotBandKey(enemy.x, enemy.y, enemy.w, enemy.h, dx, dy)
+  const tm = world.tileMap
+  const i = (band * 13 + di * 17) & (LA_CACHE_SIZE - 1)
+  if (_laTm[i] === tm && _laRev[i] === tm.revision && _laDi[i] === di && _laBand[i] === band) {
+    return LA_HIT_NAMES[_laHit[i]!]!
+  }
+  const sc0 = ((band >> 15) & 31) - 4
+  const sc1 = ((band >> 10) & 31) - 4
+  const sr0 = ((band >> 5) & 31) - 4
+  const sr1 = (band & 31) - 4
+  const res = computeLaneAheadCells(world, enemy, di, dx, dy, sc0, sc1, sr0, sr1)
+  _laTm[i] = tm
+  _laRev[i] = tm.revision
+  _laDi[i] = di
+  _laBand[i] = band
+  _laHit[i] = LA_HIT_CODE[res] ?? 0
+  return res
+}
+
+function computeLaneAheadCells(
+  world: World,
+  _enemy: Tank,
+  _di: number,
+  dx: number,
+  dy: number,
+  col0: number,
+  col1: number,
+  sr0: number,
+  sr1: number,
+): LaneHit {
   const grid = world.tileMap.grid
   let verdict: LaneHit = 'none'
   if (dy !== 0) {
-    let row = Math.floor(sy / CELL) + dy
-    const col0 = Math.floor(sx / CELL)
-    const col1 = Math.floor((sx + BULLET - 1) / CELL)
+    let row = sr0 + dy
     for (let k = 0; k < 40 && row >= 0 && row < GRID; k++, row += dy) {
       let blocked: LaneHit = 'none'
       let base = false
@@ -118,18 +155,21 @@ export function laneAhead(world: World, enemy: Tank): LaneHit {
     }
     return verdict
   }
-  let col = Math.floor(sx / CELL) + dx
-  const row0 = Math.floor(sy / CELL)
-  const row1 = Math.floor((sy + BULLET - 1) / CELL)
-  const rows = [row0, row1]
+  let col = col0 + dx
+  const row0 = sr0
+  const row1 = sr1
   for (let k = 0; k < 40 && col >= 0 && col < GRID; k++, col += dx) {
     let blocked: LaneHit = 'none'
     let base = false
-    for (const r of rows) {
-      if (r < 0 || r >= GRID) continue
-      const tt = grid[r]![col]!
-      if (tt === 'brick' || tt === 'steel') blocked = isRingCell(col, r) ? 'ring' : 'wall'
-      else if (tt === 'base') base = true
+    if (row0 >= 0 && row0 < GRID) {
+      const tt0 = grid[row0]![col]!
+      if (tt0 === 'brick' || tt0 === 'steel') blocked = isRingCell(col, row0) ? 'ring' : 'wall'
+      else if (tt0 === 'base') base = true
+    }
+    if (row1 >= 0 && row1 < GRID) {
+      const tt1 = grid[row1]![col]!
+      if (tt1 === 'brick' || tt1 === 'steel') blocked = isRingCell(col, row1) ? 'ring' : 'wall'
+      else if (tt1 === 'base') base = true
     }
     if (blocked !== 'none') {
       if (hitRank(blocked) > hitRank(verdict)) verdict = blocked
@@ -292,13 +332,20 @@ export function acuteSealTarget(
 
 /** 环墙上还剩几格砖/钢（0..8）。用于「环墙快打穿 ⇒ 提前封路」的门。 */
 export function ringBricksLeft(world: World): number {
+  const grid = world.tileMap.grid
+  const bc = BASE_POS.col
+  const br = BASE_POS.row
   let n = 0
-  for (let r = 0; r < GRID; r++) {
-    for (let c = 0; c < GRID; c++) {
-      if (!isRingCell(c, r)) continue
-      const t = world.tileMap.grid[r]![c]!
-      if (t === 'brick' || t === 'steel') n += 1
-    }
+  // 环墙 8 格（与 isRingCell 同几何）：上边 4 格 + 左右两侧各 2 格。
+  for (let c = bc - 1; c <= bc + 2; c++) {
+    const t = grid[br - 1]![c]!
+    if (t === 'brick' || t === 'steel') n += 1
+  }
+  for (let r = br; r <= br + 1; r++) {
+    const tl = grid[r]![bc - 1]!
+    if (tl === 'brick' || tl === 'steel') n += 1
+    const tr = grid[r]![bc + 2]!
+    if (tr === 'brick' || tr === 'steel') n += 1
   }
   return n
 }

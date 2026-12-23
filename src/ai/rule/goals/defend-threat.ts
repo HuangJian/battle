@@ -21,7 +21,8 @@
  * 缓存：`firingMap` / BFS 距离场都只依赖地形，按 `TileMap.revision` 精确失效（§127 同一约定），
  * 所以单次调用也不会重复建图。
  */
-import { BASE_POS, CELL, DIR_VECTORS, GRID, type Direction } from '../../../constants'
+import { BASE_POS, CELL, GRID, type Direction } from '../../../constants'
+import { DIR_DX, DIR_DY, DIR_VECTORS, dirIdx } from '../../../utils/direction'
 import { isBaseRingCell, RING_CELLS } from '../../../utils/base-ring'
 import { ringBricksLeft } from '../core/seal'
 import type { TileMap } from '../../../game/TileMap'
@@ -174,13 +175,45 @@ export function onFiringPosition(enemy: CellXY, firing: Map<number, CellXY>): bo
  * 沿当前朝向，到基地/环墙之间隔了几块砖（c4 的度量）。
  *   0 = 已经是直射位（射线直接撞到基地/环墙）；2 = 再打两块砖才通；99 = 钢/出界/不通。
  */
+const BA_CACHE_SIZE = 256
+const _baTm: Array<TileMap | null> = Array.from({ length: BA_CACHE_SIZE }, () => null)
+const _baRev = new Int32Array(BA_CACHE_SIZE)
+const _baCol = new Int32Array(BA_CACHE_SIZE)
+const _baRow = new Int32Array(BA_CACHE_SIZE)
+const _baDi = new Int8Array(BA_CACHE_SIZE).fill(-1)
+const _baRes = new Int16Array(BA_CACHE_SIZE)
+
 export function bricksAhead(tm: TileMap, t: Tank): number {
-  const v = DIR_VECTORS[t.dir]
-  if (v.dx === 0 && v.dy === 0) return 99
+  const di = dirIdx(t.dir)
+  const c0 = (t.x / CELL) | 0
+  const r0 = (t.y / CELL) | 0
+  const i = (c0 * 31 + r0 * 17 + di * 7) & (BA_CACHE_SIZE - 1)
+  if (
+    _baTm[i] === tm &&
+    _baRev[i] === tm.revision &&
+    _baCol[i] === c0 &&
+    _baRow[i] === r0 &&
+    _baDi[i] === di
+  )
+    return _baRes[i]!
+  const res = computeBricksAhead(tm, c0, r0, di)
+  _baTm[i] = tm
+  _baRev[i] = tm.revision
+  _baCol[i] = c0
+  _baRow[i] = r0
+  _baDi[i] = di
+  _baRes[i] = res
+  return res
+}
+
+function computeBricksAhead(tm: TileMap, c0: number, r0: number, di: number): number {
+  const dx = DIR_DX[di]!
+  const dy = DIR_DY[di]!
+  if (dx === 0 && dy === 0) return 99
   const grid = tm.grid
-  const c = cellOfTank(t)
-  let col = c.col + v.dx
-  let row = c.row + v.dy
+  // 旧实现用左上角 cellOfTank；保留其口径（x/CELL 向下取整）。
+  let col = c0 + dx
+  let row = r0 + dy
   let bricks = 0
   for (let k = 0; k < 40; k++) {
     if (col < 0 || col >= GRID || row < 0 || row >= GRID) return 99
@@ -189,15 +222,12 @@ export function bricksAhead(tm: TileMap, t: Tank): number {
     if (tile === 'steel') return 99
     if (tile === 'brick') {
       // 环墙砖本身就是直射目标：到它为止，砖数就是答案。
-      for (let i = 0; i < RING_CELLS.length; i++) {
-        const r = RING_CELLS[i]!
-        if (r.col === col && r.row === row) return bricks
-      }
+      if (isBaseRingCell(col, row)) return bricks
       bricks += 1
       if (bricks > 8) return 99
     }
-    col += v.dx
-    row += v.dy
+    col += dx
+    row += dy
   }
   return 99
 }
@@ -215,10 +245,41 @@ export const BOTTOM_ROW_RECENT_TICKS = 100
  * 中间隔着**多块砖**（>1，环墙砖本身不算）⇒ 假（g13：底行右侧 1753 与基地之间仍有砖墙，
  * 不是「下一发就能打到家」，不该把它当 DEFEND 威胁把玩家从南下拦截位拉走）。
  */
+const LRB_CACHE_SIZE = 128
+const _lrbTm: Array<TileMap | null> = Array.from({ length: LRB_CACHE_SIZE }, () => null)
+const _lrbRev = new Int32Array(LRB_CACHE_SIZE)
+const _lrbCol = new Int16Array(LRB_CACHE_SIZE)
+const _lrbRow = new Int16Array(LRB_CACHE_SIZE)
+const _lrbStep = new Int8Array(LRB_CACHE_SIZE)
+const _lrbRes = new Uint8Array(LRB_CACHE_SIZE)
+
 function laneReachesBase(tm: TileMap, col: number, row: number, step: number): boolean {
+  if (row < 0 || row >= GRID) return false
+  const i = (col * 29 + row * 13 + step) & (LRB_CACHE_SIZE - 1)
+  if (
+    _lrbTm[i] === tm &&
+    _lrbRev[i] === tm.revision &&
+    _lrbCol[i] === col &&
+    _lrbRow[i] === row &&
+    _lrbStep[i] === step
+  ) {
+    return _lrbRes[i] === 1
+  }
+  const res = computeLaneReachesBase(tm, col, row, step)
+  _lrbTm[i] = tm
+  _lrbRev[i] = tm.revision
+  _lrbCol[i] = col
+  _lrbRow[i] = row
+  _lrbStep[i] = step
+  _lrbRes[i] = res ? 1 : 0
+  return res
+}
+
+function computeLaneReachesBase(tm: TileMap, col: number, row: number, step: number): boolean {
+  const grow = tm.grid[row]!
   let bricks = 0
   for (let x = col + step; x >= 0 && x < GRID; x += step) {
-    const tile = tm.get(x, row)
+    const tile = grow[x]!
     if (tile === 'steel') return false // 钢隔离 ⇒ 永远威胁不到
     if (tile === 'base') return true
     if (isBaseRingCell(x, row)) return true // 环墙（砖/空都算：它已经能打到这面墙）
@@ -238,21 +299,23 @@ function laneReachesBase(tm: TileMap, col: number, row: number, step: number): b
  * （用户口径：底行敌人即使现在转开了，之前 100 拍有过就能随时转回来）⇒ 两个水平方向都算。
  */
 export function bottomRowLaneThreat(tm: TileMap, t: Tank, frame?: number): boolean {
-  const c = cellOfTank(t)
-  if (c.row < GRID - 2) return false // 车身必须压到最底两行
+  const col = Math.floor(t.x / CELL)
+  const row = Math.floor(t.y / CELL)
+  if (row < GRID - 2) return false // 车身必须压到最底两行
   // 弹丸从车心出生（4px 宽）：判定用它实际走的那一行，不用车身左上角。
   const laneRow = Math.floor((t.y + t.h / 2 - 2) / CELL)
   if (laneRow < GRID - 2) return false
-  const v = DIR_VECTORS[t.dir]
-  if (v.dx !== 0) {
+  const di = dirIdx(t.dir)
+  const dx = DIR_DX[di]!
+  if (dx !== 0) {
     // 底行横向车随时可以回头（用户口径 2026-12-17，g19 k=1320）：左右两个方向都算，
     // 只要某一侧无钢可直达基地/环墙，它就是基地威胁（与「最近 100 拍横过」同一口径）。
-    return laneReachesBase(tm, c.col, laneRow, -1) || laneReachesBase(tm, c.col, laneRow, 1)
+    return laneReachesBase(tm, col, laneRow, -1) || laneReachesBase(tm, col, laneRow, 1)
   }
   const last = t.lastHorizFrame
   if (frame === undefined || last === undefined) return false
   if (frame - last > BOTTOM_ROW_RECENT_TICKS) return false
-  return laneReachesBase(tm, c.col, laneRow, -1) || laneReachesBase(tm, c.col, laneRow, 1)
+  return laneReachesBase(tm, col, laneRow, -1) || laneReachesBase(tm, col, laneRow, 1)
 }
 
 /**
@@ -261,7 +324,33 @@ export function bottomRowLaneThreat(tm: TileMap, t: Tank, frame?: number): boole
  * 与 `bottomRowLaneThreat` 的区别：那一条要求车已经在底行，这一条在它还在北边时就预警。
  * 单一来源：目标层优先级（auto-goal）与站位层截击位（controller）共用。
  */
+const DLF_CACHE_SIZE = 128
+const _dlfTm: Array<TileMap | null> = Array.from({ length: DLF_CACHE_SIZE }, () => null)
+const _dlfRev = new Int32Array(DLF_CACHE_SIZE)
+const _dlfCol = new Int16Array(DLF_CACHE_SIZE)
+const _dlfRow = new Int16Array(DLF_CACHE_SIZE)
+const _dlfRes = new Uint8Array(DLF_CACHE_SIZE)
+
 export function downLaneFiringThreat(world: { tileMap: TileMap }, t: Tank): boolean {
+  // 只有朝下的车可能成立（v.dy > 0）；其余方向直接 false（原实现同判）。
+  if (t.dir !== 'down') return false
+  const tm = world.tileMap
+  const col = Math.floor(t.x / CELL)
+  const row = Math.floor(t.y / CELL)
+  const i = (col * 37 + row * 11 + 5) & (DLF_CACHE_SIZE - 1)
+  if (_dlfTm[i] === tm && _dlfRev[i] === tm.revision && _dlfCol[i] === col && _dlfRow[i] === row) {
+    return _dlfRes[i] === 1
+  }
+  const res = computeDownLaneFiringThreat(world, t)
+  _dlfTm[i] = tm
+  _dlfRev[i] = tm.revision
+  _dlfCol[i] = col
+  _dlfRow[i] = row
+  _dlfRes[i] = res ? 1 : 0
+  return res
+}
+
+function computeDownLaneFiringThreat(world: { tileMap: TileMap }, t: Tank): boolean {
   const v = DIR_VECTORS[t.dir]
   if (v.dy <= 0) return false
   const col = Math.floor(t.x / CELL)
@@ -391,8 +480,9 @@ export function approachColumnTank(
   let best: Tank | null = null
   let bestDc = Infinity
   let bestDb = Infinity
-  for (let i = 0; i < world.allTanks.length; i++) {
-    const t = world.allTanks[i]!
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
     if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
     if (!approachingBaseColumn(world.tileMap, t, maxCols)) continue
     const dc = Math.abs(cellOfTank(t).col - BASE_POS.col)
@@ -514,12 +604,14 @@ export function isHorizontalBaseColumnPasser(
 export function defendThreats(world: {
   tileMap: TileMap
   allTanks: readonly Tank[]
+  tanks?: readonly Tank[]
   frame?: number
 }): Tank[] {
   const { firing, field } = defendTerrainCache(world.tileMap)
   const out: Tank[] = []
-  for (let i = 0; i < world.allTanks.length; i++) {
-    const t = world.allTanks[i]!
+  const tanks = world.tanks ?? world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
     if (isDefendThreat(world, t, firing, field) && !isRetreatingHarmlessDefendTarget(world, t))
       out.push(t)
   }
@@ -528,12 +620,13 @@ export function defendThreats(world: {
 
 /** 除 `exceptId` 之外是否还有其它 defend target（不分配数组，逐车判据）。 */
 export function hasOtherDefendThreat(
-  world: { tileMap: TileMap; allTanks: readonly Tank[]; frame?: number },
+  world: { tileMap: TileMap; allTanks: readonly Tank[]; tanks?: readonly Tank[]; frame?: number },
   exceptId: number,
 ): boolean {
   const { firing, field } = defendTerrainCache(world.tileMap)
-  for (let i = 0; i < world.allTanks.length; i++) {
-    const t = world.allTanks[i]!
+  const tanks = world.tanks ?? world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
     if (t.id === exceptId) continue
     if (isDefendThreat(world, t, firing, field) && !isRetreatingHarmlessDefendTarget(world, t))
       return true

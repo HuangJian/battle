@@ -14,7 +14,7 @@ import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { walkDistField } from '../core/distance-field'
 import { vertexForCell } from './freeze-goals'
-import { centerCell, tankCell, tankLaneCoversCell } from '../core/grid'
+import { centerCell, centerRow, tankCell, tankLaneCoversCellAt } from '../core/grid'
 import { laneAhead, sealsLane } from '../core/seal'
 import { predictEnemyPath } from '../predict/predict'
 import { resolveRuleEnv } from '../contracts/options'
@@ -52,11 +52,12 @@ export const LOWER_HALF_ROW = Math.ceil(GRID / 2)
 /** 存活敌车是否全部在北半区（中心行 < LOWER_HALF_ROW）；无活敌返回 false。 */
 export function allEnemiesNorthHalf(world: World): boolean {
   let any = false
-  for (let i = 0; i < world.allTanks.length; i++) {
-    const t = world.allTanks[i]!
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
     if (!t.alive || t.allegiance !== 'enemy') continue
     any = true
-    if (centerCell(t).row >= LOWER_HALF_ROW) return false
+    if (centerRow(t) >= LOWER_HALF_ROW) return false
   }
   return any
 }
@@ -80,8 +81,9 @@ export function midLaneIntact(world: World): boolean {
     }
     if (!blocked) return false
   }
-  for (let i = 0; i < world.allTanks.length; i++) {
-    const t = world.allTanks[i]!
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
     if (!t.alive || t.allegiance !== 'enemy') continue
     if (laneAhead(world, t) === 'base') return false
   }
@@ -364,8 +366,9 @@ interface EnemyFuture {
 
 function enemyFutures(world: World, horizonTicks: number): EnemyFuture[] {
   const out: EnemyFuture[] = []
-  for (let i = 0; i < world.allTanks.length; i++) {
-    const e = world.allTanks[i]!
+  const tanks = world.tanks
+  for (let i = 0; i < tanks.length; i++) {
+    const e = tanks[i]!
     if (!e.alive || e.allegiance !== 'enemy') continue
     const spawnTicks = Math.ceil((e.spawnTimer ?? 0) / TICK_MS)
     if (spawnTicks > horizonTicks) continue
@@ -391,12 +394,7 @@ function futureLaneCoverage(
     let hit = false
     for (let dr = 0; dr <= 1 && !hit; dr++) {
       for (let dc = 0; dc <= 1; dc++) {
-        if (
-          tankLaneCoversCell(world, p.x, p.y, f.e.w, f.e.h, f.e.dir, {
-            col: col + dc,
-            row: row + dr,
-          })
-        ) {
+        if (tankLaneCoversCellAt(world, p.x, p.y, f.e.w, f.e.h, f.e.dir, col + dc, row + dr)) {
           hit = true
           break
         }
@@ -549,8 +547,9 @@ export function safeShootPickup(
  */
 export function isCriticalBaseDuel(world: World, player: Tank): boolean {
   if (!player.alive || world.baseHp <= 0) return false
-  for (let i = 0; i < world.allTanks.length; i++) {
-    const e = world.allTanks[i]!
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const e = tanks[i]!
     if (!e.alive || e.allegiance !== 'enemy' || (e.spawnTimer ?? 0) > 0) continue
     if (world.baseHp > Math.max(1, e.damage)) continue
     if (laneAhead(world, e) !== 'base') continue

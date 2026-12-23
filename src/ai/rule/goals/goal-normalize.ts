@@ -7,9 +7,23 @@
 import { canonicalRank } from '../contracts/goal-set'
 import { GOAL_DEFEND, GOAL_HUNT, GOAL_SHOOT, type GoalTokenLike } from '../contracts/types'
 
+/** 同身份判定：字段与旧字符串键逐字段等价（缺省值归一化口径一致）；目标数 ≤ 个位数，O(n²) 免字符串分配。 */
+function sameGoal(a: GoalTokenLike, b: GoalTokenLike): boolean {
+  return (
+    a.type === b.type &&
+    (a.targetKind ?? '') === (b.targetKind ?? '') &&
+    (a.cell ?? '') === (b.cell ?? '') &&
+    (a.slot ?? '') === (b.slot ?? '') &&
+    (a.trackId ?? '') === (b.trackId ?? '') &&
+    (a.matchKey ?? '') === (b.matchKey ?? '') &&
+    (a.priority ?? 0) === (b.priority ?? 0) &&
+    (a.defend ? 1 : 0) === (b.defend ? 1 : 0)
+  )
+}
+
 export function normalizeGoals(goals: readonly GoalTokenLike[]): GoalTokenLike[] {
   let next: GoalTokenLike[] = goals.slice()
-  // SHOOT × HUNT 互斥（SHOOT 赢；若删空保留原集合）。
+  // SHOOT × HUNT 互斥（SHOOT 赢；保留原顺序）。
   let hasShoot = false
   for (let i = 0; i < next.length; i++) if (next[i]!.type === GOAL_SHOOT) hasShoot = true
   if (hasShoot) {
@@ -19,19 +33,35 @@ export function normalizeGoals(goals: readonly GoalTokenLike[]): GoalTokenLike[]
     }
     if (kept.length > 0) next = kept
   }
-  // DEFEND 段删 SHOOT（旧 controller.setGoals 语义：多目标且含 DEFEND）。
-  if (next.length > 1 && next.some((g) => g.type === GOAL_DEFEND)) {
-    next = next.filter((g) => g.type !== GOAL_SHOOT)
+  // DEFEND 段删 SHOOT（多目标且含 DEFEND）。
+  if (next.length > 1) {
+    let hasDefend = false
+    for (let i = 0; i < next.length; i++) {
+      if (next[i]!.type === GOAL_DEFEND) {
+        hasDefend = true
+        break
+      }
+    }
+    if (hasDefend) {
+      const kept: GoalTokenLike[] = []
+      for (let i = 0; i < next.length; i++) {
+        if (next[i]!.type !== GOAL_SHOOT) kept.push(next[i]!)
+      }
+      next = kept
+    }
   }
-  // 去重（类型 + 目标身份 + priority）。
-  const seen = new Set<string>()
+  // 去重（类型 + 目标身份 + priority；保留首次出现）。
   const deduped: GoalTokenLike[] = []
   for (let i = 0; i < next.length; i++) {
     const g = next[i]!
-    const key = `${g.type}|${g.targetKind ?? ''}|${g.cell ?? ''}|${g.slot ?? ''}|${g.trackId ?? ''}|${g.matchKey ?? ''}|${g.priority ?? 0}|${g.defend ? 1 : 0}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    deduped.push(g)
+    let dup = false
+    for (let j = 0; j < deduped.length; j++) {
+      if (sameGoal(g, deduped[j]!)) {
+        dup = true
+        break
+      }
+    }
+    if (!dup) deduped.push(g)
   }
   if (deduped.length > 1) {
     deduped.sort(

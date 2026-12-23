@@ -8,15 +8,14 @@ import { BASE_POS, CELL, GRID, type Direction } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { predictHitTickAt } from './shot-model'
-import { centerCell } from './grid'
+import { centerCol, centerRow } from './grid'
 
 /** SHOOT 四向（顺序不影响结果：取最早命中拍）。 */
 export const SHOOT_DIRS: readonly Direction[] = ['up', 'down', 'left', 'right']
 
 /** 中心格曼哈顿距离。 */
 export function dBaseOf(t: Tank): number {
-  const c = centerCell(t)
-  return Math.abs(c.col - BASE_POS.col) + Math.abs(c.row - BASE_POS.row)
+  return Math.abs(centerCol(t) - BASE_POS.col) + Math.abs(centerRow(t) - BASE_POS.row)
 }
 
 /**

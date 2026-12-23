@@ -50,8 +50,10 @@ describe('c5：底行无钢射界 = 基地威胁', () => {
     const w = makeWorld()
     const e = placeEnemy(w, 20, 24, 'basic', 'left')
     w.tileMap.grid[24]![16] = 'brick'
+    w.tileMap.rebuildBaseCache()
     expect(bottomRowLaneThreat(w.tileMap, e)).toBe(true)
     w.tileMap.grid[24]![16] = 'steel'
+    w.tileMap.rebuildBaseCache()
     expect(bottomRowLaneThreat(w.tileMap, e)).toBe(false)
   })
 
@@ -81,6 +83,7 @@ describe('c5：底行无钢射界 = 基地威胁', () => {
     w.frame = 500
     e.lastHorizFrame = 490
     w.tileMap.grid[24]![16] = 'steel'
+    w.tileMap.rebuildBaseCache()
     expect(bottomRowLaneThreat(w.tileMap, e, w.frame)).toBe(false)
   })
 

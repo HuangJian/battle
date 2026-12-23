@@ -86,7 +86,6 @@ import { computePlayer2SpawnCol } from '../../src/utils/helpers'
 import {
   BASE_INTRUDER_CELLS,
   corridorCells,
-  countBaseIntruders,
   nearestPickupCenter,
 } from '../../src/nn/danger-metrics'
 import { featuresEngine } from '../../src/nn/conv/conv'
@@ -121,11 +120,11 @@ import {
   enclWeightTick,
   hotLaneOpenFromTank,
   hotLaneTick,
-  nearSqWeightTick,
   enemyBulletLaneWeightTick,
   exposureExempt,
   inThreatLane,
   windowKind,
+  nearSqWeightTick,
   nearestEnemyDistPx,
   nearestPickupDist,
   playerHpRatio,
@@ -612,18 +611,20 @@ export function buildRuleController(world: World): GoalController {
 /**
  * 面板缺省的目标层参数（`src/ai/rule/panel.ts`；与整局面板 parseArgs 缺省一致）。
  */
+const RULE_GOAL_OPTIONS: Parameters<typeof inferGoals>[1] = { ...PANEL_GOAL_OPTIONS }
 export function ruleGoalOptions(): Parameters<typeof inferGoals>[1] {
-  return { ...PANEL_GOAL_OPTIONS }
+  return RULE_GOAL_OPTIONS
 }
 
 /** 目标集签名（类型 + 目标 id/格 + priority）——用于「签名不变不重注入」。 */
 function ruleGoalSignature(goals: readonly GoalTokenLike[]): string {
-  return goals
-    .map(
-      (g) =>
-        `${g.type}:${g.trackId ?? g.cell ?? '?'}:${g.priority ?? 0}:${g.defend === true ? 'D' : '-'}`,
-    )
-    .join('|')
+  let sig = ''
+  for (let i = 0; i < goals.length; i++) {
+    const g = goals[i]!
+    if (i > 0) sig += '|'
+    sig += `${g.type}:${g.trackId ?? g.cell ?? '?'}:${g.priority ?? 0}:${g.defend === true ? 'D' : '-'}`
+  }
+  return sig
 }
 
 /** 掩码 argmax：并列取最小索引（确定性）；全掩码时与 sampleCat 同退化为末位。 */
@@ -2112,6 +2113,7 @@ export function runEvalOne(
   const ringCy = (BASE_POS.row + 1) * CELL
   const seenPuIds = new Set<number>()
   let prevLivePuIds = new Set<number>()
+  let puLiveScratch = new Set<number>()
   /** metrics v9：bulletId → **开火时刻** shooter 中心格键（与 export-rl-rollout 同式；
    *  理由见 hit-geometry.ts::fireOriginCellKey —— 命中侧不能用弹的当前坐标反推开火点）。 */
   const fireOriginByBullet = new Map<number, number>()
@@ -2130,13 +2132,17 @@ export function runEvalOne(
   // stuck 检出状态（与 export-rl-rollout 同式；上报取 max streak）。
   let stuckStreak = 0
   let stuckMax = 0
-  let prevCell = { col: -1, row: -1 }
+  let prevCol = -1
+  let prevRow = -1
 
   let t = 0
   // Rule AI 目标注入状态（仅 policy='rule' 使用）：与整局面板同口径——每 RULE_EVERY 拍
   // 重算 inferGoals，签名不变不重注入；基地兜底激活时也不注入（面板 `!ctl.baseFallbackActive`）。
   let ruleLastDecision = -RULE_EVERY
   let ruleLastSig = ''
+  /** 规则目标签名的数值快照（避免每 12 拍拼字符串；相等语义与 ruleGoalSignature 一致）。 */
+  let ruleSigCur: number[] = []
+  let ruleSigPrev: number[] = []
   /** 连续「目标层有目标、执行器无目标」拍数：冻结恢复（见 `HOLD_REINJECT_TICKS`）。 */
   let ruleHoldRun = 0
   let outcome: SimOutcome = 'max_ticks'
@@ -2634,22 +2640,45 @@ export function runEvalOne(
     // sim.tick() **之前**做——inferGoals 读的是本拍决策时的世界。
     if (ruleCtl !== null && t - ruleLastDecision >= RULE_EVERY) {
       const goals = inferGoals(world, ruleGoalOptions())
-      const sig = ruleGoalSignature(goals)
+      // 与 ruleGoalSignature 逐字段等价的结构比较（免每拍/每 12 拍拼临时字符串）。
+      ruleSigCur.length = 0
+      for (let gi = 0; gi < goals.length; gi++) {
+        const g = goals[gi]!
+        ruleSigCur.push(
+          g.type,
+          g.trackId ?? g.cell ?? -2147483648,
+          g.priority ?? 0,
+          g.defend === true ? 1 : 0,
+        )
+      }
+      let sigChanged = ruleSigCur.length !== ruleSigPrev.length
+      if (!sigChanged) {
+        for (let gi = 0; gi < ruleSigCur.length; gi++) {
+          if (ruleSigCur[gi] !== ruleSigPrev[gi]) {
+            sigChanged = true
+            break
+          }
+        }
+      }
       const frozen = ruleHoldRun >= HOLD_REINJECT_TICKS
-      if (
-        goals.length > 0 &&
-        !ruleCtl.baseFallbackActive &&
-        (sig !== ruleLastSig || t === 0 || frozen)
-      ) {
+      if (goals.length > 0 && !ruleCtl.baseFallbackActive && (sigChanged || t === 0 || frozen)) {
         ruleCtl.setGoals(goals)
         ruleLastDecision = t
-        ruleLastSig = sig
+        if (ruleTrace !== null) ruleLastSig = ruleGoalSignature(goals)
+        const tmp = ruleSigPrev
+        ruleSigPrev = ruleSigCur
+        ruleSigCur = tmp
+        ruleSigCur.length = 0
         ruleHoldRun = 0
       }
     }
 
     sim.tick()
-    ruleHoldRun = ruleCtl !== null && ruleCtl.activeGoal === null ? ruleHoldRun + 1 : 0
+    ruleHoldRun =
+      ruleCtl !== null &&
+      (ruleCtl.goalCell === null || ruleCtl.goals[ruleCtl.goalIdx] === undefined)
+        ? ruleHoldRun + 1
+        : 0
     // 方案 A：维护「连续零位移」拍数（与 idleTicks 同判据：活着且 !moving）。
     {
       const pl = world.player
@@ -2882,30 +2911,30 @@ export function runEvalOne(
     else if (winKind === 'respawnShield' || winKind === 'starShieldGrace')
       tel.deathDerivedShieldTicks++
 
-    // ---- metrics v17：环内入侵 tick（与 rollout `baseIntruderTicks` 同一实现）----
-    if (countBaseIntruders(world) > 0) tel.baseIntruderTicks++
-
-    // ---- Phase 0 逐敌种 census（T3）----
+    // ---- Phase 0 逐敌种 census（T3）+ metrics v17 环内入侵 tick ----
     // 位于 consumeEvents **之前**、sim.tick() 之后：`removeDeadEntities` 已在 tick 末
     // 把本 tick 阵亡的敌车摘掉，所以世界里的敌车都是活的；只跳过出生保护中的
     // （`spawnTimer>0` = 未接战，与 `World.enemyCount` 同口径）。id→kind 表覆盖
     // 所有见过的坦克，使 `byId` 能归因到「早已阵亡的凶手」。
+    // `baseIntruderTicks` 与 `countBaseIntruders` 同口径，在此同一遍扫描里计数（省一次 allTanks 遍历）。
     {
       const tanks = world.tanks
       const kindById = tel.kindById
       const exposure = tel.exposureByKind
       const ring = tel.ringEnterTick
+      let intruders = 0
       for (let i = 0; i < tanks.length; i++) {
         const tk = tanks[i]
         if (!kindById.has(tk.id)) kindById.set(tk.id, tk.kind)
         if (tk.spawnTimer > 0) continue
-        const ki = enemyKindIndex(tk.kind)
-        if (ki >= 0) exposure[ki]++
-        if (ki < 0) continue
         // 环内拦截：中心到基地中心的 Chebyshev 格距（进/出各记一次，离开算 escaped）。
         const dx = Math.abs(tk.x + TANK / 2 - ringCx)
         const dy = Math.abs(tk.y + TANK / 2 - ringCy)
-        const inRing = Math.max(dx, dy) / CELL <= INTRUDER_RING_CELLS
+        const inRing = Math.max(dx, dy) <= INTRUDER_RING_CELLS * CELL
+        if (inRing) intruders++
+        const ki = enemyKindIndex(tk.kind)
+        if (ki >= 0) exposure[ki]++
+        if (ki < 0) continue
         const enterTick = ring.get(tk.id)
         if (inRing && enterTick === undefined) {
           ring.set(tk.id, t - 1) // 与 `tank_destroyed` 的 `t - 1` 同口径
@@ -2915,13 +2944,16 @@ export function runEvalOne(
           tel.ringEscaped++
         }
       }
+      if (intruders > 0) tel.baseIntruderTicks++
     }
 
     // ---- telemetry（语义对齐 simulation-runner / export-rl-rollout）----
     let collectedThisTick = 0
     let hitThisTick = false
     const ruleTraceEvents: string[] | null = ruleTraceInput ? [] : null
-    for (const e of world.consumeEvents()) {
+    const evs = world.consumeEvents()
+    for (let ei = 0; ei < evs.length; ei++) {
+      const e = evs[ei]!
       if (ruleTraceEvents) ruleTraceEvents.push(ruleTraceEvent(e))
       if (e.type === 'tank_destroyed') {
         if (e.by === 'player' && tel.firstKillTick === undefined) tel.firstKillTick = t - 1
@@ -3097,7 +3129,8 @@ export function runEvalOne(
     }
     // power-up census（seen-ids + same-tick pickup 对账，镜像 runner）
     {
-      const live = new Set<number>()
+      const live = puLiveScratch
+      live.clear()
       for (const pu of world.powerUps) {
         live.add(pu.id)
         if (!seenPuIds.has(pu.id)) {
@@ -3129,6 +3162,7 @@ export function runEvalOne(
           if (best <= 96) probe.puNearTicks++
         }
       }
+      puLiveScratch = prevLivePuIds
       prevLivePuIds = live
     }
     // Rule AI 逐拍 trace 发射点：本拍 sim/事件已结算，决策快照来自 endFrame 前。
@@ -3195,16 +3229,16 @@ export function runEvalOne(
     {
       const pcx = Math.floor(((world.player?.x ?? 0) + 16) / CELL)
       const pcy = Math.floor(((world.player?.y ?? 0) + 16) / CELL)
-      movedThisTick =
-        (world.player?.alive ?? false) && (pcx !== prevCell.col || pcy !== prevCell.row)
-      if (world.player?.alive && pcx === prevCell.col && pcy === prevCell.row && !hitThisTick) {
+      movedThisTick = (world.player?.alive ?? false) && (pcx !== prevCol || pcy !== prevRow)
+      if (world.player?.alive && pcx === prevCol && pcy === prevRow && !hitThisTick) {
         stuckStreak++
         if (stuckStreak > stuckMax) stuckMax = stuckStreak
         if (probeOn) probe.stuckTicksCum++ // v13：真累计（顶层 stuckTicks 仍是 max）
       } else {
         stuckStreak = 0
       }
-      prevCell = { col: pcx, row: pcy }
+      prevCol = pcx
+      prevRow = pcy
     }
     // 危险暴露累加（metrics v8/v9）：与 stuck 检出同刻（本 tick 终态）；玩家阵亡期间不计。
     if (world.player?.alive) {

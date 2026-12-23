@@ -191,8 +191,9 @@ export function maybeBaseFallback(ctl: GoalController): void {
     }
   }
   if (!threat) {
-    for (let i = 0; i < ctl.world.allTanks.length; i++) {
-      const e = ctl.world.allTanks[i]!
+    const tanks = ctl.world.allTanks
+    for (let i = 0; i < tanks.length; i++) {
+      const e = tanks[i]!
       if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
       const ec = (e.x / CELL) | 0
       const er = (e.y / CELL) | 0

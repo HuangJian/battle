@@ -30,12 +30,21 @@ import {
  * 这一辆现在是否在玩家的火线上、几拍后命中（无距离限制）。无解 / 先撞墙 ⇒ -1。
  * 用 `shot-model` 的动目标口径（敌人按当前速度外推），不是「格对齐」几何。
  */
-export function shootTickAt(world: World, player: Tank, t: Tank): number {
+export function shootBaseFlags(world: World, player: Tank): number {
+  let flags = 0
+  for (let i = 0; i < SHOOT_DIRS.length; i++) {
+    if (baseInLine(world, player, SHOOT_DIRS[i]!)) flags |= 1 << i
+  }
+  return flags
+}
+
+export function shootTickAt(world: World, player: Tank, t: Tank, baseFlags?: number): number {
   let best = -1
   for (let i = 0; i < SHOOT_DIRS.length; i++) {
     const dir = SHOOT_DIRS[i]!
     // 朝基地的那一枪不在这条规则里（拆家是 HUNT/DEFEND 的事）。
-    if (baseInLine(world, player, dir)) continue
+    if (baseFlags !== undefined ? (baseFlags & (1 << i)) !== 0 : baseInLine(world, player, dir))
+      continue
     const tick = predictHitTickAt(
       world,
       player.x,
@@ -805,8 +814,9 @@ export function stanceCellScoreAt(
 
 /** 场上有没有**此刻就能打到基地**的车（`laneAhead==='base'` / 已架在射界）。 */
 export function baseShooterNow(world: World): boolean {
-  for (let i = 0; i < world.allTanks.length; i++) {
-    const t = world.allTanks[i]!
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
     if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
     if (laneAhead(world, t) === 'base') return true
     const c = centerCell(t)
@@ -826,8 +836,9 @@ export function findBaseAheadThreat(world: World, cells: number, ticks: number):
   const br = (bp.y / CELL) | 0
   let best: Tank | null = null
   let bestD = Infinity
-  for (let i = 0; i < world.allTanks.length; i++) {
-    const e = world.allTanks[i]!
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const e = tanks[i]!
     if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
     const ec = (e.x / CELL) | 0
     const er = (e.y / CELL) | 0
@@ -958,7 +969,16 @@ export function findStanceBaseThreat(world: World, trackedId: number | null): Ta
   if (!bp) return null
   const bc = (bp.x / CELL) | 0
   const br = (bp.y / CELL) | 0
-  const tracked = trackedId === null ? undefined : world.allTanks.find((t) => t.id === trackedId)
+  const tanks = world.allTanks
+  let tracked: Tank | undefined
+  if (trackedId !== null) {
+    for (let i = 0; i < tanks.length; i++) {
+      if (tanks[i]!.id === trackedId) {
+        tracked = tanks[i]
+        break
+      }
+    }
+  }
   if (tracked && tracked.alive && bp) {
     const tc = (tracked.x / CELL) | 0
     const tr = (tracked.y / CELL) | 0
@@ -966,8 +986,8 @@ export function findStanceBaseThreat(world: World, trackedId: number | null): Ta
   }
   let best: Tank | null = null
   let bestD = Infinity
-  for (let i = 0; i < world.allTanks.length; i++) {
-    const e = world.allTanks[i]!
+  for (let i = 0; i < tanks.length; i++) {
+    const e = tanks[i]!
     if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
     const lane = laneAhead(world, e)
     if (lane !== 'base' && lane !== 'ring') continue

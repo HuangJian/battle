@@ -106,7 +106,7 @@ import {
   uncoveredMuzzles,
 } from './goal-shoot'
 import { threatScore } from './goal-threat-score'
-import { centerCell, isShielded, tankCell } from '../core/grid'
+import { centerCell, centerCol, centerRow, isShielded, tankCell } from '../core/grid'
 import { laneAhead } from '../core/seal'
 import type { AutoGoalOptions } from '../contracts/options'
 import type { GoalPlan, GoalPlanInput } from '../contracts/goal'
@@ -195,7 +195,8 @@ function planSignature(goals: readonly GoalTokenLike[]): string {
   for (let i = 0; i < goals.length; i++) {
     const g = goals[i]!
     if (i > 0) sig += '|'
-    sig += g.trackId !== undefined ? `${g.type}:e${g.trackId}` : `${g.type}:c${g.cell ?? -1}`
+    if (g.trackId !== undefined) sig += `${g.type}:e${g.trackId}`
+    else sig += `${g.type}:c${g.cell ?? -1}`
   }
   return sig
 }
@@ -273,7 +274,15 @@ export function planGoals(
  * 兼容适配器：旧调用方拿目标数组，内部走 planGoals（planner='auto'）。
  */
 export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenLike[] {
-  return planGoals(world, opts, { planner: 'auto' }).goals
+  // 等价于 planGoals(..., {planner:'auto'}).goals，但跳过 signature/reason 元数据计算
+  // （eval 热路径每 12 拍调用一次，只消费 goals；signature 分支由 planGoals 仍保留）。
+  const tank = world.player
+  const normal = normalizeGoals(inferGoalsInner(world, opts, tank))
+  if (world.freezeTimer > 0) return normalizeGoals(freezeAllHuntGoals(world, opts, normal, tank))
+  if (world.enemiesRemaining > 0 && world.enemiesRemaining <= ENDGAME_ENEMIES) {
+    return normalizeGoals(endgameGoals(world, opts, normal, tank))
+  }
+  return normal
 }
 
 /** 终局期：全敌 HUNT，只保留严格顺路的指定道具拾取。 */
@@ -353,8 +362,9 @@ function orderedEnemies(
   const closeRadius = opts.closeRadius ?? DEFAULT_GOAL_OPTIONS.closeRadius
   const nearBaseDist = opts.nearBaseDist ?? DEFAULT_GOAL_OPTIONS.nearBaseDist
   let nearBase = false
-  for (let i = 0; i < world.allTanks.length; i++) {
-    const t = world.allTanks[i]!
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
     if (!t.alive || t.allegiance !== 'enemy') continue
     if (dBaseOf(t) <= nearBaseDist) {
       nearBase = true
@@ -638,13 +648,20 @@ function inferGoalsInner(
   // （k=380 kill 13→14），而规则等它下到底行（row 23+）才认，接触时只剩 ~2 个开火槽。
   // 三道门同时成立才生效（c6 全开时整局 126）：① 无现有 DEFEND ② 玩家 row ≥ 18
   // ③ 车在基地带的同一行车道上朝基地列开。
-  if (!shoot && allDefendList.length === 0 && player && tankCell(player).row >= approachRow) {
+  if (!shoot && allDefendList.length === 0 && player && ((player.y / CELL) | 0) >= approachRow) {
     const early = approachColumnTank(world)
     if (early) defendList.push(early)
   }
-  defendList.sort(
-    (a, b) => threatScore(world, a, player, closeBonus) - threatScore(world, b, player, closeBonus),
-  )
+  if (defendList.length > 1) {
+    const defScore = new Map<Tank, number>()
+    for (let i = 0; i < defendList.length; i++) {
+      const d = defendList[i]!
+      defScore.set(d, threatScore(world, d, player, closeBonus))
+    }
+    defendList.sort((a, b) => defScore.get(a)! - defScore.get(b)!)
+  } else if (defendList.length === 1) {
+    // 单元素无需排序（behavior 等同）。
+  }
   const defending = allDefendList.length > 0 || defendList.length > 0
   // 用户口径 2026-12-17（g36 0:15）：场上有「南下转直击」敌车（任意列，含出生闪烁期）时
   // 视为紧迫防守：不开 SHOOT 站定、不捡非高防守价值道具，转 HUNT 提前移动拦截。
@@ -711,14 +728,14 @@ function inferGoalsInner(
   // close 候选仅服务 closeBaseSlack>0 的旧兼容门；默认 0 由 rankTargets 的 close tier 承担。
   let close: Tank | null = null
   if (!nearBase && player) {
-    const pc = centerCell(player)
+    const pcCol = centerCol(player)
+    const pcRow = centerRow(player)
     let closeD = Infinity
     for (let i = 0; i < tanks.length; i++) {
       const t = tanks[i]!
       if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
       if (dBaseOf(t) > huntRadius) continue
-      const c = centerCell(t)
-      const d = Math.abs(c.col - pc.col) + Math.abs(c.row - pc.row)
+      const d = Math.abs(centerCol(t) - pcCol) + Math.abs(centerRow(t) - pcRow)
       if (d <= closeRadius && d < closeD) {
         closeD = d
         close = t

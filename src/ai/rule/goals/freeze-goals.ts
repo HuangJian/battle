@@ -955,8 +955,9 @@ function orderedFreezeEnemies(
   for (let i = 0; i < defendingNow.length; i++) defendIds.add(defendingNow[i]!.id)
   const closeBonus = opts.closeBonus ?? DEFAULT_GOAL_OPTIONS.closeBonus
   const ranks: FreezeEnemyRank[] = []
-  for (let i = 0; i < world.allTanks.length; i++) {
-    const t = world.allTanks[i]!
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
     if (!t.alive || t.allegiance !== 'enemy') continue
     const path = freezePath(world, from, tankCell(t), player)
     ranks.push({

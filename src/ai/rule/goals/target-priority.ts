@@ -15,7 +15,7 @@ import {
   southLanePriorityThreat,
 } from './defend-threat'
 import { dBaseOf } from '../core/goal-geom'
-import { centerCell, tankCell } from '../core/grid'
+import { centerCell, centerCol, centerRow, tankCell } from '../core/grid'
 import { predictEnemyPath } from '../predict/predict'
 import { laneAhead } from '../core/seal'
 import { threatScore } from './goal-threat-score'
@@ -105,17 +105,16 @@ export interface TargetContext {
 
 /** 当前即可直射基地 / 沿基地列裸奔。 */
 export function baseShooterNow(world: World, t: Tank): boolean {
-  const c = centerCell(t)
-  return laneAhead(world, t) === 'base' || cellShootsBase(world, c.col, c.row)
+  return laneAhead(world, t) === 'base' || cellShootsBase(world, centerCol(t), centerRow(t))
 }
 
 /** 旧 `bestThreatensBase` 口径。 */
 export function threatensBaseTank(world: World, t: Tank): boolean {
-  const c = centerCell(t)
+  const lane = laneAhead(world, t)
   return (
-    laneAhead(world, t) === 'base' ||
-    laneAhead(world, t) === 'ring' ||
-    cellShootsBase(world, c.col, c.row) ||
+    lane === 'base' ||
+    lane === 'ring' ||
+    cellShootsBase(world, centerCol(t), centerRow(t)) ||
     bottomRowLaneThreat(world.tileMap, t, world.frame) ||
     southLanePriorityThreat(world, t)
   )
@@ -173,8 +172,10 @@ export function rankTargets(
     (ctx.baseFlatFace ?? 0) <= 0 &&
     (ctx.playerRow ?? (player ? tankCell(player).row : 24)) >= 18
   const defending = ctx.defending === true || (ctx.defendIds?.size ?? 0) > 0
-  const pc = player ? centerCell(player) : null
-  const tanks = world.allTanks
+  const pcCol = player ? centerCol(player) : -1
+  const pcRow = player ? centerRow(player) : -1
+  const pcNull = !player
+  const tanks = world.tanks
   for (let i = 0; i < tanks.length; i++) {
     const t = tanks[i]!
     if (!t.alive || t.allegiance !== 'enemy') continue
@@ -182,8 +183,9 @@ export function rankTargets(
     if (!isDef && !includeSpawning && (t.spawnTimer ?? 0) > 0) continue
     const dBase = dBaseOf(t)
     if (!isDef && dBase > huntRadius) continue
-    const c = centerCell(t)
-    const dist = pc ? Math.abs(c.col - pc.col) + Math.abs(c.row - pc.row) : 0
+    const tc = centerCol(t)
+    const tr = centerRow(t)
+    const dist = pcNull ? 0 : Math.abs(tc - pcCol) + Math.abs(tr - pcRow)
     // g100 0:27：基地列附近无障碍横穿的「路过车」不得压过南下转直击（south_lane），
     // 但也不该掉到 unrelated 的 close/general 之下 ⇒ 单独 passer 层（south_lane 之下、close 之上）。
     const deepSouth = player ? southDeepPriorityThreat(world, player, t) : false
@@ -199,7 +201,7 @@ export function rankTargets(
       tier = 'base_ahead'
     } else if (
       southLanePriorityThreat(world, t) ||
-      (southStrikeThreat(world, t) && centerCell(t).row >= SOUTH_STRIKE_MIN_ROW) ||
+      (southStrikeThreat(world, t) && tr >= SOUTH_STRIKE_MIN_ROW) ||
       deepSouth
     ) {
       // 用户口径 2026-12-22（hard-s19 0:28）：southStrikeThreat 的 HUNT 优先级高于
@@ -210,7 +212,7 @@ export function rankTargets(
       // 车在 DEFEND 期抢走主 HUNT 导致守家失位），
       // defend / base_now / base_ahead 仍在 south_lane 之上。
       tier = 'south_lane'
-    } else if (!ctx.nearBase && pc && dist <= closeRadius) {
+    } else if (!ctx.nearBase && !pcNull && dist <= closeRadius) {
       tier = 'close'
     } else {
       tier = 'general'
@@ -244,16 +246,14 @@ export function rankTargets(
   // 旧选取：先取 close（最近）否则 bestThreat（全局最小 threatScore）；若它 threatensBase
   // 则 south 覆盖被阻断。这里在排序后按旧口径找出 preBest 并在需要时提前。
   if (ctx.baseNow !== false && out.length > 0 && out[0]!.tier === 'south_lane') {
-    const pc2 = player ? centerCell(player) : null
     let preTank: Tank | null = null
     let preDist = Infinity
-    if (!ctx.nearBase && pc2) {
-      for (let i = 0; i < world.allTanks.length; i++) {
-        const t = world.allTanks[i]!
+    if (!ctx.nearBase && !pcNull) {
+      for (let i = 0; i < tanks.length; i++) {
+        const t = tanks[i]!
         if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
         if (dBaseOf(t) > huntRadius) continue
-        const c = centerCell(t)
-        const d = Math.abs(c.col - pc2.col) + Math.abs(c.row - pc2.row)
+        const d = Math.abs(centerCol(t) - pcCol) + Math.abs(centerRow(t) - pcRow)
         if (d <= closeRadius && d < preDist) {
           preDist = d
           preTank = t
@@ -262,8 +262,8 @@ export function rankTargets(
     }
     if (!preTank) {
       let preScore = Infinity
-      for (let i = 0; i < world.allTanks.length; i++) {
-        const t = world.allTanks[i]!
+      for (let i = 0; i < tanks.length; i++) {
+        const t = tanks[i]!
         if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
         if (dBaseOf(t) > huntRadius) continue
         const sc = threatScore(world, t, player, closeBonus)
@@ -292,8 +292,8 @@ export function rankTargets(
     if (!hasSouth && !top.threatensBase) {
       let looseTank: Tank | null = null
       let looseScore = Infinity
-      for (let i = 0; i < world.allTanks.length; i++) {
-        const t = world.allTanks[i]!
+      for (let i = 0; i < tanks.length; i++) {
+        const t = tanks[i]!
         if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
         if (!ctx.southUrgent(t)) continue
         const sc = threatScore(world, t, player, closeBonus)
@@ -324,8 +324,8 @@ export function rankTargets(
     const lowBase = world.baseHp > 0 && world.baseHp <= 70 && world.baseHp < world.baseMaxHp
     let stickyTank: Tank | null = null
     if (ctx.nearLeadStickyId !== undefined) {
-      for (let i = 0; i < world.allTanks.length; i++) {
-        const t = world.allTanks[i]!
+      for (let i = 0; i < tanks.length; i++) {
+        const t = tanks[i]!
         if (t.id !== ctx.nearLeadStickyId) continue
         if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) break
         const d = dBaseOf(t)
@@ -340,8 +340,8 @@ export function rankTargets(
       let nearTank: Tank | null = stickyTank
       let nearScore = stickyTank ? threatScore(world, stickyTank, player, closeBonus) : Infinity
       if (stickyTank === null) {
-        for (let i = 0; i < world.allTanks.length; i++) {
-          const t = world.allTanks[i]!
+        for (let i = 0; i < tanks.length; i++) {
+          const t = tanks[i]!
           if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
           const d = dBaseOf(t)
           if (d >= bestD) continue

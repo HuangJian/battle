@@ -24,7 +24,7 @@ import {
   TICK_MS,
   type Direction,
 } from '../../../constants'
-import { DIR_VECTORS } from '../../../utils/direction'
+import { DIR_DX, DIR_DY, DIR_VECTORS, dirIdx } from '../../../utils/direction'
 import { snap } from '../../../utils/helpers'
 import type { Cell } from '../../../utils/grid-search'
 import type { Tank } from '../../../types'
@@ -32,7 +32,14 @@ import { LANE_BULLET_TICKS, LANE_CROSS_TICKS } from '../contracts/tuning'
 import type { World } from '../../../game/World'
 import { laneAhead } from '../core/seal'
 import { isBaseBoundBullet } from '../core/base-intercept'
-import { nextShotSpeed, predictHitTickAt, shotSpawnAtX, shotSpawnAtY } from '../core/shot-model'
+import {
+  nextShotSpeed,
+  predictHitTickAt,
+  shotSpawnAtX,
+  shotSpawnAtY,
+  shotSpawnXAtDir,
+  shotSpawnYAtDir,
+} from '../core/shot-model'
 import { baseInLine } from '../core/grid'
 import { OPPOSITE } from '../contracts/tuning'
 
@@ -56,10 +63,10 @@ export const THREAT_BULLET_MAX_CELLS = 24
  * 只读 World、零分配（AGENTS §14.1），只在决策/迈步前调用。
  */
 function terrainBlocksBullet(world: World, bx: number, by: number): boolean {
-  const c = Math.floor(bx / CELL)
-  const r = Math.floor(by / CELL)
-  if (c < 0 || r < 0 || c >= GRID || r >= GRID) return true
-  const t = world.tileMap.get(c, r)
+  if (bx < 0 || by < 0 || bx >= GRID * CELL || by >= GRID * CELL) return true
+  const c = (bx / CELL) | 0
+  const r = (by / CELL) | 0
+  const t = world.tileMap.grid[r]![c]!
   return t === 'brick' || t === 'steel' || t === 'base'
 }
 
@@ -95,9 +102,13 @@ function fillIceTrack(
   let vx = player.vx
   let vy = player.vy
   const speed = player.speed > 0.1 ? player.speed : 1
-  const wv = wantDir !== null ? DIR_VECTORS[wantDir] : null
-  const wantX = wv ? wv.dx * speed : 0
-  const wantY = wv ? wv.dy * speed : 0
+  let wantX = 0
+  let wantY = 0
+  if (wantDir !== null) {
+    const wi = dirIdx(wantDir)
+    wantX = DIR_DX[wi]! * speed
+    wantY = DIR_DY[wi]! * speed
+  }
   const canWater = !!(player.boatTimer && player.boatTimer > 0)
   const field = GRID * CELL
   TRACK_X[0] = x
@@ -154,14 +165,16 @@ function fillIceTrack(
 
 /** 普通地面单步轨迹：与旧预测一致（沿 dir 线性最多一格）。 */
 function fillLinearTrack(player: Tank, dir: Direction, horizon: number): void {
-  const v = DIR_VECTORS[dir]
+  const di = dirIdx(dir)
+  const dx = DIR_DX[di]!
+  const dy = DIR_DY[di]!
   const speed = player.speed > 0.1 ? player.speed : 1
   TRACK_X[0] = player.x
   TRACK_Y[0] = player.y
   for (let t = 1; t <= horizon; t++) {
     const moved = Math.min(CELL, t * speed)
-    TRACK_X[t] = player.x + v.dx * moved
-    TRACK_Y[t] = player.y + v.dy * moved
+    TRACK_X[t] = player.x + dx * moved
+    TRACK_Y[t] = player.y + dy * moved
   }
 }
 
@@ -192,14 +205,21 @@ function simulatedHit(
     if (!b.alive || b.isPlayer || b.allegiance !== 'enemy') continue
     // 用户口径（2026-12-19）：直击基地的敌弹不躲闪/不提前规避（由 base-intercept 接管）。
     if (isBaseBoundBullet(world, b)) continue
-    const v = DIR_VECTORS[b.dir]
+    const bdi = dirIdx(b.dir)
+    const bdx = DIR_DX[bdi]!
+    const bdy = DIR_DY[bdi]!
     const bs = b.speed > 0.1 ? b.speed : 1
     let bx = b.x
     let by = b.y
     for (let t = 1; t <= horizon; t++) {
-      bx += v.dx * bs
-      by += v.dy * bs
-      if (terrainBlocksBullet(world, bx, by)) break
+      if (t > toTick) break
+      bx += bdx * bs
+      by += bdy * bs
+      if (bx < 0 || by < 0 || bx >= GRID * CELL || by >= GRID * CELL) break
+      const tc = (bx / CELL) | 0
+      const tr = (by / CELL) | 0
+      const tt = world.tileMap.grid[tr]![tc]!
+      if (tt === 'brick' || tt === 'steel' || tt === 'base') break
       if (t < fromTick || t > toTick) continue
       let px: number
       let py: number
@@ -217,7 +237,7 @@ function simulatedHit(
   }
   // ② 敌车下一发（冰冻 / EMP 期间不能开火）。
   if (!includeNextShot || world.freezeTimer > 0 || world.empTimer > 0) return false
-  const tanks = world.allTanks
+  const tanks = world.tanks
   for (let i = 0; i < tanks.length; i++) {
     const e = tanks[i]!
     if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
@@ -225,17 +245,24 @@ function simulatedHit(
     if (laneAhead(world, e) === 'base') continue
     const cd = fireReadyInTicks(world, e)
     if (cd > toTick || cd > horizon - 1) continue
-    const v = DIR_VECTORS[e.dir]
+    const edi = dirIdx(e.dir)
+    const edx = DIR_DX[edi]!
+    const edy = DIR_DY[edi]!
     const bs = e.bulletSpeed > 0.1 ? e.bulletSpeed : 4
     // 与引擎 tryFire 同口径：真实炮口出生点（左上角）。
     let bx = shotSpawnAtX(e.x, e.w, e.dir)
     let by = shotSpawnAtY(e.y, e.h, e.dir)
     for (let t = cd; t <= horizon; t++) {
+      if (t > toTick) break
       if (t > cd) {
-        bx += v.dx * bs
-        by += v.dy * bs
+        bx += edx * bs
+        by += edy * bs
       }
-      if (terrainBlocksBullet(world, bx, by)) break
+      if (bx < 0 || by < 0 || bx >= GRID * CELL || by >= GRID * CELL) break
+      const tc = (bx / CELL) | 0
+      const tr = (by / CELL) | 0
+      const tt = world.tileMap.grid[tr]![tc]!
+      if (tt === 'brick' || tt === 'steel' || tt === 'base') break
       if (t < fromTick || t > toTick) continue
       let px: number
       let py: number
@@ -441,8 +468,11 @@ export function buildThreatCosts(
   laneTiming = false,
   /** 被控制坦克（缺省 `world.player`；P2/守卫各自指向自己）。 */
   player?: Tank | null,
+  /** 可选复用缓冲（Navigation 跨帧复用；传入时先清零）。 */
+  out?: Float64Array,
 ): Float64Array {
-  const buf = new Float64Array(GRID * GRID)
+  const buf = out ?? new Float64Array(GRID * GRID)
+  if (out) buf.fill(0)
   const p = player !== undefined ? player : world.player
   if (!p || !p.alive) return buf
   const ps = p.speed > 0.1 ? p.speed : 1
@@ -464,7 +494,7 @@ export function buildThreatCosts(
       if (fx < 0 || fx >= GRID * CELL || fy < 0 || fy >= GRID * CELL) break
       const col = Math.floor(fx / CELL)
       const row = Math.floor(fy / CELL)
-      const terrain = world.tileMap.get(col, row)
+      const terrain = world.tileMap.grid[row]![col]!
       if (terrain === 'brick' || terrain === 'steel') break
       // 子弹到达该格还要 d/speed 拍；玩家从 fromCell 过去要 manhattan 格 ÷ 速度。
       const bulletTick = d / speed
@@ -494,7 +524,7 @@ export function buildThreatCosts(
       if (fx < 0 || fx >= GRID * CELL || fy < 0 || fy >= GRID * CELL) break
       const col = Math.floor(fx / CELL)
       const row = Math.floor(fy / CELL)
-      const terrain = world.tileMap.get(col, row)
+      const terrain = world.tileMap.grid[row]![col]!
       if (terrain === 'brick' || terrain === 'steel' || terrain === 'base') break
       const idx = row * GRID + col
       let cost = lanePenalty * Math.max(0, 1 - step * THREAT_LANE_FALLOFF)
@@ -531,40 +561,38 @@ export function threatAt(
   if (!p || !p.alive) return 0
   const ps = p.speed > 0.1 ? p.speed : 1
   // 坦克是 2×2 足迹：子弹只要穿过**落点足迹**的任一格都算「会落在前进位置」。
-  // （按单格精确匹配会漏掉绝大多数真实命中 —— 坦克中心常压在格线上。）
-  const foot: Cell[] = [cell]
-  if (cell.col + 1 < GRID) foot.push({ col: cell.col + 1, row: cell.row })
-  if (cell.row + 1 < GRID) foot.push({ col: cell.col, row: cell.row + 1 })
-  if (cell.col + 1 < GRID && cell.row + 1 < GRID)
-    foot.push({ col: cell.col + 1, row: cell.row + 1 })
-  const tickOf = (c: Cell): number =>
-    ((Math.abs(c.col - fromCell.col) + Math.abs(c.row - fromCell.row)) * CELL) / ps
-
+  // 零分配内联（旧实现每调用分配 foot 数组 + 闭包）：
+  const cLo = cell.col
+  const cHi = cell.col + 1 < GRID ? cell.col + 1 : cell.col
+  const rLo = cell.row
+  const rHi = cell.row + 1 < GRID ? cell.row + 1 : cell.row
+  const fc = fromCell.col
+  const fr = fromCell.row
+  const grid = world.tileMap.grid
   const bullets = world.bullets
   for (let i = 0; i < bullets.length; i++) {
     const b = bullets[i]!
     if (!b.alive || b.isPlayer || b.allegiance !== 'enemy') continue
     if (isBaseBoundBullet(world, b)) continue
-    const v = DIR_VECTORS[b.dir]
+    const bdi = dirIdx(b.dir)
+    const bdx = DIR_DX[bdi]!
+    const bdy = DIR_DY[bdi]!
     const speed = b.speed > 0.1 ? b.speed : 1
     const bcx = b.x + b.w / 2
     const bcy = b.y + b.h / 2
     for (let d = 0; d <= THREAT_BULLET_MAX_CELLS * CELL; d += CELL) {
-      const fx = bcx + v.dx * d
-      const fy = bcy + v.dy * d
+      const fx = bcx + bdx * d
+      const fy = bcy + bdy * d
       if (fx < 0 || fx >= GRID * CELL || fy < 0 || fy >= GRID * CELL) break
       const col = Math.floor(fx / CELL)
       const row = Math.floor(fy / CELL)
-      const terrain = world.tileMap.get(col, row)
+      const terrain = grid[row]![col]!
       if (terrain === 'brick' || terrain === 'steel') break
+      if (col < cLo || col > cHi || row < rLo || row > rHi) continue
       const bulletTick = d / speed
-      for (let k = 0; k < foot.length; k++) {
-        const f = foot[k]!
-        if (f.col !== col || f.row !== row) continue
-        const playerTick = tickOf(f)
-        if (bulletTick >= playerTick - windowTicks && bulletTick <= playerTick + windowTicks) {
-          return THREAT_BULLET_PENALTY
-        }
+      const playerTick = ((Math.abs(col - fc) + Math.abs(row - fr)) * CELL) / ps
+      if (bulletTick >= playerTick - windowTicks && bulletTick <= playerTick + windowTicks) {
+        return THREAT_BULLET_PENALTY
       }
     }
   }
@@ -679,8 +707,11 @@ export function buildCoverBonus(
   ready = COVER_ROUTE_BONUS_READY,
   /** 被控制坦克（缺省 `world.player`；P2/守卫各自指向自己）。 */
   player?: Tank | null,
+  /** 可选复用缓冲（Navigation 跨帧复用；传入时先清零）。 */
+  out?: Float64Array,
 ): Float64Array {
-  const buf = new Float64Array(GRID * GRID)
+  const buf = out ?? new Float64Array(GRID * GRID)
+  if (out) buf.fill(0)
   const p = player !== undefined ? player : world.player
   if (!p || !p.alive) return buf
   let enemies = 0
@@ -754,6 +785,40 @@ export function enemyLaneCovers(
  * 按真实 6px 弹丸矩形逐格推进 + 地形阻挡，与引擎弹道同口径；修正单格
  * `enemyLaneCovers` 漏判「半个车身压在弹道上」（g24 1:00：中心格不在线、左边缘被击毙）。
  */
+const ELB_CACHE_SIZE = 256
+interface EnemyLaneBoxEntry {
+  e: object | null
+  ex: number
+  ey: number
+  ew: number
+  eh: number
+  edir: string
+  x: number
+  y: number
+  w: number
+  h: number
+  maxCells: number
+  tm: World['tileMap'] | null
+  rev: number
+  res: boolean
+}
+const _elbCache: EnemyLaneBoxEntry[] = Array.from({ length: ELB_CACHE_SIZE }, () => ({
+  e: null,
+  ex: NaN,
+  ey: NaN,
+  ew: NaN,
+  eh: NaN,
+  edir: '',
+  x: NaN,
+  y: NaN,
+  w: NaN,
+  h: NaN,
+  maxCells: -1,
+  tm: null,
+  rev: -1,
+  res: false,
+}))
+
 export function enemyLaneCoversBox(
   world: World,
   e: { x: number; y: number; w: number; h: number; dir: 'up' | 'down' | 'left' | 'right' },
@@ -763,11 +828,97 @@ export function enemyLaneCoversBox(
   h: number,
   maxCells = THREAT_LANE_MAX_CELLS,
 ): boolean {
-  const v = DIR_VECTORS[e.dir]
-  const m = muzzleOfTank(e)
+  const tm = world.tileMap
+  const eid = (e as { id?: number }).id
+  const idx =
+    ((eid !== undefined ? eid * 17 : (e.x | 0) * 7 + (e.y | 0)) +
+      ((x / CELL) | 0) * 31 +
+      ((y / CELL) | 0) * 13 +
+      maxCells) &
+    (ELB_CACHE_SIZE - 1)
+  const slot = _elbCache[idx]!
+  if (
+    slot.e === e &&
+    slot.ex === e.x &&
+    slot.ey === e.y &&
+    slot.ew === e.w &&
+    slot.eh === e.h &&
+    slot.edir === e.dir &&
+    slot.x === x &&
+    slot.y === y &&
+    slot.w === w &&
+    slot.h === h &&
+    slot.maxCells === maxCells &&
+    slot.tm === tm &&
+    slot.rev === tm.revision
+  ) {
+    return slot.res
+  }
+  const res = computeEnemyLaneCoversBox(world, e, x, y, w, h, maxCells)
+  slot.e = e
+  slot.ex = e.x
+  slot.ey = e.y
+  slot.ew = e.w
+  slot.eh = e.h
+  slot.edir = e.dir
+  slot.x = x
+  slot.y = y
+  slot.w = w
+  slot.h = h
+  slot.maxCells = maxCells
+  slot.tm = tm
+  slot.rev = tm.revision
+  slot.res = res
+  return res
+}
+
+const ELR_CACHE_SIZE = 128
+const _elrE: Array<object | null> = Array.from({ length: ELR_CACHE_SIZE }, () => null)
+const _elrX = new Float64Array(ELR_CACHE_SIZE)
+const _elrY = new Float64Array(ELR_CACHE_SIZE)
+const _elrW = new Float64Array(ELR_CACHE_SIZE)
+const _elrH = new Float64Array(ELR_CACHE_SIZE)
+const _elrDir: string[] = Array.from({ length: ELR_CACHE_SIZE }, () => '')
+const _elrTm: Array<World['tileMap'] | null> = Array.from({ length: ELR_CACHE_SIZE }, () => null)
+const _elrRev = new Int32Array(ELR_CACHE_SIZE)
+const _elrMax = new Int16Array(ELR_CACHE_SIZE)
+const _elrRes = new Int16Array(ELR_CACHE_SIZE)
+
+/**
+ * 炮口射线未被地形挡住的最大步数（≤ maxCells；-1 = 第 0 步即越界/被挡）。
+ * 同一敌车在多个候选 box 查询间复用（地形扫描与相 box 无关）。
+ */
+function enemyLaneReach(
+  world: World,
+  e: { x: number; y: number; w: number; h: number; dir: 'up' | 'down' | 'left' | 'right' },
+  maxCells: number,
+): number {
+  const tm = world.tileMap
+  const eid = (e as { id?: number }).id
+  const i = ((eid !== undefined ? eid * 29 : 7) + maxCells) & (ELR_CACHE_SIZE - 1)
+  if (
+    _elrE[i] === e &&
+    _elrX[i] === e.x &&
+    _elrY[i] === e.y &&
+    _elrW[i] === e.w &&
+    _elrH[i] === e.h &&
+    _elrDir[i] === e.dir &&
+    _elrTm[i] === tm &&
+    _elrRev[i] === tm.revision &&
+    _elrMax[i] === maxCells
+  ) {
+    return _elrRes[i]!
+  }
+  const di = dirIdx(e.dir)
+  const dx = DIR_DX[di]!
+  const dy = DIR_DY[di]!
+  const mx = shotSpawnXAtDir(e.x, e.w, dx) + BULLET / 2
+  const my = shotSpawnYAtDir(e.y, e.h, dy) + BULLET / 2
+  const grid = tm.grid
+  let res = -1
   for (let step = 0; step <= maxCells; step++) {
-    const bx = m.x + v.dx * step * CELL - BULLET / 2
-    const by = m.y + v.dy * step * CELL - BULLET / 2
+    const bx = mx + dx * step * CELL - BULLET / 2
+    const by = my + dy * step * CELL - BULLET / 2
     if (bx < -BULLET || by < -BULLET || bx >= GRID * CELL || by >= GRID * CELL) break
     const c0 = Math.floor(bx / CELL)
     const c1 = Math.floor((bx + BULLET - 0.001) / CELL)
@@ -775,12 +926,17 @@ export function enemyLaneCoversBox(
     const r1 = Math.floor((by + BULLET - 0.001) / CELL)
     let blocked = false
     for (let rr = r0; rr <= r1; rr++) {
+      if (rr < 0 || rr >= GRID) {
+        blocked = true
+        break
+      }
+      const grow = grid[rr]!
       for (let cc = c0; cc <= c1; cc++) {
-        if (rr < 0 || rr >= GRID || cc < 0 || cc >= GRID) {
+        if (cc < 0 || cc >= GRID) {
           blocked = true
           break
         }
-        const terrain = world.tileMap.get(cc, rr)
+        const terrain = grow[cc]!
         if (terrain === 'brick' || terrain === 'steel' || terrain === 'base') {
           blocked = true
           break
@@ -789,6 +945,41 @@ export function enemyLaneCoversBox(
       if (blocked) break
     }
     if (blocked) break
+    res = step
+  }
+  _elrE[i] = e
+  _elrX[i] = e.x
+  _elrY[i] = e.y
+  _elrW[i] = e.w
+  _elrH[i] = e.h
+  _elrDir[i] = e.dir
+  _elrTm[i] = tm
+  _elrRev[i] = tm.revision
+  _elrMax[i] = maxCells
+  _elrRes[i] = res
+  return res
+}
+
+function computeEnemyLaneCoversBox(
+  world: World,
+  e: { x: number; y: number; w: number; h: number; dir: 'up' | 'down' | 'left' | 'right' },
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  maxCells: number,
+): boolean {
+  const reach = enemyLaneReach(world, e, maxCells)
+  if (reach < 0) return false
+  const di = dirIdx(e.dir)
+  const dx = DIR_DX[di]!
+  const dy = DIR_DY[di]!
+  // muzzleOfTank(e)：炮口中心（与 shotSpawnAtX/Y + BULLET/2 同式，逐位一致）
+  const mx = shotSpawnXAtDir(e.x, e.w, dx) + BULLET / 2
+  const my = shotSpawnYAtDir(e.y, e.h, dy) + BULLET / 2
+  for (let step = 0; step <= reach; step++) {
+    const bx = mx + dx * step * CELL - BULLET / 2
+    const by = my + dy * step * CELL - BULLET / 2
     if (bulletOverlapsTank(bx, by, x, y, w, h)) return true
   }
   return false
@@ -804,7 +995,7 @@ export function laneCoverCountOnBox(
   maxCells = THREAT_LANE_MAX_CELLS,
 ): number {
   let n = 0
-  const tanks = world.allTanks
+  const tanks = world.tanks
   for (let i = 0; i < tanks.length; i++) {
     const e = tanks[i]!
     if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
@@ -1189,8 +1380,9 @@ export function imminentMuzzleLane(
   allowBaseLane = false,
 ): boolean {
   const nowMs = world.frame * TICK_MS
-  for (let i = 0; i < world.allTanks.length; i++) {
-    const e = world.allTanks[i]!
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const e = tanks[i]!
     if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
     const left = e.aiState?.fireTimer ?? e.nextFireInterval ?? 0
     const leftMs = e.aiState?.fireTimer !== undefined ? left : left - (nowMs - (e.lastFire ?? -1e9))

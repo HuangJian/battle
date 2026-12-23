@@ -55,7 +55,8 @@ const EXCLUDED: Record<string, string> = {
   state: "lifecycle flag; restoreWorld forces 'playing'",
 
   // Internal caches / perf flags — recomputed from serialized data.
-  _allTanksBuf: 'getter cache rebuilt on demand',
+  _allTanksView: 'entity-version derived cache for allTanks getter; rebuilt on demand',
+  _entityVersion: 'monotonic entity composition counter bumped by spawn/cleanup; transient',
   _hasActiveMines: 'derived from mines array contents',
   _needsCleanup: 'per-tick entity-compaction signal',
   playerHitEnemyThisTick:

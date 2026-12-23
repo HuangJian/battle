@@ -36,8 +36,9 @@ function cellValue(scx: number, scy: number, ecx: number, ecy: number): number {
  * 每格开火收益（`row*GRID+col`，与 `pathfind` 内部 cellKey 同约定）。
  * 值域 `[0, FIRE_ROUTE_BONUS)`；调用方按拍缓存。
  */
-export function buildFireBonus(world: World): Float64Array {
-  const buf = new Float64Array(GRID * GRID)
+export function buildFireBonus(world: World, out?: Float64Array): Float64Array {
+  const buf = out ?? new Float64Array(GRID * GRID)
+  if (out) buf.fill(0)
   const tanks = world.allTanks
   const R = FIRE_ROUTE_RANGE_CELLS
   for (let i = 0; i < tanks.length; i++) {

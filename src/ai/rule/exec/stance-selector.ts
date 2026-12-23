@@ -359,8 +359,9 @@ export class StanceSelector {
       // 站位跳到 (24,20)，26 拍后基地被拆（人类先把 841 收掉再转）。
       if (enemy.alive && enemy.hp <= player.damage) return null
       let bestD = Infinity
-      for (let i = 0; i < this.world.allTanks.length; i++) {
-        const t = this.world.allTanks[i]!
+      const tanks = this.world.allTanks
+      for (let i = 0; i < tanks.length; i++) {
+        const t = tanks[i]!
         if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
         if (!edgeInterceptThreat(this.world, player, t)) continue
         const d = dBaseOf(t)
@@ -388,8 +389,9 @@ export class StanceSelector {
     this.state.coverFrame = this.world.frame
     this.state.coverTargets.length = 0
     const maxPx = HUNT_MULTI_COVER_MAX_CELLS * CELL
-    for (let i = 0; i < this.world.allTanks.length; i++) {
-      const e = this.world.allTanks[i]!
+    const tanks = this.world.allTanks
+    for (let i = 0; i < tanks.length; i++) {
+      const e = tanks[i]!
       if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
       if (e.id === this.deps.trackedId()) continue
       if (Math.abs(e.x - player.x) > maxPx || Math.abs(e.y - player.y) > maxPx) continue
@@ -408,11 +410,15 @@ export class StanceSelector {
   private coverAt(col: number, row: number, player: Tank): number {
     if (this.state.coverTargets.length === 0) return 0
     let score = 0
+    const bUp = baseInLine(this.world, player, 'up')
+    const bDown = baseInLine(this.world, player, 'down')
+    const bLeft = baseInLine(this.world, player, 'left')
+    const bRight = baseInLine(this.world, player, 'right')
     for (let i = 0; i < this.state.coverTargets.length; i++) {
       const t = this.state.coverTargets[i]!
       for (let d = 0; d < AIM_DIRS.length; d++) {
         const dir = AIM_DIRS[d]!
-        if (baseInLine(this.world, player, dir)) continue
+        if (dir === 'up' ? bUp : dir === 'down' ? bDown : dir === 'left' ? bLeft : bRight) continue
         if (
           predictHitTickAt(
             this.world,

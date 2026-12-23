@@ -116,6 +116,7 @@ export class SpawnSystem {
       this.applySpawnTier(w, tank, tier)
 
       w.tanks.push(tank)
+      w._entityVersion++
       w.spawnQueue.shift()
       w.enemiesSpawned++
       w.spawnTimer = w.rules.spawnIntervalMs // classic 1.8s, others 1.5s
