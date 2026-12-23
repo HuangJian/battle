@@ -96,6 +96,13 @@ body {
   align-items: center;
   justify-content: space-between;
   width: 100%;
+  /* Fixed height (border-box): the pause chip / Take Over / badges toggle
+     into view during play, so an auto height would resize the bar — and with
+     it the whole stage frame — exactly when the player pauses. Everything
+     that can appear fits in this box (tallest: enemy icons 30px; content
+     box here = 44 - 12 padding - 1 border = 31px). Slim vertical padding
+     keeps the bar (and thus the canvas reservation) as short as possible. */
+  height: 44px;
   /* Single-line contract: HUD content never wraps. Wrapping would widen
      the bar / burn vertical space, so every label and value is nowrap and
      the few long bits (stage name) ellipsize instead. */
@@ -103,7 +110,7 @@ body {
   overflow: hidden;
   /* No max-width: the HUD must span the canvas width so it stays aligned
      with the playfield edges as the canvas scales to fill the window. */
-  padding: 8px 16px;
+  padding: 6px 16px;
   background: var(--theme-panel-bg);
   border: 1px solid var(--theme-panel-border);
   border-bottom: none;
@@ -153,14 +160,34 @@ body {
   gap: 5px;
 }
 
+/* HUD typography mirrors the PlayerHud contract: labels shrink to tiny,
+   lightly-weighted tracked caps in the muted tone, while values grow into
+   large extra-bold numerals in the primary tone — the eye lands on the data
+   (score / stage / enemy count) before the words around it. */
+.hud-bar .hud-label {
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 1.8px;
+}
+.hud-bar .hud-value {
+  font-size: 18px;
+  font-weight: 800;
+}
+
 /* STAGE keeps its number + localized name on the same line. */
 .hud-bar .hud-stage {
   gap: 6px;
 }
 
+/* Stage name carries the same weight as the number next to it — both are
+   run data, so it gets the value typography (large / extra-bold / primary)
+   instead of the footnote styling it had before. */
 .hud-bar .hud-stage-name {
   margin-top: 0;
-  max-width: 90px;
+  max-width: 110px;
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--theme-text-primary);
 }
 
 /* ================================================================
@@ -169,16 +196,22 @@ body {
    Panels keep their layout while hidden (visibility, not display) so the
    canvas size never jumps between menu and gameplay.
 
-   Visual contract: every panel is a top-aligned stack of stat rows.
-   Labels are tiny tracked-out caps, values are large mono numerals —
-   clearly different roles — with generous gaps between rows so the
-   panels read as calm sidebars instead of a dense strip. Both panels
-   share the same row order (title → SCORE → LIVES → STAR → shield slot)
-   so 1UP and 2UP align symmetrically.
+   Visual contract: every panel is a top-aligned stack of stat rows with the
+   row contents CENTERED horizontally. Labels are tiny tracked-out caps,
+   values are large mono numerals — clearly different roles — with generous
+   gaps between rows so the panels read as calm sidebars instead of a dense
+   strip. Both panels share the same row order (title → SCORE → LIVES → STAR →
+   shield slot) so 1UP and 2UP align symmetrically.
    ================================================================ */
-/* The middle row is exactly the framed canvas, centered by .game-wrapper.
-   Player panels hang outside it (absolutely positioned), so their presence
-   never shifts the canvas or its size. */
+/* The stage frame wraps the HUD bar + canvas row in one shrink-wrapped box.
+   Panels hang off its outer edges (absolutely positioned), so their presence
+   never shifts the canvas or its size. Anchoring them HERE (instead of the
+   canvas row with a measured `--hud-h` offset) keeps their tops flush with
+   the HUD's top edge through any bar-height change (pause chip, speed badge). */
+.stage-frame {
+  position: relative;
+}
+
 .play-row {
   position: relative;
   display: flex;
@@ -187,8 +220,9 @@ body {
 
 .hud-side {
   position: absolute;
-  /* Reach up exactly one HUD bar so the panel tops align with the HUD top. */
-  top: calc(-1 * var(--hud-h, 0px));
+  /* top:0 = the stage frame's top edge = the HUD bar's top edge; bottom:0 =
+     the canvas' bottom edge. Structural alignment — no JS measurement. */
+  top: 0;
   bottom: 0;
   flex: 0 0 124px;
   width: 124px;
@@ -244,10 +278,11 @@ body {
   font-weight: 800;
   letter-spacing: 3px;
   color: var(--theme-accent-primary);
+  text-align: center;
 }
 
 .hud-side .hud-item {
-  align-items: flex-start;
+  align-items: center;
   gap: 2px;
 }
 
@@ -299,7 +334,7 @@ body {
 .hud-side-buffs {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
   gap: 6px;
   width: 100%;
   min-height: 22px;
@@ -328,6 +363,7 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 2px;
   width: 100%;
   margin-top: auto;
@@ -340,6 +376,7 @@ body {
   font-weight: 700;
   letter-spacing: 1.5px;
   color: var(--theme-text-muted);
+  text-align: center;
 }
 
 .hud-side-kill-icon {
@@ -352,6 +389,7 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 4px 10px;
   width: 100%;
 }
@@ -469,9 +507,12 @@ body {
   line-height: 1;
 }
 
-.hud-hi {
+/* HI is context, not the headline — smaller and quieter than the live run
+   values (score / stage / enemy count) that use .hud-bar .hud-value. */
+.hud-bar .hud-hi {
   color: var(--theme-text-secondary);
-  font-size: 13px;
+  font-size: 15px;
+  font-weight: 700;
 }
 
 /* Unspawned-enemy preview (ENEMY): the next three spawns in order, sized
@@ -494,9 +535,9 @@ body {
 
 .hud-enemy-more {
   font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--theme-text-secondary);
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--theme-text-primary);
   margin-left: 2px;
 }
 
@@ -590,10 +631,31 @@ body {
   }
 }
 
-/* 督战 (supervise) badge — gold, pulsing like the replay badge but distinct. */
+/* 督战 (supervise) badge — high-visibility gold pill: pulsing dot, tinted
+   border/glow and bold tracked caps, so the spectator state (God AI is
+   fighting) reads instantly across the room. */
+.hud-bar .hud-spectate {
+  align-items: center;
+  gap: 5px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #f0c040 16%, transparent);
+  border: 1px solid #f0c040;
+  box-shadow: 0 0 10px color-mix(in srgb, #f0c040 30%, transparent);
+}
 .hud-spectate .hud-label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 2px;
   color: #f0c040;
-  text-shadow: 0 0 10px rgba(240, 192, 64, 0.6);
+  text-shadow: 0 0 8px rgba(240, 192, 64, 0.7);
+}
+.hud-spectate-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f0c040;
+  box-shadow: 0 0 6px #f0c040;
   animation: replay-pulse 1.5s ease-in-out infinite;
 }
 
@@ -607,14 +669,15 @@ body {
 
 /* Pause indicator — sits in the HUD's STAGE area (hud-center) so pausing never
    covers the battle field. Hidden unless the HUD bar has the .paused class. */
-/* Pause chip is one compact row: dot + PAUSED + hint + Take Over. */
+/* Pause chip is one compact row: dot + PAUSED + Resume keychip. Take Over is
+   a separate accent button outside the pill (see .hud-takeover-btn). */
 .hud-pause {
   display: none;
   flex-direction: row;
   align-items: center;
   gap: 6px;
   margin-left: 4px;
-  padding: 3px 12px;
+  padding: 2px 10px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--theme-accent-primary) 16%, transparent);
   border: 1px solid var(--theme-accent-primary);
@@ -628,14 +691,14 @@ body {
   align-items: center;
   gap: 5px;
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
-  letter-spacing: 2px;
+  letter-spacing: 1.5px;
   color: var(--theme-accent-primary);
 }
 .hud-pause-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--theme-accent-primary);
   box-shadow: 0 0 6px var(--theme-accent-primary);
@@ -645,10 +708,10 @@ body {
 .hud-resume-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 2px 8px 2px 3px;
+  gap: 4px;
+  padding: 1px 7px 1px 3px;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.5px;
   white-space: nowrap;
@@ -685,11 +748,18 @@ body {
   border-bottom-width: 2px;
   border-radius: 4px;
 }
+/* Compact keycap inside the slimmed pause pill (footer keycaps stay as-is). */
+.hud-resume-btn kbd {
+  padding: 0 5px;
+  font-size: 9px;
+  border-bottom-width: 1px;
+}
+/* Take Over — a standalone accent button in the HUD center, placed right of
+   the pause pill (not inside it). */
 .hud-takeover-btn {
-  margin-top: 3px;
-  padding: 3px 10px;
+  padding: 3px 8px;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.5px;
   white-space: nowrap;
@@ -744,13 +814,17 @@ body {
   min-width: 8px;
   text-align: center;
 }
-/* Shield → warm gold accent; Freeze → cool blue. currentColor drives the
-   border / background tint / glow so each chip is self-consistent. */
+/* Shield → warm gold accent; Freeze → cool blue; EMP → soft violet.
+   currentColor drives the border / background tint / glow so each chip is
+   self-consistent. */
 .buff-shield {
   color: var(--theme-accent-primary);
 }
 .buff-freeze {
   color: #3d9bf5;
+}
+.buff-emp {
+  color: #b07ce8;
 }
 
 @keyframes buff-pop {
@@ -1731,6 +1805,16 @@ body.theme-modern .ui-menu {
 
   .hud-value {
     font-size: 13px;
+  }
+
+  /* Bar values keep the hierarchy, one step down from the 18px desktop size. */
+  .hud-bar .hud-value {
+    font-size: 15px;
+  }
+
+  /* Stage name mirrors the stage number's reduced size on narrow screens. */
+  .hud-bar .hud-stage-name {
+    font-size: 15px;
   }
 
   .hud-label {

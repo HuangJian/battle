@@ -69,8 +69,15 @@ export class UIManager {
    *  itself stays playfield-only, AGENTS §3). */
   private fpsBadge: HTMLElement
   private lastFpsText = ''
-  /** Middle layout row: [P1 panel] [game container] [P2 panel]. */
+  /** Framed canvas row (the playfield) inside the stage frame. */
   private playRow: HTMLElement
+  /**
+   * Stage frame: HUD bar + canvas row in one positioned box. The player side
+   * panels anchor to it (absolute, `top: 0`), so their tops stay flush with the
+   * HUD's top edge no matter how tall the bar grows (pause chip, speed badge,
+   * font metrics) — no measured pixel offset that can go stale.
+   */
+  private stageFrame: HTMLElement
 
   private lastThemeKey = ''
 
@@ -103,8 +110,9 @@ export class UIManager {
     this.fpsBadge.textContent = '– FPS'
     gameContainer.appendChild(this.fpsBadge)
 
-    // Middle row: player panels flank the playfield (P1 left / P2 right).
-    // Both panels stay laid out even when hidden so the canvas size is stable.
+    // Player panels flank the playfield (P1 left / P2 right). Both stay laid
+    // out even when hidden so the canvas size is stable. They are anchored to
+    // the stage frame (assembled below), not to this row.
     this.playerHud = new PlayerHud()
     // The medal animation reports completion back to the host (Game), which
     // settles the pending duel bonus into the winner's score pool.
@@ -112,9 +120,7 @@ export class UIManager {
       this.onDuelBonusSettled?.(winner, amount)
     this.playRow = document.createElement('div')
     this.playRow.className = 'play-row'
-    this.playRow.appendChild(this.playerHud.leftEl)
     this.playRow.appendChild(gameContainer)
-    this.playRow.appendChild(this.playerHud.rightEl)
 
     // Overlay (covers canvas)
     this.overlay = this.createElement('div', 'ui-overlay')
@@ -186,10 +192,17 @@ export class UIManager {
     this.perfOverlay.onCopied = () => this.notify(t('toast.perfCopied'), 'info')
     this.root.appendChild(this.perfOverlay.el)
 
-    // Assemble
-    this.root.appendChild(this.hud.el)
+    // Assemble — the stage frame keeps the HUD bar and the canvas row in one
+    // shrink-wrapped box; the side panels hang off its outer edges (absolute,
+    // see `.hud-side` in main.css) so their presence never shifts the canvas.
     gameContainer.appendChild(this.overlay)
-    this.root.appendChild(this.playRow)
+    this.stageFrame = document.createElement('div')
+    this.stageFrame.className = 'stage-frame'
+    this.stageFrame.appendChild(this.hud.el)
+    this.stageFrame.appendChild(this.playRow)
+    this.stageFrame.appendChild(this.playerHud.leftEl)
+    this.stageFrame.appendChild(this.playerHud.rightEl)
+    this.root.appendChild(this.stageFrame)
     this.root.appendChild(this.footer)
 
     // Replay Controller (video player style)

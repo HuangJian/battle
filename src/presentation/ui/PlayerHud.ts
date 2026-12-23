@@ -311,7 +311,8 @@ export class PlayerHud {
     el.className = 'hud-duel-medal'
     const badge = document.createElement('span')
     badge.className = 'hud-medal-badge'
-    badge.textContent = '★'
+    // 奖牌 emoji 而非 ★：星星 glyph 在侧栏是「星级」道具的语言，会误导。
+    badge.textContent = '🏅'
     const amt = document.createElement('span')
     amt.className = 'hud-medal-amount'
     amt.textContent = `+${amount}`

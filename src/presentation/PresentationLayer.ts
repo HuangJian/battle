@@ -269,9 +269,6 @@ export class PresentationLayer {
       const hudH = hud.offsetHeight
       const footerH = footer.offsetHeight
 
-      // Side panels use --hud-h to extend up to the HUD's top edge.
-      this.root.style.setProperty('--hud-h', `${hudH}px`)
-
       const availW = Math.max(0, window.innerWidth - PAD_X * 2 - leftReserve)
       const availH = Math.max(0, window.innerHeight - PAD_Y * 2 - hudH - footerH)
       side = Math.max(1, Math.floor(Math.min(availW, availH)))

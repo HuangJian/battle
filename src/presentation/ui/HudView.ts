@@ -39,6 +39,8 @@ export class HudView {
   private buffFreezeTime: HTMLElement
   private buffFence: HTMLElement
   private buffFenceTime: HTMLElement
+  private buffEmp: HTMLElement
+  private buffEmpTime: HTMLElement
 
   // Last HUD values (avoid unnecessary textContent writes)
   private lastHiScore = -1
@@ -50,6 +52,7 @@ export class HudView {
   // Buff countdowns: remaining whole seconds last written (-1 = chip hidden).
   private lastFreezeSec = -1
   private lastFenceSec = -1
+  private lastEmpSec = -1
   private lastSpectate = false
   private lastBattleSpeed = 1
 
@@ -79,6 +82,7 @@ export class HudView {
           <span class="hud-replay-difficulty" data-hud="replay-difficulty"></span>
         </div>
         <div class="hud-item hud-spectate" data-hud="spectate" hidden>
+          <span class="hud-spectate-dot"></span>
           <span class="hud-label" data-i18n="hud.spectate">SPECTATE</span>
         </div>
         <div class="hud-item hud-speed" data-hud="speed" hidden>
@@ -87,7 +91,6 @@ export class HudView {
         </div>
         <div class="hud-item hud-stage">
           <div class="hud-stage-head">
-            <span class="hud-label" data-i18n="hud.stage">STAGE</span>
             <span class="hud-value" data-hud="stage">01</span>
           </div>
           <span class="hud-stage-name" data-hud="stage-name"></span>
@@ -101,12 +104,18 @@ export class HudView {
             <span class="buff-icon">🔧</span>
             <span class="buff-time" data-buff-time="fence">0</span>
           </div>
+          <div class="buff-chip buff-emp" data-buff="emp" hidden>
+            <span class="buff-icon">🔇</span>
+            <span class="buff-time" data-buff-time="emp">0</span>
+          </div>
         </div>
         <div class="hud-pause" data-hud="pause">
           <span class="hud-pause-title"><span class="hud-pause-dot"></span><span data-i18n="pause.title">PAUSED</span></span>
           <button class="hud-resume-btn" data-hud="resume" type="button"><kbd>P</kbd><span data-i18n="hud.resume">Resume</span></button>
-          <button class="hud-takeover-btn" data-hud="takeover" type="button" hidden data-i18n="hud.takeover">🎮 Take Over</button>
         </div>
+        <!-- Take Over lives OUTSIDE the pause pill (own accent button) so the
+             pill stays a compact "paused + resume" status chip. -->
+        <button class="hud-takeover-btn" data-hud="takeover" type="button" hidden data-i18n="hud.takeover">🎮 Take Over</button>
       </div>
       <div class="hud-group hud-right">
         <div class="hud-item hud-enemy">
@@ -132,6 +141,8 @@ export class HudView {
     this.buffFreezeTime = q('[data-buff-time="freeze"]')
     this.buffFence = q('[data-buff="fence"]')
     this.buffFenceTime = q('[data-buff-time="fence"]')
+    this.buffEmp = q('[data-buff="emp"]')
+    this.buffEmpTime = q('[data-buff-time="emp"]')
 
     // Take Over entry point — the host decides replay vs spectate routing.
     this.takeoverBtn.addEventListener('click', onTakeoverClick)
@@ -230,8 +241,9 @@ export class HudView {
 
   /**
    * Update the global timed-buff countdown chips in the HUD: FREEZE
-   * (freeze/clock pickup) and FENCE (steel ring). SHIELD is player-specific
-   * and lives in the P1 side panel with the rest of the player data.
+   * (freeze/clock pickup), FENCE (steel ring) and EMP (enemy-fire silence).
+   * SHIELD is player-specific and lives in the P1 side panel with the rest of
+   * the player data.
    *
    * DOM writes are keyed on the remaining WHOLE second so the text only
    * changes ~once per second, and a chip's `hidden` attribute flips only on
@@ -246,6 +258,9 @@ export class HudView {
         ? (world.fenceExpireFrame - world.frame) * TICK_MS
         : 0
     this.updateBuffChip(this.buffFence, this.buffFenceTime, fenceMs, 'fence')
+
+    // EMP countdown: empTimer is already a ms-remaining value like freezeTimer.
+    this.updateBuffChip(this.buffEmp, this.buffEmpTime, world.empTimer, 'emp')
   }
 
   /** Reflect a single buff's remaining time into its chip; hide it at 0. */
@@ -253,13 +268,19 @@ export class HudView {
     chip: HTMLElement,
     timeEl: HTMLElement,
     ms: number,
-    which: 'freeze' | 'fence',
+    which: 'freeze' | 'fence' | 'emp',
   ): void {
     const sec = ms > 0 ? Math.ceil(ms / 1000) : 0
-    const last = which === 'fence' ? this.lastFenceSec : this.lastFreezeSec
+    const last =
+      which === 'freeze'
+        ? this.lastFreezeSec
+        : which === 'fence'
+          ? this.lastFenceSec
+          : this.lastEmpSec
     if (sec === last) return
-    if (which === 'fence') this.lastFenceSec = sec
-    else this.lastFreezeSec = sec
+    if (which === 'freeze') this.lastFreezeSec = sec
+    else if (which === 'fence') this.lastFenceSec = sec
+    else this.lastEmpSec = sec
 
     if (sec > 0) {
       timeEl.textContent = String(sec)
