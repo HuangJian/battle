@@ -44,6 +44,13 @@ import {
 import { requestedProbeCourse } from '../probe/query'
 import type { ProbeCourseLinks } from '../presentation/ui/ControlCenter'
 
+/** 用户前台战斗模式快照（督战 / 躺赢）；后台演示让位时原样恢复。 */
+export interface UserBattleModes {
+  spectate: boolean
+  dual: boolean
+  coop: boolean
+}
+
 /**
  * Game — top-level orchestrator. Owns the game loop, wires all systems.
  *
@@ -287,6 +294,11 @@ export class Game {
    */
   requestCoopToggle(): void {
     const w = this.world
+    // 演示占用前台时，用户点「躺赢」改的是他自己的配置（userModes），不碰驻留世界。
+    if (this.attract.isActive) {
+      this.attract.handleCoopToggle()
+      return
+    }
     // Available from the menu, a paused game, and the MISSION FAILED (recovery)
     // screen so co-op can be armed before retrying. (A live 'playing' game and
     // terminal 'gameover'/'victory' states intentionally fall through to no-op.)
@@ -330,6 +342,8 @@ export class Game {
     this.presentation.ui.controlCenter.setCoopState(w.coop)
     this.presentation.updateUI(w)
     this.presentation.markNeedsRender()
+    // 正常路径下世界就是用户配置的载体：同步到 attract 的独立配置存放处。
+    this.attract.recordUserModesFromWorld()
   }
 
   // ---- 督战 (supervise) mode: Rule AI fights as player1, no human input ----
@@ -346,6 +360,12 @@ export class Game {
    * (menu / paused / recovery) is enforced by the underlying toggle.
    */
   cycleSpectate(): void {
+    // 演示占用前台时，用户点「督战」改的是他自己的配置（userModes），
+    // 不碰驻留的演示世界（两局互不写入）。
+    if (this.attract.isActive) {
+      this.attract.handleSpectateCycle()
+      return
+    }
     const w = this.world
     if (!canToggleSpectate(w.state)) return
     if (!w.spectate) {
@@ -363,6 +383,10 @@ export class Game {
    * stays alive) and turns OFF when the requested mode already matches.
    */
   requestSpectateToggle(dual = false): void {
+    if (this.attract.isActive) {
+      this.attract.handleSpectateCycle()
+      return
+    }
     const w = this.world
     if (!canToggleSpectate(w.state)) return
 
@@ -397,6 +421,8 @@ export class Game {
     this.presentation.ui.controlCenter.setSpectateState(this.spectateMode())
     this.presentation.updateUI(w)
     this.presentation.markNeedsRender()
+    // 正常路径下世界就是用户配置的载体：同步到 attract 的独立配置存放处。
+    this.attract.recordUserModesFromWorld()
   }
 
   /** Enable supervise (Rule AI as P1). Sets `spectateDual` per `dual`. */
@@ -583,6 +609,10 @@ export class Game {
    * World.startGame 会把即时 spectate 标志清回 false，第二遍在 startGame
    * 之后再立起来；pending 开关仍由 Simulation 在第一拍重放，双保险。
    * 决策本体在 {@link ./spectateArming.ts} 的纯函数里（可无头单测）。
+   *
+   * 演示期间世界就是 X2（刷怪上限 / P2 重生等系统按 spectateDual 走）；
+   * 用户的前台设置由 AttractController 快照并在暂停/让位时经
+   * {@link applyUserModes} 原样恢复，二者不混淆。
    */
   ensureDualSpectate(): void {
     armDualSpectate({
@@ -595,10 +625,49 @@ export class Game {
     })
   }
 
+  /**
+   * 把世界的战斗模式恢复成用户自己的设置（attract 暂停 / 让位时用）：重建
+   * AI 输入与 pending，保证用户之后的菜单操作 / 开局与演示出现前完全一致。
+   */
+  applyUserModes(m: UserBattleModes): void {
+    const w = this.world
+    w.spectate = m.spectate
+    w.spectateDual = m.dual
+    w.coop = m.coop
+
+    this.ruleInput = null
+    this.ruleInput2 = null
+    this.autoFireInput = null
+    this.audio.player2Id = null
+    this.simulation.clearPendingCoopToggle()
+    this.simulation.clearPendingSpectateToggle()
+    // 演示双人在「用户是单人督战 / OFF」时留下的 P2 不属于用户布局。
+    if (!m.dual && !m.coop && w.player2) w.disablePlayer2()
+
+    if (m.coop) {
+      // 躺赢：人类开 P1，Rule AI 开 P2（与 requestCoopToggle 同口径）。
+      this.simulation.applyTakeover(true)
+      w.enablePlayer2()
+      this.ruleInput = new RuleAIInput(w, undefined, (world) => world.player2)
+      this.ruleInput.reset()
+      this.autoFireInput = new AutoFireInput(this.input)
+    } else if (m.spectate) {
+      this.ruleInput = new RuleAIInput(w)
+      this.ruleInput.reset()
+      if (m.dual) this.enableSpectateDual()
+    }
+    // pending 让 startGame 之后第一拍仍按用户模式生效（与菜单手动开启同机制）。
+    this.simulation.requestSpectateToggle(m.spectate)
+    this.simulation.requestSpectateDualToggle(m.spectate && m.dual)
+    this.wireLiveInputs()
+  }
+
   resetToMenu(): void {
     // 回到开始菜单：退出后台演示并重新计时（用户再停留 20s 会看到新演示）。
     this.attract.enterMenu()
     this.world.resetToMenu()
+    // 回到真实菜单：用户配置也以世界为准（reset 后全关），与 CC 显示一致。
+    this.attract.recordUserModesFromWorld()
     this.ruleInput = null
     this.ruleInput2 = null
     this.autoFireInput = null

@@ -117,7 +117,8 @@ export class EffectsSystem {
       w.state = 'gameover'
       w.gameOverTimer = GAME_OVER_TIMER_MS
       // Lie-Back-Win Q4 + 督战: coop/spectate runs never save high scores.
-      if (!w.coop && !w.spectate) w.saveHighScore()
+      // 后台演示（attract）也不保存：它不再是靠 w.spectate 隐形，而是走输入覆盖。
+      if (!w.coop && !w.spectate && !w.ui.attract) w.saveHighScore()
       this.createExplosion(FIELD / 2, FIELD - CELL * 2, 'big')
       return
     }
@@ -206,7 +207,8 @@ export class EffectsSystem {
         w.state = 'gameover'
         w.gameOverTimer = GAME_OVER_TIMER_MS
         // Lie-Back-Win Q4 + 督战: coop/spectate runs never save high scores.
-        if (!w.coop && !w.spectate) w.saveHighScore()
+        // 后台演示（attract）也不保存：它不再是靠 w.spectate 隐形，而是走输入覆盖。
+        if (!w.coop && !w.spectate && !w.ui.attract) w.saveHighScore()
         return true
       }
     }

@@ -124,6 +124,8 @@ describe('wiring — 调用点使用被测策略', () => {
   const CONTROLLER = readFileSync(join(ROOT, 'src/game/AttractController.ts'), 'utf8')
   const UIMANAGER = readFileSync(join(ROOT, 'src/presentation/ui/UIManager.ts'), 'utf8')
   const GAME = readFileSync(join(ROOT, 'src/game/Game.ts'), 'utf8')
+  const SIMEFF = readFileSync(join(ROOT, 'src/game/SimulationEffects.ts'), 'utf8')
+  const GAMEMENU = readFileSync(join(ROOT, 'src/game/GameMenu.ts'), 'utf8')
 
   it('空闲动作与终局动作都路由到 attractPolicy', () => {
     expect(CONTROLLER).toContain('attractIdleAction(')
@@ -142,16 +144,45 @@ describe('wiring — 调用点使用被测策略', () => {
     expect(LOOP).toContain('!this.g.attract.isActive')
   })
 
+  it('演示期间不保存高分（不再依赖 w.spectate 隐形，显式挡 world.ui.attract）', () => {
+    expect(SIMEFF).toContain('!w.ui.attract')
+  })
+
   it('UIManager 用 world.ui.attract 强制菜单屏并隐藏 FPS', () => {
     expect(UIMANAGER).toContain('world.ui.attract')
   })
 
-  it('后台演示启动不自动改控制中心的督战模式（只装配世界与输入）', () => {
+  it('演示装配走 ensureDualSpectate（固定 X2）；暂停不恢复任何用户设置（无耦合）', () => {
     const start = GAME.indexOf('ensureDualSpectate(): void {')
     expect(start).toBeGreaterThan(-1)
     const body = GAME.slice(start, GAME.indexOf('\n  }', start))
     expect(body).not.toContain('setSpectateState')
     expect(body).not.toContain('controlCenter')
+    // 演示自己初始化自己：启动 / 推进 / 恢复都装 X2。
+    expect(CONTROLLER).toMatch(/private launchDemo[\s\S]{0,900}ensureDualSpectate\(\)/)
+    expect(CONTROLLER).toMatch(/private resumeDemo[\s\S]{0,600}ensureDualSpectate\(\)/)
+    // 暂停只是驻留：不做快照/恢复（用户配置在 userModes，独立存放）。
+    expect(CONTROLLER).not.toContain('restoreUserModes')
+    expect(CONTROLLER).toMatch(
+      /userModes: UserBattleModes = \{ spectate: false, dual: false, coop: false \}/,
+    )
+  })
+
+  it('演示占用期间点「督战/躺赢」只改用户配置（Game 拦截 → controller）', () => {
+    expect(GAME).toContain('this.attract.handleSpectateCycle()')
+    expect(GAME).toContain('this.attract.handleCoopToggle()')
+    expect(CONTROLLER).toMatch(/handleSpectateCycle\(\)[\s\S]{0,900}setSpectateState\(/)
+    expect(CONTROLLER).toMatch(/handleCoopToggle\(\)[\s\S]{0,900}setCoopState\(/)
+  })
+
+  it('NEW GAME：initUserGame 用 userModes 独立初始化世界（与演示无关）', () => {
+    expect(CONTROLLER).toMatch(
+      /initUserGame\(\): void \{[\s\S]{0,300}applyUserModes\(this\.userModes\)/,
+    )
+    // 只有 NEW GAME 走它；RESUME / 回放 / 探针保持各自的状态来源。
+    expect(GAMEMENU).toContain('this.g.attract.initUserGame()')
+    expect(GAME).toContain('recordUserModesFromWorld')
+    expect(GAME).toContain('this.attract.recordUserModesFromWorld()')
   })
 
   it('页面离开/回来：监听 visibilitychange + blur/focus，离开暂停、回来续跑', () => {
@@ -160,6 +191,16 @@ describe('wiring — 调用点使用被测策略', () => {
     expect(CONTROLLER).toContain("addEventListener('focus'")
     // 自动暂停标记区分「离开导致」与「用户主动暂停」。
     expect(CONTROLLER).toContain('pausedByLeave')
+  })
+
+  it('暂停只是驻留（不写世界、不恢复用户设置），回来重新装 X2', () => {
+    expect(CONTROLLER).toMatch(/private pauseDemo[\s\S]{0,700}w\.state = 'menu'/)
+    expect(CONTROLLER).toMatch(/private resumeDemo[\s\S]{0,600}ensureDualSpectate\(\)/)
+    // pauseDemo 体内不得出现 applyUserModes / setSpectateState（那是耦合）。
+    const start = CONTROLLER.indexOf('private pauseDemo(): void {')
+    const body = CONTROLLER.slice(start, CONTROLLER.indexOf('\n  }', start))
+    expect(body).not.toContain('applyUserModes')
+    expect(body).not.toContain('setSpectateState')
   })
 
   it('活动口径 = keydown + pointerdown（移动鼠标 / 滚轮 / 触摸滑动不算操作）', () => {

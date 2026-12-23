@@ -367,6 +367,9 @@ export class MenuController {
     // Fresh run ⇒ fresh random stream. Without this the whole page session
     // inherits the seed rolled once in the World constructor.
     this.g.world.rerollSeed()
+    // 用用户自己的前置配置（督战 / 躺赢）独立初始化；startGame 清即时标志后
+    // 由 pending 在第一拍恢复，与菜单手动开启同机制。
+    this.g.attract.initUserGame()
     this.g.world.startGame(
       this.g.world.difficultyKey,
       this.g.world.themeKey,
