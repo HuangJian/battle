@@ -440,3 +440,13 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 - 最终 `tmp/rule-hard-s34-t58-edge.jsonl`：**1860/2100**（净 +1：1 胜 / 0 负；唯一翻转 id1013 gameover@3462 k=8 → stage_clear@6064 k=20，其余 2099 局胜负不变）。
 - 否决读数：初版全底行直击对齐（含 evade 豁免/松枪/顺路枪/南下压制）`1838/2100`（−21，27 胜 / 48 负）；逐步收窄到冷却窗 / `laneAhead` / 仅 `fast` / 仅贴边后子集与满池才转为仅目标 1 胜（中间 `tmp/rule-hard-s34-t58-rem.jsonl` 1858，−1；加 `fast` 子集净 0；加贴边收窄最终 +1）。
 **回归/门禁**：新增 `tests/nn/rule-ai-s34-t58-fixes.test.ts` 3 条（错位先下移对齐不左射；对照离边墙 >1 格保留错位侧射；已对齐 y=384 照常左向开火）；相关 5 文件 43 pass；本任务文件 `bun fmt` 完成；`bun run build` 绿；根测试 `3652 pass / 9 skip / 0 fail`；`check-decisions`、`check-agents-budget` 绿。整树 `bun run check` 目前被工作区无关未跟踪文件 `src/game/AttractController.ts`（TS6133/TS2339）和 `src/game/attractPolicy.ts`（fmt）挡住（非本任务）。未 commit/push。
+
+### hard-s19 Frozen Field 粘滞位装填期弹道安全门（2026-12-23）
+
+**来源**：Frozen Field（stageId 2018，第 19 关）11 个命尽局录像 `reports/replays/frozen-field-lives/*.replay`（全部 `verify-replay hash=ok`）+ 逐拍 trace `tmp/ff-traces/trace-*.jsonl`。60 局中 45 clear / 11 lives0 / 4 baseDead；命尽率 18.3% vs 池均 2.6%，hits/1k 0.339（全 35 关最高）。
+**共同缺陷**：① 33 死中 25 死发生在 `sticky` 站位对枪；78 次受击中 30 次（38%）处于 `closeAlignedDuelEnemy` 豁免态，该态受击率 19.9/1k vs 其它 1.27/1k。② 70/73 可归因受击在敌开火后 ≤30 拍、中位 6 拍命中（近距弹看到再躲已来不及）。③ `StanceSelector.trySticky` 粘滞位安全门只看 arrive+12 拍：玩家刚开过火、冷却还剩几十拍时，敌车下一发/第三方补枪在冷却期内落到粘滞格也判安全 ⇒ 站在炮口线上等枪。地形与兵种放大了问题：8 armor（350HP 非 power 全触发豁免）+ 4 power（128 伤 2 发带走）+ forest 124 格不挡子弹 + 中央开放长廊（全宽 row5/row16-17）。
+**修复**：`exec/stance-selector.ts::trySticky` 在玩家装填期（`reloadTicks > 12`）把粘滞位 `cellWouldBeHit` 预测窗口从 arrive+12 扩到 `arrive + min(reloadTicks, STICKY_RELOAD_HAZARD_MAX_TICKS=20)`；期内会挨打就放弃粘滞位、重选站位。20 拍封顶是核心：覆盖近距对枪实弹到达窗口而不扰动守家/封路粘滞位。
+**满池与消融（2100 局，`--seed0 43895720`，对比 `tmp/rule-hard-s34-t58-edge.jsonl` 1860）**：
+- 最终 `tmp/rule-hard-s19-v18c20.jsonl`：**1861/2100**（净 +1：5 负 / 6 胜；Frozen Field 48/60，WL `[893,1173,1488]`、LW `[]`）。
+- 否决读数：`evade.ts` 放宽 `closeAlignedDuelEnemy` 的多版（cand2 1829/cand3 1827/cand5 1824/v4 1838/v5 1847/v12 1850）虽改善 Frozen Field 但普遍破坏守家节奏，负翻转多为 `baseDead`；`stance-selector.ts` 装填期不封顶 V15 `1859/2100`（Frozen Field 49/60 +4，但满池 19 负 / 18 胜）；cap36 `1859`（13 负 / 12 胜）、cap28 `1859`（13 负 / 12 胜）、`dEnemy<=4` 窄门 V17 `1856`（18 负 / 14 胜）。仅 cap20 满池净 +1 且 Frozen Field +3 零负翻转。
+**回归/门禁**：新增 `tests/nn/rule-ai-s19-frozen-fixes.test.ts` 3 条（冷却中+15 拍来袭弹放弃粘滞、枪就绪保留、20 拍封顶外不过早放弃；首条在 HEAD 基线为红）；相关 5 文件 75 pass；根测试 3670 pass / 10 skip / 0 fail；`bun lint` 0 问题、`bun fmt --check` 全绿、`check-decisions`/`check-agents-budget` 绿。整树 `bun check`/`build` 被工作区无关未跟踪 `tests/base-fallback-art.test.ts`（TS2741）挡住（非本任务）。未 commit/push。

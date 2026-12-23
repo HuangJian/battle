@@ -66,6 +66,7 @@ import {
 import { laneAhead, ringBricksLeft, sealPlate } from '../core/seal'
 import {
   alignedLaneClear,
+  cellWouldBeHit,
   deadEndReverseDir,
   laneAlignDir,
   footprintCells,
@@ -81,7 +82,7 @@ import {
   tankLaneCoversCell,
 } from '../core/grid'
 import { dBaseOf } from '../core/goal-geom'
-import { stanceCellUnsafe } from '../predict/safe-entry'
+import { stanceArriveTicks, stanceCellUnsafe } from '../predict/safe-entry'
 import {
   baseShooterNow,
   blocksEnemyIntoBaseLine,
@@ -101,6 +102,8 @@ const DEAD_END_REVERSE_TICKS = 6
 const LANDING_DITHER_MIN_TICKS = 24
 /** 底行对枪落点：抖动判定 = 观察到的玩家朝向翻转次数下限（原地干站不算抖动）。 */
 const LANDING_DITHER_MIN_FLIPS = 1
+/** 粘滞位装填期 hazard 的预测窗口上限（拍）；见 trySticky 注释。 */
+const STICKY_RELOAD_HAZARD_MAX_TICKS = 20
 
 export interface StanceState {
   stanceTick: number
@@ -1369,8 +1372,27 @@ export class StanceSelector {
       flankStickOk
     ) {
       const st = this.state.stanceCell
+      // s19 Frozen Field（2026-12-23）：粘滞位安全门只看 arrive+12 拍；玩家刚开过火、
+      // 冷却还剩几十拍时，敌车下一发在冷却期内落到该格也判安全 ⇒ 站在炮口线上等枪。
+      // 把窗口放宽到「玩家装好下一发之前」，并封顶 STICKY_RELOAD_HAZARD_MAX_TICKS：
+      // 不封顶会过早放弃守家/封路粘滞位（满池 baseDead 翻转），20 拍覆盖近距对枪的
+      // 实弹到达窗口（诊断 70/73 受击在敌开火后 ≤30 拍、中位 6 拍）而不扰动守位。
+      const iv = player.nextFireInterval ?? 0
+      const sinceFire = this.world.frame * TICK_MS - (player.lastFire ?? -9999)
+      const reloadTicks = iv > 0 && sinceFire < iv ? Math.ceil((iv - sinceFire) / TICK_MS) : 0
       const stHazard =
-        safety && (flank || this.state.stanceFace <= 1) && this.stanceCellUnsafe(player, st)
+        safety &&
+        (flank || this.state.stanceFace <= 1) &&
+        (this.stanceCellUnsafe(player, st) ||
+          (reloadTicks > 12 &&
+            cellWouldBeHit(
+              this.world,
+              player,
+              st.col,
+              st.row,
+              Math.max(1, Math.round(stanceArriveTicks(player, st))),
+              Math.min(reloadTicks, STICKY_RELOAD_HAZARD_MAX_TICKS),
+            )))
       const dEnemy = Math.abs(st.col - ec) + Math.abs(st.row - er)
       // **粘滞位的弹道安全门**：只排「下一拍就会挨实弹」的位（`threatAt`），不排「在敌车火线带里」
       // ——后者几乎对所有守位都成立，会把粘滞变成每拍重选（整局 120→87 的反例）。
