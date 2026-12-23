@@ -623,6 +623,20 @@ export class StanceSelector {
     // 终局侧翼优先（2026-12-18，g35 录像）：清场阶段（剩余敌 ≤3）目标未直射基地、
     // 且非护盾/冰冻期 ⇒ 强制背/侧击站位并启用炮弹安全切入检查，屏蔽 DEFEND 守位覆盖。
     const flank = this.endgameFlankActive(player, enemy)
+    // 最后一命保守间距（2026-12-23，用户口径：最后一命不打贴身缠斗，改走背/侧击与
+    // 中远距离开火，给躲弹留时间）。只在非守家、基地满血、非护盾时启用，守家/纳命优先。
+    // 满池消融：仅对「≥10 格的 armor 目标」启用才既不引入 Frozen Field 负翻转又净救局；
+    // 对全兵种/近距离放开会因贴身换位在 Frozen Field 新丢局（123/1733/2048）。
+    const lastLifeSpacing =
+      this.world.lives <= 1 &&
+      enemy.kind === 'armor' &&
+      Math.abs(((player.x / CELL) | 0) - ((enemy.x / CELL) | 0)) +
+        Math.abs(((player.y / CELL) | 0) - ((enemy.y / CELL) | 0)) >=
+        10 &&
+      !this.deps.inDefendPeriod() &&
+      !this.deps.currentGoalDefend() &&
+      this.world.baseHp >= this.world.baseMaxHp &&
+      !this.deps.shielded(player)
     const safety =
       this.opts.safeEntry &&
       !this.deps.shielded(player) &&
@@ -695,7 +709,7 @@ export class StanceSelector {
     if (lane) return lane
     const sticky = this.trySticky(player, enemy, flank, safety, flankStickOk, ec, er, eDir)
     if (sticky) return sticky
-    const g = this.pickGeneralStance(player, enemy, flank, safety, soloDuel)
+    const g = this.pickGeneralStance(player, enemy, flank, safety, soloDuel, lastLifeSpacing)
     if (g.early) return g.early
     return this.finalizeStance(player, enemy, flank, safety, ec, er, eDir, g.picked!)
   }
@@ -1404,7 +1418,29 @@ export class StanceSelector {
       // 锁死（整局 W→输 的样本），但贴身火并时来回重选站位就是挨枪的主因（g61 的 460 拍 0 发）。
       const pcNow = tankCell(player)
       const dStance = Math.abs(st.col - pcNow.col) + Math.abs(st.row - pcNow.row)
-      if (dEnemy <= 12 && !stUnderFire && !stHazard && (dStance <= 2 || dEnemy <= 3)) {
+      const dPlayerEnemy = Math.abs(pcNow.col - ec) + Math.abs(pcNow.row - er)
+      // s19（2026-12-23）dPlayerEnemy 的双向最优环境（满池翻转分析拆出 A/B 两向）：
+      // A（让位）：非最后一命、低血（≤1/3 血）、非守家、基地满血时，若玩家离旧粘滞位很远
+      //   （dStance>2）且旧位贴近敌车（dEnemy<=3），不再坚持旧位——否则玩家会隔着半张图走向
+      //   旧射击位，中途被第三方补枪；先重选近位/安全位。dPlayerEnemy>4，或 =4 且侧/背射
+      //   （stanceFace>=2）才算真远。
+      // B（最后一命）：不再靠粘滞位硬撑，改走 pickGeneralStance 的保守间距模式
+      //   （见 selectStance::lastLifeSpacing）：对 ≥10 格的 armor 目标禁贴脸、优先背/侧击与
+      //   3..6 格中距位，不因绕背横穿地图（距离权重 8）。
+      const dropRemoteLowHp =
+        dStance > 2 &&
+        (dPlayerEnemy > 4 || (dPlayerEnemy === 4 && this.state.stanceFace >= 2)) &&
+        player.hp * 3 <= player.maxHp &&
+        this.world.lives > 1 &&
+        !this.deps.inDefendPeriod() &&
+        this.world.baseHp >= this.world.baseMaxHp
+      if (
+        dEnemy <= 12 &&
+        !stUnderFire &&
+        !stHazard &&
+        !dropRemoteLowHp &&
+        (dStance <= 2 || dEnemy <= 3)
+      ) {
         for (let i = 0; i < AIM_DIRS.length; i++) {
           if (
             predictHitTickAt(
@@ -1484,6 +1520,7 @@ export class StanceSelector {
     flank: boolean,
     safety: boolean,
     soloDuel = false,
+    spacingSafe = false,
   ): GeneralPick {
     // 「近开火位」只用于**单目标猎杀**（solo）：多目标清场贴脸=暴露，保持 3..5 格纪律。
     // 护盾期（用户口径 2026-12-17）：不需要 dodge/躲火线，主动贴近到错开一格的近位交换伤害。
@@ -1495,7 +1532,8 @@ export class StanceSelector {
     }
     if (this.deps.shielded(player)) soloHunt = true
     // 终局侧翼：保持 3..5 格（不取贴脸 1 格，否则背击格会与敌车车身重叠）。
-    const nearPick = flank ? false : soloHunt || soloDuel
+    // 最后一命保守间距：同样禁贴脸，改用 3..6 格候选 + 强背/侧 + 距离权重 8。
+    const nearPick = spacingSafe ? false : flank ? false : soloHunt || soloDuel
     const skipBack =
       flank &&
       !this.deps.inDefendPeriod() &&
@@ -1503,7 +1541,10 @@ export class StanceSelector {
       flankBackCrossesFireLane(player, enemy)
     const avoidThreat =
       !this.deps.shielded(player) &&
-      (this.opts.huntSafeStance || flank || (!this.deps.currentGoalDefend() && !soloDuel))
+      (spacingSafe ||
+        this.opts.huntSafeStance ||
+        flank ||
+        (!this.deps.currentGoalDefend() && !soloDuel))
     // 基地裸奔（敌车弹道上没有任何环墙砖）⇒ 把封路格并进候选：用车身挡那一发。
     let plate: Cell[] | null = null
     if (this.opts.baseSeal && !this.deps.fenceActive()) {
@@ -1513,16 +1554,24 @@ export class StanceSelector {
     // 基地吃紧（环墙 ≤ baseFlatFace 格）⇒ 命中面权重清零：优先「马上能打的那一枪」。
     // 依据（`tools/sim/human-replay/defend-gap.ts --trace`，g69-69-t3082）：人类在敌车正列 5 格外一发击杀，
     // 执行器去抢「背后命中面 +300」的站位，走过去的路正好把基地让开 ⇒ 61 拍被拆。
-    const flatFace = flank
+    const flatFace = spacingSafe
       ? false
-      : soloDuel
+      : flank
         ? false
-        : (this.opts.baseFlatFace > 0 && ringBricksLeft(this.world) <= this.opts.baseFlatFace) ||
-          this.deps.currentGoalDefend() ||
-          this.deps.shielded(player)
-    const faceScale = flank
-      ? Math.max(this.opts.huntFaceWeight, 100)
-      : this.faceScaleFor(player, enemy)
+        : soloDuel
+          ? false
+          : (this.opts.baseFlatFace > 0 && ringBricksLeft(this.world) <= this.opts.baseFlatFace) ||
+            this.deps.currentGoalDefend() ||
+            this.deps.shielded(player)
+    const faceScale = spacingSafe
+      ? Math.max(this.opts.huntFaceWeight, 20)
+      : flank
+        ? Math.max(this.opts.huntFaceWeight, 100)
+        : this.faceScaleFor(player, enemy)
+    const stanceMaxDist = spacingSafe ? 6 : this.opts.huntStanceMax
+    const stanceMinDist = spacingSafe ? 3 : 0
+    const stanceDistWeight = spacingSafe ? 8 : this.opts.huntStanceDist
+    const stanceDuelAlign = soloDuel && !spacingSafe
     // 通用站位评分（`pickStance`）：返 null 时由 finalizeStance 兜底。
     const coverFn = this.opts.huntMultiCover
       ? (col: number, row: number) => {
@@ -1540,8 +1589,8 @@ export class StanceSelector {
       plate,
       flatFace,
       faceScale,
-      this.opts.huntStanceMax,
-      this.opts.huntStanceDist,
+      stanceMaxDist,
+      stanceDistWeight,
       null,
       coverFn,
       false,
@@ -1552,8 +1601,9 @@ export class StanceSelector {
       // （g5/g24/g61/g117/g146/g148/g160/g194 等 11 局翻转）。
       blockBase,
       null,
-      soloDuel,
+      stanceDuelAlign,
       skipBack,
+      stanceMinDist,
     )
     this.state.lastStrategy = 'pick-stance'
     // 安全切入：按地图上炮弹方向/速度检查站位格，会被打中就重选避弹格。
@@ -1561,7 +1611,7 @@ export class StanceSelector {
     if (
       safety &&
       picked.cell &&
-      (flank || picked.face <= 1) &&
+      (spacingSafe || flank || picked.face <= 1) &&
       this.stanceCellUnsafe(player, picked.cell)
     ) {
       const safePick = pickStance(
@@ -1573,16 +1623,17 @@ export class StanceSelector {
         plate,
         flatFace,
         faceScale,
-        this.opts.huntStanceMax,
-        this.opts.huntStanceDist,
+        stanceMaxDist,
+        stanceDistWeight,
         null,
         coverFn,
         false,
         this.opts.huntWalkCap,
         blockBase,
         (col: number, row: number) => this.stanceCellUnsafe(player, { col, row }),
-        soloDuel,
+        stanceDuelAlign,
         skipBack,
+        stanceMinDist,
       )
       if (safePick.cell) {
         picked = safePick
@@ -1619,16 +1670,17 @@ export class StanceSelector {
           plate,
           flatFace,
           faceScale,
-          this.opts.huntStanceMax,
-          this.opts.huntStanceDist,
+          stanceMaxDist,
+          stanceDistWeight,
           null,
           coverFn,
           false,
           this.opts.huntWalkCap,
           blockBase,
           (col: number, row: number) => blocksEnemyIntoBaseLine(this.world, enemy, col, row),
-          soloDuel,
+          stanceDuelAlign,
           skipBack,
+          stanceMinDist,
         )
         if (altPick.cell) {
           picked = { cell: altPick.cell, face: altPick.face }

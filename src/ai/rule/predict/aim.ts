@@ -216,10 +216,12 @@ export function pickStance(
   duelAlign = false,
   /** 清场非 DEFEND 且玩家在敌车前方近火线：跳过背击候选（避免横切正面），改选侧击。 */
   skipBack = false,
+  /** 候选环最小距离（0 = 按 `near` 取旧缺省 1/3）；最后一命保守间距可设 ≥3 避开贴身缠斗。 */
+  minDist = 0,
 ): { cell: Cell | null; face: number } {
   // `near`（A/B，huntNearStance）：放宽到 1..5 —— 限时击杀要「尽快有射线」，
   // 贴脸格同样致命（命中面不差、距离惩罚小）。缺省 3..5 保持旧行为。
-  const MIN_DIST = near ? 1 : 3
+  const MIN_DIST = minDist > 0 ? minDist : near ? 1 : 3
   const AXIAL_MAX = maxDist > 0 ? Math.max(MIN_DIST, maxDist) : 5
   const LATERAL_MAX = maxDist > 0 ? Math.max(MIN_DIST, maxDist - 1) : 4
   const ec = (enemy.x / CELL) | 0

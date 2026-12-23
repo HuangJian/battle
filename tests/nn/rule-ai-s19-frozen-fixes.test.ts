@@ -162,3 +162,108 @@ describe('Frozen Field 命尽局：粘滞位装填期弹道安全门', () => {
     expect(sel.state.lastStrategy).toBe('sticky')
   })
 })
+
+describe('Frozen Field 命尽局：低血长距粘滞锁定让位', () => {
+  /**
+   * 玩家低血（≤1/3 血）、不在守家期、基地满血：旧粘滞位离玩家 >2 格，敌车却贴近该位
+   * （dEnemy<=3）⇒ 玩家会隔着半张图走向旧射击位；低血期应放弃该远程锁定、重新选位。
+   */
+  function remoteStickyFixture(hp: number): {
+    w: World
+    p: ReturnType<typeof seedWorld>['player'] & object
+    sel: StanceSelector
+    enemy: ReturnType<typeof placeEnemy>
+  } {
+    const w = makeWorld()
+    const p = w.player!
+    w.lives = 3
+    p.maxHp = 263
+    p.hp = hp
+    positionPlayer(w, 10, 22, 'down')
+    // 敌车在旧粘滞位 (10,18) 上方 3 格，朝上（炮口不压玩家/站位）；玩家在 4 格外。
+    const e = placeEnemy(w, 10, 15, 'basic', 'up')
+    const sel = makeSelector(w, e)
+    sel.state.stanceCell = { col: 10, row: 18 }
+    sel.state.stanceFace = 0
+    sel.state.stanceEnemyCol = 10
+    sel.state.stanceEnemyRow = 15
+    sel.state.stanceLockEnemy = e.id
+    sel.state.stanceTick = 10
+    return { w, p, sel, enemy: e }
+  }
+
+  it('低血 + 玩家远离粘滞位 + 敌车贴近该位（非守家/满基地）⇒ 放弃远程粘滞', () => {
+    const { p, sel, enemy } = remoteStickyFixture(63)
+    // 几何前提：旧粘滞位与玩家距离 4、与敌车距离 3（旧逻辑 dEnemy<=3 会锁住）
+    expect(Math.abs(sel.state.stanceCell!.row - 22)).toBe(4)
+    expect(Math.abs(sel.state.stanceCell!.row - 15)).toBe(3)
+    const res = sel.selectStance(p, enemy)
+    expect(res.cell).not.toBeNull()
+    expect(sel.state.lastStrategy).not.toBe('sticky')
+  })
+
+  it('对照：满血时相同几何仍保留远程粘滞位', () => {
+    const { p, sel, enemy } = remoteStickyFixture(263)
+    sel.selectStance(p, enemy)
+    expect(sel.state.lastStrategy).toBe('sticky')
+  })
+
+  it('对照：基地受损时低血也不放弃粘滞位（守家优先）', () => {
+    const { w, p, sel, enemy } = remoteStickyFixture(63)
+    w.baseHp = 80
+    sel.selectStance(p, enemy)
+    expect(sel.state.lastStrategy).toBe('sticky')
+  })
+})
+
+describe('Frozen Field 命尽局：最后一命对远距 armor 改走背/侧击保守间距', () => {
+  function armorSpacingFixture(
+    lives: number,
+    kind: 'armor' | 'basic' = 'armor',
+    enemyRow = 8,
+    playerRow = 20,
+  ): {
+    w: World
+    p: ReturnType<typeof seedWorld>['player'] & object
+    sel: StanceSelector
+    enemy: ReturnType<typeof placeEnemy>
+  } {
+    const w = makeWorld()
+    const p = w.player!
+    w.lives = lives
+    p.hp = p.maxHp
+    positionPlayer(w, 10, playerRow, 'up')
+    const e = placeEnemy(w, 10, enemyRow, kind, 'down')
+    const sel = makeSelector(w, e)
+    return { w, p, sel, enemy: e }
+  }
+
+  it('最后一命 + 10 格外 armor ⇒ 选背/侧击位（face>=2），不正面贴近', () => {
+    const { p, sel, enemy } = armorSpacingFixture(1)
+    const res = sel.selectStance(p, enemy)
+    expect(res.cell).not.toBeNull()
+    expect(res.face).toBeGreaterThanOrEqual(2)
+    expect(sel.state.lastStrategy).toBe('pick-stance')
+  })
+
+  it('对照：非最后命（lives=2）相同几何 ⇒ 不启用保守间距（正面位 face<=1）', () => {
+    const { p, sel, enemy } = armorSpacingFixture(2)
+    const res = sel.selectStance(p, enemy)
+    expect(res.cell).not.toBeNull()
+    expect(res.face).toBeLessThanOrEqual(1)
+  })
+
+  it('对照：非 armor（basic）相同几何 ⇒ 不启用保守间距', () => {
+    const { p, sel, enemy } = armorSpacingFixture(1, 'basic')
+    const res = sel.selectStance(p, enemy)
+    expect(res.cell).not.toBeNull()
+    expect(res.face).toBeLessThanOrEqual(1)
+  })
+
+  it('对照：armor 但距离 <10 格（row14 对 row20）⇒ 不启用保守间距', () => {
+    const { p, sel, enemy } = armorSpacingFixture(1, 'armor', 14, 20)
+    const res = sel.selectStance(p, enemy)
+    expect(res.cell).not.toBeNull()
+    expect(res.face).toBeLessThanOrEqual(1)
+  })
+})
