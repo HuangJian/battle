@@ -113,9 +113,9 @@ export const zh: Catalog = {
   'difficulty.chaos': '混沌',
 
   // ---- Theme display names ----
-  'theme.classic': '经典',
-  'theme.neon': '霓虹',
   'theme.modern': '现代复古',
+  'theme.glacial': '冰川',
+  'theme.dusk': '暮色',
 
   // ---- Toast notifications ----
   'toast.perfCopied': '性能报告已复制',

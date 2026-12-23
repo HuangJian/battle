@@ -13,6 +13,8 @@ export {
   drawCommanderAuraPaths,
   POWERUP_GLOW_FREQ,
   paintPowerUpGlow,
+  BULLET_VISUAL_SCALE,
+  paintBullet,
 } from './SpriteArtistCore'
 export type { AuraConfig } from './SpriteArtistCore'
 

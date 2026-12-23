@@ -5,11 +5,15 @@
 // core instance back-reference (`this.r`).
 // ================================================================
 import type { Direction } from '../../constants'
+import { DIR_VECTORS } from '../../utils/direction'
+import type { ThemeColors, TankKind } from '../../types'
 import {
   POWERUP_GLOW_FREQ,
   paintPowerUpGlow,
   explosionSizeAt,
   explosionAlphaAt,
+  BULLET_VISUAL_SCALE,
+  paintBullet,
 } from './SpriteArtistCore'
 import {
   ITEM_KEY_MAP,
@@ -21,60 +25,112 @@ import {
 } from './SpriteArtistCore'
 import type { SpriteArtistCore } from './SpriteArtistCore'
 
+/**
+ * 双炮口（power 敌人）双弹参数，全部从 `enemy_power.svg` 实测折算：
+ * 艺术板 96 中两炮管中心 x=43 / 53（相距 10），精灵按 1.28×TANK 视觉比例
+ * 光栅化（96 → 40.96 世界 px，即 0.4267 px/单位）⇒ 世界间距 ≈ 4.27px ≈
+ * 0.71×BULLET。弹体宽度对齐炮管口径（6 单位 ≈ 0.43×BULLET）。
+ */
+const TWIN_BARREL_SPACING_CELLS = 0.71
+/** 弹体长度：用户拍板「太长，缩短为 1/4」——2.2 × 1/4 ≈ 0.55 cell。 */
+const TWIN_BOLT_LENGTH_CELLS = 0.55
+const TWIN_BOLT_WIDTH_CELLS = 0.43
+
+/**
+ * 画 power 敌人的平行双弹：两条沿飞行方向的短梭形弹，中心距与双炮管一致。
+ * 每条结构同单发炮弹（光晕 → 深色描边 → 主题色弹体 → 白热弹芯），只是尺寸
+ * 按炮管口径收敛。纯表现层：弹道 / 命中 / 伤害仍由单个 Bullet 实体决定。
+ */
+function paintTwinBullets(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  dir: Direction,
+  theme: ThemeColors,
+): void {
+  const sep = size * TWIN_BARREL_SPACING_CELLS
+  const len = size * TWIN_BOLT_LENGTH_CELLS
+  const w = size * TWIN_BOLT_WIDTH_CELLS
+  const v = DIR_VECTORS[dir]
+  ctx.save()
+  ctx.translate(cx, cy)
+  ctx.rotate(Math.atan2(v.dy, v.dx))
+  ctx.lineCap = 'round'
+  for (const off of [-sep / 2, sep / 2]) {
+    // 弹头光晕（随飞行方向前置），让双弹在深色战场上也有存在感。
+    ctx.fillStyle = theme.bulletGlow
+    ctx.globalAlpha = 0.22
+    ctx.beginPath()
+    ctx.arc(len * 0.15, off, len * 0.42, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.globalAlpha = 0.35
+    ctx.beginPath()
+    ctx.arc(len * 0.15, off, w * 1.6, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.globalAlpha = 1
+    // 深色描边 → 主题色弹体 → 白热弹芯（圆头线段一次成型）。
+    const tail = -len / 2 + w * 0.3
+    const head = len / 2 - w * 0.15
+    // 描边只比弹体宽一点：双弹中心距很小（0.71 cell），厚描边会让两弹
+    // 糊在一起；浅色战场上的对比交给外侧光晕 + 主题色弹体本身。
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.38)'
+    ctx.lineWidth = w + size * 0.12
+    ctx.beginPath()
+    ctx.moveTo(tail, off)
+    ctx.lineTo(head, off)
+    ctx.stroke()
+    ctx.strokeStyle = theme.bullet
+    ctx.lineWidth = w
+    ctx.beginPath()
+    ctx.moveTo(tail, off)
+    ctx.lineTo(head, off)
+    ctx.stroke()
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)'
+    ctx.lineWidth = w * 0.42
+    ctx.beginPath()
+    ctx.moveTo(tail + w * 0.2, off)
+    ctx.lineTo(head - w * 0.2, off)
+    ctx.stroke()
+  }
+  ctx.restore()
+}
+
 export class EffectSpriteSlice {
   constructor(private r: SpriteArtistCore) {}
   // ================================================================
   // Bullets
   // ================================================================
 
-  drawBullet(x: number, y: number, size: number, dir: Direction): void {
-    // Fast path: pre-rasterized bullet bitmap
-    const cache = this.r.spriteCache
-    if (cache?.built) {
-      const sprite = cache.getBulletSprite()
-      if (sprite) {
-        const s2 = size * 1.5
-        const cx = x + size / 2
-        const cy = y + size / 2
-        this.r.ctx.drawImage(sprite, cx - s2 / 2, cy - s2 / 2, s2, s2)
-        return
-      }
-    }
-    if (this.r.drawSvgCentered('bullet', x, y, size, 0, 1.5)) return
-    const t = this.r.theme
-    const ctx = this.r.ctx
+  drawBullet(x: number, y: number, size: number, dir: Direction, ownerKind?: TankKind): void {
+    // Bullets render at 2.5× the logical cell so they stay readable on any
+    // field colour. Cached bitmap and direct painter share `paintBullet`,
+    // so the two paths are pixel-identical.
+    const visual = size * BULLET_VISUAL_SCALE
     const cx = x + size / 2
     const cy = y + size / 2
-
-    // Glow
-    ctx.fillStyle = t.bulletGlow
-    ctx.globalAlpha = 0.3
-    if (dir === 'up' || dir === 'down') {
-      ctx.fillRect(cx - 2, y - 1, 5, size + 2)
-    } else {
-      ctx.fillRect(x - 1, cy - 2, size + 2, 5)
-    }
-    ctx.globalAlpha = 1
-
-    // Core
-    ctx.fillStyle = t.bullet
-    if (dir === 'up' || dir === 'down') {
-      ctx.fillRect(cx - 1, y, 3, size)
-    } else {
-      ctx.fillRect(x, cy - 1, size, 3)
+    const drawOne = (px: number, py: number, d: number): void => {
+      const cache = this.r.spriteCache
+      if (cache?.built) {
+        const sprite = cache.getBulletSprite()
+        if (sprite) {
+          this.r.ctx.drawImage(sprite, px - d / 2, py - d / 2, d, d)
+          return
+        }
+      }
+      // No cache yet: paint directly. The stock gold `bullet.svg` is
+      // deliberately NOT used — it ignores the theme and reads as a speck.
+      paintBullet(this.r.ctx, px, py, d, this.r.theme)
     }
 
-    // Bright tip
-    ctx.fillStyle = '#ffffff'
-    if (dir === 'up') {
-      ctx.fillRect(cx - 1, y, 3, 2)
-    } else if (dir === 'down') {
-      ctx.fillRect(cx - 1, y + size - 2, 3, 2)
-    } else if (dir === 'left') {
-      ctx.fillRect(x, cy - 1, 2, 3)
-    } else {
-      ctx.fillRect(x + size - 2, cy - 1, 2, 3)
+    // 重型敌人（power）是双炮口：画成与炮管同距的平行双弹。仅表现层处理，
+    // 弹道 / 命中 / 伤害仍由单个 Bullet 实体决定（不改平衡、不改回放）。
+    if (ownerKind === 'power') {
+      paintTwinBullets(this.r.ctx, cx, cy, size, dir, this.r.theme)
+      return
     }
+
+    drawOne(cx, cy, visual)
   }
 
   // ================================================================

@@ -25,6 +25,15 @@ export const TANK = CELL * 2 // 32
 /** Bullet pixel size */
 export const BULLET = 6
 
+/**
+ * Bullet visual diameter relative to the logical bullet cell. Bullets are
+ * gameplay-critical projectiles that must read at a glance on any field
+ * colour, so they render at 2.5× the raw cell instead of a 6px speck. Shared
+ * by the SpriteCache bitmap baker and the no-cache painter (which imports the
+ * constant from here to avoid the renderer module cycle).
+ */
+export const BULLET_VISUAL_SCALE = 2.5
+
 /** Fixed timestep for simulation (ms) */
 export const TICK_MS = 1000 / 60
 

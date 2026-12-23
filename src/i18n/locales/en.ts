@@ -117,9 +117,9 @@ export const en: Catalog = {
   'difficulty.chaos': 'Chaos',
 
   // ---- Theme display names (override config `name`) ----
-  'theme.classic': 'Classic',
-  'theme.neon': 'Neon',
   'theme.modern': 'Modern Retro',
+  'theme.glacial': 'Glacial',
+  'theme.dusk': 'Dusk',
 
   // ---- Toast notifications ----
   'toast.perfCopied': 'Performance report copied',

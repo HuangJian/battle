@@ -117,10 +117,43 @@ export interface ThemeColors {
   vignetteColor: string
 }
 
+/**
+ * SVG sprite palette roles (src/assets/sprites/theming.ts). The registered
+ * sprites are painted in the Modern Retro palette; a theme that supplies this
+ * map gets its own re-coloured sprite library baked at runtime, so tanks,
+ * terrain, items and decorations follow the theme instead of falling back to
+ * the procedural shapes.
+ */
+export type SpritePaletteRole =
+  | 'player'
+  | 'player2'
+  | 'enemyBasic'
+  | 'enemyFast'
+  | 'enemyPower'
+  | 'enemyArmor'
+  | 'ally'
+  | 'decoy'
+  | 'itemBg'
+  | 'accent'
+  | 'tread'
+  | 'brick'
+  | 'mortar'
+  | 'forest'
+  | 'water'
+
+/** Per-role base colours; gradients/shades are derived from each role colour. */
+export type SpritePalette = Partial<Record<SpritePaletteRole, string>>
+
 /** Theme definition with metadata */
 export interface ThemeDefinition {
   key: string
   name: string
   description: string
   colors: ThemeColors
+  /**
+   * Optional sprite recolouring. Omitted for themes that render the stock
+   * Modern Retro sprites (`modern`) or via the procedural fallback (legacy
+   * keys). See `src/assets/sprites/theming.ts`.
+   */
+  sprite?: SpritePalette
 }

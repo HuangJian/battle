@@ -22,9 +22,17 @@ import { AnimationSystem } from './AnimationSystem'
 import { ParticleSystem } from './ParticleSystem'
 import { EffectsSystem } from './EffectsSystem'
 import { GameRenderer } from './renderer/GameRenderer'
-import { spriteLibrary } from './renderer/SpriteLibrary'
+import { spriteLibrary, SpriteLibrary } from './renderer/SpriteLibrary'
 import { SpriteCache } from './renderer/SpriteCache'
 import { UIManager } from './ui/UIManager'
+import { DEFAULT_THEME, THEME_DEFINITIONS } from '../config/theme'
+import { themedSpriteLibrary } from '../assets/sprites/theming'
+
+/**
+ * Empty sprite library: every lookup misses, so SpriteArtist's procedural
+ * path draws tanks/terrain. Shared singleton — it carries no per-theme state.
+ */
+const PROCEDURAL_SPRITE_LIBRARY = new SpriteLibrary()
 
 /**
  * PresentationLayer — the main presentation orchestrator.
@@ -40,6 +48,12 @@ export class PresentationLayer {
   renderer: GameRenderer
   ui: UIManager
   spriteCache: SpriteCache
+  /** Active sprite set: stock Modern Retro SVGs or a theme-recoloured bake. */
+  private spriteLib: SpriteLibrary = spriteLibrary
+  /** Theme key whose sprite set is active (or currently baking). */
+  private activeSpriteTheme = ''
+  /** False while a themed library bakes → procedural fallback until ready. */
+  private themedSpritesReady = true
   private dpr: number
   /** Root element (#app) — stored for fullscreen API calls. */
   private root: HTMLElement
@@ -155,7 +169,7 @@ export class PresentationLayer {
     this.dpr = dpr
     this.renderer.setDpr(dpr)
     this.spriteCache = new SpriteCache(dpr)
-    if (spriteLibrary.ready) this.spriteCache.build(spriteLibrary)
+    if (this.spriteLib.ready) this.spriteCache.build(this.spriteLib)
     this.renderer.artist.setSpriteCache(this.spriteCache)
     this.markNeedsRender()
   }
@@ -302,8 +316,68 @@ export class PresentationLayer {
 
   /** Build the sprite cache after the sprite library has loaded. */
   initSpriteCache(lib: typeof spriteLibrary): void {
+    this.spriteLib = lib
     this.spriteCache.build(lib)
     this.renderer.setSpriteCache(this.spriteCache)
+  }
+
+  /**
+   * Match the artist's sprite set to `themeKey`:
+   *  - `modern` (DEFAULT_THEME): stock SVG library.
+   *  - a theme declaring a `sprite` palette: bake/cache a recoloured library,
+   *    then swap it in. Until that resolves, `skipSvg` stays true so tanks and
+   *    terrain use the procedural path rather than half-loaded art.
+   *  - any other key (e.g. a removed legacy theme persisted in settings):
+   *    procedural fallback.
+   */
+  private syncThemeSprites(themeKey: string): void {
+    if (themeKey === this.activeSpriteTheme) return
+    this.activeSpriteTheme = themeKey
+
+    const def = THEME_DEFINITIONS.find((d) => d.key === themeKey)
+    if (!def || !def.sprite) {
+      // Stock theme (no palette) or unknown key. Only Modern Retro maps to the
+      // stock sprites; an unknown key must not borrow another theme's art.
+      this.useSpriteLibrary(themeKey === DEFAULT_THEME ? spriteLibrary : this.proceduralLib())
+      this.themedSpritesReady = themeKey === DEFAULT_THEME
+      return
+    }
+
+    this.themedSpritesReady = false
+    themedSpriteLibrary(def.sprite, themeKey)
+      .then((lib) => {
+        // A newer switch superseded this bake — discard it.
+        if (this.activeSpriteTheme !== themeKey) return
+        this.useSpriteLibrary(lib)
+        this.themedSpritesReady = true
+        this.markNeedsRender()
+      })
+      .catch(() => {
+        // Bake failed → stay on the procedural fallback for this theme.
+      })
+  }
+
+  /**
+   * Placeholder library for themes without their own art: `ready` with no
+   * images, so every `lib.get()` misses and SpriteArtist's procedural path
+   * draws instead. Shared singleton — it holds no per-theme state.
+   */
+  private proceduralLib(): SpriteLibrary {
+    return PROCEDURAL_SPRITE_LIBRARY
+  }
+
+  /** Swap the active sprite library and rebuild the cache from it at current DPR. */
+  private useSpriteLibrary(lib: SpriteLibrary): void {
+    if (lib === this.spriteLib) return
+    this.spriteLib = lib
+    this.renderer.setSpriteLibrary(lib)
+    this.spriteCache.clear()
+    if (lib.ready) this.spriteCache.build(lib)
+    this.renderer.setSpriteCache(this.spriteCache)
+    // Fresh cache has no water/bullet bitmaps; rebuild them for the active
+    // theme rather than letting bullets fall back to the stock SVG asset.
+    this.renderer.invalidateThemeBitmaps()
+    this.markNeedsRender()
   }
 
   /** Process game events for visual effects */
@@ -449,6 +523,10 @@ export class PresentationLayer {
 
     // Apply theme to UI — only when the theme key changes (avoids 16 CSS var writes/frame)
     this.ui.applyThemeIfChanged(world.theme, world.themeKey)
+
+    // Swap in the matching sprite set (stock / theme-recoloured / procedural).
+    this.syncThemeSprites(world.themeKey)
+    this.renderer.artist.skipSvg = !this.themedSpritesReady
 
     // Render game world
     this.renderer.render(world, tanks)

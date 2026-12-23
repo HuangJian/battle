@@ -1,149 +1,6 @@
 import type { ThemeColors, ThemeDefinition } from '../types'
 
 /**
- * Classic NES-inspired theme — enhanced with modern UI colors.
- */
-export const CLASSIC_THEME: ThemeColors = {
-  // ── NES-authentic Battle City (FC 1985) palette ──────────────
-  // Background: pure black, matching the original playfield.
-  bg: '#000000',
-  // Terrain — NES PPU-inspired warm tones.
-  brick: '#c84830', // warm orange-brown (NES brick)
-  brickDark: '#782818', // mortar / shadow
-  steel: '#bcbcbc', // NES light gray
-  steelDark: '#7c7c7c',
-  water: '#3cbcfc', // NES bright blue
-  waterDark: '#0058f8', // NES dark blue (wave lines)
-  forest: '#00a800', // NES green
-  forestDark: '#005800',
-  ice: '#b8f8f8', // NES ice cyan-white
-  base: '#f8d878', // NES gold (eagle / base crystal)
-  baseDark: '#b89020',
-
-  // Tanks — each enemy kind has a distinct NES hue.
-  playerBody: '#d8a000', // warm gold (1P body, level 0)
-  playerTurret: '#f0e8c0', // lighter cream turret for clear body/turret distinction
-  playerBody2: '#d8a000', // level 2+ same gold
-  playerBody3: '#f0e8c0', // level 3 brightens slightly
-
-  enemyBasic: '#bcbcbc', // NES gray (the grunts)
-  enemyFast: '#00e8d8', // NES cyan (speed demon)
-  enemyPower: '#d800cc', // NES magenta (heavy hitter)
-  enemyArmor: '#a8a800', // NES olive-green (armored tank)
-  enemyArmorFlash: '#fcfcfc', // white flash on hit
-
-  // HUD — dark, unobtrusive, matching the black field.
-  hudBg: '#000000',
-  hudText: '#e0e0e0',
-  hudAccent: '#f8d878', // gold eagle color carried to HUD
-
-  // Effects — NES fire/explosion palette.
-  explosion1: '#f8d878', // bright core (gold)
-  explosion2: '#e07020', // mid ring (orange)
-  explosion3: '#a01010', // outer ring (dark red)
-  bullet: '#fcfcfc', // white bullet (NES style)
-  bulletGlow: '#f8d878', // golden glow trail
-  powerUp: '#e04040', // red flashing item
-  powerUpGlow: '#f8d878',
-  powerUpFence: '#bcbcbc',
-  powerUpFenceGlow: '#e0e0e0',
-  powerUpBoat: '#3cbcfc',
-  powerUpBoatGlow: '#80d8ff',
-  spawn: '#fcfcfc', // white spawn flash
-
-  // HTML UI — high-contrast light-on-dark, NES terminal aesthetic.
-  panelBg: 'rgba(0, 0, 0, 0.88)',
-  panelBorder: 'rgba(248, 216, 120, 0.3)',
-  panelShadow: 'rgba(0, 0, 0, 0.7)',
-  textPrimary: '#f0f0f0',
-  textSecondary: '#dcdcdc', // bright enough to read on 62%-black overlay
-  textMuted: '#b0b0b0', // lifted from #7c7c7c — hint/label text must be legible
-  accentPrimary: '#f8d878', // gold — the signature NES hue
-  accentSecondary: '#e07020', // warm orange accent
-  buttonBg: 'rgba(248, 216, 120, 0.08)',
-  buttonHover: 'rgba(248, 216, 120, 0.18)',
-  buttonActive: 'rgba(248, 216, 120, 0.28)',
-  // Semi-transparent overlay: dark enough for text readability,
-  // transparent enough for the map to show through on the menu.
-  overlayBg: 'rgba(0, 0, 0, 0.62)',
-  danger: '#e04040',
-  success: '#40c060',
-
-  // Ambient — subtle dark vignette, NES-like.
-  vignetteColor: 'rgba(0, 0, 0, 0.45)',
-}
-
-/**
- * Neon cyberpunk theme — vibrant glowing colors on dark background.
- */
-export const NEON_THEME: ThemeColors = {
-  // ── Neon cyberpunk — vibrant glowing colors on deep dark background ──
-  bg: '#0a0014',
-  // Terrain — saturated neon hues.
-  brick: '#ff006e', // hot pink brick
-  brickDark: '#8a0040',
-  steel: '#4a4a6c', // slightly brighter steel for visibility
-  steelDark: '#2e2e48',
-  water: '#00f0ff', // electric cyan
-  waterDark: '#0088aa',
-  forest: '#39ff14', // laser green
-  forestDark: '#1a8a08',
-  ice: '#b8ffff', // pale cyan
-  base: '#ffea00', // bright neon yellow
-  baseDark: '#aa9800',
-
-  // Tanks — each kind gets a unique neon color.
-  playerBody: '#00e8ff', // electric cyan (player)
-  playerTurret: '#ffffff',
-  playerBody2: '#00e8ff',
-  playerBody3: '#ffffff',
-
-  enemyBasic: '#ff00ff', // magenta
-  enemyFast: '#00ff88', // neon green
-  enemyPower: '#ff6600', // neon orange
-  enemyArmor: '#ffee00', // bright yellow
-  enemyArmorFlash: '#ffffff',
-
-  // HUD — deep purple-black, matching the void.
-  hudBg: '#0a0014',
-  hudText: '#d8d8ff', // light lavender for readability
-  hudAccent: '#00f0ff',
-
-  // Effects — neon fire palette.
-  explosion1: '#ffee00', // yellow core
-  explosion2: '#ff00ff', // magenta mid
-  explosion3: '#ff0066', // hot pink outer
-  bullet: '#ffffff',
-  bulletGlow: '#00f0ff',
-  powerUp: '#ff00ff',
-  powerUpGlow: '#00f0ff',
-  powerUpFence: '#4a4a6c',
-  powerUpFenceGlow: '#6a6a9c',
-  powerUpBoat: '#00f0ff',
-  powerUpBoatGlow: '#80ffff',
-  spawn: '#00f0ff',
-
-  // HTML UI — deep dark panels with cyan accents.
-  panelBg: 'rgba(10, 0, 24, 0.92)',
-  panelBorder: 'rgba(0, 240, 255, 0.35)', // brighter border for clarity
-  panelShadow: 'rgba(0, 0, 0, 0.8)',
-  textPrimary: '#e8e8ff', // near-white lavender
-  textSecondary: '#b0b0d8', // brighter lavender for menu readability
-  textMuted: '#8888aa', // lifted from #606088 — hint text must be legible on dark overlay
-  accentPrimary: '#00f0ff', // cyan accent
-  accentSecondary: '#ff00ff', // magenta secondary
-  buttonBg: 'rgba(0, 240, 255, 0.08)',
-  buttonHover: 'rgba(0, 240, 255, 0.2)',
-  buttonActive: 'rgba(0, 240, 255, 0.32)',
-  overlayBg: 'rgba(6, 0, 16, 0.75)', // slightly less opaque for map visibility
-  danger: '#ff0066',
-  success: '#39ff14',
-
-  // Ambient — deep vignette for the void feel.
-  vignetteColor: 'rgba(0, 0, 0, 0.5)',
-}
-
-/**
  * Modern Retro theme — the cream canvas from the redesign.
  * Warm, light, playful; matches the Ardot "Modern Presentation" art direction.
  */
@@ -217,31 +74,203 @@ export const MODERN_RETRO_THEME: ThemeColors = {
   vignetteColor: 'rgba(40, 32, 24, 0.06)',
 }
 
+/**
+ * Glacial theme — pale ice-blue field, crisp glass UI, glacier-teal armour.
+ * Cool counterpart to Modern Retro's warm cream; full sprite recolouring so
+ * terrain, tanks and pickups all follow the palette.
+ */
+export const GLACIAL_THEME: ThemeColors = {
+  bg: '#e9f4fb',
+  bgGradient: ['#f7fcff', '#dcedf9'],
+  brick: '#c68b7a',
+  brickDark: '#9a6a5e',
+  steel: '#c3d2df',
+  steelDark: '#8ba1b4',
+  water: '#54b6e6',
+  waterDark: '#2b7fbf',
+  forest: '#4fb598',
+  forestDark: '#2c8a72',
+  ice: '#ffffff',
+  base: '#3fc6e0',
+  baseDark: '#1d9cba',
+
+  playerBody: '#12b5d6',
+  playerTurret: '#eafcff',
+  playerBody2: '#5b8df0',
+  playerBody3: '#eafcff',
+
+  enemyBasic: '#f2675a',
+  enemyFast: '#4aa8f0',
+  enemyPower: '#8f72ec',
+  enemyArmor: '#7f93a8',
+  enemyArmorFlash: '#ffffff',
+
+  hudBg: 'rgba(255, 255, 255, 0.88)',
+  hudText: '#10222e',
+  hudAccent: '#0d9fc4',
+
+  explosion1: '#ffd166',
+  explosion2: '#ff9f43',
+  explosion3: '#ef476f',
+  bullet: '#0d2b3a',
+  bulletGlow: '#38d6f5',
+  powerUp: '#2f46c8',
+  powerUpGlow: '#7fd8ff',
+  powerUpFence: '#8ba1b4',
+  powerUpFenceGlow: '#bfe6ff',
+  powerUpBoat: '#4aa8f0',
+  powerUpBoatGlow: '#bfe6ff',
+  spawn: '#38d6f5',
+
+  panelBg: 'rgba(255, 255, 255, 0.90)',
+  panelBorder: 'rgba(16, 70, 100, 0.18)',
+  panelShadow: 'rgba(30, 60, 90, 0.14)',
+  textPrimary: '#10222e',
+  textSecondary: '#3f5c6e',
+  textMuted: '#7d97a8',
+  accentPrimary: '#0da8cc',
+  accentSecondary: '#5b8df0',
+  buttonBg: 'rgba(13, 168, 204, 0.10)',
+  buttonHover: 'rgba(13, 168, 204, 0.20)',
+  buttonActive: 'rgba(13, 168, 204, 0.32)',
+  overlayBg: 'rgba(16, 34, 46, 0.55)',
+  danger: '#e0483c',
+  success: '#2fae7a',
+
+  vignetteColor: 'rgba(30, 70, 100, 0.08)',
+}
+
+/** Sprite role colours for {@link GLACIAL_THEME}. */
+export const GLACIAL_SPRITES = {
+  player: '#12b5d6',
+  player2: '#5b8df0',
+  enemyBasic: '#f2675a',
+  enemyFast: '#4aa8f0',
+  enemyPower: '#8f72ec',
+  enemyArmor: '#7f93a8',
+  ally: '#a58cf0',
+  decoy: '#dfe7ee',
+  itemBg: '#2f46c8',
+  accent: '#f5a623',
+  tread: '#9fb2c2',
+  brick: '#c68b7a',
+  mortar: '#e7f0f7',
+  forest: '#4fb598',
+  water: '#54b6e6',
+}
+
+/**
+ * Dusk theme — deep plum field, amber armour, teal secondary accents.
+ * Dark counterpart to Modern Retro; pearl item badges read as pickups against
+ * the night palette.
+ */
+export const DUSK_THEME: ThemeColors = {
+  bg: '#1c1633',
+  bgGradient: ['#251c42', '#171128'],
+  brick: '#c26a58',
+  brickDark: '#8f463c',
+  steel: '#93a2b8',
+  steelDark: '#5f6d84',
+  water: '#2fb8a6',
+  waterDark: '#157a70',
+  forest: '#4caf82',
+  forestDark: '#2c7a5c',
+  ice: '#ded8f6',
+  base: '#3fc6e0',
+  baseDark: '#1d9cba',
+
+  playerBody: '#ffb020',
+  playerTurret: '#fff1d6',
+  playerBody2: '#3fd9c0',
+  playerBody3: '#fff1d6',
+
+  enemyBasic: '#f2545f',
+  enemyFast: '#3cc6dd',
+  enemyPower: '#a06cf0',
+  enemyArmor: '#8b9cb5',
+  enemyArmorFlash: '#ffffff',
+
+  hudBg: 'rgba(30, 24, 52, 0.92)',
+  hudText: '#f2edff',
+  hudAccent: '#ffb020',
+
+  explosion1: '#ffd166',
+  explosion2: '#ff8a3d',
+  explosion3: '#e0485f',
+  bullet: '#ffe9c4',
+  bulletGlow: '#ffb020',
+  powerUp: '#e8e4f5',
+  powerUpGlow: '#ffd166',
+  powerUpFence: '#93a2b8',
+  powerUpFenceGlow: '#ffe9c4',
+  powerUpBoat: '#3cc6dd',
+  powerUpBoatGlow: '#ffe9c4',
+  spawn: '#ffb020',
+
+  panelBg: 'rgba(34, 27, 58, 0.94)',
+  panelBorder: 'rgba(255, 176, 32, 0.28)',
+  panelShadow: 'rgba(0, 0, 0, 0.35)',
+  textPrimary: '#f4f0ff',
+  textSecondary: '#c3b8e0',
+  textMuted: '#8d82ad',
+  accentPrimary: '#ffb020',
+  accentSecondary: '#3cc6dd',
+  buttonBg: 'rgba(255, 176, 32, 0.10)',
+  buttonHover: 'rgba(255, 176, 32, 0.20)',
+  buttonActive: 'rgba(255, 176, 32, 0.32)',
+  overlayBg: 'rgba(10, 8, 20, 0.60)',
+  danger: '#ff5c6c',
+  success: '#43d69a',
+
+  vignetteColor: 'rgba(0, 0, 0, 0.28)',
+}
+
+/** Sprite role colours for {@link DUSK_THEME}. */
+export const DUSK_SPRITES = {
+  player: '#ffb020',
+  player2: '#3fd9c0',
+  enemyBasic: '#f2545f',
+  enemyFast: '#3cc6dd',
+  enemyPower: '#a06cf0',
+  enemyArmor: '#8b9cb5',
+  ally: '#c08bff',
+  decoy: '#cfd6e4',
+  itemBg: '#e8e4f5',
+  accent: '#ffc94d',
+  tread: '#7e8ca3',
+  brick: '#c26a58',
+  mortar: '#3a2c58',
+  forest: '#4caf82',
+  water: '#2fb8a6',
+}
+
 export const THEME_DEFINITIONS: ThemeDefinition[] = [
-  {
-    key: 'classic',
-    name: 'Classic',
-    description: 'Faithful NES-inspired colors',
-    colors: CLASSIC_THEME,
-  },
-  {
-    key: 'neon',
-    name: 'Neon',
-    description: 'Vibrant cyberpunk glow',
-    colors: NEON_THEME,
-  },
   {
     key: 'modern',
     name: 'Modern Retro',
     description: 'Warm cream canvas, faithful to the redesign',
     colors: MODERN_RETRO_THEME,
   },
+  {
+    key: 'glacial',
+    name: 'Glacial',
+    description: 'Pale ice field, glacier-teal armour',
+    colors: GLACIAL_THEME,
+    sprite: GLACIAL_SPRITES,
+  },
+  {
+    key: 'dusk',
+    name: 'Dusk',
+    description: 'Deep plum battlefield, amber armour',
+    colors: DUSK_THEME,
+    sprite: DUSK_SPRITES,
+  },
 ]
 
 export const THEMES: Record<string, ThemeColors> = {
-  classic: CLASSIC_THEME,
-  neon: NEON_THEME,
   modern: MODERN_RETRO_THEME,
+  glacial: GLACIAL_THEME,
+  dusk: DUSK_THEME,
 }
 
 /** All theme keys, in registration order (menu cycling / selection). */

@@ -114,7 +114,7 @@ export class EntityRenderSlice {
     for (let i = 0; i < bullets.length; i++) {
       const bullet = bullets[i]
       if (!bullet.alive) continue
-      artist.drawBullet(bullet.x, bullet.y, bullet.w, bullet.dir)
+      artist.drawBullet(bullet.x, bullet.y, bullet.w, bullet.dir, bullet.ownerKind)
     }
   }
 
