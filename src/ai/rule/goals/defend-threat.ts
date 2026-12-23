@@ -21,10 +21,12 @@
  * 缓存：`firingMap` / BFS 距离场都只依赖地形，按 `TileMap.revision` 精确失效（§127 同一约定），
  * 所以单次调用也不会重复建图。
  */
-import { BASE_POS, CELL, DIR_VECTORS, GRID, type Direction } from '../../../constants'
+import { BASE_POS, CELL, DIR_VECTORS, GRID, TICK_MS, type Direction } from '../../../constants'
 import { isBaseRingCell, RING_CELLS } from '../../../utils/base-ring'
-import { ringBricksLeft } from '../core/seal'
+import { laneAhead, ringBricksLeft } from '../core/seal'
+import { laneAlignDir } from '../predict/threat'
 import type { TileMap } from '../../../game/TileMap'
+import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 
 export interface CellXY {
@@ -253,6 +255,44 @@ export function bottomRowLaneThreat(tm: TileMap, t: Tank, frame?: number): boole
   if (frame === undefined || last === undefined) return false
   if (frame - last > BOTTOM_ROW_RECENT_TICKS) return false
   return laneReachesBase(tm, c.col, laneRow, -1) || laneReachesBase(tm, c.col, laneRow, 1)
+}
+
+/**
+ * 底行直击对齐待完成（s34-t58 t2161）：底行贴边横车（距边墙 ≤1 格）已把炮口打到
+ * 环墙/基地、正朝基地一侧推进且即将开火（剩 1..12 拍）时，玩家与它错开 <1 格
+ * （turn snap 后会停在邻行）应先对齐弹道，不从错位行转向侧射/松枪，避免把 hold
+ * 拉偏、下一拍敌弹穿过打掉环墙/基地；对齐后正常开火/对消。
+ */
+export function bottomLaneAlignPending(world: World, player: Tank, enemy: Tank): boolean {
+  if (!enemy.alive || enemy.allegiance !== 'enemy' || (enemy.spawnTimer ?? 0) > 0) return false
+  if (enemy.kind !== 'fast') return false
+  if (enemy.dir !== 'left' && enemy.dir !== 'right') return false
+  if (!bottomRowLaneThreat(world.tileMap, enemy, world.frame)) return false
+  // 当前炮口弹道必须已经打到环墙/基地（普通墙挡住时不抢占开火/走位）。
+  const lane = laneAhead(world, enemy)
+  if (lane !== 'ring' && lane !== 'base') return false
+  // 只在敌车真的朝基地一侧推进、且玩家卡在它与基地之间时才算是直击对位。
+  const ec = Math.floor((enemy.x + enemy.w / 2) / CELL)
+  const pc = Math.floor((player.x + player.w / 2) / CELL)
+  const onLeft = ec + 1 < BASE_POS.col
+  if (onLeft ? enemy.dir !== 'right' : enemy.dir !== 'left') return false
+  // 只收底角贴边（距边墙 ≤1 格）横车：这类刚折返/贴边的直击位才会在错位行
+  // 被转向侧射把 hold 拉走；离边墙更远的横车已有足够横向窗口，不抢开火。
+  if (onLeft) {
+    if (enemy.x > CELL) return false
+  } else if (enemy.x + enemy.w < GRID * CELL - CELL) return false
+  if (onLeft) {
+    if (!(pc > ec + 1 && pc < BASE_POS.col)) return false
+  } else if (!(pc > BASE_POS.col + 1 && pc < ec)) return false
+  // 只在敌车即将开火（还剩 1..12 拍）时才抢占开火/走位：冷却还长或已经就绪
+  // （当前就能开火）时照常走位/顺手开火，不拦已有命中解。
+  const iv = enemy.nextFireInterval ?? 0
+  if (!(iv > 0)) return false
+  const rem = iv - (world.frame * TICK_MS - (enemy.lastFire ?? -9999))
+  if (rem <= 0 || rem > 12 * TICK_MS) return false
+  const ad = laneAlignDir(player, enemy)
+  if (ad === null) return false
+  return Math.abs(player.y - enemy.y) <= CELL
 }
 
 /**

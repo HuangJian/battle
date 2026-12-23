@@ -427,3 +427,16 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 - 回归：`tests/nn/rule-ai-s34-t87-fixes.test.ts` 7 pass（四问题 + 对照保预瞄）；相关 6 文件 129 pass。
 - 顺带修 `bun run check` 既有 6 条失败：提交 `81d74c71` 已把超级道具库存扣减移到调用方 `consumeSuperItem`、并新增 `dropMilestoneScore` 镜像，但 4 个旧测试仍按旧接口直接调 `activateGuard/activateFrenzy/activateRewind` / 只设 `world.score` ⇒ 更新 `tests/guard-ally.test.ts`、`tests/new-powerups.test.ts`、`tests/super-powerups.test.ts`、`tests/simulation.test.ts` 至现行契约。
 - 门禁：`bun run check` 3635 pass / 9 skip / 0 fail；`bun run build` 绿。未 commit/push。
+
+### hard-s34-base-l4-t58 t2161 底行错位侧射 → 先对齐弹道（2026-12-23）
+
+**来源**：`reports/replays/hard-s34-base-l4-t58-seed43895748.replay`（stage 33 Battlement / hard / seed 43895748）。`verify-replay` 先验 `OK`（gameover @tick 3462/3462，score=1347 kills=8 lives=4 baseAlive=false，hash=ok，非 DESYNC）；满池 id1013（`stageLocal=33` / `seed=43895748`）。
+**根因**：t2158 `bottom-row-lane` 站位移到封路格 (9,24)，玩家在 y=371.2（row23），敌 fast#206 在底行 y=384（row24）朝右直击基地。`tryDirectFire` 用转向前的错位 y 找到左向 frozen 命中解并 `forceMove(left)`（锁 13 拍），把车留在错位行；t2169 敌车开火，t2170 玩家被枪口/在飞弹规避拉向北，t2199 敌弹命中环墙砖 (11,25)。对齐窗口内松枪 / 顺路枪也会把冷却耗在无关方向。
+**修复**：`goals/defend-threat.ts::bottomLaneAlignPending`（窄判据：HUNT 跟踪目标；敌车 `fast`、底行横车、`laneAhead` 为 `ring|base`、朝基地一侧推进、距边墙 ≤1 格；玩家卡在敌车与基地之间；敌车下一发还剩 1..12 拍；`laneAlignDir` 非空且玩家与敌车错开 ≤1 格）。窗口内：
+- `exec/fire-control.ts::tryDirectFire` 禁非当前方向/非对齐方向的转向侧射；loose 枪门跳过松枪；
+- `exec/controller.ts` 在无在飞直击基地横向敌弹时跳过 `southLaneShotWait` 顺路枪，保留用于对消的冷却（有真实在飞来袭弹仍照常走原逻辑）。
+目标局不再从错位行转左开火；t2158 起下移对齐，后续敌弹打在玩家车身/被护住，未再拆环墙，最终 `stage_clear @6064 kills=20 lives=2 baseAlive=1 baseWallIntact=8/8`（原 gameover@3462 kills=8 lives=4 baseAlive=false）。
+**满池与消融（2100 局，`--seed0 43895720`，对比 `tmp/rule-hard-s34-final.jsonl` 1859）**：
+- 最终 `tmp/rule-hard-s34-t58-edge.jsonl`：**1860/2100**（净 +1：1 胜 / 0 负；唯一翻转 id1013 gameover@3462 k=8 → stage_clear@6064 k=20，其余 2099 局胜负不变）。
+- 否决读数：初版全底行直击对齐（含 evade 豁免/松枪/顺路枪/南下压制）`1838/2100`（−21，27 胜 / 48 负）；逐步收窄到冷却窗 / `laneAhead` / 仅 `fast` / 仅贴边后子集与满池才转为仅目标 1 胜（中间 `tmp/rule-hard-s34-t58-rem.jsonl` 1858，−1；加 `fast` 子集净 0；加贴边收窄最终 +1）。
+**回归/门禁**：新增 `tests/nn/rule-ai-s34-t58-fixes.test.ts` 3 条（错位先下移对齐不左射；对照离边墙 >1 格保留错位侧射；已对齐 y=384 照常左向开火）；相关 5 文件 43 pass；本任务文件 `bun fmt` 完成；`bun run build` 绿；根测试 `3652 pass / 9 skip / 0 fail`；`check-decisions`、`check-agents-budget` 绿。整树 `bun run check` 目前被工作区无关未跟踪文件 `src/game/AttractController.ts`（TS6133/TS2339）和 `src/game/attractPolicy.ts`（fmt）挡住（非本任务）。未 commit/push。

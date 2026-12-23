@@ -14,7 +14,8 @@ import { GOAL_ATTACK } from '../contracts/types'
 import { GOAL_SHOOT } from '../contracts/types'
 import { baseOrRingInLine } from '../core/grid'
 import { canBreakSteel, isProtectedBrickCell, isProtectedSteelCell } from '../core/breakable'
-import { bottomRowLaneThreat } from '../goals/defend-threat'
+import { bottomLaneAlignPending, bottomRowLaneThreat } from '../goals/defend-threat'
+import { laneAlignDir } from '../predict/threat'
 import { southRowsToBottom, southStrikeThreat } from '../goals/south-lane'
 import { laneAhead } from '../core/seal'
 import { leadProbability } from '../predict/lead'
@@ -695,9 +696,20 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
     // 当前行进方向的前向枪；其它允许的目标在转弯时也必须按弹速+敌速能命中才开火。
     const forwardOnly = urgentReturn && !urgentAllowedTurn(enemy)
     const noTurn = noTurnEnemy(enemy)
+    // 底行直击（s34-t58 t2161）：bottom-row-lane 下玩家与底行横车错开行时，先沿
+    // laneAlignDir 对齐到敌车同行的弹带，禁止转向侧射（只留当前直行方向与对齐方向）；
+    // 否则会在错位行转向开火并把 hold 方向拉偏，下一拍敌弹穿过打掉环墙/基地。
+    const bottomLaneAlign =
+      goalType === GOAL_HUNT &&
+      tracked?.id === enemy.id &&
+      ctl.stanceSelector.state.lastStrategy === 'bottom-row-lane' &&
+      bottomLaneAlignPending(ctl.world, player, enemy)
+        ? laneAlignDir(player, enemy)
+        : null
     for (let i = 0; i < AIM_DIRS.length; i++) {
       const dir = AIM_DIRS[i]!
       if (baseInLine(ctl.world, player, dir)) continue
+      if (bottomLaneAlign !== null && dir !== player.dir && dir !== bottomLaneAlign) continue
       if (forwardOnly && dir !== travelDir) continue
       // 转弯停住结束后回到原方向赶路：冷却期内不再向任何目标转弯开火
       //（包括刚才允许的目标，避免回到原方向后立刻再次停住循环）。
@@ -884,6 +896,12 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
     // 没有精确拦截解，但「差半格 + 射线通」⇒ 按人类对枪的方式先打一发（保守 p=0.3）。
     // 这条是 2026-12-10 shoot 长片段（站定到离开位置）暴露的：人类一段打 6 发，执行器只打 1.4 发，
     // 命中数被开枪数卡死。SHOOT 缺省开；HUNT 由 `huntLoose` 开关控制（A/B，缺省关）。
+    const bottomLaneLooseBlocked = (enemy: Tank): boolean =>
+      goalType === GOAL_HUNT &&
+      tracked?.id === enemy.id &&
+      ctl.stanceSelector.state.lastStrategy === 'bottom-row-lane' &&
+      bottomLaneAlignPending(ctl.world, player, enemy) &&
+      laneAlignDir(player, enemy) !== null
     if (
       (goalType === GOAL_SHOOT && ctl.shootLoose) ||
       (goalType === GOAL_HUNT && (ctl.huntLoose || ctl.shielded(player)))
@@ -920,6 +938,7 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
         }
         if (
           loose &&
+          !bottomLaneLooseBlocked(enemy) &&
           (!forwardOnly || loose.dir === travelDir) &&
           turnLiveOk &&
           !(noTurnEnemy(enemy) && loose.dir !== player.dir) &&

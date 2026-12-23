@@ -23,10 +23,15 @@ import {
 import { predictHitTick } from '../core/shot-model'
 import { AIM_DIRS } from '../contracts/tuning'
 import { sealsLaneAt } from '../core/seal'
-import { planBaseIntercept } from '../core/base-intercept'
+import { bulletBaseImpactTicks, planBaseIntercept } from '../core/base-intercept'
 import { planPlayerBulletIntercept } from '../core/bullet-intercept'
 import { southLandingDuelCell, southLaneShotWait } from '../goals/south-lane'
-import { existingBulletWouldHitStay, existingBulletWouldHitStep } from '../predict/threat'
+import { bottomLaneAlignPending } from '../goals/defend-threat'
+import {
+  existingBulletWouldHitStay,
+  existingBulletWouldHitStep,
+  laneAlignDir,
+} from '../predict/threat'
 import { turnWillCommit } from '../../../utils/turn-gate'
 import { cornerAwayDir } from '../survival/corner-unlock'
 import { fireReady } from '../predict/aim'
@@ -444,7 +449,30 @@ export class GoalController extends ControllerDelegates implements InputLike {
       this.stanceSelector.state.lastStrategy === 'south-column-chase' ||
       this.stanceSelector.state.lastStrategy === 'south-backstab' ||
       this.southQuickChase(player)
-    const southLaneWait = fieldChase ? -1 : southLaneShotWait(this.world, player)
+    // 底行直击错位对齐窗口（s34-t58 t2161）：先对齐敌车弹道；没有在飞直击基地横向
+    // 敌弹时，不用南下拦截面顺路枪耗掉对消那一发的冷却（有真实来袭弹仍保留对消）。
+    const bottomLaneAligning =
+      trackedTank !== undefined &&
+      this.stanceSelector.state.lastStrategy === 'bottom-row-lane' &&
+      bottomLaneAlignPending(this.world, player, trackedTank) &&
+      laneAlignDir(player, trackedTank) !== null
+    let incomingBaseHoriz = false
+    if (bottomLaneAligning) {
+      const bullets = this.world.bullets
+      for (let i = 0; i < bullets.length; i++) {
+        const b = bullets[i]!
+        if (!b.alive || b.isPlayer || b.allegiance !== 'enemy') continue
+        if (b.dir !== 'left' && b.dir !== 'right') continue
+        if (bulletBaseImpactTicks(this.world, b) > 0) {
+          incomingBaseHoriz = true
+          break
+        }
+      }
+    }
+    const southLaneWait =
+      fieldChase || (bottomLaneAligning && !incomingBaseHoriz)
+        ? -1
+        : southLaneShotWait(this.world, player)
     if (southLaneWait > 0) {
       this.firing = false
     } else if (southLaneWait === 0) {
