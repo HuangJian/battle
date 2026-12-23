@@ -13,6 +13,12 @@
 export interface UIState {
   /** Start-menu cursor row (RESUME? / DIFFICULTY / THEME / LANGUAGE / STAGE / NEW GAME / CONTROLS). */
   menuCursor: number
+  /**
+   * 后台演示（attract mode）是否占用前台：为 true 时 Presentation 强制显示开始菜单
+   * （HUD / player 面板 / FPS 徽标隐藏），即使 World 正在 playing。纯展示开关，
+   * 由 AttractController 维护；不进快照（整个 ui 结构都被排除）。
+   */
+  attract: boolean
   /** Stage selected in the start menu (0-based). */
   selectedStage: number
   /** Selected option index in the recovery overlay menu. */
@@ -26,6 +32,7 @@ export interface UIState {
 export function createUIState(): UIState {
   return {
     menuCursor: 0,
+    attract: false,
     selectedStage: 0,
     recoveryCursor: 0,
     recoveryCountdown: 0,
@@ -62,4 +69,15 @@ export function menuRowIndex(key: MenuRowKey, hasResume: boolean): number {
 /** Number of navigable rows (the hidden RESUME row is not navigable). */
 export function menuRowCount(hasResume: boolean): number {
   return hasResume ? MENU_ROW_KEYS.length : MENU_ROW_KEYS.length - 1
+}
+
+/**
+ * Cursor index for the menu's default highlighted row: NEW GAME (start-row).
+ * Used whenever the menu (re)opens — page boot (GameLoop.start) and return to
+ * menu (Game.resetToMenu) — so Enter immediately starts a fresh run. A
+ * resumable manual snapshot only adds a RESUME row above it: navigable, but
+ * never the default, so Enter can't silently continue an old save.
+ */
+export function defaultMenuCursor(hasResume: boolean): number {
+  return menuRowIndex('start-row', hasResume)
 }

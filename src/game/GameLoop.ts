@@ -7,10 +7,14 @@
 // ================================================================
 import { LOW_POWER_STATES, MAX_LIVE_STEPS, TICK_MS } from '../constants'
 import { spriteLibrary } from '../presentation/renderer/SpriteLibrary'
+import { THEME_DEFINITIONS } from '../config/theme'
+import { themedSpriteLibrary } from '../assets/sprites/theming'
 import { RuleAIInput } from '../ai/RuleAIInput'
 import { AutoFireInput } from './AutoFireInput'
 import { cycleBattleSpeed } from './battleSpeed'
 import { probeTickAction, probeTerminalAction } from '../probe/lifecycle'
+import { defaultMenuCursor } from './UIState'
+import { attractTerminalAction } from './attractPolicy'
 import { t } from '../i18n'
 import type { Game } from './Game'
 
@@ -30,6 +34,15 @@ export class LoopController {
     // 督战 battle-speed hotkeys (Alt+> faster / Alt+< slower) — live play AND
     // replay playback, so the same shortcuts work wherever ticks are running.
     window.addEventListener('keydown', this.onSpeedKey)
+    // 主题精灵预热：带调色板的品牌主题（Glacial/Dusk）需要异步烘焙整套 SVG。
+    // 现在就起跑，与下面的 hydrate / stock load 并行；首帧前 await 它，保证
+    // 第一次上屏就是最终主题的 SVG，而不是一帧程序化兜底（兜底美术曾与
+    // 「基地右下角残缺」的反馈直接相关）。现代主题无烘焙，`themedReady=null`。
+    const themeDef = THEME_DEFINITIONS.find((d) => d.key === this.g.world.themeKey)
+    const themedReady =
+      themeDef?.sprite != null
+        ? themedSpriteLibrary(themeDef.sprite, themeDef.key).catch(() => null)
+        : null
     // Load persisted snapshots (IndexedDB) — snapshots survive reloads.
     await this.g.snapshots.hydrate()
     await this.g.replays.hydrate()
@@ -45,18 +58,24 @@ export class LoopController {
           }
         : null,
     )
-    // Open the menu on its default row and render the matching battlefield:
-    // the RESUME target's saved content (if a manual snapshot exists) or the
-    // selected stage's starting layout otherwise.
-    this.g.world.ui.menuCursor = 0
+    // Open the menu on its default row (NEW GAME) and render the matching
+    // battlefield: the selected stage's starting layout. A manual RESUME
+    // target, when one exists, sits above it and stays navigable.
+    this.g.world.ui.menuCursor = defaultMenuCursor(!!this.g.resumeSnapshot)
     this.g.applyMenuPreview()
     // Preload the SVG asset library so sprites are ready for the first frame.
     await spriteLibrary.load()
+    // 等主题烘焙收尾（正常情况下已在 hydrate 期间完成；失败则保持兜底）。
+    if (themedReady) await themedReady
     // Pre-rasterize sprites to canvas bitmaps for fast rendering
     this.g.presentation.initSpriteCache(spriteLibrary)
     this.g.running = true
     this.g.lastTime = performance.now()
     document.addEventListener('visibilitychange', this.onVisibility)
+    // 后台演示（attract mode）的活动监听 + 20s 空闲计时器。注册点刻意靠后：
+    // ① 必须晚于 Input 自己的 keydown（触发键才已进 justPressed，可同帧路由）；
+    // ② 必须晚于 `running = true`（armIdle 以它为前提）。
+    this.g.attract.attach()
     this.loop(this.g.lastTime)
   }
 
@@ -358,7 +377,10 @@ export class LoopController {
           // tick 0 (the replay looked like the player suicided into its own
           // base). See AutoFireInput's contract: the decorated input is what
           // the replay records.
-          this.g.recorder.recordFrame(this.g.simulation.input, this.g.simulation.input2)
+          // 后台演示是垫场局：不进回放库（recordFrame / startNew / finalize 全禁）。
+          if (!this.g.attract.isActive) {
+            this.g.recorder.recordFrame(this.g.simulation.input, this.g.simulation.input2)
+          }
           // Probe runs count their own ticks for the max_ticks budget.
           this.g.probe.noteTick()
 
@@ -367,11 +389,13 @@ export class LoopController {
             this.g.world.stageIndex !== this.g.prevStageIndex &&
             this.g.world.state === 'playing'
           ) {
-            this.g.snapshots.create('stage-start', this.g.world)
-            this.g.snapshots.resetAutoTimer()
+            if (!this.g.attract.isActive) {
+              this.g.snapshots.create('stage-start', this.g.world)
+              this.g.snapshots.resetAutoTimer()
+              // Start a new recording session for the new stage
+              this.g.recorder.startNew(this.g.world)
+            }
             this.g.prevStageIndex = this.g.world.stageIndex
-            // Start a new recording session for the new stage
-            this.g.recorder.startNew(this.g.world)
             // Lie-Back-Win-Mode §3.4: re-arm auto-fire each stage.
             if (this.g.autoFireInput) this.g.autoFireInput.reset()
             // §190: reset Rule AI per-stage caches (centralBreachRisk, stage-
@@ -385,26 +409,39 @@ export class LoopController {
           // with its unit test: a probe clear goes to the session pack, a probe
           // death never enters recovery, and a normal run behaves exactly as
           // before.
-          const terminal = probeTerminalAction({
-            probeActive: this.g.probe.isActive,
-            state: this.g.world.state,
-            prevState: this.g.prevWorldState,
-            enteredGameOver,
-          })
-          if (terminal.kind === 'finish-probe') {
-            enteredGameOver = true
-            this.g.probe.finishRun(terminal.outcome)
-            // A probe clear parks the world in 'paused' (so the loop's own
-            // state gate stops it next iteration); a probe death breaks here.
-            if (terminal.stop) break
-          } else if (terminal.kind === 'finalize') {
-            this.g.finalizeRecording('clear')
-          } else if (terminal.kind === 'recover') {
-            // Determine specific defeat cause for the four-state ReplayType
-            const defeatType = this.g.world.tileMap.isBaseDestroyed() ? 'base' : 'died'
-            this.g.finalizeRecording(defeatType)
-            this.g.startRecovery()
-            break // stop ticking — simulation is now suspended
+          //
+          // 后台演示（attract）优先：通关 / 失败都是「重启新一局」——不进
+          // recovery、不推进下一关、不落回放。决策同样在纯模块
+          //（src/game/attractPolicy.ts）里，单测钉死。
+          if (this.g.attract.isActive) {
+            const action = attractTerminalAction(this.g.world.state, this.g.prevWorldState)
+            if (action !== null) {
+              // 'advance'（通关→下一关）/ 'retry'（失败→重打本关）
+              this.g.attract.handleTerminal(action)
+              break
+            }
+          } else {
+            const terminal = probeTerminalAction({
+              probeActive: this.g.probe.isActive,
+              state: this.g.world.state,
+              prevState: this.g.prevWorldState,
+              enteredGameOver,
+            })
+            if (terminal.kind === 'finish-probe') {
+              enteredGameOver = true
+              this.g.probe.finishRun(terminal.outcome)
+              // A probe clear parks the world in 'paused' (so the loop's own
+              // state gate stops it next iteration); a probe death breaks here.
+              if (terminal.stop) break
+            } else if (terminal.kind === 'finalize') {
+              this.g.finalizeRecording('clear')
+            } else if (terminal.kind === 'recover') {
+              // Determine specific defeat cause for the four-state ReplayType
+              const defeatType = this.g.world.tileMap.isBaseDestroyed() ? 'base' : 'died'
+              this.g.finalizeRecording(defeatType)
+              this.g.startRecovery()
+              break // stop ticking — simulation is now suspended
+            }
           }
         }
         this.g.accumulator -= TICK_MS
@@ -532,7 +569,12 @@ export class LoopController {
     // Auto snapshots are suppressed for probe runs: they exist for recovery,
     // which the probe deliberately bypasses — and an auto 'stage-start' would
     // fight the probe's own recording session.
-    if (this.g.world.state === 'playing' && !this.g.playback && !this.g.probe.isActive) {
+    if (
+      this.g.world.state === 'playing' &&
+      !this.g.playback &&
+      !this.g.probe.isActive &&
+      !this.g.attract.isActive
+    ) {
       this.g.snapshots.updateAuto(this.g.world, dt)
     }
     if (this.g.replays.hasPendingThumbnails) {
@@ -545,7 +587,9 @@ export class LoopController {
    */
   dispatchWorldEvents(): void {
     const events = this.g.world.consumeEvents()
-    this.g.audio.handleEvents(events)
+    // 后台演示保持安静：空闲 20s 后突然枪声/爆炸声会吓到回到页面前的人。
+    // 视觉事件照常喂给 Presentation（粒子/爆炸/飘字是垫场局的画面主体）。
+    if (!this.g.attract.isActive) this.g.audio.handleEvents(events)
     this.g.presentation.handleEvents(events)
   }
 

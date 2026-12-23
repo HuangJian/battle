@@ -33,6 +33,8 @@ export const en: Catalog = {
   'menu.controls.hint': 'Enter ↵',
   'menu.nav.select': '↑ ↓ Select',
   'menu.nav.change': '← → Change',
+  // Label only — the score value lives in a separate <span> (data-menu="hiscore").
+  'menu.hiscoreLabel': 'High Score:',
   'menu.hiscore': 'High Score: {score}',
 
   // ---- HUD labels ----

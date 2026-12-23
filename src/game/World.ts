@@ -485,6 +485,8 @@ export class World {
     // 督战 (supervise) mode: clean up spectate state too.
     this.spectate = false
     this.spectateDual = false
+    // 后台演示（attract）让位：真实游戏 / 菜单流程接管前台。
+    this.ui.attract = false
   }
 
   /**

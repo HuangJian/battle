@@ -357,6 +357,8 @@ export class MenuController {
   /** Mouse: start button — same as the keyboard confirm (Enter/Space). */
   menuStart(): void {
     if (this.g.world.state !== 'menu') return
+    // 用户开局：后台演示彻底让位（含空闲计时器），真实对局接管前台。
+    this.g.attract.stopForRealGame()
     this.g.audio.init()
     this.g.audio.resume()
     this.g.audio.playMenuSelect()
@@ -382,6 +384,7 @@ export class MenuController {
   /** Mouse / default-confirm: resume from the last manual snapshot. */
   menuResume(): void {
     if (this.g.world.state !== 'menu' || !this.g.resumeSnapshot) return
+    this.g.attract.stopForRealGame()
     this.g.audio.init()
     this.g.audio.resume()
     this.g.audio.playMenuSelect()
@@ -438,6 +441,12 @@ export class MenuController {
 
   applyMenuPreview(): void {
     const w = this.g.world
+    // 后台演示期间调整菜单设置只对下一局演示生效：previewStage 会重建地形并
+    // 清空实体，绝不能拿来「刷新画面」而毁掉正在跑的那一局。
+    if (this.g.attract.isActive) {
+      this.g.presentation.markNeedsRender()
+      return
+    }
     if (this.g.resumeSnapshot && w.ui.menuCursor === 0) {
       w.previewSnapshot(this.g.resumeSnapshot.world)
     } else {

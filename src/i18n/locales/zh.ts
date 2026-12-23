@@ -29,6 +29,8 @@ export const zh: Catalog = {
   'menu.controls.hint': 'Enter ↵',
   'menu.nav.select': '↑ ↓ 选择',
   'menu.nav.change': '← → 切换',
+  // 仅标签文本 —— 分数在单独的 <span>（data-menu="hiscore"）里。
+  'menu.hiscoreLabel': '最高分：',
   'menu.hiscore': '最高分：{score}',
 
   // ---- HUD labels ----

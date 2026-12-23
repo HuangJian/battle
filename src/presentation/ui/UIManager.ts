@@ -377,11 +377,13 @@ export class UIManager {
     // FPS badge visibility: show while the battle is actually running (or a
     // replay is driving ticks). Static screens hide it — they run a deliberate
     // low-power / 0-loop cadence, so a frozen number would be misleading.
+    // 后台演示同样隐藏：前排是菜单，读数不该浮在菜单外。
     const fpsVisible =
-      world.state === 'playing' ||
-      world.state === 'stageclear' ||
-      world.state === 'recovery' ||
-      this.replayController.isActive
+      !world.ui.attract &&
+      (world.state === 'playing' ||
+        world.state === 'stageclear' ||
+        world.state === 'recovery' ||
+        this.replayController.isActive)
     this.fpsBadge.classList.toggle('visible', fpsVisible)
 
     // While the controls panel is open it owns the overlay (manually
@@ -416,6 +418,9 @@ export class UIManager {
     ) {
       screen = 'playing'
     }
+    // 后台演示（attract mode）：前排永远是开始菜单 —— HUD / player 面板由
+    // showScreen 的 chromeVisible 分支隐藏，画布上的演示在菜单背后垫场。
+    if (world.ui.attract) screen = 'menu'
     // A FINISHED probe run parks the world in 'paused' (ProbeController
     // .finishRun) — a lifecycle parking spot, not a user pause. Keep the
     // battlefield visible and never surface the PAUSED overlay/badge: the

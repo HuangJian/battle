@@ -234,9 +234,9 @@ export class MenuScreen {
   /**
    * Tell the menu about the last manually-saved snapshot (called once after
    * boot hydration). When one exists the start screen shows a prominent
-   * RESUME row (the default highlighted action) and relabels the bottom button
-   * to NEW GAME; when none exists the resume row is hidden and the original
-   * start behaviour is preserved.
+   * RESUME row above NEW GAME (which stays the default highlighted row) and
+   * relabels the bottom button to NEW GAME; when none exists the resume row is
+   * hidden and the original start behaviour is preserved.
    */
   setResumeTarget(target: { stage: number; stageName: string; score: number } | null): void {
     this.resumeTarget = target

@@ -260,4 +260,15 @@ describe('HUD strings (i18n)', () => {
     expect(t('hud.player2')).toBe('2P')
     expect(t('hud.stageKills')).toBe('本局战绩')
   })
+
+  it('hiscore label resolves in both locales (no raw-key fallback)', () => {
+    // Start-menu bottom row: <span data-i18n="menu.hiscoreLabel"> is the
+    // label, the score lives in a separate <span>. A missing catalog entry
+    // renders the literal key text instead of a label.
+    singleton.setLocale('en')
+    expect(t('menu.hiscoreLabel')).toBe('High Score:')
+    expect(t('menu.hiscoreLabel')).not.toContain('{score}')
+    singleton.setLocale('zh')
+    expect(t('menu.hiscoreLabel')).toBe('最高分：')
+  })
 })

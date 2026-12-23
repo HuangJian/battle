@@ -26,7 +26,7 @@ import { spriteLibrary, SpriteLibrary } from './renderer/SpriteLibrary'
 import { SpriteCache } from './renderer/SpriteCache'
 import { UIManager } from './ui/UIManager'
 import { DEFAULT_THEME, THEME_DEFINITIONS } from '../config/theme'
-import { themedSpriteLibrary } from '../assets/sprites/theming'
+import { themedSpriteLibrary, getCachedThemedSpriteLibrary } from '../assets/sprites/theming'
 
 /**
  * Empty sprite library: every lookup misses, so SpriteArtist's procedural
@@ -340,6 +340,15 @@ export class PresentationLayer {
       // stock sprites; an unknown key must not borrow another theme's art.
       this.useSpriteLibrary(themeKey === DEFAULT_THEME ? spriteLibrary : this.proceduralLib())
       this.themedSpritesReady = themeKey === DEFAULT_THEME
+      return
+    }
+
+    // 预热命中：boot（LoopController.start）已把当前主题烘焙好，首帧直接用
+    // 最终 SVG，不闪一帧程序化兜底。
+    const cached = getCachedThemedSpriteLibrary(themeKey)
+    if (cached) {
+      this.useSpriteLibrary(cached)
+      this.themedSpritesReady = true
       return
     }
 

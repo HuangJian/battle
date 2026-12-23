@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { recolorSpriteSvg, rampColor } from '../src/assets/sprites/spriteRoles'
 import {
   THEME_DEFINITIONS,
@@ -122,5 +124,24 @@ describe('registered themes', () => {
         expect(def.sprite![role]).toMatch(/^#/)
       }
     }
+  })
+})
+
+/**
+ * 启动预热接线守卫：带调色板的主题在 boot 就并行开跑，首帧前等完，
+ * 这样第一帧直接画最终主题的 SVG（否则先闪一帧程序化兜底）。
+ */
+describe('boot 主题精灵预热接线', () => {
+  const ROOT = join(import.meta.dir, '..')
+  const LOOP = readFileSync(join(ROOT, 'src/game/GameLoop.ts'), 'utf8')
+  const PRESENTATION = readFileSync(join(ROOT, 'src/presentation/PresentationLayer.ts'), 'utf8')
+
+  it('GameLoop 并行预热主题精灵并在首帧前等待', () => {
+    expect(LOOP).toContain('themedSpriteLibrary(')
+    expect(LOOP).toContain('await themedReady')
+  })
+
+  it('PresentationLayer 首帧可同步命中已烘焙的主题库', () => {
+    expect(PRESENTATION).toContain('getCachedThemedSpriteLibrary(')
   })
 })

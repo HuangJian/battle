@@ -19,6 +19,7 @@ import { RuleAIInput } from '../ai/RuleAIInput'
 import { AutoFireInput } from './AutoFireInput'
 import { canToggleCoop, canToggleSpectate } from './uiFlowGates'
 import { cycleBattleSpeed } from './battleSpeed'
+import { defaultMenuCursor } from './UIState'
 import type { BattleSpeed } from './battleSpeed'
 import { createReplayStorage } from '../replay/storage'
 import { t } from '../i18n'
@@ -28,6 +29,8 @@ import { LoopController } from './GameLoop'
 import { MenuController } from './GameMenu'
 import { SnapshotController } from './GameSnapshot'
 import { ReplayController } from './GameReplay'
+import { AttractController } from './AttractController'
+import { ensureDualSpectate as armDualSpectate } from './spectateArming'
 import { ProbeController, ProbeBootError } from './ProbeController'
 import { ProbeVerdictError, type ProbeBand } from '../probe/verdict'
 import { ProbeManifestError, parseProbeManifestText } from '../probe/manifest'
@@ -168,6 +171,8 @@ export class Game {
   private readonly menuCtl: MenuController
   private readonly snapCtl: SnapshotController
   private readonly replayCtl: ReplayController
+  /** 后台演示（attract mode）：菜单空闲 20s 自动开 督战×2 局，详见类头。 */
+  readonly attract: AttractController
 
   constructor(root: HTMLElement) {
     // Controllers take a back-reference; their bodies never run during
@@ -176,6 +181,7 @@ export class Game {
     this.menuCtl = new MenuController(this)
     this.snapCtl = new SnapshotController(this)
     this.replayCtl = new ReplayController(this)
+    this.attract = new AttractController(this)
     this.settings = loadSettings()
     this.world = new World()
     this.input = new Input(this.settings.keys)
@@ -571,7 +577,27 @@ export class Game {
     this.presentation.ui.controlCenter.setSpectateState(this.spectateMode())
   }
 
+  /**
+   * Attract/demo 专用：幂等地确保 督战双玩家 已就位（不弹 toast）。与
+   * {@link enableSpectate} 同口径，但允许在 `startGame` 前后各调一次 ——
+   * World.startGame 会把即时 spectate 标志清回 false，第二遍在 startGame
+   * 之后再立起来；pending 开关仍由 Simulation 在第一拍重放，双保险。
+   * 决策本体在 {@link ./spectateArming.ts} 的纯函数里（可无头单测）。
+   */
+  ensureDualSpectate(): void {
+    armDualSpectate({
+      world: this.world,
+      simulation: this.simulation,
+      inputs: this,
+      audio: this.audio,
+      enablePlayer2: () => this.world.enablePlayer2(),
+      wire: () => this.wireLiveInputs(),
+    })
+  }
+
   resetToMenu(): void {
+    // 回到开始菜单：退出后台演示并重新计时（用户再停留 20s 会看到新演示）。
+    this.attract.enterMenu()
     this.world.resetToMenu()
     this.ruleInput = null
     this.ruleInput2 = null
@@ -592,8 +618,9 @@ export class Game {
     this.presentation.ui.snapshotBrowser.close()
     this.presentation.ui.replayBrowser.close()
     this.prevStageIndex = -1
-    // Re-open the menu on its default row and render the matching battlefield.
-    this.world.ui.menuCursor = 0
+    // Re-open the menu on its default row (NEW GAME) and render the matching
+    // battlefield.
+    this.world.ui.menuCursor = defaultMenuCursor(!!this.resumeSnapshot)
     this.applyMenuPreview()
     this.presentation.reset()
     this.audio.playMenuSelect()
@@ -624,6 +651,7 @@ export class Game {
   }
 
   stop(): void {
+    this.attract.detach()
     this.loopCtl.stop()
   }
 
@@ -735,10 +763,13 @@ export class Game {
   }
 
   openLocalReplay(): void {
+    // 回放是前台流程：演示让位（不然后台会顶着回放继续跑）。
+    this.attract.stopForRealGame()
     this.replayCtl.openLocalReplay()
   }
 
   openReplayBrowser(): void {
+    this.attract.stopForRealGame()
     this.replayCtl.openReplayBrowser()
   }
 
@@ -772,6 +803,8 @@ export class Game {
    * of half-starting.
    */
   async startProbeFromQuery(search: URLSearchParams): Promise<boolean> {
+    // 探针是前台流程：演示让位，避免后台局在探针跑完后从背后冒出来。
+    this.attract.stopForRealGame()
     const course = requestedProbeCourse(search)
     if (course === null) return false
     const path = probeManifestPath(course)

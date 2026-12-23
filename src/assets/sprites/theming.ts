@@ -23,6 +23,18 @@ function loadSvgImage(svg: string): Promise<HTMLImageElement> {
 
 const pending = new Map<string, Promise<SpriteLibrary>>()
 
+/** 已烘焙完成的主题精灵库（cacheKey = themeKey）。 */
+const baked = new Map<string, SpriteLibrary>()
+
+/**
+ * 同步取用已烘焙好的主题精灵库。给启动预热用：boot 时提前把当前主题的烘焙
+ * 跑起来，首帧 `syncThemeSprites` 直接命中这里，就不会先画一帧程序化兜底
+ * （兜底的基地是简化剪影，曾被报告为「右下角残缺」）。
+ */
+export function getCachedThemedSpriteLibrary(cacheKey: string): SpriteLibrary | undefined {
+  return baked.get(cacheKey)
+}
+
 /**
  * Build (and cache) a sprite library recoloured for `palette`. Failures on
  * individual sprites are skipped — the renderer falls back to procedural art
@@ -56,6 +68,7 @@ export function themedSpriteLibrary(
       }),
     )
     lib.loadFromSources(sources)
+    baked.set(cacheKey, lib)
     return lib
   })()
   pending.set(cacheKey, task)
