@@ -145,3 +145,37 @@ describe('boot 主题精灵预热接线', () => {
     expect(PRESENTATION).toContain('getCachedThemedSpriteLibrary(')
   })
 })
+
+/**
+ * 暂停态切主题的「兜底滞留」守卫。
+ *
+ * 带调色板的主题（Glacial/Dusk）在切换时才异步烘焙整套 SVG；烘焙期间
+ * `skipSvg=true`，画面走程序化兜底。烘焙完成后如果只 `markNeedsRender()`，
+ * 0-loop 的静态屏（paused/menu/gameover/victory）没有 rAF 驱动去消费这个
+ * 待绘标记 —— 画布会一直停在兜底美术，直到玩家恰好按了某个键。玩家看到
+ * 的就是「暂停时切主题，元素渲染很丑」。因此烘焙完成必须主动补绘一次。
+ */
+describe('暂停态主题切换：异步烘焙完成必须补绘', () => {
+  const ROOT = join(import.meta.dir, '..')
+  const LOOP = readFileSync(join(ROOT, 'src/game/GameLoop.ts'), 'utf8')
+  const PRESENTATION = readFileSync(join(ROOT, 'src/presentation/PresentationLayer.ts'), 'utf8')
+
+  it('PresentationLayer 暴露烘焙完成回调并在 .then 中触发', () => {
+    expect(PRESENTATION).toContain('onSpritesReady')
+    // 触发点必须在烘焙 resolve 的 .then 里（useSpriteLibrary 之后），
+    // 而不是只在同步的缓存命中分支 —— 否则暂停态首次切主题仍会滞留兜底。
+    const thenAt = PRESENTATION.indexOf('themedSpriteLibrary(def.sprite, themeKey)')
+    const fireAt = PRESENTATION.indexOf('this.onSpritesReady?.()')
+    expect(thenAt).toBeGreaterThan(-1)
+    expect(fireAt).toBeGreaterThan(thenAt)
+  })
+
+  it('GameLoop 把回调接到静态屏刷新（且只在无 loop 驱动时）', () => {
+    expect(LOOP).toContain('onSpritesReady')
+    // 仅静态屏需要补绘：动作态（playing/recovery/…）与回放由 rAF loop
+    // 自己消费待绘标记；回放即使停在 LOW_POWER 态也仍有 loop 保活。
+    expect(LOOP).toMatch(
+      /onSpritesReady[\s\S]{0,400}LOW_POWER_STATES\.has\(this\.g\.world\.state\)[\s\S]{0,200}refreshStaticScreen\(\)/,
+    )
+  })
+})

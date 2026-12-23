@@ -76,6 +76,14 @@ export class LoopController {
     // ① 必须晚于 Input 自己的 keydown（触发键才已进 justPressed，可同帧路由）；
     // ② 必须晚于 `running = true`（armIdle 以它为前提）。
     this.g.attract.attach()
+    // 主题精灵烘焙是异步的，可能在 0-loop 静态屏（暂停/菜单/结算）完成；
+    // 那时没有 rAF 驱动消费待绘标记，画面会停在程序化兜底。接到静态屏刷新，
+    // 让烘焙一落地就补绘最终 SVG（动作态的 loop 与回放各自有驱动，不用补）。
+    this.g.presentation.onSpritesReady = () => {
+      if (!this.g.playback && LOW_POWER_STATES.has(this.g.world.state)) {
+        this.refreshStaticScreen()
+      }
+    }
     this.loop(this.g.lastTime)
   }
 

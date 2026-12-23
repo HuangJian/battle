@@ -54,6 +54,13 @@ export class PresentationLayer {
   private activeSpriteTheme = ''
   /** False while a themed library bakes → procedural fallback until ready. */
   private themedSpritesReady = true
+  /**
+   * 异步表现工作的完成回调（当前只有主题精灵烘焙）。0-loop 的静态屏
+   * （menu/paused/gameover/victory）没有 rAF 驱动去消费 `_needRender`，
+   * 所以烘焙完成除了 markNeedsRender 还必须让 Game 立刻补绘一次，否则
+   * 画布会一直停在切换瞬间的程序化兜底。由 LoopController.start 接线。
+   */
+  onSpritesReady: (() => void) | null = null
   private dpr: number
   /** Root element (#app) — stored for fullscreen API calls. */
   private root: HTMLElement
@@ -360,6 +367,10 @@ export class PresentationLayer {
         this.useSpriteLibrary(lib)
         this.themedSpritesReady = true
         this.markNeedsRender()
+        // 烘焙是异步的：可能在 0-loop 静态屏（暂停/菜单/结算）完成，那时没有
+        // rAF 驱动消费上面的待绘标记 —— 不主动补绘的话，画布会一直停在切换
+        // 瞬间的程序化兜底（即「暂停切主题后元素渲染很丑」）。
+        this.onSpritesReady?.()
       })
       .catch(() => {
         // Bake failed → stay on the procedural fallback for this theme.
