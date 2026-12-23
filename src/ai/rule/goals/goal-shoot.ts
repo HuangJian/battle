@@ -12,7 +12,7 @@ import { centerCell, isShielded } from '../core/grid'
 import { dBaseOf } from '../core/goal-geom'
 import { laneAhead } from '../core/seal'
 import { laneCoverCountOnBox, singleNonPowerLaneCoverTank } from '../predict/threat'
-import { shootTickAt } from '../predict/stance-eval'
+import { shootBaseFlags, shootTickAt } from '../predict/stance-eval'
 
 export { shootTickAt } from '../predict/stance-eval'
 export * from './shoot-stance'
@@ -101,14 +101,34 @@ export function duelAdvantage(
  * （基地威胁 > 道具 > 残血 > 其它）。无距离限制、零 RNG、只读；没有可打的车 ⇒ null（退回 HUNT）。
  */
 export function pickShootTarget(world: World, player: Tank, tanks: readonly Tank[]): Tank | null {
-  // ① 最早能打中的那一拍（= 第一个进入火线）。
+  // ① 最早能打中的那一拍（= 第一个进入火线）。候选与命中拍记录下来，
+  // ② 窗口内复用（duelAdvantage / shootTickAt 都是同拍纯查询，不重复算）。
+  const candTanks: Tank[] = []
+  const candTicks: number[] = []
   let first = -1
+  const baseFlags = shootBaseFlags(world, player)
+  const shielded = isShielded(player)
+  let muzzles = -1
+  let covering: Tank | null = null
   for (let i = 0; i < tanks.length; i++) {
     const t = tanks[i]!
     if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
-    if (!duelAdvantage(world, player, t, tanks)) continue
-    const tick = shootTickAt(world, player, t)
+    // duelAdvantage 的炮口覆盖只 зависит от player ⇒ 每候选只算一次。
+    let adv: boolean
+    if (shielded) adv = true
+    else if (t.kind === 'power') adv = false
+    else {
+      if (muzzles < 0) {
+        muzzles = laneCoverCountOnBox(world, player.x, player.y, player.w, player.h)
+        covering = muzzles === 1 ? singleNonPowerLaneCoverTank(world, player) : null
+      }
+      adv = muzzles === 0 || (muzzles === 1 && covering === t)
+    }
+    if (!adv) continue
+    const tick = shootTickAt(world, player, t, baseFlags)
     if (tick < 0) continue
+    candTanks.push(t)
+    candTicks.push(tick)
     if (first < 0 || tick < first) first = tick
   }
   if (first < 0) return null
@@ -116,12 +136,10 @@ export function pickShootTarget(world: World, player: Tank, tanks: readonly Tank
   let pick: Tank | null = null
   let pickVal = 99
   let pickTick = Infinity
-  for (let i = 0; i < tanks.length; i++) {
-    const t = tanks[i]!
-    if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
-    if (!duelAdvantage(world, player, t, tanks)) continue
-    const tick = shootTickAt(world, player, t)
-    if (tick < 0 || tick > first + SHOOT_TIE_TICKS) continue
+  for (let i = 0; i < candTanks.length; i++) {
+    const t = candTanks[i]!
+    const tick = candTicks[i]!
+    if (tick > first + SHOOT_TIE_TICKS) continue
     const val = shootValue(world, t)
     if (
       val < pickVal ||
@@ -141,11 +159,25 @@ export function pickShootTarget(world: World, player: Tank, tanks: readonly Tank
  * 有 ⇒ 不站定：换安全狙击位，或切 HUNT（用户口径）。
  */
 export function duelBlocked(world: World, player: Tank, tanks: readonly Tank[]): boolean {
+  const baseFlags = shootBaseFlags(world, player)
+  const shielded = isShielded(player)
+  let muzzles = -1
+  let covering: Tank | null = null
   for (let i = 0; i < tanks.length; i++) {
     const t = tanks[i]!
     if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
-    if (shootTickAt(world, player, t) < 0) continue
-    if (!duelAdvantage(world, player, t, tanks)) return true
+    if (shootTickAt(world, player, t, baseFlags) < 0) continue
+    let adv: boolean
+    if (shielded) adv = true
+    else if (t.kind === 'power') adv = false
+    else {
+      if (muzzles < 0) {
+        muzzles = laneCoverCountOnBox(world, player.x, player.y, player.w, player.h)
+        covering = muzzles === 1 ? singleNonPowerLaneCoverTank(world, player) : null
+      }
+      adv = muzzles === 0 || (muzzles === 1 && covering === t)
+    }
+    if (!adv) return true
   }
   return false
 }

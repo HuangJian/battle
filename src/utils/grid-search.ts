@@ -43,6 +43,73 @@ function key(col: number, row: number): string {
  * Bounds check mirrors `TileMap.get`'s 'steel' fallback for OOB cells.
  */
 /** Exported for the A* engine (ai/god/pathfind.ts) which shares the check. */
+let _pmTm: TileMap | null = null
+let _pmRev = -1
+const _pmMask = new Uint8Array(GRID * GRID)
+const _tileBlocked = new Uint8Array(GRID * GRID)
+function refreshTankMaps(tileMap: TileMap): void {
+  const grid = tileMap.grid
+  for (let r = 0; r < GRID; r++) {
+    for (let c = 0; c < GRID; c++) {
+      const a = grid[r]![c]!
+      _tileBlocked[r * GRID + c] =
+        a === 'brick' || a === 'steel' || a === 'base' || a === 'water' ? 1 : 0
+    }
+  }
+  for (let r = 0; r < GRID; r++) {
+    for (let c = 0; c < GRID; c++) {
+      if (c + 1 >= GRID || r + 1 >= GRID) {
+        _pmMask[r * GRID + c] = 0
+        continue
+      }
+      _pmMask[r * GRID + c] =
+        _tileBlocked[r * GRID + c] === 0 &&
+        _tileBlocked[r * GRID + c + 1] === 0 &&
+        _tileBlocked[(r + 1) * GRID + c] === 0 &&
+        _tileBlocked[(r + 1) * GRID + c + 1] === 0
+          ? 1
+          : 0
+    }
+  }
+  _pmTm = tileMap
+  _pmRev = tileMap.revision
+}
+/** 严格 2×2 足迹通行表（brick/steel/water/base 全挡）按 tileMap.revision 缓存；1=可站。 */
+export function tankPassableMask(tileMap: TileMap): Uint8Array {
+  if (_pmTm === tileMap && _pmRev === tileMap.revision) return _pmMask
+  refreshTankMaps(tileMap)
+  return _pmMask
+}
+const _shotMask = new Uint8Array(GRID * GRID)
+let _shotTm: TileMap | null = null
+let _shotRev = -1
+/**
+ * 弹丸地形阻挡表（按 tileMap.revision 缓存）：0 通行（空/水/冰/草），1 砖，2 钢，3 基地。
+ * 供 shot-model 弹道扫描替代逐格字符串比较（值与 `blockBullet` 口径一致）。
+ */
+export function shotTerrainMask(tileMap: TileMap): Uint8Array {
+  if (_shotTm === tileMap && _shotRev === tileMap.revision) return _shotMask
+  const grid = tileMap.grid
+  for (let r = 0; r < GRID; r++) {
+    const grow = grid[r]!
+    const base = r * GRID
+    for (let c = 0; c < GRID; c++) {
+      const t = grow[c]!
+      _shotMask[base + c] = t === 'brick' ? 1 : t === 'steel' ? 2 : t === 'base' ? 3 : 0
+    }
+  }
+  _shotTm = tileMap
+  _shotRev = tileMap.revision
+  return _shotMask
+}
+
+/** 单格阻挡表（brick/steel/water/base=1）按 tileMap.revision 缓存。 */
+export function tankBlockedTileMask(tileMap: TileMap): Uint8Array {
+  if (_pmTm === tileMap && _pmRev === tileMap.revision) return _tileBlocked
+  refreshTankMaps(tileMap)
+  return _tileBlocked
+}
+
 export function isPassable(
   tileMap: TileMap,
   col: number,
@@ -53,6 +120,7 @@ export function isPassable(
 ): boolean {
   // A 2×2 tank needs cols [col, col+1] and rows [row, row+1] inside the grid.
   if (col < 0 || col + 1 >= GRID || row < 0 || row + 1 >= GRID) return false
+  if (!breakBrick && !ignoreWater) return tankPassableMask(tileMap)[row * GRID + col] === 1
   const grid = tileMap.grid
   for (let dr = 0; dr <= 1; dr++) {
     const r = row + dr

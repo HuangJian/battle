@@ -116,6 +116,7 @@ export class EnemiesSystem {
     // 2-minute lifespan (absolute frame).
     tank.guardExpireFrame = w.frame + GUARD_LIFESPAN_FRAMES
     w.allies.push(tank)
+    w._entityVersion++
   }
 
   /**
@@ -196,6 +197,7 @@ export class EnemiesSystem {
     // Note: does NOT increment enemiesSpawned / enemiesRemaining — deliberately
     // outside the per-stage progression (§31 Phase 2).
     w.tanks.push(tank)
+    w._entityVersion++
   }
 
   /** Pick the first clear enemy spawn point (rotation starts at spawnPointIndex). */

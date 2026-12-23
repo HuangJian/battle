@@ -417,7 +417,7 @@ export function shootClassAt(
 
   // 最早命中敌车步（横向按弹丸带判重叠，纵向沿轴区间与旧口径一致）
   let iTank = Infinity
-  const tanks = world.allTanks
+  const tanks = world.tanks
   for (let ti = 0; ti < tanks.length; ti++) {
     const t = tanks[ti]!
     if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue

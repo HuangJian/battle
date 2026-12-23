@@ -9,7 +9,7 @@ import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import type { Cell } from '../../../utils/pathfind'
 import { DIR_DX, DIR_DY, dirIdx } from '../../../utils/direction'
-import { shotSpawnAtX, shotSpawnAtY } from './shot-model'
+import { shotSpawnAtX, shotSpawnAtY, shotSpawnXAtDir, shotSpawnYAtDir } from './shot-model'
 import { isBaseRingCell } from '../../../utils/base-ring'
 import {
   canBreakSteel,
@@ -34,6 +34,16 @@ export function centerCell(t: Tank): Cell {
     col: Math.floor((t.x + t.w / 2) / CELL),
     row: Math.floor((t.y + t.h / 2) / CELL),
   }
+}
+
+/** 中心格列（免 {col,row} 分配的标量口径）。 */
+export function centerCol(t: Tank): number {
+  return Math.floor((t.x + t.w / 2) / CELL)
+}
+
+/** 中心格行（免 {col,row} 分配的标量口径）。 */
+export function centerRow(t: Tank): number {
+  return Math.floor((t.y + t.h / 2) / CELL)
 }
 
 /** matchKey 里的 cell26（row*26+col，26 网格）→ 中心格。 */
@@ -281,27 +291,28 @@ export function baseInLine(
   const dx = DIR_DX[di]!
   const dy = DIR_DY[di]!
   if (dx === 0 && dy === 0) return false
-  const bx = shotSpawnAtX(player.x, player.w, dir)
-  const by = shotSpawnAtY(player.y, player.h, dir)
+  const bx = shotSpawnXAtDir(player.x, player.w, dx)
+  const by = shotSpawnYAtDir(player.y, player.h, dy)
   // 可达性预判（必要条件剪枝，结果不变）：弹丸沿单轴飞行，只有**垂直轴坐标恒定**。
   // 原实现：纵射线（dy≠0）在最内层扫列 c0..c1；横射线（dx≠0）在最内层扫行 r0..r1。
   // 因此一个基地格 (c,r) 要被扫到，必须落在那组垂直轴区间内、且处在射线**前方**
   // （原循环从起始格 +/-1 起走，绝不回看）。以下只做否证 —— 命中候选仍走原逐格扫描。
+  const c0 = Math.floor(bx / CELL)
+  const r0 = Math.floor(by / CELL)
+  const c1 = Math.floor((bx + BULLET - 1) / CELL)
+  const r1 = Math.floor((by + BULLET - 1) / CELL)
+  // 可达性预判（必要条件剪枝，结果不变）：弹丸沿单轴飞行，只有**垂直轴坐标恒定**。
   const baseCells = world.tileMap.baseCellList()
   if (baseCells.length > 0) {
-    const startCol = Math.floor(bx / CELL)
-    const startRow = Math.floor(by / CELL)
     let maybe = false
     for (let i = 0; i < baseCells.length; i++) {
       const c = baseCells[i]!
       if (dy !== 0) {
-        // 纵射线：列必须落在弹丸矩形覆盖的 c0..c1，行必须严格在起点之前
-        if (c.c < Math.floor(bx / CELL) || c.c > Math.floor((bx + BULLET - 1) / CELL)) continue
-        if (dy < 0 ? c.r >= startRow : c.r <= startRow) continue
+        if (c.c < c0 || c.c > c1) continue
+        if (dy < 0 ? c.r >= r0 : c.r <= r0) continue
       } else {
-        // 横射线：行必须落在 r0..r1，列必须严格在起点之前
-        if (c.r < startRow || c.r > Math.floor((by + BULLET - 1) / CELL)) continue
-        if (dx < 0 ? c.c >= startCol : c.c <= startCol) continue
+        if (c.r < r0 || c.r > r1) continue
+        if (dx < 0 ? c.c >= c0 : c.c <= c0) continue
       }
       maybe = true
       break
@@ -311,9 +322,7 @@ export function baseInLine(
   const grid = world.tileMap.grid
   const tanks = world.allTanks
   if (dy !== 0) {
-    const c0 = Math.floor(bx / CELL)
-    const c1 = Math.floor((bx + BULLET - 1) / CELL)
-    let row = Math.floor(by / CELL) + dy
+    let row = r0 + dy
     for (let guard = 0; guard < GRID; guard++, row += dy) {
       if (row < 0 || row >= GRID) return false
       let wall = false
@@ -343,9 +352,7 @@ export function baseInLine(
     }
     return false
   }
-  const r0 = Math.floor(by / CELL)
-  const r1 = Math.floor((by + BULLET - 1) / CELL)
-  let col = Math.floor(bx / CELL) + dx
+  let col = c0 + dx
   for (let guard = 0; guard < GRID; guard++, col += dx) {
     if (col < 0 || col >= GRID) return false
     let wall = false
@@ -440,6 +447,62 @@ export function ownBaseBlocked(
  * 不再用 ±2px 的窄带（旧版会把跨在 row 22/23 边界、实际被 row 23 环墙挡住的弹道判成覆盖）。
  * 用途：拾取路线的时间预测安全门、DEFEND 原地守位的“敌火被地形挡住”判据。
  */
+const TLC_CACHE_SIZE = 512
+const _tlcTm: Array<World['tileMap'] | null> = Array.from({ length: TLC_CACHE_SIZE }, () => null)
+const _tlcRev = new Int32Array(TLC_CACHE_SIZE)
+const _tlcX = new Float64Array(TLC_CACHE_SIZE)
+const _tlcY = new Float64Array(TLC_CACHE_SIZE)
+const _tlcW = new Float64Array(TLC_CACHE_SIZE)
+const _tlcH = new Float64Array(TLC_CACHE_SIZE)
+const _tlcDir: string[] = Array.from({ length: TLC_CACHE_SIZE }, () => '')
+const _tlcCol = new Int16Array(TLC_CACHE_SIZE)
+const _tlcRow = new Int16Array(TLC_CACHE_SIZE)
+const _tlcMax = new Int16Array(TLC_CACHE_SIZE)
+const _tlcRes = new Uint8Array(TLC_CACHE_SIZE)
+
+export function tankLaneCoversCellAt(
+  world: World,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  dir: 'up' | 'down' | 'left' | 'right',
+  col: number,
+  row: number,
+  maxCells = 24,
+): boolean {
+  const tm = world.tileMap
+  const i =
+    (((x * 4) | 0) * 31 + ((y * 4) | 0) * 17 + col * 7 + row * 3 + maxCells) & (TLC_CACHE_SIZE - 1)
+  if (
+    _tlcTm[i] === tm &&
+    _tlcRev[i] === tm.revision &&
+    _tlcX[i] === x &&
+    _tlcY[i] === y &&
+    _tlcW[i] === w &&
+    _tlcH[i] === h &&
+    _tlcDir[i] === dir &&
+    _tlcCol[i] === col &&
+    _tlcRow[i] === row &&
+    _tlcMax[i] === maxCells
+  ) {
+    return _tlcRes[i] === 1
+  }
+  const res = computeTankLaneCoversCell(world, x, y, w, h, dir, col, row, maxCells)
+  _tlcTm[i] = tm
+  _tlcRev[i] = tm.revision
+  _tlcX[i] = x
+  _tlcY[i] = y
+  _tlcW[i] = w
+  _tlcH[i] = h
+  _tlcDir[i] = dir
+  _tlcCol[i] = col
+  _tlcRow[i] = row
+  _tlcMax[i] = maxCells
+  _tlcRes[i] = res ? 1 : 0
+  return res
+}
+
 export function tankLaneCoversCell(
   world: World,
   x: number,
@@ -450,12 +513,26 @@ export function tankLaneCoversCell(
   cell: Cell,
   maxCells = 24,
 ): boolean {
+  return tankLaneCoversCellAt(world, x, y, w, h, dir, cell.col, cell.row, maxCells)
+}
+
+function computeTankLaneCoversCell(
+  world: World,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  dir: 'up' | 'down' | 'left' | 'right',
+  cellCol: number,
+  cellRow: number,
+  maxCells: number,
+): boolean {
   const di = dirIdx(dir)
   const dx = DIR_DX[di]!
   const dy = DIR_DY[di]!
   if (dx === 0 && dy === 0) return false
-  let bx = shotSpawnAtX(x, w, dir)
-  let by = shotSpawnAtY(y, h, dir)
+  let bx = shotSpawnXAtDir(x, w, dx)
+  let by = shotSpawnYAtDir(y, h, dy)
   // 廉价几何否证（结果是原逐拍扫描的**必要条件**，命中即等价，绝不误判为 false 命中）：
   //  ① 副轴：弹丸带的垂直跨度在整条射线上不变，目标格不在这个跨度里 ⇒ 永远不可能覆盖；
   //  ② 主轴：目标格整块落在弹丸出生点**背后** ⇒ 射线单调前进，永远不会扫到它。
@@ -465,10 +542,10 @@ export function tankLaneCoversCell(
   const perp = horizontal ? by : bx
   const perp0 = Math.floor(perp / CELL)
   const perp1 = Math.floor((perp + BULLET - 0.001) / CELL)
-  const targetPerp = horizontal ? cell.row : cell.col
+  const targetPerp = horizontal ? cellRow : cellCol
   if (targetPerp < perp0 || targetPerp > perp1) return false
   const main = horizontal ? bx : by
-  const targetMain = horizontal ? cell.col : cell.row
+  const targetMain = horizontal ? cellCol : cellRow
   if (horizontal ? dx > 0 : dy > 0) {
     if (targetMain * CELL + CELL <= main) return false
   } else if (targetMain * CELL >= main + BULLET) {
@@ -489,7 +566,7 @@ export function tankLaneCoversCell(
     let hitCell = false
     for (let rr = r0; rr <= r1; rr++) {
       for (let cc = c0; cc <= c1; cc++) {
-        if (cc === cell.col && rr === cell.row) hitCell = true
+        if (cc === cellCol && rr === cellRow) hitCell = true
         const t = grid[rr]![cc]!
         // 水不挡弹（引擎 TileMap.blocksBullet）。
         if (t === 'brick' || t === 'steel' || t === 'base') return false
@@ -516,8 +593,8 @@ export function baseOrRingInLine(
   const dx = DIR_DX[di]!
   const dy = DIR_DY[di]!
   if (dx === 0 && dy === 0) return false
-  const bx = shotSpawnAtX(player.x, player.w, dir)
-  const by = shotSpawnAtY(player.y, player.h, dir)
+  const bx = shotSpawnXAtDir(player.x, player.w, dx)
+  const by = shotSpawnYAtDir(player.y, player.h, dy)
   const grid = world.tileMap.grid
   if (dy !== 0) {
     const c0 = Math.floor(bx / CELL)

@@ -187,6 +187,7 @@ export function restoreWorld(world: World, snap: WorldSnapshot): void {
   world.tileMap.rebuildBaseCache()
   world.tileMap.dirty = true
   world.tileMap.revision++
+  world.invalidateAllTanksView()
 
   // Entities — clone from snapshot so the snapshot stays pristine
   world.player = snap.player ? cloneTank(snap.player) : null

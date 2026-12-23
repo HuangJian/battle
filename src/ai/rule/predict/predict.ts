@@ -14,6 +14,7 @@ import type { Direction } from '../../../constants'
 import { DIR_VECTORS } from '../../../utils/direction'
 import { BULLET } from '../../../constants'
 import { walkDistField } from '../core/distance-field'
+import { tankBlockedTileMask } from '../../../utils/grid-search'
 import { shotSpawnAtX, shotSpawnAtY } from '../core/shot-model'
 import { inEnemyLane } from './threat'
 import type { Cell } from '../../../utils/pathfind'
@@ -47,10 +48,10 @@ function footprintBlocked(world: World, x: number, y: number, w: number, h: numb
   const c1 = Math.floor((x + w - 1) / CELL)
   const r1 = Math.floor((y + h - 1) / CELL)
   if (c0 < 0 || r0 < 0 || c1 >= GRID || r1 >= GRID) return true
+  const blocked = tankBlockedTileMask(world.tileMap)
   for (let r = r0; r <= r1; r++) {
     for (let c = c0; c <= c1; c++) {
-      const tile = world.tileMap.grid[r]![c]!
-      if (tile === 'brick' || tile === 'steel' || tile === 'water' || tile === 'base') return true
+      if (blocked[r * GRID + c] !== 0) return true
     }
   }
   return false
@@ -64,7 +65,83 @@ export interface PathPoint {
 /**
  * 敌人未来 `ticks` 拍的位置序列（第 0 项 = 当前）。撞墙后停在原地（后续项重复上一个可站位置）。
  */
+const PEP_CACHE_SIZE = 64
+interface PepEntry {
+  e: Tank | null
+  x: number
+  y: number
+  vx: number
+  vy: number
+  speed: number
+  dir: string
+  w: number
+  h: number
+  allegiance: string
+  tm: World['tileMap'] | null
+  rev: number
+  freezeTimer: number
+  ticks: number
+  out: PathPoint[] | null
+}
+const _pepCache: PepEntry[] = Array.from({ length: PEP_CACHE_SIZE }, () => ({
+  e: null,
+  x: NaN,
+  y: NaN,
+  vx: NaN,
+  vy: NaN,
+  speed: NaN,
+  dir: '',
+  w: NaN,
+  h: NaN,
+  allegiance: '',
+  tm: null,
+  rev: -1,
+  freezeTimer: 0,
+  ticks: -1,
+  out: null,
+}))
+
 export function predictEnemyPath(enemy: Tank, ticks: number, world: World): PathPoint[] {
+  const tm = world.tileMap
+  const slot = _pepCache[((enemy.id ?? 0) * 13 + ticks) & (PEP_CACHE_SIZE - 1)]!
+  if (
+    slot.e === enemy &&
+    slot.x === enemy.x &&
+    slot.y === enemy.y &&
+    slot.vx === enemy.vx &&
+    slot.vy === enemy.vy &&
+    slot.speed === enemy.speed &&
+    slot.dir === enemy.dir &&
+    slot.w === enemy.w &&
+    slot.h === enemy.h &&
+    slot.allegiance === enemy.allegiance &&
+    slot.tm === tm &&
+    slot.rev === tm.revision &&
+    slot.freezeTimer === world.freezeTimer &&
+    slot.ticks === ticks
+  ) {
+    return slot.out!
+  }
+  const res = computePredictEnemyPath(enemy, ticks, world)
+  slot.e = enemy
+  slot.x = enemy.x
+  slot.y = enemy.y
+  slot.vx = enemy.vx
+  slot.vy = enemy.vy
+  slot.speed = enemy.speed
+  slot.dir = enemy.dir
+  slot.w = enemy.w
+  slot.h = enemy.h
+  slot.allegiance = enemy.allegiance
+  slot.tm = tm
+  slot.rev = tm.revision
+  slot.freezeTimer = world.freezeTimer
+  slot.ticks = ticks
+  slot.out = res
+  return res
+}
+
+function computePredictEnemyPath(enemy: Tank, ticks: number, world: World): PathPoint[] {
   const out: PathPoint[] = [{ x: enemy.x, y: enemy.y }]
   // 冰冻期敌车静止：预测轨迹在冻结剩余拍数内原地不动（否则拦截站位会等一个「解冻后才会
   // 走进火线」的时机 —— g20 冰冻期玩家在 (8,8) 站桩 300+ 拍，基地被 thaw 后拆掉）。

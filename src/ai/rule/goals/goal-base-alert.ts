@@ -18,7 +18,7 @@ import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { cellShootsBase } from '../core/base-threat'
 import { matchKeyOf } from '../contracts/goal-set'
-import { centerCell } from '../core/grid'
+import { centerCell, centerCol, centerRow } from '../core/grid'
 import { laneAhead } from '../core/seal'
 import { GOAL_HUNT, type GoalTokenLike } from '../contracts/types'
 
@@ -31,13 +31,15 @@ export function baseThreatTank(world: World, opts: BaseThreatOptions = {}): Tank
   const nearBase = opts.nearBase ?? 6
   let best: Tank | null = null
   let bestD = Infinity
-  for (let i = 0; i < world.allTanks.length; i++) {
-    const t = world.allTanks[i]!
+  const tanks = world.tanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
     if (!t.alive || t.allegiance !== 'enemy') continue
-    const c = centerCell(t)
-    const d = Math.abs(c.col - BASE_POS.col) + Math.abs(c.row - BASE_POS.row)
+    const ccol = centerCol(t)
+    const crow = centerRow(t)
+    const d = Math.abs(ccol - BASE_POS.col) + Math.abs(crow - BASE_POS.row)
     const urgent =
-      d <= nearBase || cellShootsBase(world, c.col, c.row) || laneAhead(world, t) === 'base'
+      d <= nearBase || cellShootsBase(world, ccol, crow) || laneAhead(world, t) === 'base'
     if (!urgent) continue
     if (d < bestD || (d === bestD && best !== null && t.id < best.id)) {
       bestD = d

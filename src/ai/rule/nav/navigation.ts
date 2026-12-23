@@ -388,6 +388,18 @@ export function routeLen(
 }
 
 /** 冰期路线（方向序列）：夹顶点、砖可凿、船期可压水；同格 = `[]`，不可达 = `null`。 */
+/**
+ * freezePath 纯 memo（输入键 = tileMap + revision + 夹边后的 from/to + 可拆钢 + 船期）。
+ *
+ * 测量（14 局 x202 形状）：56,387 次 freezePath 只对应 784 个 (from,to) 对（98.6% 命中），
+ * 冰期目标层每 12 拍重算一次，路径大多在重复。路径结果只读（调用方只读 length / 逐方向走格）。
+ * 仅当场上无 allies（守卫/诱饵会改变硬阻断格）时启用；有 allies 直接走 planPath 保真。
+ */
+const _fpc = new Map<number, Direction[] | null>()
+const _fpcGuard = new Map<string, Direction[] | null>()
+let _fpcTm: unknown = null
+let _fpcRev = -1
+
 export function freezePath(
   world: World,
   from: { col: number; row: number },
@@ -395,8 +407,44 @@ export function freezePath(
   /** 被控制坦克（缺省 `world.player`；P2/守卫各自指向自己）。 */
   player?: Tank | null,
 ): Direction[] | null {
+  const self = player !== undefined ? player : world.player
+  const a = clampVertex(from)
+  const b = clampVertex(to)
+  if (a.col === b.col && a.row === b.row) return []
+  const tm = world.tileMap
+  if (_fpcTm !== tm || _fpcRev !== tm.revision) {
+    _fpc.clear()
+    _fpcGuard.clear()
+    _fpcTm = tm
+    _fpcRev = tm.revision
+  }
+  const flagSteel = canBreakSteel(self) ? 1 : 0
+  const flagBoat = (self?.boatTimer ?? 0) > 0 ? 1 : 0
+  // 守卫/诱饵会改变硬阻断格：有存活非诱饵 ally 时把其坐标纳入字符串键（精确，无碰撞）。
+  let guardSig = ''
+  if (world.allies.length > 0) {
+    for (let i = 0; i < world.allies.length; i++) {
+      const g = world.allies[i]!
+      if (!g.alive || g.isDecoy || g === self || g.allegiance !== 'ally') continue
+      guardSig += `${g.x},${g.y};`
+    }
+  }
+  let key: number
+  if (guardSig === '') {
+    key = (((a.col * 25 + a.row) * 25 + b.col) * 25 + b.row) * 4 + flagSteel * 2 + flagBoat
+    if (_fpc.has(key)) return _fpc.get(key)!
+  } else {
+    const gk = `${a.col},${a.row}>${b.col},${b.row}:${flagSteel}${flagBoat}:${guardSig}`
+    if (_fpcGuard.has(gk)) return _fpcGuard.get(gk)!
+    const r = planPath(world, { from, to, mode: 'freeze' }, {}, player)
+    const path = r.cost === Infinity ? null : r.path
+    _fpcGuard.set(gk, path)
+    return path
+  }
   const r = planPath(world, { from, to, mode: 'freeze' }, {}, player)
-  return r.cost === Infinity ? null : r.path
+  const path = r.cost === Infinity ? null : r.path
+  _fpc.set(key, path)
+  return path
 }
 
 // ------------------------------------------------------------------ Navigation（成本组装 + 缓存 + replan）
@@ -508,15 +556,22 @@ export class Navigation {
         this.threatLaneCells,
         this.laneTiming,
         self,
+        this.threatCache ?? undefined,
       )
       this.cacheCounts.threat += 1
     }
     // 沿途开火收益（fire-route）：缺省关；`--fire-route` 打开。
-    this.bonusCache = this.fireRoute ? buildFireBonus(world) : null
+    this.bonusCache = this.fireRoute ? buildFireBonus(world, this.bonusCache ?? undefined) : null
     if (this.fireRoute) this.cacheCounts.bonus += 1
     // 路线层掩体（R13）：只算一次/拍；`coverRoute` 关时保持 null（逐字节旧行为）。
     this.coverCache = this.coverRoute
-      ? buildCoverBonus(world, this.coverRouteBonus, this.coverRouteBonus * 0.5, self)
+      ? buildCoverBonus(
+          world,
+          this.coverRouteBonus,
+          this.coverRouteBonus * 0.5,
+          self,
+          this.coverCache ?? undefined,
+        )
       : null
     if (this.coverRoute) this.cacheCounts.cover += 1
     this.cacheFrame = frame

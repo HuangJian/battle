@@ -22,9 +22,10 @@ import { BULLET, CELL, FIELD, GRID } from '../../../constants'
 import type { Direction } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
-import { DIR_VECTORS } from '../../../utils/direction'
+import { DIR_DX, DIR_DY, dirIdx } from '../../../utils/direction'
 import { spawnBulletSpeedPxPerTick } from '../../../config/speed'
 import { AIM_HORIZON_TICKS } from '../contracts/tuning'
+import { shotTerrainMask } from '../../../utils/grid-search'
 
 export type ShotBlockKind = 'none' | 'oob' | 'steel' | 'base' | 'brick'
 
@@ -70,12 +71,42 @@ export function createShotEvaluation(): ShotEvaluation {
 
 /** 弹丸左上角 x：`tank.x + tank.w / 2 - BULLET / 2 + dir.x * (tank.w / 2)`。 */
 export function shotSpawnAtX(x: number, w: number, dir: Direction): number {
-  return x + w / 2 - BULLET / 2 + DIR_VECTORS[dir].dx * (w / 2)
+  return x + w / 2 - BULLET / 2 + DIR_DX[dirIdx(dir)]! * (w / 2)
 }
 
 /** 弹丸左上角 y：`tank.y + tank.h / 2 - BULLET / 2 + dir.y * (tank.h / 2)`。 */
 export function shotSpawnAtY(y: number, h: number, dir: Direction): number {
-  return y + h / 2 - BULLET / 2 + DIR_VECTORS[dir].dy * (h / 2)
+  return y + h / 2 - BULLET / 2 + DIR_DY[dirIdx(dir)]! * (h / 2)
+}
+
+/**
+ * 炮口矩形覆盖格打包键（用于 laneAhead 等只关心格带、不关心亚像素的缓存）。
+ * 打包 (sc0,sc1,sr0,sr1) 各 +4 偏移占 5 bit；解码见 laneAhead。公式仍只在本文件定义。
+ */
+export function shotBandKey(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  dx: number,
+  dy: number,
+): number {
+  const sx = x + w / 2 - BULLET / 2 + dx * (w / 2)
+  const sy = y + h / 2 - BULLET / 2 + dy * (h / 2)
+  const sc0 = Math.floor(sx / CELL) + 4
+  const sc1 = Math.floor((sx + BULLET - 1) / CELL) + 4
+  const sr0 = Math.floor(sy / CELL) + 4
+  const sr1 = Math.floor((sy + BULLET - 1) / CELL) + 4
+  return ((sc0 * 32 + sc1) * 32 + sr0) * 32 + sr1
+}
+
+/** 同出生点公式，但直接接收方向分量 dx/dy（调用方已解出方向时免重复查表）。 */
+export function shotSpawnXAtDir(x: number, w: number, dx: number): number {
+  return x + w / 2 - BULLET / 2 + dx * (w / 2)
+}
+
+export function shotSpawnYAtDir(y: number, h: number, dy: number): number {
+  return y + h / 2 - BULLET / 2 + dy * (h / 2)
 }
 
 export function shotSpawnX(tank: { x: number; w: number }, dir: Direction): number {
@@ -116,8 +147,6 @@ export function nextShotSpeed(world: World, shooter: Tank): number {
 
 // ---- 纯查询（模块级 scratch 输出对象，同步覆写，无玩法状态）--------------------
 
-const scratchHit: ShotTrace = createShotTrace()
-
 /** 只需要「命中拍」时的快捷函数（无分配；-1 = 未命中）。 */
 export function predictHitTick(
   world: World,
@@ -130,8 +159,20 @@ export function predictHitTick(
   vxOverride?: number,
   vyOverride?: number,
 ): number {
-  predictShot(world, shooter, bv, enemy, dir, frozen, scratchHit, delay, vxOverride, vyOverride)
-  return scratchHit.hitTick
+  return predictHitCore(
+    world,
+    shooter.x,
+    shooter.y,
+    shooter.w,
+    shooter.h,
+    bv,
+    enemy,
+    dir,
+    frozen,
+    delay,
+    vxOverride,
+    vyOverride,
+  )
 }
 
 /** 同上，但直接给假想坦克左上角与宽高（站位候选格/幽灵车）。 */
@@ -149,7 +190,7 @@ export function predictHitTickAt(
   vxOverride?: number,
   vyOverride?: number,
 ): number {
-  predictShotAt(
+  return predictHitCore(
     world,
     tx,
     ty,
@@ -159,12 +200,10 @@ export function predictHitTickAt(
     enemy,
     dir,
     frozen,
-    scratchHit,
     delay,
     vxOverride,
     vyOverride,
   )
-  return scratchHit.hitTick
 }
 
 const scratchEvalFrozen: ShotTrace = createShotTrace()
@@ -223,12 +262,14 @@ function brickClearTick(world: World, col: number, row: number): number {
   for (let bi = 0; bi < bullets.length; bi++) {
     const b = bullets[bi]!
     if (!b.isPlayer || !b.alive) continue
-    const v = DIR_VECTORS[b.dir]
+    const bdi = dirIdx(b.dir)
+    const bdx = DIR_DX[bdi]!
+    const bdy = DIR_DY[bdi]!
     let x = b.x
     let y = b.y
     for (let k = 1; k <= AIM_HORIZON_TICKS; k++) {
-      x += v.dx * b.speed
-      y += v.dy * b.speed
+      x += bdx * b.speed
+      y += bdy * b.speed
       if (x < 0 || x > FIELD || y < 0 || y > FIELD) break
       const c0 = Math.floor(x / CELL)
       const r0 = Math.floor(y / CELL)
@@ -256,6 +297,174 @@ function brickClearTick(world: World, col: number, row: number): number {
     }
   }
   return best
+}
+
+/**
+ * 弹道解析否证（与 `predictHitCore` 内联式逐字同口径）：返回 false ⇒ 不可能命中（可免去模拟）。
+ * 参数为炮口出生点 `(sx,sy)` 与敌车起始矩形/速度（frozen 时 evx/evy=0）。
+ */
+export function shotReachPossible(
+  sx: number,
+  sy: number,
+  dir: Direction,
+  ex0: number,
+  ey0: number,
+  evx: number,
+  evy: number,
+  ew: number,
+  eh: number,
+): boolean {
+  const di = dirIdx(dir)
+  const dx = DIR_DX[di]!
+  const dy = DIR_DY[di]!
+  const aimTicks = AIM_HORIZON_TICKS
+  if (dx === 0) {
+    const exA = ex0 + evx * aimTicks
+    const eMin = ex0 < exA ? ex0 : exA
+    const eMax = (ex0 > exA ? ex0 : exA) + ew
+    if (sx + BULLET <= eMin || sx >= eMax) return false
+    const bMin = dy < 0 ? 0 : sy
+    const bMax = dy < 0 ? sy + BULLET : FIELD
+    const eyA = ey0 + evy * aimTicks
+    const eLo = ey0 < eyA ? ey0 : eyA
+    const eHi = (ey0 > eyA ? ey0 : eyA) + eh
+    if (bMax <= eLo || bMin >= eHi) return false
+  } else {
+    const eyA = ey0 + evy * aimTicks
+    const eMin = ey0 < eyA ? ey0 : eyA
+    const eMax = (ey0 > eyA ? ey0 : eyA) + eh
+    if (sy + BULLET <= eMin || sy >= eMax) return false
+    const bMin = dx < 0 ? 0 : sx
+    const bMax = dx < 0 ? sx + BULLET : FIELD
+    const exA = ex0 + evx * aimTicks
+    const eLo = ex0 < exA ? ex0 : exA
+    const eHi = (ex0 > exA ? ex0 : exA) + ew
+    if (bMax <= eLo || bMin >= eHi) return false
+  }
+  return true
+}
+
+/**
+ * 仅返回命中拍（-1 = 未命中）的热路径实现：与 `predictShotAt` 同一物理口径，
+ * 但不维护 blockKind/blockCol/blockRow 输出（全仓 ~95% 的调用只读 hitTick）。
+ * 地形挡弹判定任一格阻挡即直接 -1；沿轴已越过敌人可达区时提前返回 -1。
+ */
+function predictHitCore(
+  world: World,
+  tx: number,
+  ty: number,
+  tw: number,
+  th: number,
+  bv: number,
+  enemy: Tank,
+  dir: Direction,
+  frozen: boolean,
+  delay: number,
+  vxOverride: number | undefined,
+  vyOverride: number | undefined,
+): number {
+  if (!(bv > 0)) return -1
+  const di = dirIdx(dir)
+  const dx = DIR_DX[di]!
+  const dy = DIR_DY[di]!
+  const sx = tx + tw / 2 - BULLET / 2 + dx * (tw / 2)
+  const sy = ty + th / 2 - BULLET / 2 + dy * (th / 2)
+  const enemyVx = vxOverride ?? enemy.vx
+  const enemyVy = vyOverride ?? enemy.vy
+  const ex0 = enemy.x + enemyVx * delay
+  const ey0 = enemy.y + enemyVy * delay
+  const evx = frozen ? 0 : enemyVx
+  const evy = frozen ? 0 : enemyVy
+  const ew = enemy.w
+  const eh = enemy.h
+  const aimTicks = AIM_HORIZON_TICKS
+  const exA = ex0 + evx * aimTicks
+  const exLo = ex0 < exA ? ex0 : exA
+  const exHi = (ex0 > exA ? ex0 : exA) + ew
+  const eyA = ey0 + evy * aimTicks
+  const eyLo = ey0 < eyA ? ey0 : eyA
+  const eyHi = (ey0 > eyA ? ey0 : eyA) + eh
+  if (dx === 0) {
+    if (sx + BULLET <= exLo || sx >= exHi) return -1
+    const bMin = dy < 0 ? 0 : sy
+    const bMax = dy < 0 ? sy + BULLET : FIELD
+    if (bMax <= eyLo || bMin >= eyHi) return -1
+  } else {
+    if (sy + BULLET <= eyLo || sy >= eyHi) return -1
+    const bMin = dx < 0 ? 0 : sx
+    const bMax = dx < 0 ? sx + BULLET : FIELD
+    if (bMax <= exLo || bMin >= exHi) return -1
+  }
+  const mask = shotTerrainMask(world.tileMap)
+  const stepX = dx * bv
+  const stepY = dy * bv
+  let x = sx
+  let y = sy
+  if (evx === 0 && evy === 0) {
+    // frozen：目标矩形固定，命中判定免每拍 ex/ey 计算（数值上与原式逐位一致）。
+    const exR = ex0 + ew
+    const eyB = ey0 + eh
+    for (let t = 1; t <= aimTicks; t++) {
+      x += stepX
+      y += stepY
+      if (x < 0 || x > FIELD || y < 0 || y > FIELD) return -1
+      if (dx === 0) {
+        if (dy < 0 ? y + BULLET <= eyLo : y >= eyHi) return -1
+      } else if (dx < 0 ? x + BULLET <= exLo : x >= exHi) {
+        return -1
+      }
+      const c0 = (x / CELL) | 0
+      const r0 = (y / CELL) | 0
+      const c1 = ((x + BULLET - 1) / CELL) | 0
+      const r1 = ((y + BULLET - 1) / CELL) | 0
+      for (let rr = r0; rr <= r1; rr++) {
+        if (rr < 0 || rr >= GRID) return -1
+        const base = rr * GRID
+        for (let cc = c0; cc <= c1; cc++) {
+          if (cc < 0 || cc >= GRID) return -1
+          const k = mask[base + cc]!
+          if (k >= 2) return -1
+          if (k === 1) {
+            const at = brickClearTick(world, cc, rr)
+            if (at < 0 || t < at) return -1
+          }
+        }
+      }
+      if (x < exR && x + BULLET > ex0 && y < eyB && y + BULLET > ey0) return t
+    }
+    return -1
+  }
+  for (let t = 1; t <= aimTicks; t++) {
+    x += stepX
+    y += stepY
+    if (x < 0 || x > FIELD || y < 0 || y > FIELD) return -1
+    if (dx === 0) {
+      if (dy < 0 ? y + BULLET <= eyLo : y >= eyHi) return -1
+    } else if (dx < 0 ? x + BULLET <= exLo : x >= exHi) {
+      return -1
+    }
+    const c0 = (x / CELL) | 0
+    const r0 = (y / CELL) | 0
+    const c1 = ((x + BULLET - 1) / CELL) | 0
+    const r1 = ((y + BULLET - 1) / CELL) | 0
+    for (let rr = r0; rr <= r1; rr++) {
+      if (rr < 0 || rr >= GRID) return -1
+      const base = rr * GRID
+      for (let cc = c0; cc <= c1; cc++) {
+        if (cc < 0 || cc >= GRID) return -1
+        const k = mask[base + cc]!
+        if (k >= 2) return -1
+        if (k === 1) {
+          const at = brickClearTick(world, cc, rr)
+          if (at < 0 || t < at) return -1
+        }
+      }
+    }
+    const ex = ex0 + evx * t
+    const ey = ey0 + evy * t
+    if (x < ex + ew && x + BULLET > ex && y < ey + eh && y + BULLET > ey) return t
+  }
+  return -1
 }
 
 // ---- 核心：单条弹道逐拍模拟 ---------------------------------------------------
@@ -287,9 +496,11 @@ export function predictShotAt(
   out.blockRow = -1
   if (!(bv > 0)) return
 
-  const v = DIR_VECTORS[dir]
-  const sx = shotSpawnAtX(tx, tw, dir)
-  const sy = shotSpawnAtY(ty, th, dir)
+  const di = dirIdx(dir)
+  const dx = DIR_DX[di]!
+  const dy = DIR_DY[di]!
+  const sx = tx + tw / 2 - BULLET / 2 + dx * (tw / 2)
+  const sy = ty + th / 2 - BULLET / 2 + dy * (th / 2)
   const enemyVx = vxOverride ?? enemy.vx
   const enemyVy = vyOverride ?? enemy.vy
   const ex0 = enemy.x + enemyVx * delay
@@ -297,37 +508,44 @@ export function predictShotAt(
   const evx = frozen ? 0 : enemyVx
   const evy = frozen ? 0 : enemyVy
 
+  const ew = enemy.w
+  const eh = enemy.h
+  const aimTicks = AIM_HORIZON_TICKS
   // 解析否证（与引擎几何保持保守）：横向/纵向跨度在视界内不相交 ⇒ 不可能命中。
-  if (v.dx === 0) {
+  if (dx === 0) {
     const pMin = sx
     const pMax = sx + BULLET
-    const eMin = Math.min(ex0, ex0 + evx * AIM_HORIZON_TICKS)
-    const eMax = Math.max(ex0, ex0 + evx * AIM_HORIZON_TICKS) + enemy.w
+    const exA = ex0 + evx * aimTicks
+    const eMin = ex0 < exA ? ex0 : exA
+    const eMax = (ex0 > exA ? ex0 : exA) + ew
     if (pMax <= eMin || pMin >= eMax) return
-    const bMin = v.dy < 0 ? 0 : sy
-    const bMax = v.dy < 0 ? sy + BULLET : FIELD
-    const eLo = Math.min(ey0, ey0 + evy * AIM_HORIZON_TICKS)
-    const eHi = Math.max(ey0, ey0 + evy * AIM_HORIZON_TICKS) + enemy.h
+    const bMin = dy < 0 ? 0 : sy
+    const bMax = dy < 0 ? sy + BULLET : FIELD
+    const eyA = ey0 + evy * aimTicks
+    const eLo = ey0 < eyA ? ey0 : eyA
+    const eHi = (ey0 > eyA ? ey0 : eyA) + eh
     if (bMax <= eLo || bMin >= eHi) return
   } else {
     const pMin = sy
     const pMax = sy + BULLET
-    const eMin = Math.min(ey0, ey0 + evy * AIM_HORIZON_TICKS)
-    const eMax = Math.max(ey0, ey0 + evy * AIM_HORIZON_TICKS) + enemy.h
+    const eyA = ey0 + evy * aimTicks
+    const eMin = ey0 < eyA ? ey0 : eyA
+    const eMax = (ey0 > eyA ? ey0 : eyA) + eh
     if (pMax <= eMin || pMin >= eMax) return
-    const bMin = v.dx < 0 ? 0 : sx
-    const bMax = v.dx < 0 ? sx + BULLET : FIELD
-    const eLo = Math.min(ex0, ex0 + evx * AIM_HORIZON_TICKS)
-    const eHi = Math.max(ex0, ex0 + evx * AIM_HORIZON_TICKS) + enemy.w
+    const bMin = dx < 0 ? 0 : sx
+    const bMax = dx < 0 ? sx + BULLET : FIELD
+    const exA = ex0 + evx * aimTicks
+    const eLo = ex0 < exA ? ex0 : exA
+    const eHi = (ex0 > exA ? ex0 : exA) + ew
     if (bMax <= eLo || bMin >= eHi) return
   }
 
-  const grid = world.tileMap.grid
+  const mask = shotTerrainMask(world.tileMap)
   let x = sx
   let y = sy
-  for (let t = 1; t <= AIM_HORIZON_TICKS; t++) {
-    x += v.dx * bv
-    y += v.dy * bv
+  for (let t = 1; t <= aimTicks; t++) {
+    x += dx * bv
+    y += dy * bv
     // 1) 越界（引擎 updateBullets：bullet.x < 0 || bullet.x > FIELD ...）
     if (x < 0 || x > FIELD || y < 0 || y > FIELD) {
       out.blockKind = 'oob'
@@ -335,10 +553,11 @@ export function predictShotAt(
       return
     }
     // 2) 地形（引擎 bulletHitsTerrain：按弹丸矩形覆盖格）
-    const c0 = Math.floor(x / CELL)
-    const r0 = Math.floor(y / CELL)
-    const c1 = Math.floor((x + BULLET - 1) / CELL)
-    const r1 = Math.floor((y + BULLET - 1) / CELL)
+    // x,y ∈ [0,FIELD] ⇒ |0 与 Math.floor(x/CELL) 同值。
+    const c0 = (x / CELL) | 0
+    const r0 = (y / CELL) | 0
+    const c1 = ((x + BULLET - 1) / CELL) | 0
+    const r1 = ((y + BULLET - 1) / CELL) | 0
     let hardKind: ShotBlockKind = 'none'
     let hardCol = -1
     let hardRow = -1
@@ -346,8 +565,17 @@ export function predictShotAt(
     let brickCol = -1
     let brickRow = -1
     for (let rr = r0; rr <= r1; rr++) {
+      if (rr < 0 || rr >= GRID) {
+        if (hardKind === 'none') {
+          hardKind = 'oob'
+          hardCol = c0
+          hardRow = rr
+        }
+        continue
+      }
+      const base = rr * GRID
       for (let cc = c0; cc <= c1; cc++) {
-        if (rr < 0 || rr >= GRID || cc < 0 || cc >= GRID) {
+        if (cc < 0 || cc >= GRID) {
           if (hardKind === 'none') {
             hardKind = 'oob'
             hardCol = cc
@@ -355,14 +583,14 @@ export function predictShotAt(
           }
           continue
         }
-        const tile = grid[rr]![cc]!
-        if (tile === 'steel' || tile === 'base') {
+        const k = mask[base + cc]!
+        if (k === 2 || k === 3) {
           if (hardKind === 'none') {
-            hardKind = tile
+            hardKind = k === 2 ? 'steel' : 'base'
             hardCol = cc
             hardRow = rr
           }
-        } else if (tile === 'brick') {
+        } else if (k === 1) {
           const at = brickClearTick(world, cc, rr)
           if (at < 0 || t < at) {
             if (!brickKind) {
@@ -392,7 +620,7 @@ export function predictShotAt(
     // 3) 坦克命中（引擎 bulletHitsTank：aabb，先地形后坦克）
     const ex = ex0 + evx * t
     const ey = ey0 + evy * t
-    if (x < ex + enemy.w && x + BULLET > ex && y < ey + enemy.h && y + BULLET > ey) {
+    if (x < ex + ew && x + BULLET > ex && y < ey + eh && y + BULLET > ey) {
       out.hitTick = t
       return
     }

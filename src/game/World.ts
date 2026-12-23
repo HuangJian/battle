@@ -194,8 +194,24 @@ export class World {
   // (previewStage clears it).
   events: EventBus = new EventBus()
 
-  // Reusable buffer for allTanks getter — avoids allocating a new array each call
-  private _allTanksBuf: Tank[] = []
+  // Cached allTanks view keyed by an entity-version counter + array identity/lengths/last ids.
+  // 正式写入口（push / removeDeadEntities）递增 _entityVersion；测试直接改写同长度数组时
+  // 由长度与末元素 id 兜底检测，避免假命中。
+  _entityVersion = 0
+  private _allTanksView: {
+    cache: Tank[]
+    player: Tank | null
+    player2: Tank | null
+    tanks: Tank[]
+    allies: Tank[]
+    version: number
+    tanksLen: number
+    alliesLen: number
+    tankHead: Tank | null
+    tankTail: Tank | null
+    allyHead: Tank | null
+    allyTail: Tank | null
+  } | null = null
 
   /**
    * (perf §67) Dirty flag for `removeDeadEntities`. Set to true whenever any
@@ -906,15 +922,17 @@ export class World {
     // relative order, truncate the tail.
     let w: number
     const tanks = this.tanks
+    const tanksBefore = tanks.length
     w = 0
-    for (let r = 0; r < tanks.length; r++) {
+    for (let r = 0; r < tanksBefore; r++) {
       if (tanks[r].alive) tanks[w++] = tanks[r]
     }
     tanks.length = w
 
     const allies = this.allies
+    const alliesBefore = allies.length
     w = 0
-    for (let r = 0; r < allies.length; r++) {
+    for (let r = 0; r < alliesBefore; r++) {
       if (allies[r].alive) allies[w++] = allies[r]
     }
     allies.length = w
@@ -946,23 +964,67 @@ export class World {
       if (popups[r].timer > 0) popups[w++] = popups[r]
     }
     popups.length = w
+
+    // allTanks 派生缓存只关心 tank/allies 组成变化：爆炸/弹丸/道具清理不 bump。
+    if (tanks.length !== tanksBefore || allies.length !== alliesBefore) this._entityVersion++
   }
 
   // ---- Queries ----
 
   get allTanks(): Tank[] {
-    // Reuse buffer — avoids creating a new array every call (called ~10×/tick).
     // Order: player, player2, allied guards, then enemy tanks.
-    const buf = this._allTanksBuf
-    let i = 0
-    if (this.player) buf[i++] = this.player
-    if (this.player2) buf[i++] = this.player2
+    const p = this.player
+    const p2 = this.player2
     const allies = this.allies
-    for (let a = 0; a < allies.length; a++) buf[i++] = allies[a]
     const tanks = this.tanks
-    for (let t = 0; t < tanks.length; t++) buf[i++] = tanks[t]
-    buf.length = i
+    const tanksLen = tanks.length
+    const alliesLen = allies.length
+    const tankHead = tanksLen > 0 ? tanks[0]! : null
+    const tankTail = tanksLen > 0 ? tanks[tanksLen - 1]! : null
+    const allyHead = alliesLen > 0 ? allies[0]! : null
+    const allyTail = alliesLen > 0 ? allies[alliesLen - 1]! : null
+    const view = this._allTanksView
+    if (
+      view !== null &&
+      view.player === p &&
+      view.player2 === p2 &&
+      view.tanks === tanks &&
+      view.allies === allies &&
+      view.version === this._entityVersion &&
+      view.tanksLen === tanksLen &&
+      view.alliesLen === alliesLen &&
+      view.tankHead === tankHead &&
+      view.tankTail === tankTail &&
+      view.allyHead === allyHead &&
+      view.allyTail === allyTail
+    ) {
+      return view.cache
+    }
+    const buf: Tank[] = []
+    if (p) buf.push(p)
+    if (p2) buf.push(p2)
+    for (let a = 0; a < alliesLen; a++) buf.push(allies[a]!)
+    for (let t = 0; t < tanksLen; t++) buf.push(tanks[t]!)
+    this._allTanksView = {
+      cache: buf,
+      player: p,
+      player2: p2,
+      tanks,
+      allies,
+      version: this._entityVersion,
+      tanksLen,
+      alliesLen,
+      tankHead,
+      tankTail,
+      allyHead,
+      allyTail,
+    }
     return buf
+  }
+
+  /** 快照回档后实体对象被重建（可能复用 id），必须丢弃 allTanks 派生缓存。 */
+  invalidateAllTanksView(): void {
+    this._allTanksView = null
   }
 
   get enemyCount(): number {

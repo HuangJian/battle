@@ -316,6 +316,9 @@ const _pfCooldownExpiry = new Float64Array(PF_N)
 const _pfState = new Int32Array(PF_N)
 /** 硬阻断 mask（仅 `hardBlockedCells` 提供时填充；复用，避免每次分配）。 */
 const _pfHardMask = new Uint8Array(PF_N)
+/** 上一次写入 `_pfHardMask` 的格键（清 bit 用；容量 PF_N，格键唯一）。 */
+const _pfHardCells = new Int32Array(PF_N)
+let _pfHardCount = 0
 let _pfGen = 0
 /** Wrap threshold — `2 * gen + 1` must stay inside Int32. */
 const PF_GEN_MAX = 0x3ffffffe
@@ -419,6 +422,33 @@ function pfPop(): number {
 }
 
 /**
+ * 回溯 cameFrom 重建方向序列：先数长度再一次性分配精确长度、倒序填充，
+ * 避免 `push` 扩容与 `reverse()`（x202 profile：路径重建占 findPath 自耗时约一半）。
+ * 与旧「push + reverse」语义逐位一致。
+ */
+function reconstructPath(
+  goalKey: number,
+  startKey: number,
+  cameFrom: Int32Array,
+  cameDir: Uint8Array,
+): Direction[] {
+  let len = 0
+  let ck = goalKey
+  while (ck !== startKey) {
+    len++
+    ck = cameFrom[ck]
+  }
+  const path: Direction[] = []
+  path.length = len
+  ck = goalKey
+  for (let i = len - 1; i >= 0; i--) {
+    path[i] = STEP_DIR[cameDir[ck]]
+    ck = cameFrom[ck]
+  }
+  return path
+}
+
+/**
  * A* pathfinding: returns the sequence of `Direction`s to move a 2×2-block
  * tank from `from` to `to`, or `null` if no path exists.
  *
@@ -499,15 +529,21 @@ export function findPath(
     const hasBlk = blkCell !== null
 
     // 硬阻断格（开局 controller）：按 2×2 footprint 重叠判定；只在该字段
-    // 提供时付 mask 填充 + 4 lookup 的成本。
+    // 提供时付 mask 填充 + 4 lookup 的成本。清 bit 只清上一次实际写过的格
+    // （_pfHardCells 记录），替代每次 676 字节 fill(0)。
     const hardCells = constraints?.hardBlockedCells
     const hasHard = !!hardCells && hardCells.length > 0
     if (hasHard) {
-      _pfHardMask.fill(0)
+      for (let hi = 0; hi < _pfHardCount; hi++) _pfHardMask[_pfHardCells[hi]!] = 0
+      _pfHardCount = 0
       for (let hi = 0; hi < hardCells!.length; hi++) {
         const hc = hardCells![hi]
         if (hc.col < 0 || hc.col >= GRID || hc.row < 0 || hc.row >= GRID) continue
-        _pfHardMask[hc.row * GRID + hc.col] = 1
+        const hk = hc.row * GRID + hc.col
+        if (_pfHardMask[hk] === 0) {
+          _pfHardMask[hk] = 1
+          _pfHardCells[_pfHardCount++] = hk
+        }
       }
     }
     const brickCost = constraints?.brickCost
@@ -519,6 +555,8 @@ export function findPath(
     const fireIntervalTicks = constraints?.fireIntervalTicks ?? 0
     const marchTicksPerCell = constraints?.marchTicksPerCell ?? 0
     const useFireControl = fireIntervalTicks > 0 && marchTicksPerCell > 0
+    const useNewCostModel =
+      brickStopCost > 0 || !!baseRingCosts || useFireControl || brickCost !== undefined
 
     // Quick reject: start or goal impassable.
     if (!isPassable(tileMap, from.col, from.row, ignoreWater, breakBrick, breakSteel)) return null
@@ -585,14 +623,7 @@ export function findPath(
         if (state[currentKey] === g2c) continue // lazy deletion: skip stale entries
         if (currentKey === goalKey) {
           // Reconstruct path by walking cameFrom back to the start.
-          const path: Direction[] = []
-          let ck = currentKey
-          while (ck !== startKey) {
-            path.push(STEP_DIR[cameDir[ck]])
-            ck = cameFrom[ck]
-          }
-          path.reverse()
-          return path
+          return reconstructPath(currentKey, startKey, cameFrom, cameDir)
         }
 
         state[currentKey] = g2c
@@ -654,14 +685,7 @@ export function findPath(
         if (currentKey < 0) break
         if (state[currentKey] === g2c) continue
         if (currentKey === goalKey) {
-          const path: Direction[] = []
-          let ck = currentKey
-          while (ck !== startKey) {
-            path.push(STEP_DIR[cameDir[ck]])
-            ck = cameFrom[ck]
-          }
-          path.reverse()
-          return path
+          return reconstructPath(currentKey, startKey, cameFrom, cameDir)
         }
 
         state[currentKey] = g2c
@@ -676,35 +700,27 @@ export function findPath(
           // The §130 leading-edge trick does not apply here because the cost
           // depends on all four sub-blocks, not just the new ones.
           if (nc < 0 || nc + 1 >= GRID || nr < 0 || nr + 1 >= GRID) continue
+          // Unrolled 2×2 footprint classification (same boolean outcome/order-independent).
+          const g0 = grid[nr]!
+          const g1 = grid[nr + 1]!
+          const a = g0[nc]!
+          const b = g0[nc + 1]!
+          const c = g1[nc]!
+          const d = g1[nc + 1]!
+          let hasBrick = a === 'brick' || b === 'brick' || c === 'brick' || d === 'brick'
           let blocked = false
-          let hasBrick = false
-          for (let dr = 0; dr <= 1; dr++) {
-            const grow = grid[nr + dr]
-            for (let dc = 0; dc <= 1; dc++) {
-              const type = grow[nc + dc]
-              if (type === 'brick') {
-                hasBrick = true // §3.1: passable, cost = 1 (same as empty)
-                continue
-              }
-              if (type === 'steel' && !breakSteel) {
-                blocked = true
-                break
-              }
-              if (type === 'steel' && breakSteel) {
-                hasBrick = true // s36：可拆钢与砖同等代价
-                continue
-              }
-              if (type === 'base') {
-                blocked = true
-                break
-              }
-              if (type === 'water' && !ignoreWater) {
-                blocked = true
-                break
-              }
-            }
-            if (blocked) break
+          if (a === 'steel' || b === 'steel' || c === 'steel' || d === 'steel') {
+            if (breakSteel) hasBrick = true
+            else blocked = true
           }
+          if (!blocked && (a === 'base' || b === 'base' || c === 'base' || d === 'base'))
+            blocked = true
+          if (
+            !blocked &&
+            !ignoreWater &&
+            (a === 'water' || b === 'water' || c === 'water' || d === 'water')
+          )
+            blocked = true
           if (blocked) continue
           if (hasHard && hardFootprintBlocked(nc, nr)) continue
           // §187: blocked cell (player) — impassable even in breakBrick mode.
@@ -717,8 +733,6 @@ export function findPath(
           // provided), use 3.1 (brick=1=empty) + 3.2 (base ring extra) + 3.3
           // (fire stop + turn cost). When NOT active (PathCarve calls, classic
           // mode), use the old brick=5 behavior — byte-identical to pre-change.
-          const useNewCostModel =
-            brickStopCost > 0 || !!baseRingCosts || useFireControl || brickCost !== undefined
           let cost = 1
           // §nav-cost 3.3(c): firecontrol stop ticks (computed for brick edges
           // when useFireControl is active). Also updated for non-brick edges to

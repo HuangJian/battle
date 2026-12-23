@@ -189,6 +189,9 @@ export class TileMap {
         }
       }
     }
+    // 测试/工具在直接改写 `grid[r][c]` 后调用本函数重建缓存；同步 bump revision，
+    // 让按 revision 失效的派生缓存（laneAhead/defend 等）一并刷新。
+    this.revision++
   }
 
   /** True if the current stage has any water. Water is static during a stage,

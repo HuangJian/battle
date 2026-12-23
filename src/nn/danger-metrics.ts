@@ -236,25 +236,30 @@ export function laneOccluded(
   pLow: number,
   pHigh: number,
 ): boolean {
+  const grid = tileMap.grid
   if (vertical) {
     if (srcRow < pLow) {
       for (let r = srcRow + 1; r < pLow; r++) {
-        if (TileMap.blocksBullet(tileMap.get(srcCol, r))) return true
+        const t = r < 0 || r >= GRID || srcCol < 0 || srcCol >= GRID ? 'steel' : grid[r]![srcCol]!
+        if (t === 'brick' || t === 'steel' || t === 'base') return true
       }
     } else {
       for (let r = srcRow - 1; r > pHigh; r--) {
-        if (TileMap.blocksBullet(tileMap.get(srcCol, r))) return true
+        const t = r < 0 || r >= GRID || srcCol < 0 || srcCol >= GRID ? 'steel' : grid[r]![srcCol]!
+        if (t === 'brick' || t === 'steel' || t === 'base') return true
       }
     }
     return false
   }
   if (srcCol < pLow) {
     for (let c = srcCol + 1; c < pLow; c++) {
-      if (TileMap.blocksBullet(tileMap.get(c, srcRow))) return true
+      const t = srcRow < 0 || srcRow >= GRID || c < 0 || c >= GRID ? 'steel' : grid[srcRow]![c]!
+      if (t === 'brick' || t === 'steel' || t === 'base') return true
     }
   } else {
     for (let c = srcCol - 1; c > pHigh; c--) {
-      if (TileMap.blocksBullet(tileMap.get(c, srcRow))) return true
+      const t = srcRow < 0 || srcRow >= GRID || c < 0 || c >= GRID ? 'steel' : grid[srcRow]![c]!
+      if (t === 'brick' || t === 'steel' || t === 'base') return true
     }
   }
   return false
