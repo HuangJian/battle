@@ -179,20 +179,23 @@ export class HudView {
    * Per-frame HUD sync from world state. Change-guarded throughout — this is
    * the GLOBAL bar only; per-player values are synced by `PlayerHud`.
    */
-  syncWorld(world: World): void {
+  syncWorld(world: World, stageIndexOverride?: number): void {
     if (world.highScore !== this.lastHiScore) {
       this.hiScoreEl.textContent = String(world.highScore).padStart(6, '0')
       this.lastHiScore = world.highScore
     }
-    if (world.stageIndex !== this.lastStage) {
-      this.stageEl.textContent = String(world.stageIndex + 1).padStart(2, '0')
-      this.lastStage = world.stageIndex
+    // Replay playback: display metadata.stage while world.stageIndex keeps the
+    // recorded scoring caliber (course exports run with loadIndex 0).
+    const stageIndex = stageIndexOverride ?? world.stageIndex
+    if (stageIndex !== this.lastStage) {
+      this.stageEl.textContent = String(stageIndex + 1).padStart(2, '0')
+      this.lastStage = stageIndex
       this.lastStageName = '' // force the name to re-render for the new stage
     }
     // Stage name (localized) — re-render when the stage changes OR when the
     // active language changed (the number guard above leaves same-stage
     // language switches untouched, so check the name string too).
-    const stageName = localizedStageName(world.stageIndex)
+    const stageName = localizedStageName(stageIndex)
     if (stageName !== this.lastStageName) {
       this.stageNameEl.textContent = stageName
       this.lastStageName = stageName

@@ -338,6 +338,8 @@ into Bun ≥ 1.5) only — do not introduce ESLint/Prettier/oxfmt/oxlint. Type c
 `package.json` `check` script**, so scripts must always pass the flag or they recurse. The Bun floor is declared as `engines.bun = ">=1.4.4"` in both
 `package.json` files; Bun does not enforce it, so the pre-commit hook does (§5.5).
 
+**Script working directory (AGENTS §5):** run `bun tools/**/*.ts` and `bun run <script>` from the repository root. Running from a subdirectory does not load the root `bunfig.toml`, so the default AOT preload is missing.
+
 **Bun-native APIs in `tools/` + `tests/`** (2026-10-26 sweep; dashboard did the same earlier):
 `Bun.CryptoHasher` instead of `node:crypto`'s `createHash` (identical digests — verified across
 string/Buffer/multi-update/`copy()`/base64), `Bun.file()`/`Bun.write()` for file IO,
@@ -885,6 +887,7 @@ passes after your change.**
   opportunistically during a bug fix — that is how regressions are born. Spot a cleanup? Note it as a
   follow-up task; do not bundle it.
 - **7.3 Then verify:** the new test passes; `bun run check` green (no type/lint/format regressions).
+- **7.4 Replay-based Rule AI debugging gate (2026-12-23):** before using a replay to judge Rule AI or tune priorities, run `bun tools/replay/verify-replay.ts <file.replay> --verbose`. A result other than `OK`, or `hash != ok`, means DESYNC: the playback world is open-loop (recorded inputs drive a diverged world), so never tune hunt / pickup / fire from it. Fix the replay path first (`parseReplayFile`, `reconcileSnapshotStage`, `InputRecorder`, `OpeningOverride`, `initialSnapshot`). Any change touching those paths must keep hash-chained course replay parity (`tests/replay-file.test.ts` and `tests/export-eval-game-replay.test.ts`). Incident: `hard-s34-clear-l2-t108-seed43895740.replay` — rewriting `initialSnapshot.stageIndex` 0→33 desynced at t700; all three reported Rule AI symptoms were playback artifacts, and `OpeningOverride` without `peek*` let recording perturb the run (clear@6501 vs real gameover@6241). Full workflow: `docs/rule-ai-debugging-methodology.md` §0.5; decision record: `docs/rule-ai-decisions.md` §「hard-s34 replay 三问题 = 回放 DESYNC」.
 
 ---
 

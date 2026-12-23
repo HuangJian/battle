@@ -72,7 +72,7 @@ plan 与 MANIFEST 冲突 ⇒ MANIFEST 赢，先记进 DECISIONS 再动手。`doc
 - **提交走消息文件** `git commit -F tmp/<ascii-file>`，提交后核对（recipe → details §5.7）。
 - **未跟踪的 `*.md` 不得 `git add`**（禁 `add -A`/`add .`；→ details §5.8）。
 - **长任务不 sleep 等待**：后台跑 + 干别的活（等法 → details §5.13）。
-- **TS 脚本一律在仓库根目录执行**：`bun tools/**/*.ts`、`bun run <script>` 都从根目录跑；子目录执行不加载 bunfig ⇒ 没有默认 AOT preload。
+- **TS 脚本一律在仓库根目录执行**：`bun tools/**/*.ts`、`bun run <script>` 都从根目录跑（→ details §5.1）。
 
 ### Language & tooling
 
@@ -115,6 +115,7 @@ bun run dashboard     # 控制台 :8900（子项目门禁命令 → details §5.
 
 **没写失败测试就不算修好**：① `tests/` 里写最小确定性失败用例（固定 seed、无 `Math.random()`/墙钟；codec 用独立重实现），并在未改动代码上确认红 →
 ② 只做让它转绿的最小改动（顺手重构另开任务）→ ③ 新用例绿且 `bun run check` 绿。
+- **录像问题先验回放**：调 Rule AI 前先跑 `verify-replay`；DESYNC ⇒ 先修回放，勿调 AI（→ details §7.4）。
 
 ## 8. Testing Conventions
 

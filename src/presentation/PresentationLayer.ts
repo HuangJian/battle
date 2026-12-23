@@ -459,8 +459,8 @@ export class PresentationLayer {
    * repaint can be skipped (on-demand) without freezing the HUD. Cheap and
    * internally guarded against redundant DOM writes.
    */
-  updateUI(world: World): void {
-    this.ui.update(world)
+  updateUI(world: World, stageIndexOverride?: number): void {
+    this.ui.update(world, stageIndexOverride)
   }
 
   /**

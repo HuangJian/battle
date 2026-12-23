@@ -25,6 +25,7 @@ import { nearestPickup } from '../../src/ai/rule/goals/goal-pickup'
 import { Navigation, planPath } from '../../src/ai/rule/nav/navigation'
 import { shootClassAt } from '../../src/ai/rule/predict/lead'
 import { frontIsBrick, stepStatus } from '../../src/ai/rule/core/grid'
+import { appendProtectedBreakCells, isProtectedSteelCell } from '../../src/ai/rule/core/breakable'
 import { GoalController } from '../../src/ai/rule'
 import { GOAL_HUNT, GOAL_PICKUP } from '../../src/ai/rule/types'
 import { DIR_VECTORS } from '../../src/utils/direction'
@@ -111,8 +112,8 @@ describe('s36 ① 可拆钢与保护壁', () => {
       w.tileMap.grid[10]![c] = 'steel'
       w.tileMap.grid[11]![c] = 'steel'
     }
-    // 每条车道南端各放一块最南钢（保护，确保上面的横墙不是最南组件）。
-    for (const c of [0, 1, 8, 9, 24, 25]) {
+    // 三条纵向路（西 0..1 / 中 12..13 / 东 24..25）南端各放一块最南钢（保护）。
+    for (const c of [0, 1, 12, 13, 24, 25]) {
       w.tileMap.grid[24]![c] = 'steel'
       w.tileMap.grid[25]![c] = 'steel'
     }
@@ -151,25 +152,24 @@ describe('s36 ① 可拆钢与保护壁', () => {
     expect(res.path).not.toBeNull()
   })
 
-  it('三车道最南钢保护：最南组件不可拆；同车道上方非最南钢仍可拆', () => {
+  it('三车道最南钢保护：只保护该路从南向北第一行 steel，不做连通性扩张', () => {
     const w = makeWorld(3602)
     const p = w.player!
     p.bulletPower = 3
-    // 左车道：上方孤立钢 (1,15) 非最南；南端钢块 (0-1,24-25) 与竖柱 (6,20-25) 都接最南行 ⇒ 保护。
+    // 西边路 cols 0..1：上方孤立钢 (1,15) 非最南；南端块 cols0-1 rows24-25。
     w.tileMap.grid[15]![1] = 'steel'
     for (const r of [24, 25]) {
       w.tileMap.grid[r]![0] = 'steel'
       w.tileMap.grid[r]![1] = 'steel'
     }
-    for (let r = 20; r <= 25; r++) w.tileMap.grid[r]![6] = 'steel'
-    // 中车道：上方孤立钢 (8-9,10) 非最南；南端 (8-9,24-25) 保护。
-    w.tileMap.grid[10]![8] = 'steel'
-    w.tileMap.grid[10]![9] = 'steel'
+    // 中路 cols 12..13：上方孤立钢 (12-13,10) 非最南；南端块 rows24-25。
+    w.tileMap.grid[10]![12] = 'steel'
+    w.tileMap.grid[10]![13] = 'steel'
     for (const r of [24, 25]) {
-      w.tileMap.grid[r]![8] = 'steel'
-      w.tileMap.grid[r]![9] = 'steel'
+      w.tileMap.grid[r]![12] = 'steel'
+      w.tileMap.grid[r]![13] = 'steel'
     }
-    // 右车道：上方孤立钢 (24,15) 非最南；南端 (24-25,24-25) 保护。
+    // 东边路 cols 24..25：上方孤立钢 (24,15) 非最南；南端块 rows24-25。
     w.tileMap.grid[15]![24] = 'steel'
     for (const r of [24, 25]) {
       w.tileMap.grid[r]![24] = 'steel'
@@ -177,27 +177,73 @@ describe('s36 ① 可拆钢与保护壁', () => {
     }
     w.tileMap.rebuildBaseCache()
 
-    // 最南钢 = blocked / hard。
-    expect(shootClassAt(w, 0, 24 * CELL, 'right')).toBe('blocked')
-    expect(stepStatus(w, { ...p, x: 0, y: 22 * CELL } as Tank, 'down')).toBe('hard')
-    expect(stepStatus(w, { ...p, x: 8 * CELL, y: 22 * CELL } as Tank, 'down')).toBe('hard')
-    expect(stepStatus(w, { ...p, x: 24 * CELL, y: 22 * CELL } as Tank, 'down')).toBe('hard')
-    // 与最南钢连通的竖柱也受保护。
-    expect(stepStatus(w, { ...p, x: 6 * CELL, y: 18 * CELL } as Tank, 'down')).toBe('hard')
+    // 最南一行 row25 protected。
+    expect(isProtectedSteelCell(w, 0, 25)).toBe(true)
+    expect(isProtectedSteelCell(w, 1, 25)).toBe(true)
+    expect(isProtectedSteelCell(w, 12, 25)).toBe(true)
+    expect(isProtectedSteelCell(w, 13, 25)).toBe(true)
+    expect(isProtectedSteelCell(w, 24, 25)).toBe(true)
+    expect(isProtectedSteelCell(w, 25, 25)).toBe(true)
+    // 同一块上方 row24 不连通扩张，且上方孤立钢仍可拆。
+    expect(isProtectedSteelCell(w, 0, 24)).toBe(false)
+    expect(isProtectedSteelCell(w, 12, 24)).toBe(false)
+    expect(isProtectedSteelCell(w, 24, 24)).toBe(false)
+    expect(isProtectedSteelCell(w, 1, 15)).toBe(false)
+    expect(isProtectedSteelCell(w, 12, 10)).toBe(false)
+    expect(isProtectedSteelCell(w, 24, 15)).toBe(false)
+
+    // 最南行 = blocked / hard；同一块上方 row24 仍可拆（brick/carve）。
+    expect(shootClassAt(w, 0, 25 * CELL + 8, 'right', p)).toBe('blocked')
+    expect(shootClassAt(w, 0, 24 * CELL + 8, 'right', p)).toBe('carve')
+    expect(stepStatus(w, { ...p, x: 0, y: 23 * CELL } as Tank, 'down')).toBe('hard')
+    expect(stepStatus(w, { ...p, x: 12 * CELL, y: 23 * CELL } as Tank, 'down')).toBe('hard')
+    expect(stepStatus(w, { ...p, x: 24 * CELL, y: 23 * CELL } as Tank, 'down')).toBe('hard')
+    expect(stepStatus(w, { ...p, x: 0, y: 22 * CELL } as Tank, 'down')).toBe('brick')
     // 上方孤立钢仍可拆。
-    expect(shootClassAt(w, 0, 15 * CELL, 'right')).toBe('carve')
-    expect(stepStatus(w, { ...p, x: 0, y: 13 * CELL } as Tank, 'down')).toBe('brick')
-    expect(stepStatus(w, { ...p, x: 8 * CELL, y: 8 * CELL } as Tank, 'down')).toBe('brick')
     expect(stepStatus(w, { ...p, x: 24 * CELL, y: 13 * CELL } as Tank, 'down')).toBe('brick')
 
-    // 目标格被保护钢足迹顶住 ⇒ A* 不可达（不能靠拆最南钢直达）。
-    const r = planPath(
-      w,
-      { from: { col: 0, row: 10 }, to: { col: 0, row: 23 }, mode: 'normal' },
-      {},
-      p,
-    )
-    expect(r.cost).toBe(Infinity)
+    // A* 硬障碍表只收最南一行，不含同块上方 row24。
+    const hard: Array<{ col: number; row: number }> = []
+    appendProtectedBreakCells(w, p, hard)
+    for (const c of [0, 1, 12, 13, 24, 25]) {
+      expect(hard.some((x) => x.col === c && x.row === 25)).toBe(true)
+      expect(hard.some((x) => x.col === c && x.row === 24)).toBe(false)
+    }
+  })
+
+  it('Checkers 左下阶梯：只保护西边路 cols0..1 最南一行 steel；不按对角连通扩张', () => {
+    const w = makeWorld(3604)
+    const p = w.player!
+    p.bulletPower = 2
+    // Checkers 快照：左下块 A (0..1,20..21)，对角块 B (2..3,22..23)，上方孤立钢 (6,10)。
+    for (const r of [20, 21]) {
+      w.tileMap.grid[r]![0] = 'steel'
+      w.tileMap.grid[r]![1] = 'steel'
+    }
+    for (const r of [22, 23]) {
+      w.tileMap.grid[r]![2] = 'steel'
+      w.tileMap.grid[r]![3] = 'steel'
+    }
+    w.tileMap.grid[10]![6] = 'steel'
+    w.tileMap.rebuildBaseCache()
+
+    // 西边路 cols0..1 从南向北第一行 steel = row21（只此一行受保护）。
+    expect(isProtectedSteelCell(w, 0, 21)).toBe(true)
+    expect(isProtectedSteelCell(w, 1, 21)).toBe(true)
+    // 同块上方 row20 不算最南端，不扩张。
+    expect(isProtectedSteelCell(w, 0, 20)).toBe(false)
+    expect(isProtectedSteelCell(w, 1, 20)).toBe(false)
+    // 对角块 B 在 cols2..3，不属于西边路；上方孤立钢也不受保护。
+    expect(isProtectedSteelCell(w, 2, 22)).toBe(false)
+    expect(isProtectedSteelCell(w, 3, 23)).toBe(false)
+    expect(isProtectedSteelCell(w, 6, 10)).toBe(false)
+
+    // 从下方沿 col0 向上撞 row21 = 硬墙；向它开火 = blocked（不是 carve）。
+    expect(stepStatus(w, { ...p, x: 0, y: 22 * CELL } as Tank, 'up')).toBe('hard')
+    expect(shootClassAt(w, 13, 23 * CELL, 'up', p)).toBe('blocked')
+    // row20 与上方孤立钢仍按砖处理（可拆）。
+    expect(stepStatus(w, { ...p, x: 0, y: 18 * CELL } as Tank, 'down')).toBe('brick')
+    expect(stepStatus(w, { ...p, x: 6 * CELL, y: 8 * CELL } as Tank, 'down')).toBe('brick')
   })
 
   it('中路无钢图：中路（基地两列）下半区砖不可拆；有钢图则可拆', () => {

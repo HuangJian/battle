@@ -256,6 +256,53 @@ describe('Replay file format round-trip', () => {
     expect(levelFactor(stageIndex)).toBeLessThan(100)
     expect(milestones).toBeLessThan(100)
   })
+
+  it('does not rewrite stageIndex of a hash-chained replay (course export playback parity)', () => {
+    // Regression: --course exports run with loadIndex 0 (scoring caliber) and
+    // metadata.stage = the real course stage. Rewriting initialSnapshot to
+    // metadata.stage changes killScore/milestone drops and the RNG stream, so
+    // playback desyncs at the next tick-hash checkpoint. Hashes are the
+    // recording's determinism contract: the snapshot must stay untouched.
+    const snapshot = makeMinimalSnapshot() // stageIndex: 0
+    const frames = packFrames(SAMPLE_FRAMES)
+    const text = serializeReplayFile({
+      source: 'sim',
+      seed: 43895740,
+      sim: {
+        seed: 43895740,
+        difficulty: 'hard',
+        stageIndex: 33,
+        stageName: 'Battlement',
+        outcome: 'stage_clear',
+        status: 'clear',
+        maxTicks: 36000,
+      },
+      initialSnapshot: snapshot,
+      frames,
+      totalTicks: 3,
+      metadata: {
+        stage: 33,
+        stageName: 'Battlement',
+        difficulty: 'hard',
+        lives: 2,
+        playerLevel: 1,
+        score: 5400,
+        killCount: 20,
+        enemiesTotal: 20,
+        playTimeMs: 160,
+      },
+      tickHashes: ['deadbeef'],
+      hashInterval: 100,
+    })
+
+    const result = parseReplayFile(text)
+    if ('error' in result) throw new Error(`Parse failed: ${result.error}`)
+    const { replay } = result
+
+    expect(replay.metadata.stage).toBe(33)
+    expect(replay.initialSnapshot.stageIndex).toBe(0)
+    expect(replay.tickHashes).toEqual(['deadbeef'])
+  })
 })
 
 // ============================================================

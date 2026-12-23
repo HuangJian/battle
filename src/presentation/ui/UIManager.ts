@@ -358,9 +358,9 @@ export class UIManager {
   }
 
   /** Update HUD and menu display from world state */
-  update(world: World): void {
+  update(world: World, stageIndexOverride?: number): void {
     // Control Center sidebar — always live (change-guarded internally).
-    this.controlCenter.update(world)
+    this.controlCenter.update(world, stageIndexOverride)
 
     // FPS badge visibility: show while the battle is actually running (or a
     // replay is driving ticks). Static screens hide it — they run a deliberate
@@ -381,7 +381,7 @@ export class UIManager {
     if (this.snapshotBrowser.isOpen()) return
 
     // HUD bar + player side panels (change-guarded internally).
-    this.hud.syncWorld(world)
+    this.hud.syncWorld(world, stageIndexOverride)
     this.playerHud.syncWorld(world)
 
     // Menu state — only update when in menu

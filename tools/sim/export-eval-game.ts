@@ -253,6 +253,28 @@ class OpeningOverride implements InputLike {
     return this.active() ? this.scripted.isFiring() : b
   }
 
+  /**
+   * 只读窥视（InputRecorder 用）：不得触发基座 GoalController 的惰性 refresh。
+   * 缺了下面两个方法时，录制器会回退到 getMoveDirection()/isFiring()，在
+   * Simulation 没读输入的拍（死亡/出生保护）提前刷新决策态，改变后续轨迹
+   * （S34 seed 43895740：带 --replay 得 clear@6501，真实规则局 gameover@6241）。
+   */
+  peekMoveDirection(): Direction | null {
+    const p = this.base as { peekMoveDirection?: () => Direction | null }
+    const b =
+      typeof p.peekMoveDirection === 'function'
+        ? p.peekMoveDirection()
+        : this.base.getMoveDirection()
+    return this.active() ? this.scripted.getMoveDirection() : b
+  }
+
+  peekFiring(): boolean {
+    const p = this.base as { peekFiring?: () => boolean }
+    const b = typeof p.peekFiring === 'function' ? p.peekFiring() : this.base.isFiring()
+    if (this.moveOnly) return b
+    return this.active() ? this.scripted.isFiring() : b
+  }
+
   isHolding(): boolean {
     const b = this.base.isHolding?.() ?? false
     return this.active() ? this.scripted.isHolding() : b

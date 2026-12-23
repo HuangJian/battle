@@ -600,7 +600,12 @@ export class LoopController {
   syncUI(): void {
     const probe = this._probe
     if (probe.active) probe.uiT0 = performance.now()
-    this.g.presentation.updateUI(this.g.world)
+    // Replay playback: HUD displays metadata.stage (the real stage identity)
+    // while world.stageIndex stays the recorded scoring caliber.
+    this.g.presentation.updateUI(
+      this.g.world,
+      this.g.playback ? this.g.playback.replay.metadata.stage : undefined,
+    )
     // Live FPS badge (canvas top-right) — follows the EMA every frame.
     this.g.presentation.ui.setFps(this.g.displayFps)
     if (this.g.playback) {

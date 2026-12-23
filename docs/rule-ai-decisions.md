@@ -371,23 +371,42 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 
 - **用户口径**：
   1. 多次 star 增益后可拆钢（`player.bulletPower >= 2`，即 3★/穿钢）时，钢铁与砖墙同等对待，可拆钢开路；例外：
-     - 三车道（左 cols 0..7 / 中 cols 8..17 / 右 cols 18..25）最南边的钢铁不能拆（每条车道最南 steel 行及与之 4 连通的整个 steel 组件受保护）；
+     - 边路（地图东西两侧纵向路：西 cols 0..1 / 东 cols 24..25）与中路（基地两列 cols 12..13）最南端的钢铁不能拆：该纵向路从南（row 25）向北扫，第一行遇到的 steel 格受保护；不做连通性扩张（2026-12-23 用户澄清）；
      - 中路无钢图（基地两列 12/13 从顶到基地行之前无钢）时，中路（基地两列）下半区（row ≥ 13）的砖墙不能拆。
   2. 当 player 满血（`hp >= maxHp`）时，不捡 repair 道具（不主动绕路；最短路径 detour ≤ 0 的顺路经过保留）。
   3. 寻路时把 guard 道具召唤的己方守卫（`allegiance='ally'`、非诱饵、非自身）2×2 足迹当硬障碍（普通/冰期/noBrick A*）。
   4. 冰期必捡：任意地点 `freeze`；玩家中心 10 格内 `tank` / `star`；冰期最后 3 秒（`freezeTimer <= 3000ms`）地图上 `bomb/fence/emp/shield/tank/star/guard/frenzy/rewind/sacrifice` 都需要立即捡；去捡时可顺路开火（PICKUP 不哑火）。
   5. 清场 bonus time（`enemiesRemaining <= 0 && pickupWindowEntered`）拾取优先级：`tank ≥ star > guard ≥ frenzy > rewind > sacrifice > others`；同级取近。
 - **实现**：
-  - `core/breakable.ts`：`canBreakSteel`、`isProtectedSteelCell`（三车道最南 steel 4 连通组件）、`isProtectedBrickCell`（中路无钢图 + 基地两列下半区，仅在可拆钢模式下生效）、`isCarveableCell`、`appendProtectedBreakCells`。
+  - `core/breakable.ts`：`canBreakSteel`、`isProtectedSteelCell`（边路/中路最南第一行 steel，字面列范围、不做连通性扩张）、`isProtectedBrickCell`（中路无钢图 + 基地两列下半区，仅在可拆钢模式下生效）、`isCarveableCell`、`appendProtectedBreakCells`。
   - `utils/grid-search.ts` / `utils/pathfind.ts`：`isPassable` / `findPath` 增 `breakSteel`（与砖同代价穿越，受保护格由 `hardBlockedCells` 硬阻断）。
   - `core/grid.ts` / `nav/motion.ts` / `exec/drive.ts` / `predict/lead.ts` / `predict/stance-eval.ts` / `exec/fire-control.ts`：`stepStatus`、`frontIsBrick`、carve、`shootClassAt`、`firstFireBandBlock`、`breachWorthwhile`、`laneUse/laneWalkDist/stanceCandidateScore/freezeCarveShotFrom` 全链路统一「可拆钢 = 砖，受保护砖/钢 = 硬墙」。
   - `nav/navigation.ts`：`appendAllyGuardCells` 将己方守卫足迹并入 `hardBlockedCells`；普通 / freeze / noBrick 三条路径都避开守卫，诱饵不算。
   - `goals/pickup-policy.ts`：`pickupAllowedForTank`（满血 repair）、`BONUS_PICKUP_RANK/bonusPickupRank`、`enemyBaseKillTicks` 迁入（`goal-pickup.ts` 再导出保持旧 import）；`goals/goal-pickup.ts` 各拾取入口过滤满血 repair + `bonusPickup`。
   - `goals/freeze-goals.ts`：`isFreezeMandatoryPickup`（10 格内 tank/star、最后 3 秒列表）；`planFreezeGoals` 与 `freezeAllHuntGoals` 两条冰期编排均接入必捡，沿用 s34-t98 基地竞速安全门（`route * ROUTE_TICKS_PER_CELL >= enemyBaseKillTicks` 则让位守家，freeze 本身不受限）；`goal-planner.ts` bonus 分支改用 `bonusPickup`（bonus 档位优先于 freeze 强制拾取）。
   - `exec/fire-control.ts`：`opportunisticFire` 补冰期冻结目标精确命中解顺路枪（不改向、不停步）。
-- **回归**：`tests/nn/rule-ai-s36-rules.test.ts` 10 条（9 条规则 + 顺路开火）；更新旧契约测试：`tests/nn/goal-freeze.test.ts`（freeze 必捡覆盖旧开关；star 10 格内必捡，combat/detour 契约改用非必捡 `shield`）、`tests/nn/auto-goal.test.ts`（满血 repair off-path 不捡；顺路门用例改残血）、`tests/pickup-crit-base-gate.test.ts`（repair 用例改残血）。`tests/nn/rule-ai` 53 文件 374 pass；`bun run build` 绿；`bun run check` 3604 pass / 9 skip / 6 fail（6 条均为既有无关失败：5 条 super-item/guard UI + 1 条 5000 分掉落）。
+- **回归**：`tests/nn/rule-ai-s36-rules.test.ts` 11 条（9 条规则 + 顺路开火 + 2026-12-23 字面边路/最南钢口径）；更新旧契约测试：`tests/nn/goal-freeze.test.ts`（freeze 必捡覆盖旧开关；star 10 格内必捡，combat/detour 契约改用非必捡 `shield`）、`tests/nn/auto-goal.test.ts`（满血 repair off-path 不捡；顺路门用例改残血）、`tests/pickup-crit-base-gate.test.ts`（repair 用例改残血）。`tests/nn/rule-ai` 53 文件 374 pass；`bun run build` 绿；`bun run check` 3604 pass / 9 skip / 6 fail（6 条均为既有无关失败：5 条 super-item/guard UI + 1 条 5000 分掉落）。
 - **满池与归因**（2100 局 `--seed0 43895720`，基线 `tmp/rule-hard-s28-final.jsonl` 1863）：
   - 最终口径 `tmp/rule-hard-s36m.jsonl`（与 `s36i`/`s36e` 同分 1858）= **1858/2100**（翻转 29 负 / 24 胜，净 −5；gameover 242，avgTicks 5103，clean600 1486）；commit 前用当前工作区复跑前 70 局与 `s36m` **逐字节一致**，确认读数对应本代码。**未达到「至少不倒退」**（用户已明确接受临时胜率倒退）。
   - 分项消融：关闭规则④（`tmp/rule-hard-s36g.jsonl`）**1864**（+1 vs 基线）；关闭规则⑦/⑧（`tmp/rule-hard-s36j.jsonl`）1859；关闭规则⑤ / ①②③ 均 1858；关闭 frozen 顺路枪 / 加 freeze-remaining 门均 1858（逐字节同）。⇒ −5 全部来自规则④「满血不绕路捡 repair」移除旧 `nearestPickup` 8 格 repair 绕路后的确定性轨迹漂移；on-path detour≤0 例外已把 strict 1855 拉回 +3。已试否决：on-way detour≤6 1854、基地竞速 ×2 1856、纯规则⑦/⑧（无竞速门）1851、freeze-remaining 门 1858、frozen 顺路枪 1858。
   - 结论：按用户口径保留规则④；若必须满池 ≥1863，需放宽规则④（允许满血 repair 作主拾取目标）或另做独立 Rule AI 调优，不混入本次规则实现。
 - **freeze 门禁与守卫分控（2026-12-23 补充）**：提交预检发现 freeze gate 红于 `chaos idx28 seed17`——该局道具召唤的守卫（id 453）由 Rule AI 驾驶（c7c3d5aa 起），被本批规则（尤其冰期必捡）改变决策。逐组消融定位到 `goals/freeze-goals.ts`+`pickup-policy` 组合，并确认守卫大脑随玩家控制器分流后签名逐字节回到 `e963eb04` 纪元。按用户口径「God AI 局，召唤守卫使用 God AI 控制；Rule AI 局……缺省使用 Rule AI」实现分控（详见 DECISIONS §2026-12-23-guard-brain-follows-player），随后走新纪元三件套重钉 golden。
+- **edge-steel-broken.replay 修复（2026-12-23，用户澄清字面口径）**：不用连通性！「边路」= 地图东西两侧纵向路（西 cols0..1 / 东 cols24..25），「中路」= 基地两列（cols12..13），「最南端」= 该纵向路从南（row25）向北扫到的第一行 steel；仅保护这一行 steel 格（同块上方格、对角钢块都不并入）。旧实现把车道按三等分（左 cols0..7）并保护最南 4 连通组件，漏掉 Checkers 西边路 `(0..1,20..21)`（用户报第 189 tick 被拆）。修：`core/breakable.ts` 三条纵向路改为字面列范围（0..1 / 12..13 / 24..25），`isProtectedSteelCell`/`appendProtectedBreakCells` 只取各 lane 最南一行，删除 BFS/连通逻辑；中路无钢图下半区砖保护不变。回归 `tests/nn/rule-ai-s36-rules.test.ts` 更新 2 条（三车道最南一行且不扩张；Checkers 左下阶梯只保护西边路 row21、对角块 cols2..3 与同块 row20 均不保护），对旧实现红。回放快照接管（`RuleAIInput` 闭环）：旧代码 t=180/220 拆 `(0..1,21)/(0..1,20)`；改后不碰西边路，拆非边路可拆钢 `(3,23)/(3,22)`，`stageclear t=5156 kills=60/60 base=120 lives=7`（原回放 `gameover`）。满池 2100：1858/2100（与 s36m 基线 1858 持平，flips 0 负/0 正；`tmp/rule-hard-s36-literal.jsonl`）；`bun run build` 绿；`bun run check` 3609 pass / 9 skip / 6 fail（6 条既有无关失败）。
+
+### hard-s34 replay 三问题 = 回放 DESYNC（2026-12-23）
+
+**来源**：`reports/replays/hard-s34-clear-l2-t108-seed43895740.replay`（stage 33 Battlement / hard / seed 43895740 / 录制 `stage_clear` 6501 ticks kills=20）。用户指认三处：t3317 敌车贴基地且玩家两格内却不追杀；t3452 旁一格有 EMP 却不捡；t3606 后乱开火不打敌车。
+
+**结论**：三处都是 **replay 播放失步**（播放世界 ≠ 录制世界），不是 Rule AI 的 hunt/pickup/fire 缺陷。不据此改 Rule AI 优先级（方法论 §2：只对真实世界状态调参）。
+
+**根因①（播放改写计分 stageIndex）**：`src/replay/file.ts::reconcileSnapshotStage` 把 `initialSnapshot.stageIndex` 从 0 改成 `metadata.stage`（33）。`--course` 导出故意用 `loadStageData(stage, 0)`（避免 `killScore` 的 `1.05^(stageIndex+1)` 缩放），改写后播放世界在 t700 起 hash 失步（`verify-replay`: `hash mismatch@t700 window [600,700)`，播放终局 gameover@4500 vs 录制 clear@6501）；t2570 播放世界多出 `decoy id454@17,15`，t3317 播放世界出现 `fast@11,21` 贴基地、玩家 `(13,19)`，t3452 存在 `emp@21,18`——对应用户看到的三处场景。
+- 修：有 `tickHashes` 的回放 **永不改写** snapshot（哈希链是确定性契约）；legacy 无哈希回放保留原 reconcile 兼容。HUD/侧栏改在播放期显示 `metadata.stage`（`GameLoop.syncUI` → `PresentationLayer.updateUI` → `UIManager.update` → `HudView.syncWorld`/`ControlCenter.update` 增可选 `stageIndexOverride`），`world.stageIndex` 继续承载计分口径。
+
+**根因②（录制器扰动 Rule AI 轨迹）**：`tools/sim/export-eval-game.ts::OpeningOverride` 未暴露 `peekMoveDirection/peekFiring`，`InputRecorder.recordFrame` 回退调用 `getMoveDirection()/isFiring()`，在 Simulation 不读输入的拍（死亡/出生保护）触发 `RuleAIInput`/`GoalController` 提前 refresh，改变后续决策：同一局带 `--replay` 得 `stage_clear@6501 kills=20 lives=2`，不带 replay 真实规则局为 `gameover@6241 kills=15 lives=0`（与满池 id733 基线一致）。
+- 修：`OpeningOverride` 增加只读 `peekMoveDirection/peekFiring`（委托基座 peek，缺省回退旧行为；opening/moveOnly 分支与 get 同语义）。
+
+**验收**：
+- `verify-replay` 用户原录像：`OK`，`stageclear @6501/6501`，`hash=ok`；新 `export-eval-game --replay` 录像：`gameover @6241`，`hash=ok`，与无 replay 运行一致。
+- 有效播放世界：t3317 `player(13,17)` / `armor@23,14`（不在基地旁、不在两格内）；t3452 场上无道具；t3606 `firing=false`。真实无 replay 规则局：t3317 `player(14,12)` / 敌 `(25,16),(23,17)`；t3452 道具仅 `fence@23,5`、`repair@9,19`（无 EMP）；t3606 `firing=false`。
+- 回归：`tests/replay-file.test.ts` 新增「哈希链回放不改写 stageIndex」（先红后绿）；`tests/export-eval-game-replay.test.ts` 新增「rule 策略录制不改变轨迹」（修复前 kills 7 vs 6 红，修复后绿）与「course 导出 rule replay：端到端回放 tickHashes 全对且终局一致」。回放相关 7 文件 65 pass；`bun run build` 绿；`bun run check` 3611 pass / 9 skip / 6 fail（6 条既有无关失败：super-item/guard/rewind/5000 分掉落）。**未修改任何 Rule AI 文件，未 commit/push**。
+- **防重犯入口（2026-12-23 追加）**：`docs/rule-ai-debugging-methodology.md §0.5` 新增回放可信度硬门（先 `verify-replay`，DESYNC 禁止据此调 AI）；`AGENTS.md §7` 加一行强制入口；`docs/agents.details.md §7.4` 记录完整预防规程。

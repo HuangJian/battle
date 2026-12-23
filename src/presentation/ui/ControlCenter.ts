@@ -1,6 +1,7 @@
 import type { World } from '../../game/World'
 import type { QualityMode } from '../../types'
 import { THEME_DEFINITIONS } from '../../config/theme'
+import { localizedStageName } from '../../config/stages'
 import { QUALITY_MODES } from '../../config/quality'
 import { i18n, t, localizeRoot } from '../../i18n'
 import { probeGameHref } from '../../probe/query'
@@ -420,7 +421,7 @@ export class ControlCenter {
    * Also auto-pauses the game when any CC button is clicked during play,
    * and disables the Save button when not in a gameplay state.
    */
-  update(world: World): void {
+  update(world: World, stageIndexOverride?: number): void {
     if (!this.callbacks) return
 
     // Enable / disable the save button based on game state.
@@ -453,11 +454,12 @@ export class ControlCenter {
 
     const diffName = t(`difficulty.${world.difficultyKey}`) || world.difficulty.name
     const inRun = world.state !== 'menu' && world.state !== 'victory'
+    const stageIndex = stageIndexOverride ?? world.stageIndex
     const gameplayText = inRun
       ? t('cc.gameplay.inRun', {
           difficulty: diffName,
-          n: String(world.stageIndex + 1).padStart(2, '0'),
-          name: world.currentStageName,
+          n: String(stageIndex + 1).padStart(2, '0'),
+          name: localizedStageName(stageIndex),
         })
       : t('cc.gameplay.menu', {
           difficulty: diffName,

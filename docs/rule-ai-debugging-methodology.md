@@ -23,6 +23,21 @@
 
 ---
 
+## 0.5 回放可信度硬门（2026-12-23 事故后必读）
+
+**凡根据 replay 判断 Rule AI 行为或调优先级，先验回放，再读世界。**
+
+```bash
+bun tools/replay/verify-replay.ts <file.replay> --verbose
+```
+
+- 输出必须 `OK` 且 `hash=ok`。非 `OK`、`hash=mismatch@...` 或终局与录制不一致 = **DESYNC**。
+- DESYNC ⇒ 播放世界是 open-loop 重放：输入来自录制，但世界已经分叉。**禁止**用播放世界里的敌车/道具/开火状态判断 Rule AI，**禁止**据此改 hunt / pickup / fire 优先级；先修回放本身（`parseReplayFile` / `reconcileSnapshotStage` / `InputRecorder` / `OpeningOverride` / `initialSnapshot`）。
+- 任何改动触及初始 snapshot、`stageIndex`、录制器或输入包装器，必须跑端到端回归：`tests/replay-file.test.ts`（哈希链回放不改写 `stageIndex`）与 `tests/export-eval-game-replay.test.ts`（`--course` rule replay 录制不改变轨迹，且回放 `tickHashes`/终局一致）。
+- 事故：`hard-s34-clear-l2-t108-seed43895740.replay`（stage 33 / hard / seed 43895740）。`reconcileSnapshotStage` 把课程导出回放的 `initialSnapshot.stageIndex` 0→33，播放从 t700 起 hash 失步；播放世界 t3317 出现贴基地敌车、t3452 出现 EMP，t3606 后像乱开火——三处均为 DESYNC 假象，真实 Rule AI 无此问题。另 `OpeningOverride` 缺只读 `peek*` 使录制器扰动轨迹（带 `--replay` clear@6501 vs 真实 gameover@6241）。详见 `docs/rule-ai-decisions.md` §「hard-s34 replay 三问题 = 回放 DESYNC」。
+
+---
+
 ## 1. 先建立四条基线（动手前）
 
 0. **先读满池账本 `tmp/rule-ai-pool-history.md`**（2026-12-20 用户口径）：每次接到新的 Rule AI 优化任务，先读它了解**当前基线**（最近一次已提交版本的 2100 局胜局数/胜率与对应 jsonl 路径）和**过往进展**（各次 commit 的胜率变化、翻转数、已试过/否决的方向），用于设计本次优化与判断效果；不要只凭记忆或旧会话猜基线。
