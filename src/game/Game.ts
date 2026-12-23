@@ -205,6 +205,16 @@ export class Game {
     this.presentation.ui.onSpectateTakeover = () => this.takeOverFromSpectate()
     // HUD "P Resume" keychip — mouse equivalent of the keyboard pause toggle.
     this.presentation.ui.onResumeClick = () => this.resumeFromPause()
+    // End-screen key-cap hints (Alt+R / Enter) — same action as the keys,
+    // guarded to the two states where those hints are shown.
+    this.presentation.ui.onEndScreenConfirm = () => {
+      if (this.world.state === 'gameover' || this.world.state === 'victory') {
+        this.resetToMenu()
+        // 结算界面是 0-loop 事件驱动：改完状态必须手动重绘一次静态界面，
+        // 否则面板还停在 VICTORY / GAME OVER（键盘路径由 onStaticKey 兜底）。
+        this.refreshStaticScreen()
+      }
+    }
     // Duel bonus settles only once its medal animation has finished.
     this.presentation.ui.onDuelBonusSettled = () => this.world.settleDuelBonus()
 

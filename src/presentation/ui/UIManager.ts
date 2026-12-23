@@ -60,6 +60,11 @@ export class UIManager {
   onReplayTakeover: (() => void) | null = null
   /** Callback for the HUD "P Resume" keychip (set by Game). */
   onResumeClick: (() => void) | null = null
+  /**
+   * Mouse handler for the end-screen key-cap hints (Alt+R / Enter → confirm).
+   * Set by Game; routed from OverlayManager.onScreenAction.
+   */
+  onEndScreenConfirm: (() => void) | null = null
   /** Callback when the duel-bonus medal finishes and the bonus should settle. */
   onDuelBonusSettled: ((winner: 1 | 2, amount: number) => void) | null = null
 
@@ -144,6 +149,11 @@ export class UIManager {
 
     // Game-state overlay screens
     this.overlays = new OverlayManager(this.createElement.bind(this))
+    // Key-cap hints on pause / game-over / victory: click mirrors the shortcut.
+    this.overlays.onScreenAction = (action) => {
+      if (action === 'resume') this.onResumeClick?.()
+      else this.onEndScreenConfirm?.()
+    }
 
     this.overlay.appendChild(this.menu.el)
     this.overlay.appendChild(this.overlays.pauseScreen)
@@ -326,7 +336,9 @@ export class UIManager {
     }
 
     // Show/hide HUD + player side panels based on state (both hide together).
-    const chromeVisible = !(screen === 'menu' || screen === 'victory')
+    // Only the start menu hides them: 通关/失败/暂停界面保留完整 HUD 与
+    // 两侧 player面板，玩家能对照最终比分与残机。
+    const chromeVisible = screen !== 'menu'
     this.hud.setVisible(chromeVisible)
     this.playerHud.setVisible(chromeVisible)
 

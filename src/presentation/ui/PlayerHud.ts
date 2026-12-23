@@ -376,7 +376,12 @@ export class PlayerHud {
   syncWorld(world: World): void {
     // Scores roll toward their pools; after a duel-bonus medal lands, the
     // winner's panel additionally counts up through exactly the bonus amount.
-    const d1 = this.tickScore('p1', world.score)
+    // On result screens the chase is meaningless (those states are 0-loop and
+    // the overlay shows the final number immediately) — snap so the panel can
+    // never disagree with 「Final Score」.
+    const snap =
+      world.state === 'stageclear' || world.state === 'gameover' || world.state === 'victory'
+    const d1 = snap ? world.score : this.tickScore('p1', world.score)
     if (d1 !== this.displayScore) this.displayScore = d1
     const scoreVal = Math.round(this.displayScore)
     if (scoreVal !== this.lastP1Score) {
@@ -384,7 +389,7 @@ export class PlayerHud {
       this.lastP1Score = scoreVal
     }
 
-    const d2 = this.tickScore('p2', world.score2)
+    const d2 = snap ? world.score2 : this.tickScore('p2', world.score2)
     if (d2 !== this.displayScore2) this.displayScore2 = d2
     const score2Val = Math.round(this.displayScore2)
 

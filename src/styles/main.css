@@ -1416,6 +1416,47 @@ body.theme-modern .ui-menu {
   color: var(--theme-text-primary);
 }
 
+/* Key-cap hint rows: shortcut hints rendered as keyboard keys that are also
+   clickable (pause resume / end-screen confirm), mouse equivalent of the key. */
+.ui-hint-keys {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ui-hint-keys .key-btn {
+  appearance: none;
+  padding: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  /* flex（而非 line-height:0）承载键帽高度——line-height 会继承进 kbd，
+     把键帽文字压成一条 4px 的扁条。 */
+  display: inline-flex;
+  align-items: center;
+}
+.ui-hint-keys .key-btn kbd {
+  transition:
+    background 0.15s,
+    transform 0.15s;
+}
+.ui-hint-keys .key-btn:hover kbd,
+.ui-hint-keys .key-btn:focus-visible kbd {
+  background: var(--theme-button-active);
+}
+.ui-hint-keys .key-btn:active kbd {
+  transform: translateY(1px);
+}
+.ui-hint-keys .key-btn:focus-visible {
+  outline: 2px solid var(--theme-accent-primary);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.key-sep {
+  color: var(--theme-text-muted);
+}
+
 .ui-stage-name {
   font-size: 13px;
   color: var(--theme-text-secondary);
@@ -1426,6 +1467,12 @@ body.theme-modern .ui-menu {
   font-size: 16px;
   color: var(--theme-text-primary);
   font-family: var(--font-mono);
+}
+
+/* Optional second-player score on the victory panel. */
+.ui-score-extra {
+  font-size: 13px;
+  color: var(--theme-text-secondary);
 }
 
 .ui-score-display span {

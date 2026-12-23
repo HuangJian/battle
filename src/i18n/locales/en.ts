@@ -56,13 +56,13 @@ export const en: Catalog = {
 
   // ---- Pause ----
   'pause.title': 'PAUSED',
-  'pause.hint': 'Press P to resume',
+  'pause.hint.action': 'Resume',
   'hud.resume': 'Resume',
   'hud.takeover': '🎮 Take Over',
 
   // ---- Game over ----
   'gameover.title': 'GAME OVER',
-  'gameover.hint': 'Press Alt+R or Enter to return to menu',
+  'gameover.hint.action': 'Return to menu',
 
   // ---- Stage clear ----
   'stageclear.title': 'STAGE CLEAR',
@@ -70,7 +70,12 @@ export const en: Catalog = {
 
   // ---- Victory ----
   'victory.title': 'VICTORY!',
-  'victory.hint': 'Press Alt+R or Enter to play again',
+  'victory.score': '1P',
+  'victory.score2': '2P',
+  'victory.hint.action': 'Play again',
+
+  // Shared connective for key-cap hint rows ("Alt+R or Enter").
+  'hint.or': 'or',
 
   // ---- Recovery (mission failed) ----
   'recovery.title': 'MISSION FAILED',

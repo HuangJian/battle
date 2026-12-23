@@ -52,13 +52,13 @@ export const zh: Catalog = {
 
   // ---- Pause ----
   'pause.title': '已暂停',
-  'pause.hint': '按 P 继续',
+  'pause.hint.action': '继续',
   'hud.resume': '继续',
   'hud.takeover': '🎮 接管',
 
   // ---- Game over ----
   'gameover.title': '游戏结束',
-  'gameover.hint': '按 Alt+R 或 Enter 返回主菜单',
+  'gameover.hint.action': '返回主菜单',
 
   // ---- Stage clear ----
   'stageclear.title': '通关',
@@ -66,7 +66,12 @@ export const zh: Catalog = {
 
   // ---- Victory ----
   'victory.title': '胜利！',
-  'victory.hint': '按 Alt+R 或 Enter 再玩一次',
+  'victory.score': '1P',
+  'victory.score2': '2P',
+  'victory.hint.action': '再玩一次',
+
+  // Shared connective for key-cap hint rows ("Alt+R 或 Enter").
+  'hint.or': '或',
 
   // ---- Recovery (mission failed) ----
   'recovery.title': '任务失败',
