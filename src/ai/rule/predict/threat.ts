@@ -32,7 +32,9 @@ import { LANE_BULLET_TICKS, LANE_CROSS_TICKS } from '../contracts/tuning'
 import type { World } from '../../../game/World'
 import { laneAhead } from '../core/seal'
 import { isBaseBoundBullet } from '../core/base-intercept'
-import { shotSpawnAtX, shotSpawnAtY } from '../core/shot-model'
+import { nextShotSpeed, predictHitTickAt, shotSpawnAtX, shotSpawnAtY } from '../core/shot-model'
+import { baseInLine } from '../core/grid'
+import { OPPOSITE } from '../contracts/tuning'
 
 /** 已飞敌弹的时间对齐窗口（拍）—— A* 每格成本用。 */
 export const THREAT_WINDOW_TICKS = 8
@@ -1243,6 +1245,63 @@ export function closeAlignedDuelEnemy(world: World, player: Tank): Tank | null {
     const gap = gapX + gapY
     if (gap > 3 * CELL || gap >= bestGap) continue
     if (!enemyLaneCoversBox(world, e, player.x, player.y, player.w, player.h)) continue
+    bestGap = gap
+    best = e
+  }
+  return best
+}
+
+/**
+ * 守家站定对枪目标（s34-t87 t4780 用户口径）：单辆非 power 敌车炮口覆盖玩家、
+ * 与玩家垂直方向对齐、车距 ≤ `maxGapCells` 格，且玩家此刻朝它开火有真实（live）命中解。
+ * 满足 ⇒ 玩家应站住对枪/对消（尤其炮弹继续飞会打进自家环墙/基地时），不横向躲闪。
+ * 只读、零分配；没有返回 null。
+ */
+export function alignedDuelShotEnemy(world: World, player: Tank, maxGapCells = 8): Tank | null {
+  let best: Tank | null = null
+  let bestGap = Infinity
+  const pcx = player.x + player.w / 2
+  const pcy = player.y + player.h / 2
+  const bv = nextShotSpeed(world, player)
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const e = tanks[i]!
+    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0 || e.kind === 'power') continue
+    const v = DIR_VECTORS[e.dir]
+    const vertical = v.dx === 0
+    const perp = vertical ? Math.abs(pcx - (e.x + e.w / 2)) : Math.abs(pcy - (e.y + e.h / 2))
+    if (perp >= CELL / 2) continue
+    const gapX = Math.max(0, e.x - (player.x + player.w), player.x - (e.x + e.w))
+    const gapY = Math.max(0, e.y - (player.y + player.h), player.y - (e.y + e.h))
+    const gap = gapX + gapY
+    if (gap > maxGapCells * CELL || gap >= bestGap) continue
+    if (!enemyLaneCoversBox(world, e, player.x, player.y, player.w, player.h)) continue
+    const face = OPPOSITE[e.dir]
+    if (baseInLine(world, player, face)) continue
+    let evx = e.vx
+    let evy = e.vy
+    if (Math.hypot(evx, evy) < 0.05 && e.moving) {
+      evx = v.dx * e.speed
+      evy = v.dy * e.speed
+    }
+    if (
+      predictHitTickAt(
+        world,
+        player.x,
+        player.y,
+        player.w,
+        player.h,
+        bv,
+        e,
+        face,
+        false,
+        0,
+        evx,
+        evy,
+      ) < 0
+    ) {
+      continue
+    }
     bestGap = gap
     best = e
   }

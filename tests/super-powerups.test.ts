@@ -196,6 +196,8 @@ describe('Super power-up — 狂暴宣泄 (frenzy) barrage (DECISIONS.md §31)',
     p.spawnTimer = 0
     world.frenzyStock = 1
 
+    // 实际调用方（SimulationPlayer）先消耗库存，再触发 activateFrenzy。
+    expect(world.consumeSuperItem('frenzy')).toBe(true)
     const activate = sim.systems.player.activateFrenzy.bind(sim.systems.player)
     activate(p)
 

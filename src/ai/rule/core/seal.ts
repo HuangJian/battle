@@ -20,7 +20,7 @@ import { BASE_POS, BULLET, CELL, GRID } from '../../../constants'
 import { DIR_DX, DIR_DY, dirIdx } from '../../../utils/direction'
 import { shotSpawnAtX, shotSpawnAtY } from './shot-model'
 import type { World } from '../../../game/World'
-import type { Tank } from '../../../types'
+import type { Bullet, Tank } from '../../../types'
 import type { Cell } from '../../../utils/grid-search'
 import { isPassable } from '../../../utils/grid-search'
 
@@ -37,6 +37,46 @@ export function isRingCell(col: number, row: number): boolean {
 }
 
 export type LaneHit = 'base' | 'ring' | 'wall' | 'none'
+
+/**
+ * 这发在飞敌弹（不改变方向）若继续飞下去，是否会命中基地或环墙砖。
+ * 用于「站定对枪护环墙/基地」：只躲开打在玩家身上的那一发，却让它飞进环墙 =
+ * 丢了更贵的资产（s34-t87 t4780：东侧 armor 的炮弹穿过去打掉 (14,24) 环墙）。
+ * 与 `laneAhead` 同口径按 6px 弹丸矩形扫格；只读、零分配。
+ */
+export function bulletAheadRingOrBase(world: World, b: Bullet): boolean {
+  const di = dirIdx(b.dir)
+  const dx = DIR_DX[di]!
+  const dy = DIR_DY[di]!
+  if (dx === 0 && dy === 0) return false
+  const grid = world.tileMap.grid
+  if (dy !== 0) {
+    let row = Math.floor(b.y / CELL) + dy
+    const col0 = Math.floor(b.x / CELL)
+    const col1 = Math.floor((b.x + BULLET - 1) / CELL)
+    for (let k = 0; k < 40 && row >= 0 && row < GRID; k++, row += dy) {
+      for (let c = col0; c <= col1; c++) {
+        if (c < 0 || c >= GRID) continue
+        const tt = grid[row]![c]!
+        if (tt === 'base') return true
+        if (tt === 'brick' || tt === 'steel') return isRingCell(c, row)
+      }
+    }
+    return false
+  }
+  let col = Math.floor(b.x / CELL) + dx
+  const row0 = Math.floor(b.y / CELL)
+  const row1 = Math.floor((b.y + BULLET - 1) / CELL)
+  for (let k = 0; k < 40 && col >= 0 && col < GRID; k++, col += dx) {
+    for (let r = row0; r <= row1; r++) {
+      if (r < 0 || r >= GRID) continue
+      const tt = grid[r]![col]!
+      if (tt === 'base') return true
+      if (tt === 'brick' || tt === 'steel') return isRingCell(col, r)
+    }
+  }
+  return false
+}
 
 const hitRank = (h: LaneHit): number => (h === 'base' ? 3 : h === 'ring' ? 2 : h === 'wall' ? 1 : 0)
 

@@ -2,11 +2,12 @@
  * survival/evade.ts — 横扫脱离弹道 + 枪口预判（priority 20，gate='force'）。
  * 只读 baseMove（采样动作/预判偏好方向均取 baseMove.dir，不读前层输出）。
  */
-import { TICK_MS, type Direction } from '../../../constants'
+import { BULLET, TICK_MS, type Direction } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { isShielded, stepStatus } from '../core/grid'
 import {
+  alignedDuelShotEnemy,
   closeAlignedDuelEnemy,
   duelAlignDir,
   evadeDir,
@@ -14,6 +15,8 @@ import {
   readyMuzzleDir,
   singleNonPowerLaneCover,
 } from '../predict/threat'
+import { bulletAheadRingOrBase } from '../core/seal'
+import { DIR_VECTORS } from '../../../utils/direction'
 import { fireReady } from '../predict/aim'
 import { turnWillCommit } from '../../../utils/turn-gate'
 import { TURN_HOLD_TICKS } from '../contracts/tuning'
@@ -81,6 +84,9 @@ export function evadeProposal(
     }
   }
   if (firingCommit && !isShoot) return
+  // 守家站定 + 单辆非 power 对齐对枪（s34-t87 t4780 用户口径）：来袭弹躲开会继续飞进
+  // 自家环墙/基地 ⇒ 站住与其对枪（冷却赶得及则开枪对消），不横向躲闪。
+  if (!isShoot && ctx.defendPeriod && atStance && defendDuelHold(world, player)) return
   let d = evadeDir(world, player, {
     clearancePx: cfg.huntEvadeClearance,
     minTicks: cfg.huntEvadeMinTicks,
@@ -138,4 +144,32 @@ export function evadeProposal(
   out.cancelFire = isShoot
   out.moveSrc = baseMove.moveSrc === '' ? '' : baseMove.moveSrc
   out.reasonCode = SURVIVAL_REASON.EVADE
+}
+
+/** 守家站定对枪豁免：来袭弹来自对齐的单辆非 power 敌车、且不躲会打进环墙/基地，且冷却赶得及。 */
+function defendDuelHold(world: World, player: Tank): boolean {
+  const cover = alignedDuelShotEnemy(world, player)
+  if (!cover) return false
+  const bullets = world.bullets
+  if (bullets.length === 0) return false
+  const iv = player.nextFireInterval ?? 0
+  const since = world.frame * TICK_MS - (player.lastFire ?? -9999)
+  const readyTicks = iv > 0 && since < iv ? Math.ceil((iv - since) / TICK_MS) : 0
+  const pCx = player.x + player.w / 2
+  const pCy = player.y + player.h / 2
+  for (let i = 0; i < bullets.length; i++) {
+    const b = bullets[i]!
+    if (!b.alive || b.isPlayer || b.allegiance !== 'enemy') continue
+    if (b.ownerId !== cover.id) continue
+    if (!bulletAheadRingOrBase(world, b)) continue
+    const v = DIR_VECTORS[b.dir]
+    const bCx = b.x + BULLET / 2
+    const bCy = b.y + BULLET / 2
+    const fwd = v.dx === 0 ? (pCy - bCy) * v.dy : (pCx - bCx) * v.dx
+    if (fwd <= 0) continue
+    const speed = b.speed > 0.1 ? b.speed : 1
+    const arrival = fwd / speed
+    if (readyTicks <= arrival) return true
+  }
+  return false
 }

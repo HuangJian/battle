@@ -7,7 +7,7 @@ import { hitFaceScore } from '../predict/aim'
 import { centerCell } from '../core/grid'
 import { hitAfterSpawnInvuln } from '../predict/aim'
 import { FROZEN_SAFE_PX } from '../contracts/tuning'
-import { predictHitTickAt } from '../core/shot-model'
+import { predictHitTickAt, shotSpawnAtX, shotSpawnAtY } from '../core/shot-model'
 import { SOUTH_CHASE_MIN_DIST } from '../goals/defend-threat'
 import { southLanePriorityThreat } from '../goals/defend-threat'
 import { GOAL_ATTACK } from '../contracts/types'
@@ -756,6 +756,45 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
         // 用户口径 2026-12-22：转弯开火必须按弹速+敌速能命中；frozen 兜底（0.3）只许
         // 沿当前朝向补枪（静止/慢速目标走上面的 frozenSafe 分支不受影响）。
         if (strictTurnFire && dir !== player.dir) continue
+        // s34-t87（t2298 转东 / t2476 转北）：frozen 兜底转向这一枪会被 refresh 的
+        // `committedShotCanHit` 取消，只剩“转过去预瞄”的作用；引擎转向/移动时会把
+        // 垂直轴 snap 到 16 倍数（SimulationCombat.integrateVelocity）。若 snap 后炮口
+        // 带连 frozen 解都没有（T2298 y307→304 被 row19 砖挡；T2476 x339→336 被
+        // col21 砖挡），这一转只会白耗 13 拍方向保持，跳过。
+        // 收窄口径：只拦 HUNT 的 sticky / mid-lane-post 追远距离（frozen≥20 拍）fast 的
+        // 兜底预瞄，且 snap 后确实被地形挡死 —— 保留其它 frozen 预瞄转向（池子实测它们
+        // 常是后续走位的起点）。
+        const holdStrategy = ctl.stanceSelector.state.lastStrategy
+        if (
+          goalType === GOAL_HUNT &&
+          (holdStrategy === 'sticky' || holdStrategy === 'mid-lane-post') &&
+          enemy.kind === 'fast' &&
+          frozen >= 20 &&
+          dir !== player.dir &&
+          !ctl.committedShotCanHit(player, dir)
+        ) {
+          const snappedX =
+            dir === 'up' || dir === 'down' ? Math.round(player.x / CELL) * CELL : player.x
+          const snappedY =
+            dir === 'left' || dir === 'right' ? Math.round(player.y / CELL) * CELL : player.y
+          if (
+            predictHitTickAt(
+              ctl.world,
+              snappedX,
+              snappedY,
+              player.w,
+              player.h,
+              bv,
+              enemy,
+              dir,
+              true,
+            ) < 0
+          ) {
+            const bx = shotSpawnAtX(snappedX, player.w, dir)
+            const by = shotSpawnAtY(snappedY, player.h, dir)
+            if (shootClassAt(ctl.world, bx, by, dir, player) !== 'shoot') continue
+          }
+        }
         if (ctl.dodgedShotHitsBase(player, dir, enemy)) continue
         if (noTurn && dir !== player.dir) continue
         // 敌人会走出冻结框、又没有匀速解：仍按当面打（低概率），不白丢这一拍。

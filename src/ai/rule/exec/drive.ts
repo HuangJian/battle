@@ -689,9 +689,16 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
           !!st &&
           !!tracked &&
           (tankCell(tracked).row === st.row || tankCell(tracked).col === st.col)
+        // 中路守位（g14/s34-t87 t4839）：`midLaneGuardCell` 按整格选位，玩家从右侧
+        // 横移进 col12 时 floor 判到位就停（x=207.3，2×2 足迹仍占 cols 12..14），
+        // 向上炮口压到 col14 砖上打不出去 ⇒ 站定发呆。这里允许把车对齐到守位格左上角。
+        const guardStance = ctl.stanceSelector.state.lastStrategy === 'mid-lane-guard'
         const allowAlign =
           alignTargetStill ||
-          (coversStanceA && ctl.noSolRun >= 20 && clearsOwnBaseLine && sameLaneCell)
+          (coversStanceA &&
+            ctl.noSolRun >= 20 &&
+            sameLaneCell &&
+            (clearsOwnBaseLine || guardStance))
         // ⚠ 这里必须用**像素级**判定：`stepStatus` 是整格（32px）探测，
         // x=28.8 向左一步会被判 hard（整格到 −3.2 越界），而引擎实际是 1px/拍移动，
         // 那一小段完全合法 —— 这正是 `hunt-g7-t4624` 里「对齐被自己的整格探测挡掉」的死因。

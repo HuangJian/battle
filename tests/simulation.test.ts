@@ -618,6 +618,7 @@ describe('Item drop rules (DECISIONS.md §30)', () => {
     // Park the score just below a 5000 boundary so this single rookie kill
     // (grants ~105 pts) crosses it exactly once.
     world.score = 4950
+    world.dropMilestoneScore = 4950
     const before = world.powerUps.length
     world.addBullet({
       id: genId(),

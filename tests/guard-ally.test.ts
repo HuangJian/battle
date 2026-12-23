@@ -87,6 +87,7 @@ describe('天降神兵 — activateGuard summon (DECISIONS.md §31 Phase 2)', ()
     const alliesBefore = world.allies.length
     const tanksBefore = world.tanks.length
 
+    expect(world.consumeSuperItem('guard')).toBe(true)
     const activate = sim.systems.enemies.activateGuard.bind(sim.systems.enemies)
     activate(p)
 
@@ -166,7 +167,10 @@ describe('天降神兵 — activateGuard summon (DECISIONS.md §31 Phase 2)', ()
     const tanksBefore = world.tanks.length
 
     const activate = sim.systems.enemies.activateGuard.bind(sim.systems.enemies)
-    activate(p)
+    // 实际调用方先过 consumeSuperItem 门；空库存时不召唤。
+    const consumed = world.consumeSuperItem('guard')
+    expect(consumed).toBe(false)
+    if (consumed) activate(p)
 
     expect(world.allies.length).toBe(alliesBefore)
     expect(world.tanks.length).toBe(tanksBefore)

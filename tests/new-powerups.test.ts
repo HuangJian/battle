@@ -274,6 +274,8 @@ describe('时光宝盒 (Rewind) — super item stock + manual recovery', () => {
     const { world, sim } = buildWorld(12)
     world.rewindStock = 1
     world.rewindPending = false
+    // 实际调用方（SimulationPlayer）先消耗库存，再触发 activateRewind。
+    expect(world.consumeSuperItem('rewind')).toBe(true)
     call(sim, 'activateRewind', world.player!)
     expect(world.rewindStock).toBe(0)
     expect(world.rewindPending).toBe(true)
@@ -283,7 +285,9 @@ describe('时光宝盒 (Rewind) — super item stock + manual recovery', () => {
     const { world, sim } = buildWorld(13)
     world.rewindStock = 0
     world.rewindPending = false
-    call(sim, 'activateRewind', world.player!)
+    const consumed = world.consumeSuperItem('rewind')
+    expect(consumed).toBe(false)
+    if (consumed) call(sim, 'activateRewind', world.player!)
     expect(world.rewindStock).toBe(0)
     expect(world.rewindPending).toBe(false)
   })

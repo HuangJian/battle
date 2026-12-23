@@ -410,3 +410,20 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 - 有效播放世界：t3317 `player(13,17)` / `armor@23,14`（不在基地旁、不在两格内）；t3452 场上无道具；t3606 `firing=false`。真实无 replay 规则局：t3317 `player(14,12)` / 敌 `(25,16),(23,17)`；t3452 道具仅 `fence@23,5`、`repair@9,19`（无 EMP）；t3606 `firing=false`。
 - 回归：`tests/replay-file.test.ts` 新增「哈希链回放不改写 stageIndex」（先红后绿）；`tests/export-eval-game-replay.test.ts` 新增「rule 策略录制不改变轨迹」（修复前 kills 7 vs 6 红，修复后绿）与「course 导出 rule replay：端到端回放 tickHashes 全对且终局一致」。回放相关 7 文件 65 pass；`bun run build` 绿；`bun run check` 3611 pass / 9 skip / 6 fail（6 条既有无关失败：super-item/guard/rewind/5000 分掉落）。**未修改任何 Rule AI 文件，未 commit/push**。
 - **防重犯入口（2026-12-23 追加）**：`docs/rule-ai-debugging-methodology.md §0.5` 新增回放可信度硬门（先 `verify-replay`，DESYNC 禁止据此调 AI）；`AGENTS.md §7` 加一行强制入口；`docs/agents.details.md §7.4` 记录完整预防规程。
+
+### hard-s34-base-l4-t87 四问题与 snap 兜底转向收窄（2026-12-23）
+
+**来源**：`reports/replays/hard-s34-base-l4-t87-seed43895766.replay`（stage 33 Battlement / hard / seed 43895766）。`verify-replay` 先验 `OK`（gameover @5201/5201，kills=14 lives=4 baseAlive=false，hash=ok，非 DESYNC）。
+
+**根因与修复**：
+- t4839 中路防守：`mid-lane-guard` 选位后在 col12 右缘（x=207.3）站定，向上炮口压 col14 砖 ⇒ `exec/drive.ts` 的像素对齐 `allowAlign` 增 `guardStance`（`mid-lane-guard` 豁免），对齐到守位格左上角 x=192 后对枪。
+- t4780 东侧 armor：守家站定、对齐单辆非 power 敌车、来袭弹不躲会继续飞进环墙/基地 ⇒ `core/seal.ts::bulletAheadRingOrBase` + `predict/threat.ts::alignedDuelShotEnemy` + `survival/evade.ts::defendDuelHold`（冷却赶得及则站定对枪/对消，不横向闪避）。
+- t2298 / t2476 无用转向：frozen 0.3 兜底转向枪会被 controller `committedShotCanHit` 取消开火（只剩预瞄），且转向/移动会把垂直轴 snap 到 16 倍数，snap 后 6px 弹带跨进相邻格砖墙（t2298 y307→304 被 row19 砖挡；t2476 x339→336 被 col21 砖挡）⇒ `exec/fire-control.ts` 在 `tryDirectFire` frozen 兜底分支收窄拦截：仅 `GOAL_HUNT` + `sticky`/`mid-lane-post` + 远距（frozen≥20 拍）fast + snap 后 frozen 解不存在且 `shootClassAt` 确为地形挡死（砖/钢/基地）时跳过该转向；其它预瞄转向保留（池子实测常是走位起点）。
+- t2440 北向火线被砖挡：上述门只拦 snap 后无火线的转向；t2476 起不再转北卡住，继续向东对齐半格后 col22 有完整背击线。
+
+**满池与消融（2100 局，`--seed0 43895720`，对比 commit 基线 `tmp/rule-hard-s36m.jsonl` 1858）**：
+- 最终 `tmp/rule-hard-s34-final.jsonl`：**1859/2100**（翻转 12 负 / 13 胜，净 +1；相对仅 guard 版 `tmp/rule-hard-s34-guard.jsonl` 1858：10 负 / 11 胜，净 +1）。目标局 id1643：`stage_clear @4778 kills=20 lives=4`（原回放 gameover@5201；guard 版 stage_clear@6882）。
+- 否决读数：frozen 回退转向全禁 1842（−16）；+拆墙例外 1827（−31）；fast-only 34 局子集净 −2；snap 后 frozen<0 全拦 1841（−17）；仅地形挡死全拦 1840（−18）；仅 sticky + hp≤damage（漏 t2298 hp150 且目标局输）1855（−3）；HUNT sticky/mid-lane-post 不加 far/fast 门 1845（−13）。最终加 `fast + frozen≥20` 后收窄到净 +1。
+- 回归：`tests/nn/rule-ai-s34-t87-fixes.test.ts` 7 pass（四问题 + 对照保预瞄）；相关 6 文件 129 pass。
+- 顺带修 `bun run check` 既有 6 条失败：提交 `81d74c71` 已把超级道具库存扣减移到调用方 `consumeSuperItem`、并新增 `dropMilestoneScore` 镜像，但 4 个旧测试仍按旧接口直接调 `activateGuard/activateFrenzy/activateRewind` / 只设 `world.score` ⇒ 更新 `tests/guard-ally.test.ts`、`tests/new-powerups.test.ts`、`tests/super-powerups.test.ts`、`tests/simulation.test.ts` 至现行契约。
+- 门禁：`bun run check` 3635 pass / 9 skip / 0 fail；`bun run build` 绿。未 commit/push。
