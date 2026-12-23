@@ -10877,3 +10877,39 @@ golden 重钉 e963eb04 → ea7e7601（109,305 → 109,274 签名行）；freeze:
 **验证**：typecheck / lint / fmt 绿；新增 tests/rule-ai-input.test.ts、
 tests/rule-ai-guard.test.ts（替换 godai-guard），更新 guard-ally / guard-replay /
 i18n-smoke；40 局 `--policy rule` 评测 JSONL 与 HEAD 逐字节一致（self 抽象零回归）。
+
+## §2026-12-23-quality-tiers（三档画质：高清 / 均衡 / 性能 + canvas FPS 角标）
+
+**背景**：用户要求把原来「非性能 / 性能」两态开关扩成三档画质（高清 | 均衡 | 性能），
+高清档要让 canvas 绘制的游戏要素 SVG 达到 Retina 视觉效果，并在 canvas 右上角实时显示 FPS。
+
+**改动**：新增 `QualityMode = 'hd' | 'balanced' | 'performance'`（`src/types.ts`）与规格表
+`QUALITY_SPECS` / `resolveRenderDpr`（`src/config/quality.ts`，数据行而非代码分支）：
+`hd` = DPR 上限 5、`balanced` = 原非性能模式（DPR≤2）、`performance` = 原性能模式
+（DPR=1 + pixelated + 渲染 30FPS 封顶 + 跳过装饰渲染）。设置字段由布尔 `performanceMode`
+换成 `quality`，`loadSettings` 用原始 saved 值做旧档迁移（true→performance /
+false→balanced，坏值兜底 balanced），并把展示开关从 Control Center 的单按钮改为 DISPLAY
+段的三选一分段选择器。FPS 读数是 HTML 角标（canvas 保持只画战场，AGENTS §3），绑定在
+game-container 右上角，仅在世界处于 playing/stageclear/recovery 或回放时显示；数值取每帧
+EMA（`Game.displayFps`），不再等整秒。
+
+**4K 模糊修复（同日二轮）**：高清档初版把渲染 DPR 只钉在设备物理比上，但 canvas backing
+= `FIELD × dpr`（逻辑 416），而 CSS 显示尺寸是窗口内最大正方形 `side`（常 ≫416），合成器
+仍按 `side/FIELD` 放大位图 —— 4K 下上采样 3×+，坦克/护罩边缘发虚（HUD 图例是 DOM/SVG 才
+清晰）。改为「显示物理像素匹配」：`resolveRenderDpr = clamp(devicePixelRatio × side/FIELD,
+1, dprCap)`，backing ≥ 实际显示物理像素即只剩降采样（锐利），超上限才允许轻微上采样。
+目标值向上取整到 1/8 网格（避免拖拽窗口时逐帧重建缓存），变化阈值 1/16；resize / 换档 /
+全屏都经 `syncRenderScale()` 同步并重建 SpriteCache / 地形缓存。
+
+**被否决**：① 把 FPS 画进 canvas 位图——违反 §2.5/§3（HUD 必须 HTML/CSS）；
+② 高清档不设 DPR 上限——4x 设备的 terrain/sprite 缓存内存与 fill-rate 不可控（初版收敛
+3×，4K 修复后抬到 5×，覆盖 4K 100%–200% 窗口所需的 ~4.3–5.0）；③ 保留 `performanceMode`
+布尔另加字段——双写状态会漂移，迁移一次到位；④ 只抬设备比、不乘 CSS 显示倍率——解决
+不了「backing 被放大显示」的根因（初版 3× 在 4K 仍糊）。
+
+**验证**：typecheck / lint / fmt / `bun run build` 绿；tests/quality-config.test.ts
+（含 cssScale 用例：hd 1.5×2.86≈4.29、balanced 封顶 2、缺省/NaN 回退）+ settings 迁移用例
+（旧存档 true/false/坏值全覆盖）；浏览器实测（DPR=1 实机 + mock dpr 2/3）：三档切换即时
+生效、`bc_settings.quality` 持久化正确；修复后 mock dpr2 高清 backing 1144（=416×2.75，
+CSS 572，backing/显示物理像素 ≈1.004，修复前为 416/ratio 0.73 上采样）、dpr1 实机 572；
+FPS 角标游戏中 60 FPS、暂停隐藏、恢复重现；中英双语文案齐全。

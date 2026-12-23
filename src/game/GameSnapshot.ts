@@ -48,7 +48,8 @@ export class SnapshotController {
       onOpenLocalReplay: () => this.g.openLocalReplay(),
       onTogglePerf: () => ui.togglePerfOverlay(),
       onToggleFullscreen: () => this.g.presentation.toggleFullscreen(),
-      onTogglePerformance: () => this.g.setPerformanceMode(!this.g.settings.performanceMode),
+      onSelectQuality: (mode) => this.g.setQualityMode(mode),
+      getQuality: () => this.g.settings.quality,
       onToggleCoop: () => this.g.requestCoopToggle(),
       onCycleSpectate: () => this.g.cycleSpectate(),
       // DEVELOPER → Probe Launcher (human-opening-probe.plan). The Control

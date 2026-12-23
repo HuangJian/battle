@@ -14,6 +14,8 @@ import {
   makeRingEmitter,
 } from '../config/effects-config'
 import { FIELD, TANK } from '../constants'
+import { QUALITY_SPECS, resolveRenderDpr } from '../config/quality'
+import type { QualityMode } from '../types'
 import { THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT, THUMBNAIL_QUALITY } from '../snapshot/config'
 import { Camera } from './Camera'
 import { AnimationSystem } from './AnimationSystem'
@@ -41,6 +43,10 @@ export class PresentationLayer {
   private dpr: number
   /** Root element (#app) — stored for fullscreen API calls. */
   private root: HTMLElement
+  /** 当前画质档（换档/重算渲染分辨率时需要）。 */
+  private quality: QualityMode
+  /** 最近一次布局得到的画布 CSS 边长（px）。渲染分辨率按此推导。 */
+  private _lastSideCss = 0
 
   /** Throttle window-resize → canvas resize via one rAF per burst. */
   private _resizeRaf = 0
@@ -58,8 +64,9 @@ export class PresentationLayer {
   private _lastRecoveryCursor = -1
   private _lastRecoveryCountdown = -1
 
-  constructor(root: HTMLElement, performanceMode = false) {
+  constructor(root: HTMLElement, quality: QualityMode = 'balanced') {
     this.root = root
+    this.quality = quality
     this.camera = new Camera()
     this.animations = new AnimationSystem()
     this.particles = new ParticleSystem()
@@ -68,9 +75,12 @@ export class PresentationLayer {
     // Create UI first — it creates the canvas
     this.ui = new UIManager(root)
 
-    // DPR cap: Performance Mode pins the render scale at 1 (the browser
-    // upscales with `image-rendering: pixelated`); otherwise cap at 2×.
-    this.dpr = performanceMode ? 1 : Math.min(window.devicePixelRatio || 1, 2)
+    // DPR by quality tier: 性能档锁 1（浏览器用 pixelated 放大）；均衡/高清按
+    // 「设备物理比 × CSS 显示倍率」收敛到档位上限。此处还不知道画布 CSS 尺寸，
+    // 先按逻辑尺寸取值，紧接着的 resizeCanvas() 会按真实显示尺寸再同步一次。
+    const spec = QUALITY_SPECS[quality]
+    this.dpr = resolveRenderDpr(quality, window.devicePixelRatio || 1)
+    this.ui.canvas.style.imageRendering = spec.pixelated ? 'pixelated' : 'auto'
 
     this.spriteCache = new SpriteCache(this.dpr)
 
@@ -83,8 +93,8 @@ export class PresentationLayer {
       this.dpr,
       spriteLibrary,
     )
-    // Sync initial low-quality state with the initial performance mode.
-    this.renderer.lowQuality = performanceMode
+    // Sync initial low-quality state with the initial quality tier.
+    this.renderer.lowQuality = spec.lowQuality
 
     // Size the canvas to fill the viewport (largest possible square) and
     // keep it responsive to window resizes. Pure presentation — never
@@ -100,30 +110,63 @@ export class PresentationLayer {
   }
 
   /**
-   * Apply Performance Mode at runtime. When ON: cap render DPR at 1 and let the
-   * browser upscale the canvas with `image-rendering: pixelated` (nearest
-   * neighbor — looks more retro AND cuts GPU fill-rate ~4× on Retina). When OFF:
-   * restore DPR (capped at 2×). Rebuilds the sprite cache + renderer backing
-   * store at the new resolution and forces a repaint. Safe to call any time; if
-   * the target DPR is unchanged it only flips the CSS upscale flag.
+   * Apply a quality tier at runtime (高清 / 均衡 / 性能). Each tier maps to a
+   * DPR cap, optional pixelated upscale, and (for 性能) decorative-render skip +
+   * render-FPS cap. Rebuilds the sprite cache + renderer backing store when the
+   * target DPR actually changes and forces a repaint. Safe to call any time.
    */
-  applyPerformanceMode(on: boolean): void {
-    const newDpr = on ? 1 : Math.min(window.devicePixelRatio || 1, 2)
-    this.ui.canvas.style.imageRendering = on ? 'pixelated' : 'auto'
-    if (newDpr !== this.dpr) {
-      this.spriteCache = new SpriteCache(newDpr)
-      this.spriteCache.build(spriteLibrary)
-      this.renderer.artist.setSpriteCache(this.spriteCache)
-      this.renderer.setDpr(newDpr)
-      this.dpr = newDpr
+  applyQualityMode(mode: QualityMode): void {
+    this.quality = mode
+    const spec = QUALITY_SPECS[mode]
+    this.ui.canvas.style.imageRendering = spec.pixelated ? 'pixelated' : 'auto'
+    const target = this.resolveTargetDpr()
+    if (Math.abs(target - this.dpr) >= 1 / 16) {
+      this.applyRenderDpr(target)
     }
     // Low-quality mode: skip decorative rendering (vignette blit, tank shadows).
     // On software rasterizers (old machines without GPU), the vignette alone is
     // the single most expensive operation (~1.4ms/frame on Skia, estimated
-    // 7–14ms on a 20-year-old machine). Gated behind Performance Mode so normal
+    // 7–14ms on a 20-year-old machine). Gated behind the 性能 tier so normal
     // play is unaffected.
-    this.renderer.lowQuality = on
+    this.renderer.lowQuality = spec.lowQuality
     this.markNeedsRender()
+  }
+
+  /**
+   * 按当前画质档 + 画布实际 CSS 显示尺寸推导目标渲染 DPR（见
+   * resolveRenderDpr）。向上取整到 1/8 网格：既保证 backing ≥ 显示物理像素
+   * （只降采样、不上采样），又避免窗口拖拽过程中逐帧重建缓存。
+   */
+  private resolveTargetDpr(): number {
+    const raw = resolveRenderDpr(
+      this.quality,
+      window.devicePixelRatio || 1,
+      this._lastSideCss > 0 ? this._lastSideCss / FIELD : 1,
+    )
+    return Math.ceil(raw * 8) / 8
+  }
+
+  /**
+   * 重建渲染分辨率：主画布 backing、地形/森林/暗角缓存、精灵位图缓存全部按
+   * 新 DPR 重光栅化。库尚未就绪时不预建（等 initSpriteCache 以同一 DPR 构建），
+   * 避免空库把 SpriteCache 标记为 built 导致后续 sprite 全部缺失。
+   */
+  private applyRenderDpr(dpr: number): void {
+    this.dpr = dpr
+    this.renderer.setDpr(dpr)
+    this.spriteCache = new SpriteCache(dpr)
+    if (spriteLibrary.ready) this.spriteCache.build(spriteLibrary)
+    this.renderer.artist.setSpriteCache(this.spriteCache)
+    this.markNeedsRender()
+  }
+
+  /** 布局变化后同步渲染分辨率（resizeCanvas 末尾调用）。 */
+  private syncRenderScale(): void {
+    if (this._lastSideCss <= 0) return
+    const target = this.resolveTargetDpr()
+    if (Math.abs(target - this.dpr) >= 1 / 16) {
+      this.applyRenderDpr(target)
+    }
   }
 
   /** Handle window resize/orientationchange, throttled to one rAF per burst. */
@@ -221,7 +264,7 @@ export class PresentationLayer {
     // Two passes: setting HUD/footer widths can change their heights (e.g. the
     // footer wraps to two lines on narrow screens), which feeds back into the
     // available height. Apply widths once, re-measure, recompute. Converges.
-    let side
+    let side = 0
     for (let pass = 0; pass < 2; pass++) {
       const hudH = hud.offsetHeight
       const footerH = footer.offsetHeight
@@ -243,6 +286,12 @@ export class PresentationLayer {
       canvas.style.width = side + 'px'
       canvas.style.height = side + 'px'
     }
+
+    // 画布 CSS 尺寸已定：同步渲染分辨率，使 backing 覆盖实际显示物理像素
+    // （否则整张位图被浏览器放大 → 4K 下边缘发虚）。1/8 网格 + 阈值避免拖拽
+    // 窗口时逐帧重建缓存。
+    this._lastSideCss = side
+    this.syncRenderScale()
 
     // Vertical space from the canvas' bottom edge to the viewport bottom.
     // The replay transport bar fills exactly this strip, so its top sits flush

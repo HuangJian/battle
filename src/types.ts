@@ -385,15 +385,26 @@ export type { DifficultyConfig, StageData, ThemeColors, ThemeDefinition } from '
 // Settings
 // ============================================================
 
+/**
+ * 游戏画质档位（三档）。单一来源的字符串联合类型 —— 规格表在
+ * `src/config/quality.ts`，设置持久化在 `src/game/settings.ts`。
+ *
+ * - `hd`         高清：渲染 DPR 拉到设备物理比（上限 3），SVG 精灵按 Retina
+ *                 密度预光栅化，保留全部装饰渲染，帧率不封顶。
+ * - `balanced`   均衡：原「非性能模式」，DPR 上限 2，保留全部装饰渲染。
+ * - `performance` 性能：原「性能模式」，DPR 锁 1 + pixelated 放大 + 渲染帧率
+ *                 封顶，跳过纯装饰渲染（暗角/坦克投影）。
+ */
+export type QualityMode = 'hd' | 'balanced' | 'performance'
+
 export interface GameSettings {
   volume: number
   difficulty: string
   theme: string
   screenScale: number
-  /** Performance Mode: cap render DPR at 1 (pixelated upscale) + cap render FPS.
-   *  Drastically cuts GPU fill-rate for weak/integrated GPUs (e.g. Intel Iris
-   *  Pro) so the fan stays off. Default ON — toggle in the start menu. */
-  performanceMode: boolean
+  /** 画质档位（高清 / 均衡 / 性能）。默认均衡。
+   *  旧的布尔 `performanceMode` 会在 loadSettings 里迁移过来。 */
+  quality: QualityMode
   keys: KeyBindings
 }
 

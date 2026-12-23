@@ -796,6 +796,34 @@ body {
   outline: none;
 }
 
+/* Live FPS readout — HTML overlay pinned to the canvas' top-right corner.
+   The canvas itself stays playfield-only (AGENTS §3); this is HUD chrome. */
+.fps-badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 4;
+  padding: 2px 7px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: #6fdc8c;
+  background: rgba(8, 10, 14, 0.62);
+  border: 1px solid rgba(111, 220, 140, 0.35);
+  border-radius: 5px;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  transition: opacity var(--transition);
+}
+
+.fps-badge.visible {
+  opacity: 1;
+}
+
 /* ================================================================
    UI Overlay
    ================================================================ */
@@ -2382,6 +2410,54 @@ body.theme-modern .ui-menu {
 .cc-btn-arrow {
   color: var(--theme-text-muted);
   font-size: 13px;
+}
+
+/* DISPLAY → 画质三档选择器 (高清 / 均衡 / 性能) */
+.cc-quality-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cc-quality-label {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--theme-text-secondary);
+  padding: 0 2px;
+}
+
+.cc-quality {
+  display: flex;
+  gap: 4px;
+}
+
+.cc-quality-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 6px 2px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--theme-text-secondary);
+  background: var(--theme-button-bg);
+  border: 1px solid var(--theme-panel-border);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all var(--transition);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.cc-quality-btn:hover {
+  color: var(--theme-text-primary);
+  border-color: var(--theme-accent-primary);
+}
+
+.cc-quality-btn.selected {
+  color: #0a0c10;
+  background: var(--theme-accent-primary);
+  border-color: var(--theme-accent-primary);
 }
 
 /* Folder-open icon for the Open Local Replay button (replaces the › arrow). */

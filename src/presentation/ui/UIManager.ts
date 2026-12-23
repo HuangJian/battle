@@ -65,6 +65,10 @@ export class UIManager {
 
   private toastEl: HTMLElement
   private toastTimer = 0
+  /** Live FPS readout pinned to the canvas top-right (HTML overlay — the canvas
+   *  itself stays playfield-only, AGENTS §3). */
+  private fpsBadge: HTMLElement
+  private lastFpsText = ''
   /** Middle layout row: [P1 panel] [game container] [P2 panel]. */
   private playRow: HTMLElement
 
@@ -92,6 +96,12 @@ export class UIManager {
     // browser overlay) instead of requiring a manual click. See Game.refocusGame.
     this.canvas.tabIndex = 0
     gameContainer.appendChild(this.canvas)
+
+    // FPS badge — absolutely positioned over the canvas' top-right corner.
+    this.fpsBadge = document.createElement('div')
+    this.fpsBadge.className = 'fps-badge'
+    this.fpsBadge.textContent = '– FPS'
+    gameContainer.appendChild(this.fpsBadge)
 
     // Middle row: player panels flank the playfield (P1 left / P2 right).
     // Both panels stay laid out even when hidden so the canvas size is stable.
@@ -339,6 +349,16 @@ export class UIManager {
     // Control Center sidebar — always live (change-guarded internally).
     this.controlCenter.update(world)
 
+    // FPS badge visibility: show while the battle is actually running (or a
+    // replay is driving ticks). Static screens hide it — they run a deliberate
+    // low-power / 0-loop cadence, so a frozen number would be misleading.
+    const fpsVisible =
+      world.state === 'playing' ||
+      world.state === 'stageclear' ||
+      world.state === 'recovery' ||
+      this.replayController.isActive
+    this.fpsBadge.classList.toggle('visible', fpsVisible)
+
     // While the controls panel is open it owns the overlay (manually
     // toggled), so skip the per-frame screen sync that would otherwise
     // re-activate the menu behind it.
@@ -424,6 +444,14 @@ export class UIManager {
   /** Play the stage-clear duel-bonus medal flight on the winner's score row. */
   showDuelBonus(winner: 1 | 2, amount: number): void {
     this.playerHud.showDuelBonus(winner, amount, this.canvas)
+  }
+
+  /** Update the live FPS readout (canvas top-right badge). Change-guarded. */
+  setFps(fps: number): void {
+    const text = fps > 0 ? `${Math.round(fps)} FPS` : '– FPS'
+    if (text === this.lastFpsText) return
+    this.lastFpsText = text
+    this.fpsBadge.textContent = text
   }
 
   /** Toggle the developer Performance Observatory overlay (Alt+D hotkey / Control

@@ -147,8 +147,9 @@ export const zh: Catalog = {
   'toast.replayParseError': '回放解析失败：{error}',
   'toast.replayDropInvalid': '请拖入 .replay 回放文件',
   'toast.snapshotSaved': '存档已保存 —— 第 {stage} 关 · {name}',
-  'toast.perfModeOn': '性能模式：开启',
-  'toast.perfModeOff': '性能模式：关闭（画质）',
+  'toast.qualityHd': '画质：高清（Retina）',
+  'toast.qualityBalanced': '画质：均衡',
+  'toast.qualityPerformance': '画质：性能',
   'toast.snapshotFull': '手动存档已满（{n}/{n}）—— 请在浏览器中删除旧存档',
 
   // ---- Snapshot Browser ----
@@ -242,7 +243,10 @@ export const zh: Catalog = {
   'cc.spectate': '督战模式',
   'cc.theme': '主题',
   'cc.fullscreen': '全屏',
-  'cc.perfMode': '性能模式',
+  'cc.quality': '画质',
+  'cc.quality.hd': '高清',
+  'cc.quality.balanced': '均衡',
+  'cc.quality.performance': '性能',
   'cc.debugOverlay': '调试浮层',
   'cc.noSnapshots': '暂无存档',
   'cc.noReplays': '暂无回放',
@@ -259,7 +263,7 @@ export const zh: Catalog = {
   'cc.titleCoop': '切换躺赢模式（规则 AI 合作）',
   'cc.titleSpectate': '切换督战模式：关闭 / 单玩家(x1) / 双玩家(x2)',
   'cc.titleFullscreen': '切换全屏模式 (Alt+F)',
-  'cc.titlePerfMode': '切换性能模式（限制 DPR 与渲染帧率）',
+  'cc.titleQuality': '切换画质：高清（Retina）/ 均衡 / 性能',
   'cc.titleDebug': '切换性能观测台调试浮层',
   'perf.copyReport': '复制报告',
 

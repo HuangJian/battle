@@ -261,7 +261,11 @@ export class LoopController {
    * untouched, so determinism (AGENTS §2.3) is preserved — only cadence.
    */
   computeDelta(time: number): number {
-    const dt = Math.min(time - this.g.lastTime, 100) // cap at 100ms
+    const elapsed = time - this.g.lastTime
+    // Raw frame gap for the FPS readout — deliberately NOT capped, so a real
+    // drop (tab switch / hitch) shows up instead of being hidden by the sim cap.
+    this.g.rawFrameDt = elapsed > 0 ? elapsed : 0
+    const dt = Math.min(elapsed, 100) // cap at 100ms
     this.g.lastTime = time
     this.g.accumulator += dt * this.g.battleSpeed
     return dt
@@ -597,6 +601,8 @@ export class LoopController {
     const probe = this._probe
     if (probe.active) probe.uiT0 = performance.now()
     this.g.presentation.updateUI(this.g.world)
+    // Live FPS badge (canvas top-right) — follows the EMA every frame.
+    this.g.presentation.ui.setFps(this.g.displayFps)
     if (this.g.playback) {
       this.g.presentation.ui.setReplayProgress(this.g.playback.progress)
       const replay = this.g.playback.replay
@@ -634,8 +640,19 @@ export class LoopController {
   /**
    * FPS sampler (regression guard, allocation-free) and the Performance
    * Observatory per-frame sample publish (overlay only).
+   *
+   * `displayFps` is an EMA of the instantaneous frame rate (1000/rawFrameDt),
+   * updated every frame so the canvas top-right FPS badge tracks mode switches
+   * and hiccups immediately instead of lagging a full second behind. Unlike
+   * {@link Game.fps} it uses the RAW (uncapped) frame gap, so a real slowdown
+   * is visible rather than clamped by the 100ms simulation cap.
    */
   samplePerformance(time: number): void {
+    const raw = this.g.rawFrameDt
+    if (raw > 0) {
+      const inst = Math.min(240, 1000 / Math.max(raw, 1))
+      this.g.displayFps = this.g.displayFps <= 0 ? inst : this.g.displayFps * 0.85 + inst * 0.15
+    }
     this.g._frameCount++
     if (time - this.g._fpsLastTime >= 1000) {
       this.g.fps = this.g._frameCount
@@ -665,7 +682,7 @@ export class LoopController {
           simMs: probe.simMs,
           renderMs: probe.renderMs,
           uiMs: probe.uiMs,
-          perfMode: this.g.settings.performanceMode,
+          quality: this.g.settings.quality,
         },
       )
     }

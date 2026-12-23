@@ -1,5 +1,7 @@
 import type { World } from '../../game/World'
+import type { QualityMode } from '../../types'
 import { THEME_DEFINITIONS } from '../../config/theme'
+import { QUALITY_MODES } from '../../config/quality'
 import { i18n, t, localizeRoot } from '../../i18n'
 import { probeGameHref } from '../../probe/query'
 
@@ -46,8 +48,10 @@ export interface ControlCenterCallbacks {
   onTogglePerf: () => void
   /** Toggle fullscreen mode (Alt+F). */
   onToggleFullscreen: () => void
-  /** Toggle Performance Mode (DPR cap + render-FPS cap). */
-  onTogglePerformance: () => void
+  /** Switch quality tier: 高清 / 均衡 / 性能. */
+  onSelectQuality: (mode: QualityMode) => void
+  /** Current quality tier (drives the selector highlight). */
+  getQuality: () => QualityMode
   /** Toggle Lie-Back-Win-Mode (coop with God AI). */
   onToggleCoop: () => void
   /** Cycle 督战 (supervise) mode: OFF → 单玩家 (x1) → 双玩家 (x2) → OFF. */
@@ -81,8 +85,8 @@ export class ControlCenter {
   private perfState: HTMLElement | null = null
   private fullscreenBtn: HTMLButtonElement | null = null
   private fullscreenState: HTMLElement | null = null
-  private perfModeBtn: HTMLButtonElement | null = null
-  private perfModeState: HTMLElement | null = null
+  /** 画质三档选择器按钮（高清 / 均衡 / 性能）。 */
+  private qualityBtns: HTMLButtonElement[] = []
   private coopBtn: HTMLButtonElement | null = null
   private coopState: HTMLElement | null = null
   private spectateBtn: HTMLButtonElement | null = null
@@ -103,6 +107,7 @@ export class ControlCenter {
   private lastCounts = ''
   private lastReplayCounts = ''
   private lastGameplay = ''
+  private lastQuality: QualityMode | '' = ''
 
   constructor() {
     this.el = document.createElement('aside')
@@ -144,10 +149,15 @@ export class ControlCenter {
             <span data-i18n="cc.fullscreen">Fullscreen</span>
             <span class="cc-perf-meta"><span class="cc-perf-state" data-cc="fullscreen-state">OFF</span><kbd>Alt+F</kbd></span>
           </button>
-          <button class="cc-btn" data-cc="perfmode" type="button" aria-pressed="false" title="Toggle Performance Mode (DPR cap + render FPS cap)" data-i18n-attr="title:cc.titlePerfMode">
-            <span data-i18n="cc.perfMode">Performance Mode</span>
-            <span class="cc-perf-meta"><span class="cc-perf-state" data-cc="perfmode-state">OFF</span></span>
-          </button>
+          <div class="cc-quality-wrap" title="Switch quality: HD (Retina) / Balanced / Performance" data-i18n-attr="title:cc.titleQuality">
+            <span class="cc-quality-label" data-i18n="cc.quality">Quality</span>
+            <div class="cc-quality" data-cc="quality">
+              ${QUALITY_MODES.map(
+                (mode) =>
+                  `<button class="cc-quality-btn" type="button" data-quality="${mode}" aria-pressed="false"><span data-i18n="cc.quality.${mode}">${mode}</span></button>`,
+              ).join('')}
+            </div>
+          </div>
         </section>
         <section class="cc-section">
           <h3 class="cc-section-title" data-i18n="cc.section.snapshots">SNAPSHOT MANAGER</h3>
@@ -217,7 +227,9 @@ export class ControlCenter {
     wire('[data-cc="perf"]', () => this.callbacks?.onTogglePerf())
     wire('[data-cc="probe"]', () => this.callbacks?.onOpenProbeLauncher?.())
     wire('[data-cc="fullscreen"]', () => this.callbacks?.onToggleFullscreen())
-    wire('[data-cc="perfmode"]', () => this.callbacks?.onTogglePerformance())
+    for (const mode of QUALITY_MODES) {
+      wire(`[data-quality="${mode}"]`, () => this.callbacks?.onSelectQuality(mode))
+    }
     wire('[data-cc="coop"]', () => this.callbacks?.onToggleCoop())
     wire('[data-cc="spectate"]', () => this.callbacks?.onCycleSpectate())
 
@@ -225,8 +237,7 @@ export class ControlCenter {
     this.perfState = this.el.querySelector('[data-cc="perf-state"]')
     this.fullscreenBtn = this.el.querySelector('[data-cc="fullscreen"]') as HTMLButtonElement
     this.fullscreenState = this.el.querySelector('[data-cc="fullscreen-state"]')
-    this.perfModeBtn = this.el.querySelector('[data-cc="perfmode"]') as HTMLButtonElement
-    this.perfModeState = this.el.querySelector('[data-cc="perfmode-state"]')
+    this.qualityBtns = Array.from(this.el.querySelectorAll<HTMLButtonElement>('.cc-quality-btn'))
     this.coopBtn = this.el.querySelector('[data-cc="coop"]') as HTMLButtonElement
     this.coopState = this.el.querySelector('[data-cc="coop-state"]')
     this.spectateBtn = this.el.querySelector('[data-cc="spectate"]') as HTMLButtonElement
@@ -326,9 +337,14 @@ export class ControlCenter {
     this.setToggleState(this.fullscreenBtn, this.fullscreenState, on ? 'ON' : 'OFF', on)
   }
 
-  /** Reflect Performance Mode state in the DISPLAY panel button. */
-  setPerfModeState(on: boolean): void {
-    this.setToggleState(this.perfModeBtn, this.perfModeState, on ? 'ON' : 'OFF', on)
+  /** Reflect the active quality tier (高清 / 均衡 / 性能) in the selector. */
+  setQualityState(mode: QualityMode): void {
+    for (const btn of this.qualityBtns) {
+      const on = btn.dataset.quality === mode
+      btn.classList.toggle('selected', on)
+      btn.setAttribute('aria-pressed', String(on))
+    }
+    this.lastQuality = mode
   }
 
   /** Reflect coop (Lie-Back-Win) state in the GAMEPLAY panel button. */
@@ -450,6 +466,13 @@ export class ControlCenter {
     if (gameplayText !== this.lastGameplay) {
       this.lastGameplay = gameplayText
       this.gameplayInfo.textContent = gameplayText
+    }
+
+    // Quality tier selector highlight — follows the live setting (changed from
+    // this panel, the boot restore, or anywhere else).
+    const quality = this.callbacks.getQuality()
+    if (quality !== this.lastQuality) {
+      this.setQualityState(quality)
     }
 
     // Theme switcher label + dropdown highlight — only when the theme changes.

@@ -9,8 +9,8 @@ import { PresentationLayer } from '../presentation/PresentationLayer'
 import { AudioManager } from '../audio/AudioManager'
 import { DIFFICULTY_KEYS } from '../config/difficulty'
 import { THEME_KEYS } from '../config/theme'
-import { PERF_MODE_RENDER_FPS } from '../constants'
-import type { GameSettings } from '../types'
+import { QUALITY_SPECS } from '../config/quality'
+import type { GameSettings, QualityMode } from '../types'
 import type { GameSnapshot } from '../snapshot/types'
 import { InputRecorder } from '../replay/InputRecorder'
 import { ReplayManager } from '../replay/ReplayManager'
@@ -147,6 +147,14 @@ export class Game {
 
   /** Rolling FPS (updated once per second) — cheap regression signal. */
   fps = 0
+  /**
+   * Smoothed per-frame FPS (EMA, updated every loop frame) — drives the live
+   * FPS badge at the canvas top-right. Unlike {@link fps} this does not wait a
+   * full second, so the readout tracks mode switches / hiccups immediately.
+   */
+  displayFps = 0
+  /** Raw (uncapped) wall-clock ms between the last two rAF ticks. */
+  rawFrameDt = 0
   _frameCount = 0
   _fpsLastTime = 0
   _slowSeconds = 0
@@ -172,7 +180,7 @@ export class Game {
     this.world = new World()
     this.input = new Input(this.settings.keys)
     this.simulation = new Simulation(this.world, this.input)
-    this.presentation = new PresentationLayer(root, this.settings.performanceMode)
+    this.presentation = new PresentationLayer(root, this.settings.quality)
     // Wire the live key-bindings object + persistence into the controls panel.
     this.presentation.ui.initControls(this.settings.keys, () => this.saveSettings())
 
@@ -200,11 +208,11 @@ export class Game {
     // Duel bonus settles only once its medal animation has finished.
     this.presentation.ui.onDuelBonusSettled = () => this.world.settleDuelBonus()
 
-    // Reflect the persisted Performance Mode in the UI (DPR is already applied
-    // via the PresentationLayer constructor; here we set the render-FPS cap
-    // and the Control Center button state).
-    this.renderFpsCap = this.settings.performanceMode ? PERF_MODE_RENDER_FPS : 0
-    this.presentation.ui.controlCenter.setPerfModeState(this.settings.performanceMode)
+    // Reflect the persisted quality tier in the UI (DPR is already applied via
+    // the PresentationLayer constructor; here we set the render-FPS cap and the
+    // Control Center selector state).
+    this.renderFpsCap = QUALITY_SPECS[this.settings.quality].renderFpsCap
+    this.presentation.ui.controlCenter.setQualityState(this.settings.quality)
 
     this.audio = new AudioManager()
 
@@ -666,8 +674,8 @@ export class Game {
     this.menuCtl.selectThemeByKey(key)
   }
 
-  setPerformanceMode(on: boolean): void {
-    this.menuCtl.setPerformanceMode(on)
+  setQualityMode(mode: QualityMode): void {
+    this.menuCtl.setQualityMode(mode)
   }
 
   applyMenuPreview(): void {

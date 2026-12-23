@@ -151,8 +151,9 @@ export const en: Catalog = {
   'toast.replayParseError': 'Failed to parse replay: {error}',
   'toast.replayDropInvalid': 'Drop a .replay file to play it',
   'toast.snapshotSaved': 'Snapshot saved — Stage {stage} · {name}',
-  'toast.perfModeOn': 'Performance Mode: ON',
-  'toast.perfModeOff': 'Performance Mode: OFF (Quality)',
+  'toast.qualityHd': 'Quality: HD (Retina)',
+  'toast.qualityBalanced': 'Quality: Balanced',
+  'toast.qualityPerformance': 'Quality: Performance',
   'toast.snapshotFull': 'Manual slots full ({n}/{n}) — delete old snapshots in the Browser',
 
   // ---- Snapshot Browser ----
@@ -246,7 +247,10 @@ export const en: Catalog = {
   'cc.spectate': 'Supervise',
   'cc.theme': 'Theme',
   'cc.fullscreen': 'Fullscreen',
-  'cc.perfMode': 'Performance Mode',
+  'cc.quality': 'Quality',
+  'cc.quality.hd': 'HD',
+  'cc.quality.balanced': 'Balanced',
+  'cc.quality.performance': 'Performance',
   'cc.debugOverlay': 'Debug Overlay',
   'cc.noSnapshots': 'No snapshots',
   'cc.noReplays': 'No replays',
@@ -263,7 +267,7 @@ export const en: Catalog = {
   'cc.titleCoop': 'Toggle Lie-Back-Win-Mode (Rule AI co-op)',
   'cc.titleSpectate': 'Cycle Supervise Mode: OFF / single (x1) / dual (x2)',
   'cc.titleFullscreen': 'Toggle fullscreen mode (Alt+F)',
-  'cc.titlePerfMode': 'Toggle Performance Mode (DPR cap + render FPS cap)',
+  'cc.titleQuality': 'Switch quality: HD (Retina) / Balanced / Performance',
   'cc.titleDebug': 'Toggle the Performance Observatory debug HUD',
   'perf.copyReport': 'Copy report',
 
