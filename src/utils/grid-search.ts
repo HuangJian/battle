@@ -49,6 +49,7 @@ export function isPassable(
   row: number,
   ignoreWater: boolean,
   breakBrick = false,
+  breakSteel = false,
 ): boolean {
   // A 2×2 tank needs cols [col, col+1] and rows [row, row+1] inside the grid.
   if (col < 0 || col + 1 >= GRID || row < 0 || row + 1 >= GRID) return false
@@ -63,7 +64,11 @@ export function isPassable(
         if (breakBrick) continue
         return false
       }
-      if (type === 'steel' || type === 'base') return false
+      if (type === 'steel') {
+        if (breakBrick && breakSteel) continue
+        return false
+      }
+      if (type === 'base') return false
       if (type === 'water') {
         if (ignoreWater) continue
         return false

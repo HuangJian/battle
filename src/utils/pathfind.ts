@@ -25,6 +25,11 @@ export interface PathConstraints {
    */
   breakBrick?: boolean
   /**
+   * s36（2026-12-22）：可拆钢——与 `breakBrick` 同用，钢按砖处理（可穿越、同砖代价）。
+   * 受保护钢由调用方放进 `hardBlockedCells`（硬阻断优先于可拆）。
+   */
+  breakSteel?: boolean
+  /**
    * 坦克墙（机制修复 2026-10-20）：敌车占据的格子不是「不可通行」，而是「可击破的墙」——
    * 给这些格加一份击破代价（cells），A* 就在「绕远」与「打穿」之间按 tick 比价。
    * 实测缺陷：A* 只算地形，路径穿过敌车格后顶牛 **0.43% 的 tick（24 拍/局）**。
@@ -462,6 +467,7 @@ export function findPath(
   try {
     const ignoreWater = constraints?.ignoreWater ?? false
     const breakBrick = constraints?.breakBrick ?? false
+    const breakSteel = breakBrick && (constraints?.breakSteel ?? false)
     // §69: optional per-cell threat costs. When provided, added to step cost.
     const threatCosts = constraints?.threatCosts
     // 2026-12-10: optional per-cell fire-opportunity bonus (subtracted from step cost).
@@ -515,8 +521,8 @@ export function findPath(
     const useFireControl = fireIntervalTicks > 0 && marchTicksPerCell > 0
 
     // Quick reject: start or goal impassable.
-    if (!isPassable(tileMap, from.col, from.row, ignoreWater, breakBrick)) return null
-    if (!isPassable(tileMap, to.col, to.row, ignoreWater, breakBrick)) return null
+    if (!isPassable(tileMap, from.col, from.row, ignoreWater, breakBrick, breakSteel)) return null
+    if (!isPassable(tileMap, to.col, to.row, ignoreWater, breakBrick, breakSteel)) return null
     if (hasHard) {
       if (hardFootprintBlocked(from.col, from.row)) return null
       if (hardFootprintBlocked(to.col, to.row)) return null
@@ -603,10 +609,12 @@ export function findPath(
           // call, the breakBrick parameter check, and half the terrain reads.
           if (nc < 0 || nc + 1 >= GRID || nr < 0 || nr + 1 >= GRID) continue
           const t0 = grid[nr + EDGE_DR0[s]][nc + EDGE_DC0[s]]
-          if (t0 === 'brick' || t0 === 'steel' || t0 === 'base') continue
+          if (t0 === 'brick' || t0 === 'base') continue
+          if (t0 === 'steel' && !breakSteel) continue
           if (t0 === 'water' && !ignoreWater) continue
           const t1 = grid[nr + EDGE_DR1[s]][nc + EDGE_DC1[s]]
-          if (t1 === 'brick' || t1 === 'steel' || t1 === 'base') continue
+          if (t1 === 'brick' || t1 === 'base') continue
+          if (t1 === 'steel' && !breakSteel) continue
           if (t1 === 'water' && !ignoreWater) continue
           if (hasHard && hardFootprintBlocked(nc, nr)) continue
           // §187: blocked cell (player) — impassable even in corridor mode.
@@ -678,7 +686,15 @@ export function findPath(
                 hasBrick = true // §3.1: passable, cost = 1 (same as empty)
                 continue
               }
-              if (type === 'steel' || type === 'base') {
+              if (type === 'steel' && !breakSteel) {
+                blocked = true
+                break
+              }
+              if (type === 'steel' && breakSteel) {
+                hasBrick = true // s36：可拆钢与砖同等代价
+                continue
+              }
+              if (type === 'base') {
                 blocked = true
                 break
               }

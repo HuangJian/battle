@@ -10913,3 +10913,13 @@ EMA（`Game.displayFps`），不再等整秒。
 生效、`bc_settings.quality` 持久化正确；修复后 mock dpr2 高清 backing 1144（=416×2.75，
 CSS 572，backing/显示物理像素 ≈1.004，修复前为 416/ratio 0.73 上采样）、dpr1 实机 572；
 FPS 角标游戏中 60 FPS、暂停隐藏、恢复重现；中英双语文案齐全。
+
+## §2026-12-23-guard-brain-follows-player（守卫驾驶跟随玩家控制器：God 局 God AI / Rule·缺省 Rule AI）
+
+**背景**：s36 Rule AI 九条规则落地后，提交预检的 freeze 签名门（`tools/probe-det-baseline.sh --golden`）红于 `chaos idx28 seed17`。逐组消融定位：该局道具召唤的守卫（id 453）自 c7c3d5aa 起由 Rule AI 驾驶，新冰期必捡规则改变了它的决策（tick≈4074 由向右改向上开火），进而改变战场。用户拍板：「God AI 局，召唤守卫使用 God AI 控制；Rule AI 局，召唤守卫使用 Rule AI 控制。缺省使用 Rule AI。避免两者修改互相打架。」
+
+**改动**：`InputLike` 增可选 `guardControl` 与 `createGuardBrain(tank)`，并新增结构契约 `GodGuardBrain`（`scanAhead` / `shouldFireInDir`）；`GodAIInput` 实现守卫工厂（`GUARD_GOD_AI_PARAMS`、私有 RNG 种子 = frame/id、`isGuardAI=true`、事后把 aimError / suboptimalPathProb 归零）；`SimulationSystems` 增 `getPlayerInput()` live 访问器（Game 会换绑输入）；`SimulationEnemies` 按当前玩家输入选择守卫大脑，且只对 God 守卫恢复 §159/§160 避让扫射。`SimulationEnemies` 不 import `GodAIInput` —— 客户端（真人/督战=Rule 缺省）因此不装载 God AI，构建产物 758 kB（直接 import 会到 924 kB）。`tools/sim/export-eval-game.ts` 的 `OpeningOverride` 透传 `guardControl/createGuardBrain`（经 base 调用保留 `this`），否则远程 god 局守卫退回 Rule AI、与本地 `runSimulation` 不对账。
+
+**影响面**：仅 God 局且召唤守卫时轨迹变化（21 组合中 4 组）；分控后全量签名逐字节回到 e963eb04 纪元（109,305 行）。Rule AI 局 / 人类局行为逐字节不变（s36 满池读数不受影响）。新纪元 60-seed 三难度基线（eval-suite v7，35 关 × 60 seeds / maxTicks 18000）：hard SUITE 0.5114 / win 69%（上一钉 0.5130 / 69%）· classic 0.7284 / 88%（持平）· chaos 0.4692 / 64%（上一钉 0.4653 / 63%）——与 e963eb04 纪元读数一致，均在噪声带内。golden 重钉 ea7e7601 → e963eb04（109,274 → 109,305 签名行）；freeze:check 绿。
+
+**验证**：typecheck / lint / fmt / `bun run build` 绿；`tests/rule-ai-guard.test.ts` 新增「God 局 ⇒ GodAIInput / 人类缺省 ⇒ RuleAIInput」两条；`tests/godai-hub-fields.test.ts` allowlist 同步 `guardControl`。

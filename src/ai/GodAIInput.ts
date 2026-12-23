@@ -2,8 +2,9 @@ import type { InputLike } from '../game/Input'
 import type { World } from '../game/World'
 import type { Tank, Bullet } from '../types'
 import type { Direction } from '../constants'
+import { SEED_HASH } from '../constants'
 import type { Cell } from './god/pathfind'
-import type { RNG } from '../utils/RNG'
+import { RNG } from '../utils/RNG'
 import { manhattan } from '../utils/helpers'
 import { collectIntentSample, resetIntentTagger } from './intent/tagger'
 import {
@@ -27,6 +28,7 @@ import {
   computeStageAdaptedParams,
   CLASSIC_MODEL_PARAMS,
   detectCentralBreachRisk,
+  GUARD_GOD_AI_PARAMS,
 } from './god/params'
 import type { GodAIParams } from './god/params'
 import { ENEMY_MODEL_DEFAULT_WINDOW_TICKS } from './god/EnemyModel'
@@ -292,6 +294,13 @@ export class GodAIInput implements InputLike {
    * Co-op mode: pass `w => w.player2` to make God AI control P2.
    */
   controlledTank: (w: World) => Tank | null = (w) => w.player
+
+  /**
+   * 守卫驾驶标记（InputLike）：God AI 局的 天降神兵 守卫由 God AI 驾驶，
+   * 使 Rule AI 的规则改动不会渗进 God AI 冻结签名（2026-12-23 用户口径：
+   * 「God AI 局，召唤守卫使用 God AI 控制；Rule AI 局…缺省使用 Rule AI」）。
+   */
+  readonly guardControl = 'god' as const
 
   /** Cached move direction for this tick. */
   _moveDir: Direction | null = null
@@ -1642,6 +1651,31 @@ export class GodAIInput implements InputLike {
    * mutual-block deadlock (S7@seed54: 23.9s stuck).
    */
   isGuardAI = false
+
+  /**
+   * InputLike.createGuardBrain（2026-12-23 用户口径）：God AI 局召唤的守卫使用
+   * God AI 驾驶。实现沿用 §159/§160 时代：私有 RNG、GUARD_GOD_AI_PARAMS、
+   * isGuardAI=true（§187 把玩家当障碍）；aimError / suboptimalPathProb 事后归零
+   * （stage adaptation 可能在砖多的关卡重新打开），保证决策与 RNG 种子无关。
+   */
+  createGuardBrain(tank: Tank): GodAIInput {
+    const id = tank.id
+    const rng = new RNG(((this.world.frame * SEED_HASH) >>> 0) ^ (id * SEED_HASH))
+    const brain = new GodAIInput(this.world, GUARD_GOD_AI_PARAMS, rng, (w) => {
+      // Resolve the CURRENT tank by id so snapshot restore (which replaces the
+      // guard object but preserves its id) keeps the same brain alive.
+      const all = w.allies
+      for (let i = 0; i < all.length; i++) {
+        if (all[i].id === id) return all[i]
+      }
+      return null
+    })
+    brain.isGuardAI = true // §187: guard A* treats player as obstacle
+    brain.reset()
+    brain.params.aimError = 0
+    brain.params.suboptimalPathProb = 0
+    return brain
+  }
 
   /**
    * §187: Returns the cell of the primary player (P1) to block in A*

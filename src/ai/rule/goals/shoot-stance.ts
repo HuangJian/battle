@@ -273,7 +273,7 @@ export function pickInterceptSpot(
         const dir = SHOOT_DIRS[d]!
         // 用 `shootClassAt`（通 / 只隔砖 / 被钢挡）而不是 `laneUse`（只认 4 格内的单砖）：
         // 人类站的走廊很多是「隔一排砖」的，`laneUse` 会把它们全判成不可用。
-        const cls = shootClassAt(world, c * CELL + CELL / 2, r * CELL + CELL / 2, dir)
+        const cls = shootClassAt(world, c * CELL + CELL / 2, r * CELL + CELL / 2, dir, player)
         // 被钢/基地挡死的方向不算火线（g3 0:15：钢墙后打不到人）。
         if (cls === 'blocked') continue
         const v = DIR_VECTORS[dir]
@@ -311,7 +311,7 @@ export function pickInterceptSpot(
 /** 当前位置「外侧来车覆盖数」（出段判据：走廊空了就走）。 */
 export function interceptHitsAt(
   world: World,
-  _player: Tank,
+  player: Tank,
   tanks: readonly Tank[],
   cell: number,
   maxEnemyDist = 16,
@@ -323,7 +323,7 @@ export function interceptHitsAt(
   let hits = 0
   for (let d = 0; d < SHOOT_DIRS.length; d++) {
     const dir = SHOOT_DIRS[d]!
-    shootClassAt(world, c * CELL + CELL / 2, r * CELL + CELL / 2, dir)
+    shootClassAt(world, c * CELL + CELL / 2, r * CELL + CELL / 2, dir, player)
     const v = DIR_VECTORS[dir]
     for (let i = 0; i < tanks.length; i++) {
       const e = tanks[i]!

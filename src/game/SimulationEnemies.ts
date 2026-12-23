@@ -5,11 +5,12 @@
 // and cross-system calls go through the shared SimulationSystems
 // registry wired once in Simulation's constructor.
 // ================================================================
-import { CELL, TANK, GRID, Direction } from '../constants'
+import { CELL, TANK, GRID, DIR_VECTORS, Direction } from '../constants'
 import { SACRIFICE_BASE_RADIUS_CELLS } from '../config/powerups'
 import { recordEnemyKill, destroyBrickAoE } from './KillPipeline'
 import { aabb } from '../utils/helpers'
 import { RuleAIInput } from '../ai/RuleAIInput'
+import type { GodGuardBrain } from './Input'
 import { scanAhead } from '../ai/perception'
 import type { Tank, TankKind } from '../types'
 import type { SimulationSystems } from './systems'
@@ -27,6 +28,23 @@ const EXTRA_ENEMY_KINDS: TankKind[] = ['basic', 'fast', 'power']
  * enemy fire off the real players.
  */
 const DECOY_ENGAGE_CELLS = 4
+
+/**
+ * §159 避让: perpendicular candidate pairs for the God-driven guard yield step,
+ * indexed by whether the player's lane is vertical (0) or horizontal (1).
+ * Hoisted to module scope — updateGuardYield runs per tick per yielding guard and
+ * must not allocate (AGENTS §14.1). 仅 God AI 守卫使用（Rule AI 守卫由执行器
+ * allyBlockingStep / 重叠处理负责让路）。
+ */
+const YIELD_PERPS: Direction[][] = [
+  ['left', 'right'], // player moving up/down → step sideways
+  ['up', 'down'], // player moving left/right → step vertically
+]
+
+/** God 守卫大脑判别（结构型，避免本模块运行时引入 GodAIInput —— 客户端不装载它）。 */
+function isGodGuardBrain(brain: RuleAIInput | GodGuardBrain): brain is GodGuardBrain {
+  return (brain as GodGuardBrain).guardControl === 'god'
+}
 
 /**
  * the allied guard system (天降神兵, §31 Phase 2),
@@ -202,18 +220,22 @@ export class EnemiesSystem {
   }
 
   /**
-   * Allied guard AI (天降神兵, §31 Phase 2). Each guard is driven by its own
-   * Rule AI brain (`RuleAIInput`) — 目标层每 12 拍重算、执行器按 canonical 槽序
-   * 执行 —— 所以它会守家（DEFEND/HUNT）、远距站定狙击（SHOOT）、躲弹绕行，
-   * 并且像玩家一样避开己方坦克（`core/grid.ts::allyBlockingStep`）。
+   * Allied guard AI (天降神兵, §31 Phase 2). 守卫大脑跟随**本局玩家的控制器**
+   * （2026-12-23 用户口径：「God AI 局，召唤守卫使用 God AI 控制；Rule AI 局，
+   * 召唤守卫使用 Rule AI 控制。缺省使用 Rule AI。避免两者修改互相打架。」）：
+   *
+   * - 玩家输入带 `guardControl === 'god'`（GodAIInput）⇒ 每个守卫一个 God AI
+   *   大脑（`GUARD_GOD_AI_PARAMS`、私有 RNG、`isGuardAI=true`），并叠加
+   *   §159/§160 避让覆盖 —— 与 God AI 冻结签名（det-golden）逐字节一致。
+   * - 否则（Rule AI 局 / 人类局 / 未知输入，缺省）⇒ 每个守卫一个 `RuleAIInput`
+   *   大脑（目标层每 12 拍重算、执行器 canonical 槽序；守家 DEFEND/HUNT、
+   *   远距站定狙击 SHOOT、躲弹绕行、`allyBlockingStep` 避开己方坦克）。
+   *
    * ally-faction bullets only ever strike enemies（3-way friendly fire, §31）。
    *
-   * 为什么不再是 God AI：Rule AI 在 2100 局硬难度评测里已大幅领先 God AI
-   * （用户口径），游戏内代驾统一走更强的那套。守卫的「不让堵玩家」由执行器
-   * 的 allyBlockingStep / applySnappedGate / applyZeroProgressEscape 负责
-   * （g62 修复），不再需要 God 专属的 scanAhead 避让覆盖。
-   *
-   * Determinism: Rule AI 零 RNG —— 决策是 World 状态的纯函数，逐帧可复现。
+   * Determinism: Rule AI 零 RNG；God 守卫大脑的私有 RNG 种子由 world.frame 与
+   * 守卫 id 决定，且 `GUARD_GOD_AI_PARAMS` 把 aimError / suboptimalPathProb
+   * 归零（每次 rng.next() 恒定）⇒ 两类大脑都是 World 状态的纯函数，逐帧可复现。
    * brains 按守卫 id 存，并 resolve 当前坦克对象，因此 restoreWorld（替换守卫
    * 对象但保留 id）后同一个大脑继续生效。
    */
@@ -246,6 +268,10 @@ export class EnemiesSystem {
       }
     }
 
+    // (perf §14.6) Resolve the tank list ONCE per tick and pass it down —
+    // allTanks is a getter that rebuilds its buffer on every access.
+    const allTanks = w.allTanks
+
     for (let ai = 0; ai < allies.length; ai++) {
       const g = allies[ai]
       if (!g.alive) continue
@@ -269,10 +295,21 @@ export class EnemiesSystem {
         continue
       }
 
-      // Get-or-create this guard's Rule AI brain.
+      // Get-or-create this guard's brain (God AI 局 → God；否则 Rule)。
       const brain = this.guardAIFor(g)
 
-      // Autonomous Rule AI drive (same contract as updatePlayerTank).
+      // §159 避让只属于 God 守卫：堵住移动玩家的正面格时先让开（Rule 守卫
+      // 交给执行器 allyBlockingStep / 重叠处理）。
+      if (isGodGuardBrain(brain)) {
+        const fwd = this.guardYieldForward(g)
+        if (fwd !== null) {
+          this.updateGuardYield(g, brain, fwd, allTanks)
+          brain.endFrame()
+          continue
+        }
+      }
+
+      // Autonomous drive (same contract as updatePlayerTank).
       const dir = brain.getMoveDirection()
       if (dir !== null) {
         g.dir = dir
@@ -285,17 +322,32 @@ export class EnemiesSystem {
     }
   }
 
-  /** Per-guard Rule AI brains, keyed by guard tank id. Pruned in updateGuards
-   *  when the guard dies/expires (a stale brain is harmless — its controlledTank
-   *  resolves null and the executor idles — but pruning keeps memory bounded). */
-  guardAIById = new Map<number, RuleAIInput>()
+  /** Per-guard brains, keyed by guard tank id. Pruned in updateGuards when the
+   *  guard dies/expires (a stale brain is harmless — its controlledTank resolves
+   *  null and the executor idles — but pruning keeps memory bounded). */
+  guardAIById = new Map<number, RuleAIInput | GodGuardBrain>()
 
-  /** Get (or create) the Rule AI brain for one guard. */
-  private guardAIFor(g: Tank): RuleAIInput {
-    let brain = this.guardAIById.get(g.id)
-    if (brain) return brain
+  /** 本局玩家是否 God AI 驾驶（守卫大脑跟随它；缺省/Rule/人类 ⇒ Rule AI）。 */
+  private guardsUseGodAI(): boolean {
+    const input = this.d.getPlayerInput()
+    return input.guardControl === 'god' && typeof input.createGuardBrain === 'function'
+  }
+
+  /** Get (or create) this guard's brain — God AI in God games, else Rule AI. */
+  private guardAIFor(g: Tank): RuleAIInput | GodGuardBrain {
+    const existing = this.guardAIById.get(g.id)
+    if (existing) return existing
+    const brain = this.guardsUseGodAI()
+      ? this.d.getPlayerInput().createGuardBrain!(g)
+      : this.newRuleGuardBrain(g)
+    this.guardAIById.set(g.id, brain)
+    return brain
+  }
+
+  /** Rule AI 守卫大脑：目标层每 12 拍重算，零 RNG。 */
+  private newRuleGuardBrain(g: Tank): RuleAIInput {
     const id = g.id
-    brain = new RuleAIInput(this.d.world, undefined, (w) => {
+    const brain = new RuleAIInput(this.d.world, undefined, (w) => {
       // Resolve the CURRENT tank by id so snapshot restore (which replaces
       // the guard object but preserves its id) keeps the same brain alive.
       const all = w.allies
@@ -305,8 +357,120 @@ export class EnemiesSystem {
       return null
     })
     brain.reset()
-    this.guardAIById.set(id, brain)
     return brain
+  }
+
+  /**
+   * §159 避让 trigger: the direction the guard must yield toward — the
+   * facing direction of a player whose forward cell the guard blocks — or
+   * null when no player is jammed (full autonomy). Only a MOVING player
+   * counts: a parked player creates no traffic jam.
+   */
+  private guardYieldForward(g: Tank): Direction | null {
+    const w = this.d.world
+    const p1 = w.player
+    if (p1 && p1.alive && p1.spawnTimer <= 0 && p1.moving && this.tankInForwardCell(g, p1)) {
+      return p1.dir
+    }
+    const p2 = w.player2
+    if (p2 && p2.alive && p2.spawnTimer <= 0 && p2.moving && this.tankInForwardCell(g, p2)) {
+      return p2.dir
+    }
+    return null
+  }
+
+  /** True when the guard's body overlaps the 16px cell directly ahead of `p`. */
+  private tankInForwardCell(g: Tank, p: Tank): boolean {
+    const upDown = p.dir === 'up' || p.dir === 'down'
+    const fx = p.dir === 'left' ? p.x - CELL : p.dir === 'right' ? p.x + TANK : p.x
+    const fy = p.dir === 'up' ? p.y - CELL : p.dir === 'down' ? p.y + TANK : p.y
+    return aabb(g.x, g.y, g.w, g.h, fx, fy, upDown ? TANK : CELL, upDown ? CELL : TANK)
+  }
+
+  /**
+   * §159 避让: unconditional yield. Step perpendicular first — the side with
+   * more free lane wins the tie; when neither perpendicular is open, turn to
+   * the player's direction and advance (escort).
+   *
+   * §160 避让中扫射压制 — fire control, enemy-first: the sweep axis fires only
+   * when a REAL enemy is on it; otherwise the player's forward lane keeps the
+   * original §159 gate. scanAhead(moveDir) is memoized per tick;
+   * shouldFireInDir reuses that scan and layers on the T6/T11/§121 safety gates.
+   */
+  private updateGuardYield(g: Tank, brain: GodGuardBrain, fwd: Direction, allTanks: Tank[]): void {
+    const vertical = fwd === 'up' || fwd === 'down'
+    const perps = YIELD_PERPS[vertical ? 0 : 1]
+    let moveDir: Direction | null = null
+    let bestFree = -1
+    for (let pi = 0; pi < 2; pi++) {
+      const d = perps[pi]
+      if (!this.guardCanStep(g, d, allTanks)) continue
+      const free = this.guardLaneFreeCells(g, d, 4, allTanks)
+      if (free > bestFree) {
+        bestFree = free
+        moveDir = d
+      }
+    }
+    if (moveDir === null) moveDir = fwd // 无条件转为与 player 同方向并前进
+
+    const gcx = g.x + g.w / 2
+    const gcy = g.y + g.h / 2
+    if (
+      moveDir !== fwd &&
+      brain.scanAhead(gcx, gcy, moveDir).enemy &&
+      brain.shouldFireInDir(gcx, gcy, moveDir)
+    ) {
+      g.dir = moveDir
+      this.d.combat.tryFire(g)
+    } else {
+      g.dir = fwd
+      if (brain.shouldFireInDir(gcx, gcy, fwd)) this.d.combat.tryFire(g)
+      g.dir = moveDir
+    }
+    g.moving = true
+  }
+
+  /** Can the guard move one cell in `dir` (bounds + terrain + any tank)? */
+  private guardCanStep(g: Tank, dir: Direction, allTanks: Tank[]): boolean {
+    const w = this.d.world
+    const v = DIR_VECTORS[dir]
+    const nx = g.x + v.dx * CELL
+    const ny = g.y + v.dy * CELL
+    if (!w.isInBounds(nx, ny, TANK, TANK)) return false
+    if (w.rectHitsTerrain(nx, ny, TANK, TANK)) return false
+    for (let ti = 0; ti < allTanks.length; ti++) {
+      const t = allTanks[ti]
+      if (t === g || !t.alive) continue
+      if (aabb(nx, ny, TANK, TANK, t.x, t.y, t.w, t.h)) return false
+    }
+    return true
+  }
+
+  /** Number of consecutive free cells ahead in `dir` (perpendicular tie-break). */
+  private guardLaneFreeCells(g: Tank, dir: Direction, max: number, allTanks: Tank[]): number {
+    const w = this.d.world
+    const v = DIR_VECTORS[dir]
+    let free = 0
+    let x = g.x
+    let y = g.y
+    for (let i = 1; i <= max; i++) {
+      x += v.dx * CELL
+      y += v.dy * CELL
+      if (!w.isInBounds(x, y, TANK, TANK)) break
+      if (w.rectHitsTerrain(x, y, TANK, TANK)) break
+      let blocked = false
+      for (let ti = 0; ti < allTanks.length; ti++) {
+        const t = allTanks[ti]
+        if (t === g || !t.alive) continue
+        if (aabb(x, y, TANK, TANK, t.x, t.y, t.w, t.h)) {
+          blocked = true
+          break
+        }
+      }
+      if (blocked) break
+      free++
+    }
+    return free
   }
 
   /**

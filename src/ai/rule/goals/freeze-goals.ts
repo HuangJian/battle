@@ -60,6 +60,7 @@ import { threatScore } from './goal-threat-score'
 import type { FreezePhase, FreezeReason } from '../contracts/goal'
 import { DEFAULT_FREEZE_POLICY_OPTIONS, DEFAULT_GOAL_OPTIONS } from '../contracts/options'
 import type { FreezePolicyOptions, AutoGoalOptions } from '../contracts/options'
+import { bonusPickupRank, enemyBaseKillTicks, pickupAllowedForTank } from './pickup-policy'
 
 export type { FreezePhase, FreezeReason } from '../contracts/goal'
 
@@ -101,6 +102,40 @@ export function freezePhaseOf(rem: number, opts: FreezePolicyOptions = {}): Free
 
 const cellDist = (a: { col: number; row: number }, b: { col: number; row: number }): number =>
   Math.abs(a.col - b.col) + Math.abs(a.row - b.row)
+
+/** 冰期必捡（s36 规则 2026-12-22）：10 格内 tank/star；最后 3 秒列表内道具。 */
+export const FREEZE_NEAR_PICKUP_CELLS = 10
+export const FREEZE_LAST3_MS = 3000
+export const FREEZE_LAST3_TYPES: ReadonlySet<string> = new Set([
+  'bomb',
+  'fence',
+  'emp',
+  'shield',
+  'tank',
+  'star',
+  'guard',
+  'frenzy',
+  'rewind',
+  'sacrifice',
+])
+
+/** 该道具在冰期是否属于「必须立即捡」（规则 7/8；freeze 由规则 6 单独处理）。 */
+export function isFreezeMandatoryPickup(
+  world: World,
+  player: Tank,
+  type: string,
+  col: number,
+  row: number,
+): boolean {
+  if (world.freezeTimer <= 0) return false
+  if (type === 'freeze') return true
+  if (world.freezeTimer <= FREEZE_LAST3_MS && FREEZE_LAST3_TYPES.has(type)) return true
+  if (type === 'tank' || type === 'star') {
+    const pc = centerCell(player)
+    if (Math.abs(col - pc.col) + Math.abs(row - pc.row) <= FREEZE_NEAR_PICKUP_CELLS) return true
+  }
+  return false
+}
 
 /** 冰期候选道具（含剩余寿命与路线余量）。 */
 interface FreezeItem {
@@ -235,6 +270,7 @@ export function freezeCooldownItem(
   for (let i = 0; i < world.powerUps.length; i++) {
     const pu = world.powerUps[i]!
     if (!pu.alive) continue
+    if (!pickupAllowedForTank(p, pu.type)) continue
     const c = {
       col: Math.floor((pu.x + pu.w / 2) / CELL),
       row: Math.floor((pu.y + pu.h / 2) / CELL),
@@ -493,6 +529,7 @@ export function planFreezeGoals(
   for (let i = 0; i < world.powerUps.length; i++) {
     const pu = world.powerUps[i]!
     if (!pu.alive) continue
+    if (!pickupAllowedForTank(player, pu.type)) continue
     const c = {
       col: Math.floor((pu.x + pu.w / 2) / CELL),
       row: Math.floor((pu.y + pu.h / 2) / CELL),
@@ -502,6 +539,73 @@ export function planFreezeGoals(
     items.push({ pu, d, type: pu.type, c, slack: lifeTicks - d * ROUTE_TICKS_PER_CELL })
   }
   items.sort((a, b) => a.d - b.d || a.pu.id - b.pu.id)
+
+  // 冰期必捡（s36 规则 2026-12-22）：freeze（任意地点）/ 10 格内 tank+star /
+  // 最后 3 秒列表内道具。清场 bonus time 优先按 bonus 档位（规则 9）挑。
+  {
+    const from = tankCell(player)
+    const bonusWindow = world.enemiesRemaining <= 0 && world.pickupWindowEntered
+    const baseKill = enemyBaseKillTicks(world, null, true)
+    let bestMandatory: { it: FreezeItem; route: number; bonusRank: number } | null = null
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i]!
+      const mandatory = isFreezeMandatoryPickup(world, player, it.type, it.c.col, it.c.row)
+      if (!bonusWindow && !mandatory) continue
+      if (bonusWindow && !pickupAllowedForTank(player, it.type)) continue
+      const g = pickupGoal(world, it.pu)
+      if (!g || g.cell === undefined) continue
+      const vc = { col: (g.cell % (GRID - 1)) | 0, row: Math.floor(g.cell / (GRID - 1)) }
+      const route = routeLen(world, from, vc, player)
+      if (route >= ROUTE_UNREACHABLE) continue
+      const lifeTicks = Math.max(0, (POWERUP_TIMEOUT_MS - it.pu.lifeTimer) / TICK_MS)
+      if (route * ROUTE_TICKS_PER_CELL > lifeTicks) continue
+      // 规则 7/8 必捡沿用 s34-t98 的基地竞速安全门：基地会先被拆则让位守家。
+      if (
+        !bonusWindow &&
+        it.type !== 'freeze' &&
+        Number.isFinite(baseKill) &&
+        route * ROUTE_TICKS_PER_CELL >= baseKill
+      )
+        continue
+      const bonusRank = bonusWindow ? bonusPickupRank(it.type) : 0
+      let better: boolean
+      if (!bestMandatory) {
+        better = true
+      } else if (bonusWindow) {
+        better =
+          bonusRank < bestMandatory.bonusRank ||
+          (bonusRank === bestMandatory.bonusRank &&
+            (route < bestMandatory.route ||
+              (route === bestMandatory.route && it.pu.id < bestMandatory.it.pu.id)))
+      } else {
+        const thisFreeze = it.type === 'freeze'
+        const curFreeze = bestMandatory.it.type === 'freeze'
+        better =
+          thisFreeze !== curFreeze
+            ? thisFreeze
+            : route < bestMandatory.route ||
+              (route === bestMandatory.route && it.pu.id < bestMandatory.it.pu.id)
+      }
+      if (better) bestMandatory = { it, route, bonusRank }
+    }
+    if (bestMandatory) {
+      const g = pickupGoal(world, bestMandatory.it.pu)
+      if (g) {
+        const goals: GoalTokenLike[] = [g]
+        const huntFirst = pickHuntTarget(player, pc, enemies)
+        const dE = enemies.length > 0 ? dists[0]! : -1
+        if (o.secondaryHuntCells > 0 && huntFirst && dE >= 0 && dE <= o.secondaryHuntCells) {
+          goals.push(huntGoal(world, huntFirst))
+        }
+        return {
+          phase,
+          reason: 'pickup',
+          goals,
+          signature: goals.map(goalSig).join('|'),
+        }
+      }
+    }
+  }
 
   // score 模式：敌人/道具统一按 A* 距离打分（用户 2026-12-12 口径），下面固定优先级只服务旧 A/B 臂。
   if (o.mode === 'score') return planScoreGoals(world, o, phase, player, pc, enemies, items)
@@ -738,6 +842,7 @@ function collectFreezeItems(world: World, player: Tank): FreezeItemInfo[] {
   for (let i = 0; i < world.powerUps.length; i++) {
     const pu = world.powerUps[i]!
     if (!pu.alive) continue
+    if (!pickupAllowedForTank(player, pu.type)) continue
     const col = Math.floor((pu.x + pu.w / 2) / CELL)
     const row = Math.floor((pu.y + pu.h / 2) / CELL)
     const cell = vertexForCell(world, col, row)
@@ -951,11 +1056,55 @@ export function freezeAllHuntGoals(
   const items = collectFreezeItems(world, player)
   const ordered = orderedFreezeEnemies(world, opts, player, defendingNow, items)
   const freezeItem = pickFreezeItem(from, items)
+  const pc = centerCell(player)
+  const reachable = (it: FreezeItemInfo): boolean =>
+    !!it.path &&
+    it.route < FREEZE_ROUTE_UNREACHABLE &&
+    it.route * ROUTE_TICKS_PER_CELL <= it.lifeTicks
+  const bonusWindow = world.enemiesRemaining <= 0 && world.pickupWindowEntered
+  // 清场 bonus time（规则 9）：按 tank ≥ star > guard ≥ frenzy > rewind > sacrifice > others 排序。
+  const bonusItems: FreezeItemInfo[] = []
+  if (bonusWindow) {
+    for (let i = 0; i < items.length; i++) if (reachable(items[i]!)) bonusItems.push(items[i]!)
+    bonusItems.sort((a, b) => {
+      const ra = bonusPickupRank(a.pu.type)
+      const rb = bonusPickupRank(b.pu.type)
+      if (ra !== rb) return ra - rb
+      const da = Math.abs(a.col - pc.col) + Math.abs(a.row - pc.row)
+      const db = Math.abs(b.col - pc.col) + Math.abs(b.row - pc.row)
+      if (da !== db) return da - db
+      return a.pu.id - b.pu.id
+    })
+  }
+  // 冰期必捡（规则 7/8）：10 格内 tank/star、最后 3 秒列表内道具（freeze 由 pickFreezeItem 处理）。
+  // 沿用 s34-t98 基地竞速安全门：若敌方拆基地耗时 ≤ 拾取耗时，则让位守家。
+  const mandatoryExtras: FreezeItemInfo[] = []
+  if (!bonusWindow) {
+    const baseKill = enemyBaseKillTicks(world, null, true)
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i]!
+      if (it.pu.type === 'freeze') continue
+      if (!reachable(it)) continue
+      if (!isFreezeMandatoryPickup(world, player, it.pu.type, it.col, it.row)) continue
+      if (Number.isFinite(baseKill) && it.route * ROUTE_TICKS_PER_CELL >= baseKill) continue
+      mandatoryExtras.push(it)
+    }
+    mandatoryExtras.sort((a, b) => {
+      if (a.route !== b.route) return a.route - b.route
+      const da = Math.abs(a.col - pc.col) + Math.abs(a.row - pc.row)
+      const db = Math.abs(b.col - pc.col) + Math.abs(b.row - pc.row)
+      if (da !== db) return da - db
+      return a.pu.id - b.pu.id
+    })
+  }
   let dest: { col: number; row: number } | null = null
   let primaryItemId = -1
-  if (freezeItem) {
-    dest = { col: freezeItem.vcol, row: freezeItem.vrow }
-    primaryItemId = freezeItem.pu.id
+  const primaryItem = bonusWindow
+    ? (bonusItems[0] ?? null)
+    : (freezeItem ?? mandatoryExtras[0] ?? null)
+  if (primaryItem) {
+    dest = { col: primaryItem.vcol, row: primaryItem.vrow }
+    primaryItemId = primaryItem.pu.id
   } else if (ordered.length > 0) {
     const ec = tankCell(ordered[0]!)
     dest = {
@@ -971,10 +1120,31 @@ export function freezeAllHuntGoals(
     seen.add(g.cell)
     keep.push(g)
   }
-  if (onWay)
-    pushPickup({ type: GOAL_PICKUP, targetKind: 1, slot: 0, cell: onWay.cell, priority: 1 })
-  if (freezeItem) {
-    pushPickup({ type: GOAL_PICKUP, targetKind: 1, slot: 0, cell: freezeItem.cell, priority: 1 })
+  if (bonusWindow) {
+    for (let i = 0; i < bonusItems.length && i < 4; i++) {
+      pushPickup({
+        type: GOAL_PICKUP,
+        targetKind: 1,
+        slot: 0,
+        cell: bonusItems[i]!.cell,
+        priority: 1,
+      })
+    }
+  } else {
+    if (onWay)
+      pushPickup({ type: GOAL_PICKUP, targetKind: 1, slot: 0, cell: onWay.cell, priority: 1 })
+    if (freezeItem) {
+      pushPickup({ type: GOAL_PICKUP, targetKind: 1, slot: 0, cell: freezeItem.cell, priority: 1 })
+    }
+    for (let i = 0; i < mandatoryExtras.length && i < 1; i++) {
+      pushPickup({
+        type: GOAL_PICKUP,
+        targetKind: 1,
+        slot: 0,
+        cell: mandatoryExtras[i]!.cell,
+        priority: 1,
+      })
+    }
   }
   for (let i = 0; i < normal.length; i++) {
     const g = normal[i]!

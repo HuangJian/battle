@@ -74,6 +74,7 @@ import {
   NO_PICKUPS,
   PICKUP_FIRST_TYPES,
   bestPickup,
+  bonusPickup,
   enemyBaseKillTicks,
   highPriorityPickupBeforeBaseBreak,
   nearestLowerHalfPickup,
@@ -797,20 +798,22 @@ function inferGoalsInner(
     }
   }
   if (!best) {
+    // **清场后的 bonus window**（`pickupWindowEntered`）：场上还有道具时游戏保持 `playing`，
+    // 人类会把剩下的道具捡完 —— 全部捡完立刻 `stageclear`；目标层返回 [] 只能原地等满
+    // 601 拍窗口。x202 倒数 100 拍（202 局）：规则臂 HOLD 占 27.9% 的拍、61 局；同窗胜场
+    // 91 vs 人类 191，慢的局几乎全是这段等待。bonus 期没有敌人，拾取不看「顺路」半径。
+    // s36（规则 9）：bonus time 按 tank ≥ star > guard ≥ frenzy > rewind > sacrifice > others
+    // 选，优先于 freeze 强制拾取（freeze 属于 others）。
+    if (player && world.enemiesRemaining <= 0 && world.pickupWindowEntered) {
+      const pu = bonusPickup(world, player, 999)
+      if (pu) return [{ type: GOAL_PICKUP, targetKind: 1, slot: 0, cell: pu.cell }]
+    }
     // 用户口径 2026-12-22（hard-s34 0:33）：无 DEFEND 目标时 freeze 必须要捡（不受拾取半径限制）。
     if (player && pickupRadius > 0) {
       const freeze = mandatoryFreezePickup(world, player, null, false)
       if (freeze) {
         return [{ type: GOAL_PICKUP, targetKind: 1, slot: 0, cell: freeze.cell, priority: 1 }]
       }
-    }
-    // **清场后的 bonus window**（`pickupWindowEntered`）：场上还有道具时游戏保持 `playing`，
-    // 人类会把剩下的道具捡完 —— 全部捡完立刻 `stageclear`；目标层返回 [] 只能原地等满
-    // 601 拍窗口。x202 倒数 100 拍（202 局）：规则臂 HOLD 占 27.9% 的拍、61 局；同窗胜场
-    // 91 vs 人类 191，慢的局几乎全是这段等待。bonus 期没有敌人，拾取不看「顺路」半径。
-    if (player && world.enemiesRemaining <= 0 && world.pickupWindowEntered) {
-      const pu = nearestPickup(world, player, 999)
-      if (pu) return [{ type: GOAL_PICKUP, targetKind: 1, slot: 0, cell: pu.cell }]
     }
     // 开局 / 等刷新：没有活敌。人类不会站在出生点——立刻北上到基地带（见 `opening` 的读数）。
     if (

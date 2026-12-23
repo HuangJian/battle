@@ -131,6 +131,8 @@ describe('DEFEND 期低价值「不离开基地带」（g61）', () => {
 
   it('基地已受损 + 非 DEFEND：照旧可捡（门只看 DEFEND）', () => {
     const w = makeWorld(77, 10, 10)
+    // s36：满血不捡 repair；这里让玩家残血以单独验证 DEFEND 门。
+    w.player!.hp = Math.max(1, w.player!.maxHp - 10)
     w.powerUps.push(makePowerUp(16, 10, 'repair'))
     const got = bestPickup(w, w.player!, { ...OPTS, defending: false })
     expect(got?.type).toBe('repair')

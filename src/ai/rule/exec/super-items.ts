@@ -86,7 +86,7 @@ export function updateSuperItems(ctl: GoalController, player: Tank): void {
       // 先判自己这一枪会不会打到自家基地/环墙（连发子弹会穿过被击杀的挡路车）——会打就绝不放。
       if (baseOrRingInLine(w, player, dir)) continue
       const m = muzzleOf(player, dir)
-      if (shootClassAt(w, m.x, m.y, dir) !== 'shoot') continue
+      if (shootClassAt(w, m.x, m.y, dir, player) !== 'shoot') continue
       const v = DIR_VECTORS[dir]
       const bx = m.x + 2
       const by = m.y + 2

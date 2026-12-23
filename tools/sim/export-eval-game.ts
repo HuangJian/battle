@@ -166,7 +166,8 @@ import { writeFileSync, mkdirSync, readFileSync } from 'fs'
 import { scoreRun, V7_SCORE_CONFIG, type DimensionKey } from '../eval/godai-score'
 
 import type { RunTelemetry, SimOutcome } from './simulation-runner'
-import type { TankKind } from '../../src/types'
+import type { Tank, TankKind } from '../../src/types'
+import type { GodGuardBrain } from '../../src/game/Input'
 
 // ---- Phase 0 逐敌种画像 census（2026-09-15，plan/x3-power-followup T3）----
 //
@@ -222,7 +223,24 @@ class OpeningOverride implements InputLike {
      * 只接管移动 ⇒ 拆墙期间仍在打敌人，代价应显著下降。
      */
     private readonly moveOnly = false,
-  ) {}
+  ) {
+    this.guardControl = (base as { guardControl?: 'rule' | 'god' }).guardControl
+  }
+
+  /**
+   * 守卫驾驶透传（2026-12-23）：远程 god 局里基座是 GodAIInput，但被本包装包住；
+   * 若不透传 `guardControl/createGuardBrain`，SimulationEnemies 会退回 Rule AI 守卫，
+   * 与本地 `runSimulation`（直接拿 GodAIInput）不再对账。
+   */
+  readonly guardControl: 'rule' | 'god' | undefined
+
+  createGuardBrain(tank: Tank): GodGuardBrain {
+    const b = this.base as { createGuardBrain?: (t: Tank) => GodGuardBrain }
+    if (!b.createGuardBrain)
+      throw new Error('OpeningOverride.createGuardBrain: base input has no factory')
+    // 经 base 调用以保留 `this`（GodAIInput 方法体引用 this.world）。
+    return b.createGuardBrain(tank)
+  }
 
   getMoveDirection(): Direction | null {
     const b = this.base.getMoveDirection()

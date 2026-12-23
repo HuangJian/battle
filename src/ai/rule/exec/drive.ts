@@ -31,7 +31,7 @@ import { baseInLine } from '../core/grid'
 import { GOAL_SHOOT } from '../contracts/types'
 import { midLaneLowerHalfHunt } from '../goals/mid-lane'
 import { completeGoal } from './tracking'
-import { isBrick } from '../core/grid'
+import { isCarveableCell } from '../core/breakable'
 import { GOAL_CARVE } from '../contracts/types'
 import { tankCell } from '../core/grid'
 import { type BaseMove } from '../survival/survival'
@@ -191,7 +191,7 @@ export function muzzleClipDir(ctl: GoalController, player: Tank, dir: Direction)
       const c = Math.floor(xs[a]! / CELL)
       const r = Math.floor(ys[b]! / CELL)
       if (c < 0 || c >= GRID || r < 0 || r >= GRID) return true
-      const t = ctl.world.tileMap.grid[r]![c]
+      const t = ctl.world.tileMap.grid[r]![c]!
       if (t === 'brick' || t === 'steel') return true
     }
   }
@@ -345,7 +345,7 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     ctl.stanceSelector.state.lastStrategy === 'south-backstab'
 
   // CARVE：砖破了就算完成，不必再把车开进洞里（3 面墙的预算里这步每面浪费 ~10–20 拍）。
-  if (goalType === GOAL_CARVE && !isBrick(world, goal.row, goal.col)) {
+  if (goalType === GOAL_CARVE && !isCarveableCell(world, player, goal.col, goal.row)) {
     completeGoal(ctl)
     if (ctl.goalCell) {
       ctl.depth += 1
@@ -495,7 +495,7 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     const fm = muzzleOf(player, facing)
     const canFireFacing =
       !baseInLine(ctl.world, player, facing) &&
-      shootClassAt(ctl.world, fm.x, fm.y, facing) === 'shoot'
+      shootClassAt(ctl.world, fm.x, fm.y, facing, player) === 'shoot'
     const facingScore = canFireFacing ? ctl.blindScoreFor(player, enemies, facing) : -1
     // 先把四向都评出来：当前朝向能打不代表它是最值得打的方向。人类会为明显更好的
     // 火线先转（64 个转向片段里执行器 42 个一次没转）。
@@ -505,7 +505,7 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
       const dir = AIM_DIRS[i]!
       if (baseInLine(ctl.world, player, dir)) continue
       const m = muzzleOf(player, dir)
-      if (shootClassAt(ctl.world, m.x, m.y, dir) !== 'shoot') continue
+      if (shootClassAt(ctl.world, m.x, m.y, dir, player) !== 'shoot') continue
       const score = ctl.blindScoreFor(player, enemies, dir)
       if (ctl.shootMinScore > 0 && score < ctl.shootMinScore) continue
       if (score > bestScore) {
@@ -749,7 +749,7 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     if (alignedDir) {
       ctl.setDraftMoveDir(alignedDir)
       ctl.moveSrc = 'align'
-      if (isBrick(world, c.row, c.col) && !baseInLine(world, player, alignedDir)) {
+      if (isCarveableCell(world, player, c.col, c.row) && !baseInLine(world, player, alignedDir)) {
         ctl.firing = true
         ctl.fireAimDir = alignedDir
         ctl.stats.carves += 1
@@ -1303,6 +1303,7 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
             muzzleOf(player, committed).x,
             muzzleOf(player, committed).y,
             committed,
+            player,
           ) === 'carve')))
   ) {
     ctl.firing = true

@@ -14,6 +14,7 @@ import { predictHitTickAt, shotSpawnAtX, shotSpawnAtY } from '../core/shot-model
 import { cellShootsBase } from '../core/base-threat'
 import { isRingCell } from '../core/seal'
 import { baseInLine, centerCell, isShielded, tankCell } from '../core/grid'
+import { canBreakSteel, isProtectedBrickCell, isProtectedSteelCell } from '../core/breakable'
 import { SHOOT_DIRS, cellCanHit, dBaseOf, northLaneKind } from '../core/goal-geom'
 import { laneAhead } from '../core/seal'
 import { enemyLaneCoversBox, laneCoverCountOnBox, singleNonPowerLaneCover } from './threat'
@@ -125,7 +126,9 @@ export function laneUse(
   row: number,
   dir: Direction,
   maxCarve = 4,
+  player?: Tank | null,
 ): LaneUse | null {
+  const self = player !== undefined ? player : world.player
   const di = dirIdx(dir)
   const dx = DIR_DX[di]!
   const dy = DIR_DY[di]!
@@ -137,8 +140,16 @@ export function laneUse(
     r += dy
     if (c < 0 || r < 0 || c >= GRID || r >= GRID) return null
     const tile = world.tileMap.grid[r]![c]!
-    if (tile === 'steel' || tile === 'base') return null
+    if (tile === 'base') return null
+    if (tile === 'steel') {
+      if (!canBreakSteel(self) || isProtectedSteelCell(world, c, r)) return null
+      // s36：可拆钢与砖同等。
+      if (k > maxCarve) return null
+      if (c > 24 || r > 24) return null
+      return { carve: true, cell: r * 25 + c }
+    }
     if (tile === 'brick') {
+      if (isProtectedBrickCell(world, c, r, self)) return null
       if (k > maxCarve) return null
       if (c > 24 || r > 24) return null
       return { carve: true, cell: r * 25 + c }
@@ -161,6 +172,7 @@ function laneWalkDist(
   row: number,
   allowCarve: boolean,
   maxCarve: number,
+  player: Tank,
 ): { dist: Int16Array; w: Float32Array } {
   const n = LANE_BFS_N
   const dist = new Int16Array(n * n).fill(-1)
@@ -195,9 +207,17 @@ function laneWalkDist(
       const rB = dy === 0 ? Math.min(GRID - 1, r + 1) : r
       const tA = grid[rA]![cA]!
       const tB = grid[rB]![cB]!
-      const steel = tA === 'steel' || tA === 'base' || tB === 'steel' || tB === 'base'
-      if (steel) break
-      const brick = tA === 'brick' || tB === 'brick'
+      const steelBlocked =
+        tA === 'base' ||
+        tB === 'base' ||
+        (tA === 'steel' && (!canBreakSteel(player) || isProtectedSteelCell(world, cA, rA))) ||
+        (tB === 'steel' && (!canBreakSteel(player) || isProtectedSteelCell(world, cB, rB)))
+      if (steelBlocked) break
+      const brickBlocked =
+        (tA === 'brick' && isProtectedBrickCell(world, cA, rA, player)) ||
+        (tB === 'brick' && isProtectedBrickCell(world, cB, rB, player))
+      if (brickBlocked) break
+      const brick = tA === 'brick' || tB === 'brick' || tA === 'steel' || tB === 'steel'
       if (brick) {
         if (!allowCarve || k > maxCarve) break
         carved = true
@@ -251,7 +271,7 @@ export function expectAtCell(
   allowCarve = true,
 ): number {
   const bv = player.bulletSpeed
-  const { dist, w } = laneWalkDist(world, col, row, allowCarve, 4)
+  const { dist, w } = laneWalkDist(world, col, row, allowCarve, 4, player)
   const maxCells = Math.floor(horizon / SHOOT_WALK_TICKS_PER_CELL)
   const pd = dBaseOf(player)
   let score = 0
@@ -625,11 +645,23 @@ export function stanceCandidateScore(
       const rr = row + dy * k
       if (cc < 0 || rr < 0 || cc >= GRID || rr >= GRID) break
       const tile = grid[rr]![cc]!
-      if (tile === 'steel' || tile === 'base') {
+      if (tile === 'base') {
         laneOpen = false
         break
       }
-      if (tile === 'brick') {
+      if (tile === 'steel') {
+        if (!canBreakSteel(player) || isProtectedSteelCell(world, cc, rr)) {
+          laneOpen = false
+          break
+        }
+        laneOpen = false
+        if (k > 4) break
+        carved = true
+      } else if (tile === 'brick') {
+        if (isProtectedBrickCell(world, cc, rr, player)) {
+          laneOpen = false
+          break
+        }
         laneOpen = false
         if (k > 4) break
         carved = true
@@ -703,7 +735,7 @@ export function stanceCandidateScore(
   let usableDirs = 0
   if (ctx.laneW !== 0) {
     for (let d = 0; d < SHOOT_DIRS.length; d++) {
-      if (laneUse(world, col, row, SHOOT_DIRS[d]!, 4) !== null) usableDirs += 1
+      if (laneUse(world, col, row, SHOOT_DIRS[d]!, 4, player) !== null) usableDirs += 1
     }
   }
   const laneKind = northLaneKind(world, col, row)
@@ -1088,12 +1120,28 @@ export function freezeCarveShotFrom(
             break
           }
           const tile = grid[rr]![cc]!
-          if (tile === 'steel' || tile === 'base') {
+          if (tile === 'base') {
             blocked = true
             break
           }
+          if (tile === 'steel') {
+            if (canBreakSteel(player) && !isProtectedSteelCell(world, cc, rr)) {
+              const key = rr * GRID + cc
+              if (!cleared.has(key)) {
+                needsClear = true
+                cleared.add(key)
+              }
+            } else {
+              blocked = true
+              break
+            }
+            continue
+          }
           // 自家环墙砖与基地同等保护：绝不为清火线打自家环墙。
-          if (tile === 'brick' && isRingCell(cc, rr)) {
+          if (
+            tile === 'brick' &&
+            (isRingCell(cc, rr) || isProtectedBrickCell(world, cc, rr, player))
+          ) {
             blocked = true
             break
           }

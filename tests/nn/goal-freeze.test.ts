@@ -77,8 +77,11 @@ describe('planFreezeGoals：优先级排列', () => {
     const pu = makePowerUp(2, 10, 'freeze')
     w.powerUps.push(pu)
 
+    // s36（2026-12-22 用户口径）：freeze 期间任何地点掉落的 freeze 都必须立即捡，
+    // 旧 A/B 开关 freezeItemFirst:false 不再压过它。
     const off = planFreezeGoals(w, { mode: 'combat', freezeItemFirst: false })
-    expect(off.goals[0]!.type).toBe(GOAL_HUNT)
+    expect(off.goals[0]!.type).toBe(GOAL_PICKUP)
+    expect(off.reason).toBe('pickup')
 
     const on = planFreezeGoals(w, { mode: 'combat', freezeItemFirst: true })
     expect(on.goals[0]!.type).toBe(GOAL_PICKUP)
@@ -88,7 +91,8 @@ describe('planFreezeGoals：优先级排列', () => {
   it('交战半径内先打（combat 模式）；敌远才捡', () => {
     const w = makeWorld()
     placeEnemy(w, 6, 4, 'basic', 'down') // 敌距 6（中心格口径）
-    const pu = makePowerUp(6, 8, 'star') // 道具距 ~3
+    // s36：tank/star 10 格内必捡；这里改用非必捡道具（shield）保持 combat 优先级契约。
+    const pu = makePowerUp(6, 8, 'shield') // 道具距 ~3
     w.powerUps.push(pu)
     // 贴脸道具但敌人在交战圈内：combat 仍先打
     const near = planFreezeGoals(w, { mode: 'combat' })
@@ -101,7 +105,8 @@ describe('planFreezeGoals：优先级排列', () => {
   it('基地威胁压过一切（冰后一发拆家）', () => {
     const w = makeWorld()
     placeEnemy(w, 12, 20, 'basic', 'down') // 正对基地
-    const pu = makePowerUp(6, 10, 'freeze')
+    // s36：freeze 道具本身必捡（压过 base）；这里用非必捡道具测 base 优先级仍最高。
+    const pu = makePowerUp(6, 10, 'shield')
     w.powerUps.push(pu)
     const plan = planFreezeGoals(w, { mode: 'combat', freezeItemFirst: true })
     expect(plan.reason).toBe('base')
@@ -113,7 +118,8 @@ describe('planFreezeGoals：顺路拾取（并行载具）', () => {
   it('HUNT 主目标 + 路上的道具 ⇒ detour 指向道具格，不占目标槽', () => {
     const w = makeWorld()
     placeEnemy(w, 6, 4, 'basic', 'down') // 玩家 (6,10) → 敌 (6,4)：直线向上
-    const pu = makePowerUp(6, 7, 'star') // 同一条线上
+    // s36：star 10 格内必捡（会占主槽）；detour 契约改用非必捡道具 shield。
+    const pu = makePowerUp(6, 7, 'shield') // 同一条线上
     w.powerUps.push(pu)
 
     const plan = planFreezeGoals(w, { mode: 'combat', onRoutePickupCells: 2 })
@@ -127,7 +133,7 @@ describe('planFreezeGoals：顺路拾取（并行载具）', () => {
     const w = makeWorld()
     placeEnemy(w, 6, 4, 'basic', 'down')
     // 中心格口径：玩家 (7,11)、敌 (7,5)、道具 (1,12) ⇒ 绕行 = 7+13 − 6 = 14
-    const pu = makePowerUp(0, 11, 'star')
+    const pu = makePowerUp(0, 11, 'shield')
     w.powerUps.push(pu)
 
     const plan = planFreezeGoals(w, { mode: 'combat', onRoutePickupCells: 3 })

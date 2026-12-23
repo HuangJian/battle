@@ -11,6 +11,12 @@ import type { Cell } from '../../../utils/pathfind'
 import { DIR_DX, DIR_DY, dirIdx } from '../../../utils/direction'
 import { shotSpawnAtX, shotSpawnAtY } from './shot-model'
 import { isBaseRingCell } from '../../../utils/base-ring'
+import {
+  canBreakSteel,
+  isCarveableCell,
+  isProtectedBrickCell,
+  isProtectedSteelCell,
+} from './breakable'
 
 /** 玩家是否处于护盾期（`shieldTimer` 毫秒；>0 时敌方子弹被弹开、不掉血）。 */
 export function isShielded(t: Tank | null | undefined): boolean {
@@ -94,8 +100,17 @@ export function stepStatus(
     for (let c = c0; c <= c1; c++) {
       if (r < 0 || r >= 26 || c < 0 || c >= 26) return 'hard'
       const tile = world.tileMap.grid[r]![c]!
+      if (tile === 'brick') {
+        if (isProtectedBrickCell(world, c, r, player)) return 'hard'
+        brick = true
+        continue
+      }
+      if (tile === 'steel') {
+        if (!canBreakSteel(player) || isProtectedSteelCell(world, c, r)) return 'hard'
+        brick = true
+        continue
+      }
       if (blocksTank(tile, canBoat)) return 'hard'
-      if (tile === 'brick') brick = true
     }
   }
   return brick ? 'brick' : 'free'
@@ -172,7 +187,7 @@ export function frontIsBrick(
         c <= Math.floor((player.x + player.w - 1) / CELL);
         c++
       ) {
-        if (isBrick(world, ru, c)) return true
+        if (isCarveableCell(world, player, c, ru)) return true
       }
       return false
     }
@@ -181,7 +196,7 @@ export function frontIsBrick(
       c <= Math.floor((player.x + player.w - 1) / CELL);
       c++
     ) {
-      if (isBrick(world, r, c)) return true
+      if (isCarveableCell(world, player, c, r)) return true
     }
     return false
   }
@@ -193,7 +208,7 @@ export function frontIsBrick(
       r <= Math.floor((player.y + player.h - 1) / CELL);
       r++
     ) {
-      if (isBrick(world, r, cl)) return true
+      if (isCarveableCell(world, player, cl, r)) return true
     }
     return false
   }
@@ -202,7 +217,7 @@ export function frontIsBrick(
     r <= Math.floor((player.y + player.h - 1) / CELL);
     r++
   ) {
-    if (isBrick(world, r, c)) return true
+    if (isCarveableCell(world, player, c, r)) return true
   }
   return false
 }

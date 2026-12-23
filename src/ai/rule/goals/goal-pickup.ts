@@ -20,6 +20,9 @@ import { predictEnemyPath } from '../predict/predict'
 import { resolveRuleEnv } from '../contracts/options'
 import { isPassable } from '../../../utils/grid-search'
 import { planPath } from '../nav/navigation'
+import { isCarveableCell } from '../core/breakable'
+import { bonusPickupRank, enemyBaseKillTicks, pickupAllowedForTank } from './pickup-policy'
+export { enemyBaseKillTicks } from './pickup-policy'
 
 /** 近距离时优先于 DEFEND 的道具类型（用户 2026-12-12 口径）。 */
 export const PICKUP_FIRST_TYPES: ReadonlySet<string> = new Set(['freeze', 'bomb', 'fence'])
@@ -110,6 +113,7 @@ export function nearestLowerHalfPickup(
   for (let i = 0; i < world.powerUps.length; i++) {
     const pu = world.powerUps[i]!
     if (!pu.alive) continue
+    if (!pickupAllowedForTank(player, pu.type)) continue
     if (types && !types.has(pu.type)) continue
     const col = Math.floor((pu.x + pu.w / 2) / CELL)
     const row = Math.floor((pu.y + pu.h / 2) / CELL)
@@ -228,6 +232,7 @@ export function bestPickup(world: World, player: Tank, o: PickupChoice): PickupT
   for (let i = 0; i < world.powerUps.length; i++) {
     const pu = world.powerUps[i]!
     if (!pu.alive) continue
+    if (!pickupAllowedForTank(player, pu.type)) continue
     const col = Math.floor((pu.x + pu.w / 2) / CELL)
     const row = Math.floor((pu.y + pu.h / 2) / CELL)
     const d = Math.abs(col - pc.col) + Math.abs(row - pc.row)
@@ -500,6 +505,7 @@ export function safeShootPickup(
   for (let i = 0; i < world.powerUps.length; i++) {
     const pu = world.powerUps[i]!
     if (!pu.alive) continue
+    if (!pickupAllowedForTank(player, pu.type)) continue
     const dx = pu.x + pu.w / 2 - pcx
     const dy = pu.y + pu.h / 2 - pcy
     const dist2 = dx * dx + dy * dy
@@ -584,71 +590,6 @@ const PICKUP_VERTEX_OFFSETS: ReadonlyArray<readonly [number, number]> = [
   [-1, -1],
 ]
 
-/**
- * 敌方最早可能击毁基地的拍数估算（g101 0:02 用户口径 2026-12-20）：
- *   · 炮口已直击基地（`laneAhead === 'base'`）：首发子弹飞行 + 后续 `shots-1` 发装填；
- *   · 已直击环墙/普通墙：加一发破墙弹；
- *   · 其他：按中心格到基地的曼哈顿距离 / 敌车速度估走到位时间 + 首发飞行 + 装填。
- * 纯只读、零 RNG、不分配（除 `laneAhead` 内部）。
- */
-export function enemyBaseKillTicks(
-  world: World,
-  only?: readonly Tank[] | null,
-  accurate = false,
-): number {
-  if (world.baseHp <= 0) return 0
-  const freezeTicks = accurate && world.freezeTimer > 0 ? Math.ceil(world.freezeTimer / TICK_MS) : 0
-  const list = only ?? world.allTanks
-  let soonest = Infinity
-  for (let i = 0; i < list.length; i++) {
-    const e = list[i]!
-    if (!e.alive || e.allegiance !== 'enemy') continue
-    const damage = Math.max(1, e.damage || 1)
-    let shots = Math.max(1, Math.ceil(world.baseHp / damage))
-    const fireTicks = Math.max(1, Math.ceil((e.nextFireInterval || 0) / TICK_MS))
-    const bulletSpeed = Math.max(0.5, e.bulletSpeed || 1)
-    const spawnTicks = Math.ceil((e.spawnTimer || 0) / TICK_MS)
-    const c = centerCell(e)
-    const lane = laneAhead(world, e)
-    const flightTicks = Math.max(
-      1,
-      Math.ceil(
-        ((Math.abs(c.col - (BASE_POS.col + 0.5)) + Math.abs(c.row - (BASE_POS.row + 0.5))) * CELL) /
-          bulletSpeed,
-      ),
-    )
-    let approachTicks
-    // 2026-12-22 修正（`accurate` 模式，仅 DEFEND 期 8 格高价值竞速使用）：`laneAhead` 对
-    // 「朝向正前方任意砖/钢」都返回 wall，远在地图上半区、朝侧面打墙的车也会落进 wall
-    // 分支并被当成「一发破墙就能打基地」（approach=0），使拆家耗时被严重低估（#2081：
-    // row15 左行的装甲车估 174 拍，实际基地 900 拍后才掉血）。只有炮口轴线与基地对齐
-    // （纵向车道在基地列、横向车道在基地行）时，挡路的墙才等价于「破一发就直击」；
-    // #1696：row23 col1 朝下的车旧口径因 row>=BASE_POS.row-1 被误判对齐。环墙本身由
-    // `lane==='ring'` 分支覆盖。默认模式保持既有 `highPriorityPickupBeforeBaseBreak`
-    // 口径（改口径会让赛跑拾取过度触发，满池实测 −2）。
-    const wallLeadsToBase = accurate
-      ? e.dir === 'up' || e.dir === 'down'
-        ? c.col >= BASE_POS.col - 1 && c.col <= BASE_POS.col + 1
-        : c.row >= BASE_POS.row && c.row <= BASE_POS.row + 1
-      : true
-    if (lane === 'base') {
-      approachTicks = 0
-    } else if (lane === 'ring' || (lane === 'wall' && wallLeadsToBase)) {
-      // 先打掉挡路的墙（环墙/砖）
-      shots += 1
-      approachTicks = 0
-    } else {
-      const speed = Math.max(0.3, e.speed || 1)
-      approachTicks = Math.ceil(
-        ((Math.abs(c.col - BASE_POS.col) + Math.abs(c.row - BASE_POS.row)) * CELL) / speed,
-      )
-    }
-    const eta = spawnTicks + freezeTicks + approachTicks + flightTicks + (shots - 1) * fireTicks
-    if (eta < soonest) soonest = eta
-  }
-  return soonest
-}
-
 /** 高优先级（守家价值）道具在敌方拆家前可赶到的路线。 */
 export function highPriorityPickupBeforeBaseBreak(world: World, player: Tank): PickupTarget | null {
   if (!player.alive) return null
@@ -674,6 +615,7 @@ export function highPriorityPickupBeforeBaseBreak(world: World, player: Tank): P
   for (let i = 0; i < world.powerUps.length; i++) {
     const pu = world.powerUps[i]!
     if (!pu.alive || !DEFEND_VALUE_PICKUPS.has(pu.type)) continue
+    if (!pickupAllowedForTank(player, pu.type)) continue
     const col = Math.floor((pu.x + pu.w / 2) / CELL)
     const row = Math.floor((pu.y + pu.h / 2) / CELL)
     let v = -1
@@ -732,7 +674,7 @@ function bestPickupRoute(world: World, player: Tank, col: number, row: number): 
     if (vc < 0 || vr < 0 || vc >= GRID - 1 || vr >= GRID - 1) continue
     // 走 nav 唯一入口（module-boundary 哨兵：findPath 只允许 nav/navigation.ts 调用）；
     // freeze 口径 = breakBrick + 船期压水 + 顶点夹边，正是拆砖可达性估算所需。
-    const pr = planPath(world, { from, to: { col: vc, row: vr }, mode: 'freeze' })
+    const pr = planPath(world, { from, to: { col: vc, row: vr }, mode: 'freeze' }, {}, player)
     if (!Number.isFinite(pr.cost)) continue
     const path = pr.path
     let c = from.col
@@ -746,7 +688,7 @@ function bestPickupRoute(world: World, player: Tank, col: number, row: number): 
       let hasBrick = false
       for (let rr = r; rr <= r + 1 && !hasBrick; rr++) {
         for (let cc = c; cc <= c + 1; cc++) {
-          if (world.tileMap.get(cc, rr) === 'brick') {
+          if (isCarveableCell(world, player, cc, rr)) {
             hasBrick = true
             break
           }
@@ -797,6 +739,7 @@ export function mandatoryFreezePickup(
   for (let i = 0; i < world.powerUps.length; i++) {
     const pu = world.powerUps[i]!
     if (!pu.alive || pu.type !== 'freeze') continue
+    if (!pickupAllowedForTank(player, pu.type)) continue
     const col = Math.floor((pu.x + pu.w / 2) / CELL)
     const row = Math.floor((pu.y + pu.h / 2) / CELL)
     const route = bestPickupRoute(world, player, col, row)
@@ -847,6 +790,7 @@ function safePickupOfTypes(
   for (let i = 0; i < world.powerUps.length; i++) {
     const pu = world.powerUps[i]!
     if (!pu.alive || !wanted(pu.type)) continue
+    if (!pickupAllowedForTank(player, pu.type)) continue
     const isHigh = high(pu.type)
     const col = Math.floor((pu.x + pu.w / 2) / CELL)
     const row = Math.floor((pu.y + pu.h / 2) / CELL)
@@ -905,7 +849,10 @@ export function nearestPickupOnWay(
     const d = Math.abs(col - pc.col) + Math.abs(row - pc.row)
     if (d > radius) continue
     const rest = Math.abs(dest.col - col) + Math.abs(dest.row - row)
-    if (d + rest - direct > maxDetour) continue
+    const detour = d + rest - direct
+    if (detour > maxDetour) continue
+    // s36 规则 4：满血不主动绕路捡 repair；仅当它就在最短路上（绕路 ≤ 0）才顺带经过。
+    if (!pickupAllowedForTank(player, pu.type) && detour > 0) continue
     if (d < bestD) {
       const v = vertexForCell(world, col, row)
       if (v < 0) continue
@@ -925,6 +872,7 @@ export function nearestPickup(world: World, player: Tank, radius: number): Picku
   for (let i = 0; i < world.powerUps.length; i++) {
     const pu = world.powerUps[i]!
     if (!pu.alive) continue
+    if (!pickupAllowedForTank(player, pu.type)) continue
     const col = Math.floor((pu.x + pu.w / 2) / CELL)
     const row = Math.floor((pu.y + pu.h / 2) / CELL)
     const d = Math.abs(col - pc.col) + Math.abs(row - pc.row)
@@ -933,6 +881,40 @@ export function nearestPickup(world: World, player: Tank, radius: number): Picku
     if (d === bestD && bestId >= 0 && pu.id > bestId) continue
     const v = vertexForCell(world, col, row)
     if (v < 0) continue
+    bestD = d
+    bestId = pu.id
+    best = { cell: v, type: pu.type, d }
+  }
+  return best
+}
+
+/**
+ * 清场 bonus time 拾取（s36 规则 2026-12-22）：
+ * 优先级 `tank ≥ star > guard ≥ frenzy > rewind > sacrifice > others`；同档取更近（平局小 id）。
+ * 满血跳过 repair。
+ */
+export function bonusPickup(world: World, player: Tank, radius = Infinity): PickupTarget | null {
+  if (!player.alive || radius <= 0) return null
+  const pc = centerCell(player)
+  let best: PickupTarget | null = null
+  let bestRank = Infinity
+  let bestD = Infinity
+  let bestId = Infinity
+  for (let i = 0; i < world.powerUps.length; i++) {
+    const pu = world.powerUps[i]!
+    if (!pu.alive) continue
+    if (!pickupAllowedForTank(player, pu.type)) continue
+    const col = Math.floor((pu.x + pu.w / 2) / CELL)
+    const row = Math.floor((pu.y + pu.h / 2) / CELL)
+    const d = Math.abs(col - pc.col) + Math.abs(row - pc.row)
+    if (d > radius) continue
+    const rank = bonusPickupRank(pu.type)
+    const better =
+      rank < bestRank || (rank === bestRank && (d < bestD || (d === bestD && pu.id < bestId)))
+    if (!better) continue
+    const v = vertexForCell(world, col, row)
+    if (v < 0) continue
+    bestRank = rank
     bestD = d
     bestId = pu.id
     best = { cell: v, type: pu.type, d }

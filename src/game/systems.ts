@@ -1,4 +1,5 @@
 import type { World } from './World'
+import type { InputLike } from './Input'
 import type { TacticalIntelligence } from '../ai/TacticalIntelligence'
 import type { SpawnSystem } from './SimulationSpawn'
 import type { PlayerSystem } from './SimulationPlayer'
@@ -19,6 +20,11 @@ import type { EffectsSystem } from './SimulationEffects'
  */
 export interface SimulationSystems {
   world: World
+  /**
+   * Live player-1 input accessor（不是快照：Game.wireLiveInputs 会在会话中
+   * 换绑 Simulation.input，守卫驾驶口径必须跟着当前输入走）。
+   */
+  getPlayerInput: () => InputLike
   spawn: SpawnSystem
   player: PlayerSystem
   enemies: EnemiesSystem

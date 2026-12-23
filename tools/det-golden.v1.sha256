@@ -1,5 +1,20 @@
 # God AI 冻结签名 golden — tools/probe-det-baseline.sh 全量语料 sha256
-# --- 当前（代驾 AI 切 Rule AI：躺赢 / 督战 / 天降神兵守卫，2026-12-22）---
+# --- 当前（守卫驾驶跟随玩家控制器：God 局用 God AI / Rule·缺省用 Rule AI，2026-12-23）---
+# 采集：2026-12-23 @ 用户口径「God AI 局，召唤守卫使用 God AI 控制；Rule AI 局，召唤守卫
+#       使用 Rule AI 控制。缺省使用 Rule AI。避免两者修改互相打架。」
+#       实现：InputLike 增 guardControl / createGuardBrain 结构契约（GodGuardBrain）；
+#       GodAIInput 实现之（GUARD_GOD_AI_PARAMS、私有 RNG、isGuardAI=true、aimError /
+#       suboptimalPathProb 归零）；SimulationSystems 增 getPlayerInput() live 访问器；
+#       SimulationEnemies 按当前玩家输入选择守卫大脑，并只对 God 守卫恢复 §159/§160
+#       避让扫射。SimulationEnemies 不 import GodAIInput（客户端包体不装载 God AI）。
+#       动因：s36 Rule AI 规则改动渗进 God 评测语料（守卫由 Rule AI 驾驶），仅
+#       chaos idx28 seed17 漂移；分控后 God 局签名逐字节回到 e963eb04 纪元读数。
+#       新纪元 60-seed 三难度基线（eval-suite v7，35 关 × 60 seeds / maxTicks 18000）：
+#         hard    SUITE 0.5114 / win 69%（上一钉 0.5130 / 69%）
+#         classic SUITE 0.7284 / win 88%（上一钉 0.7284 / 88%）
+#         chaos   SUITE 0.4692 / win 64%（上一钉 0.4653 / 63%）
+#       相对上一钉 ea7e7601（109,274 签名行 → 本次 109,305 签名行 = 回退到 e963eb04 纪元）。
+# --- 历史（代驾 AI 统一切 Rule AI：躺赢 / 督战 / 天降神兵守卫，2026-12-22；本钉 ea7e7601，109,274 行）---
 # 采集：2026-12-22 @ 用户口径「Rule AI 已大幅领先于 God AI」——游戏内三类代驾统一走
 #       Rule AI（新增 RuleAIInput + controlledTank 抽象；God AI 保留为评估对照臂）。
 #       影响面：仅当 God AI 在评测局里按 F5 召唤守卫时轨迹才变（守卫大脑换人）；21 组合中
@@ -182,4 +197,4 @@
 # 更新流程（新纪元三件套）：新 DECISIONS 条目 + 重跑 60-seed 基线 + 替换本文件，三者缺一不可
 # ⚠ 本纪元另需连带重标：metrics-v11 评估链金标（lane 落 0 / 过脆 ⇒ 换 seed）与
 #    §168 navstuck OFF 复现腿（A4 已消除该 pin ⇒ 复现腿须显式关 hysteresis）。
-ea7e760175f40bc99c31a301fece244bdb5a5fdb5b0d008a008fc3d61a7e7c73
+e963eb044b72a7c275add0e635a409be86d6336964a934d6c601a62dc31d1f93

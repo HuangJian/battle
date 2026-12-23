@@ -1411,6 +1411,8 @@ describe('auto-goal 纯规则目标识别', () => {
     const mk = (type: PowerUp['type'], col: number, row: number): World => {
       const w = makeWorld()
       w.enemiesRemaining = 3
+      // s36：满血不捡 repair；此处测顺路门时让玩家处于残血。
+      if (type === 'repair') w.player!.hp = Math.max(1, w.player!.maxHp - 10)
       placeEnemy(w, 18, 20, 'basic', 'right') // 主目标中心 (19,21)；玩家中心 (4,21) ⇒ 直线 15 格（远离基地，非 DEFEND）
       placeItem(w, col, row, 9001, type)
       return w
@@ -1435,6 +1437,16 @@ describe('auto-goal 纯规则目标识别', () => {
         .map((g) => g.type)
         .includes(GOAL_PICKUP),
     ).toBe(true)
+    // s36：满血时不绕路捡 repair（off-path 不捡；最短路径顺路经过另论）。
+    const full = makeWorld()
+    full.enemiesRemaining = 3
+    placeEnemy(full, 18, 20, 'basic', 'right')
+    placeItem(full, 7, 18, 9001, 'repair')
+    expect(
+      inferGoals(full)
+        .map((g) => g.type)
+        .includes(GOAL_PICKUP),
+    ).toBe(false)
   })
 
   it('冰冻期：所有存活敌车都挂 HUNT（含闪烁期），不设 SHOOT/NAVIGATE，保留 PICKUP', () => {

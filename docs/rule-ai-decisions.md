@@ -364,3 +364,30 @@ oracle 可达格 **88.2% / 203 拍 / 死 6**；P1d 预测 **77.9% / 3,307 拍 / 
 **读法**：大多数成功局其实**不比人类慢**（mean ratio 0.6–0.97，`≤人类%` 73–100%）；1.5× 主要救回
 「预算卡死」的档：SHOOT t030 +14.3pp、t090 +8.6pp、CARVE m03 +17.7pp / m06 +18.7pp。
 HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露更久，再次指向 DEFEND/HUNT 仲裁缺失。
+
+---
+
+### s36 九条规则行为口径（2026-12-22）
+
+- **用户口径**：
+  1. 多次 star 增益后可拆钢（`player.bulletPower >= 2`，即 3★/穿钢）时，钢铁与砖墙同等对待，可拆钢开路；例外：
+     - 三车道（左 cols 0..7 / 中 cols 8..17 / 右 cols 18..25）最南边的钢铁不能拆（每条车道最南 steel 行及与之 4 连通的整个 steel 组件受保护）；
+     - 中路无钢图（基地两列 12/13 从顶到基地行之前无钢）时，中路（基地两列）下半区（row ≥ 13）的砖墙不能拆。
+  2. 当 player 满血（`hp >= maxHp`）时，不捡 repair 道具（不主动绕路；最短路径 detour ≤ 0 的顺路经过保留）。
+  3. 寻路时把 guard 道具召唤的己方守卫（`allegiance='ally'`、非诱饵、非自身）2×2 足迹当硬障碍（普通/冰期/noBrick A*）。
+  4. 冰期必捡：任意地点 `freeze`；玩家中心 10 格内 `tank` / `star`；冰期最后 3 秒（`freezeTimer <= 3000ms`）地图上 `bomb/fence/emp/shield/tank/star/guard/frenzy/rewind/sacrifice` 都需要立即捡；去捡时可顺路开火（PICKUP 不哑火）。
+  5. 清场 bonus time（`enemiesRemaining <= 0 && pickupWindowEntered`）拾取优先级：`tank ≥ star > guard ≥ frenzy > rewind > sacrifice > others`；同级取近。
+- **实现**：
+  - `core/breakable.ts`：`canBreakSteel`、`isProtectedSteelCell`（三车道最南 steel 4 连通组件）、`isProtectedBrickCell`（中路无钢图 + 基地两列下半区，仅在可拆钢模式下生效）、`isCarveableCell`、`appendProtectedBreakCells`。
+  - `utils/grid-search.ts` / `utils/pathfind.ts`：`isPassable` / `findPath` 增 `breakSteel`（与砖同代价穿越，受保护格由 `hardBlockedCells` 硬阻断）。
+  - `core/grid.ts` / `nav/motion.ts` / `exec/drive.ts` / `predict/lead.ts` / `predict/stance-eval.ts` / `exec/fire-control.ts`：`stepStatus`、`frontIsBrick`、carve、`shootClassAt`、`firstFireBandBlock`、`breachWorthwhile`、`laneUse/laneWalkDist/stanceCandidateScore/freezeCarveShotFrom` 全链路统一「可拆钢 = 砖，受保护砖/钢 = 硬墙」。
+  - `nav/navigation.ts`：`appendAllyGuardCells` 将己方守卫足迹并入 `hardBlockedCells`；普通 / freeze / noBrick 三条路径都避开守卫，诱饵不算。
+  - `goals/pickup-policy.ts`：`pickupAllowedForTank`（满血 repair）、`BONUS_PICKUP_RANK/bonusPickupRank`、`enemyBaseKillTicks` 迁入（`goal-pickup.ts` 再导出保持旧 import）；`goals/goal-pickup.ts` 各拾取入口过滤满血 repair + `bonusPickup`。
+  - `goals/freeze-goals.ts`：`isFreezeMandatoryPickup`（10 格内 tank/star、最后 3 秒列表）；`planFreezeGoals` 与 `freezeAllHuntGoals` 两条冰期编排均接入必捡，沿用 s34-t98 基地竞速安全门（`route * ROUTE_TICKS_PER_CELL >= enemyBaseKillTicks` 则让位守家，freeze 本身不受限）；`goal-planner.ts` bonus 分支改用 `bonusPickup`（bonus 档位优先于 freeze 强制拾取）。
+  - `exec/fire-control.ts`：`opportunisticFire` 补冰期冻结目标精确命中解顺路枪（不改向、不停步）。
+- **回归**：`tests/nn/rule-ai-s36-rules.test.ts` 10 条（9 条规则 + 顺路开火）；更新旧契约测试：`tests/nn/goal-freeze.test.ts`（freeze 必捡覆盖旧开关；star 10 格内必捡，combat/detour 契约改用非必捡 `shield`）、`tests/nn/auto-goal.test.ts`（满血 repair off-path 不捡；顺路门用例改残血）、`tests/pickup-crit-base-gate.test.ts`（repair 用例改残血）。`tests/nn/rule-ai` 53 文件 374 pass；`bun run build` 绿；`bun run check` 3604 pass / 9 skip / 6 fail（6 条均为既有无关失败：5 条 super-item/guard UI + 1 条 5000 分掉落）。
+- **满池与归因**（2100 局 `--seed0 43895720`，基线 `tmp/rule-hard-s28-final.jsonl` 1863）：
+  - 最终口径 `tmp/rule-hard-s36m.jsonl`（与 `s36i`/`s36e` 同分 1858）= **1858/2100**（翻转 29 负 / 24 胜，净 −5；gameover 242，avgTicks 5103，clean600 1486）；commit 前用当前工作区复跑前 70 局与 `s36m` **逐字节一致**，确认读数对应本代码。**未达到「至少不倒退」**（用户已明确接受临时胜率倒退）。
+  - 分项消融：关闭规则④（`tmp/rule-hard-s36g.jsonl`）**1864**（+1 vs 基线）；关闭规则⑦/⑧（`tmp/rule-hard-s36j.jsonl`）1859；关闭规则⑤ / ①②③ 均 1858；关闭 frozen 顺路枪 / 加 freeze-remaining 门均 1858（逐字节同）。⇒ −5 全部来自规则④「满血不绕路捡 repair」移除旧 `nearestPickup` 8 格 repair 绕路后的确定性轨迹漂移；on-path detour≤0 例外已把 strict 1855 拉回 +3。已试否决：on-way detour≤6 1854、基地竞速 ×2 1856、纯规则⑦/⑧（无竞速门）1851、freeze-remaining 门 1858、frozen 顺路枪 1858。
+  - 结论：按用户口径保留规则④；若必须满池 ≥1863，需放宽规则④（允许满血 repair 作主拾取目标）或另做独立 Rule AI 调优，不混入本次规则实现。
+- **freeze 门禁与守卫分控（2026-12-23 补充）**：提交预检发现 freeze gate 红于 `chaos idx28 seed17`——该局道具召唤的守卫（id 453）由 Rule AI 驾驶（c7c3d5aa 起），被本批规则（尤其冰期必捡）改变决策。逐组消融定位到 `goals/freeze-goals.ts`+`pickup-policy` 组合，并确认守卫大脑随玩家控制器分流后签名逐字节回到 `e963eb04` 纪元。按用户口径「God AI 局，召唤守卫使用 God AI 控制；Rule AI 局……缺省使用 Rule AI」实现分控（详见 DECISIONS §2026-12-23-guard-brain-follows-player），随后走新纪元三件套重钉 golden。

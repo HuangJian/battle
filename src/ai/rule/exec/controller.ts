@@ -470,7 +470,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
       ) {
         // 仅保留「实际弹道前方是砖」的拆墙枪；钢铁/空地/打不到敌人的转向枪一律取消。
         const mz = muzzleOf(player, fireDir)
-        if (shootClassAt(this.world, mz.x, mz.y, fireDir) !== 'carve') {
+        if (shootClassAt(this.world, mz.x, mz.y, fireDir, player) !== 'carve') {
           this.firing = false
         }
       }

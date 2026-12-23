@@ -4,6 +4,7 @@ import { World } from '../src/game/World'
 import { Simulation } from '../src/game/Simulation'
 import { Input } from '../src/game/Input'
 import { RuleAIInput } from '../src/ai/RuleAIInput'
+import { GodAIInput } from '../src/ai/GodAIInput'
 import type { Tank } from '../src/types'
 
 /**
@@ -78,7 +79,7 @@ describe('天降神兵 — guard uses the Rule AI (2026-12-22)', () => {
 
     updateGuards(sim)()
 
-    const brain = sim.systems.enemies.guardAIById.get(g.id)
+    const brain = sim.systems.enemies.guardAIById.get(g.id) as RuleAIInput | undefined
     expect(brain).toBeDefined()
     expect(brain).toBeInstanceOf(RuleAIInput)
     expect(brain!.ctl.selfTank()).toBe(g)
@@ -125,8 +126,8 @@ describe('天降神兵 — guard uses the Rule AI (2026-12-22)', () => {
     plantEnemy(world, 224, 48, 999)
 
     updateGuards(sim)()
-    const brain = sim.systems.enemies.guardAIById.get(g.id)!
-    expect(brain.ctl.goals.some((goal) => goal.type === 3)).toBe(false)
+    const brain = sim.systems.enemies.guardAIById.get(g.id) as RuleAIInput | undefined
+    expect(brain!.ctl.goals.some((goal) => goal.type === 3)).toBe(false)
   })
 })
 
@@ -140,5 +141,48 @@ describe('天降神兵 — Rule AI determinism', () => {
       return { gx: g.x, gy: g.y, alive: g.alive, bullets: world.bullets.length }
     }
     expect(run()).toEqual(run())
+  })
+})
+
+describe('天降神兵 — 守卫大脑跟随玩家控制器（2026-12-23 用户口径）', () => {
+  /** God 局：与 buildSeededWorld 同样的几何准备，但 Simulation 输入是 GodAIInput。 */
+  function buildGodWorld(seed: number): { world: World; sim: Simulation } {
+    const world = seedWorld(seed)
+    const sim = new Simulation(world, new GodAIInput(world))
+    world.startGame('classic', 'modern', 0)
+    for (let r = 0; r < 26; r++) {
+      for (let c = 0; c < 26; c++) world.tileMap.grid[r][c] = 'empty'
+    }
+    for (const r of [24, 25]) {
+      for (const c of [12, 13]) world.tileMap.grid[r][c] = 'base'
+    }
+    const p = world.player!
+    p.x = 192
+    p.y = 320
+    p.spawnTimer = 0
+    p.moving = false
+    world.tanks = []
+    world.allies = []
+    return { world, sim }
+  }
+
+  it('God AI 局：守卫由 GodAIInput 驾驶（isGuardAI=true），冻结签名不倒退', () => {
+    const { world, sim } = buildGodWorld(76)
+    const g = plantAlly(world, 96, 160)
+
+    updateGuards(sim)()
+
+    const brain = sim.systems.enemies.guardAIById.get(g.id)
+    expect(brain).toBeInstanceOf(GodAIInput)
+    expect((brain as GodAIInput).isGuardAI).toBe(true)
+  })
+
+  it('人类/缺省输入：守卫仍由 RuleAIInput 驾驶（缺省 = Rule AI）', () => {
+    const { world, sim } = buildSeededWorld(77)
+    const g = plantAlly(world, 96, 160)
+
+    updateGuards(sim)()
+
+    expect(sim.systems.enemies.guardAIById.get(g.id)).toBeInstanceOf(RuleAIInput)
   })
 })

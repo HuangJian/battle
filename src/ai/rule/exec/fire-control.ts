@@ -13,6 +13,7 @@ import { southLanePriorityThreat } from '../goals/defend-threat'
 import { GOAL_ATTACK } from '../contracts/types'
 import { GOAL_SHOOT } from '../contracts/types'
 import { baseOrRingInLine } from '../core/grid'
+import { canBreakSteel, isProtectedBrickCell, isProtectedSteelCell } from '../core/breakable'
 import { bottomRowLaneThreat } from '../goals/defend-threat'
 import { southRowsToBottom, southStrikeThreat } from '../goals/south-lane'
 import { laneAhead } from '../core/seal'
@@ -62,7 +63,7 @@ export function opportunisticFire(ctl: GoalController, player: Tank): boolean {
   const dir = player.dir
   if (baseInLine(ctl.world, player, dir)) return false
   const m = muzzleOf(player, dir)
-  const lane = shootClassAt(ctl.world, m.x, m.y, dir)
+  const lane = shootClassAt(ctl.world, m.x, m.y, dir, player)
   if (lane !== 'shoot') {
     // 射线被砖挡住但砖后有敌人 ⇒ 先崩砖开线（人类「顺路拆墙」）。钢墙/基地不打。
     return ctl.breachFire && ctl.breachWorthwhile(player, dir)
@@ -109,6 +110,19 @@ export function opportunisticFire(ctl: GoalController, player: Tank): boolean {
     ctl.opfireFired = true
     return true
   }
+  // 冰期顺路开火（s36 规则 6/7）：敌人冻住不动，当前朝向有精确命中解即可开一枪
+  // （不要求拦截提前量/近距；不改变走位与朝向，仍是顺路枪）。
+  if (ctl.world.freezeTimer > 0 && player.bulletSpeed > 0) {
+    const tanks = ctl.world.allTanks
+    for (let i = 0; i < tanks.length; i++) {
+      const e = tanks[i]!
+      if (!e.alive || e.allegiance !== 'enemy' || (e.spawnTimer ?? 0) > 0) continue
+      if (predictHitTick(ctl.world, player, player.bulletSpeed, e, dir, true) >= 0) {
+        ctl.opfireFired = true
+        return true
+      }
+    }
+  }
   return false
 }
 
@@ -140,7 +154,7 @@ export function cellCanShoot(ctl: GoalController, cell: Cell, from: Direction | 
     if (!hfOpen && off > CELL * OPFIRE_LATERAL_CELLS) continue
     if (baseInLine(world, { x: px - 16, y: py - 16 } as Tank, dir)) continue
     const mz = muzzleOf({ x: px - 16, y: py - 16, w: 32, h: 32 } as Tank, dir)
-    if (shootClassAt(world, mz.x, mz.y, dir) !== 'shoot') continue
+    if (shootClassAt(world, mz.x, mz.y, dir, ctl.selfTank() ?? world.player) !== 'shoot') continue
     return true
   }
   return false
@@ -162,7 +176,7 @@ export function forwardEnemyLane(ctl: GoalController, player: Tank): Tank | null
   const hfOpen = ctl.holdFireOpen
   if (!hfOpen) {
     const mz = muzzleOf(player, dir)
-    if (shootClassAt(ctl.world, mz.x, mz.y, dir) !== 'shoot') return null
+    if (shootClassAt(ctl.world, mz.x, mz.y, dir, player) !== 'shoot') return null
   }
   const vertical = dir === 'up' || dir === 'down'
   const pcx = player.x + player.w / 2
@@ -293,7 +307,7 @@ export function beginTurnFire(ctl: GoalController, player: Tank, pathDir: Direct
     if (dir === facing) continue
     if (baseInLine(ctl.world, player, dir)) continue
     const m = muzzleOf(player, dir)
-    if (shootClassAt(ctl.world, m.x, m.y, dir) !== 'shoot') continue
+    if (shootClassAt(ctl.world, m.x, m.y, dir, player) !== 'shoot') continue
     if (!turnWillCommit(ctl.world, player, dir)) continue
     const s = ctl.sideShotBest(player, enemies, dir)
     // 比分数（挡路目标有倍率），门槛仍用真实命中概率。
@@ -336,7 +350,8 @@ export function holdTurnFire(ctl: GoalController, player: Tank): void {
     : live
   if (
     !baseInLine(ctl.world, player, dir) &&
-    shootClassAt(ctl.world, muzzleOf(player, dir).x, muzzleOf(player, dir).y, dir) === 'shoot' &&
+    shootClassAt(ctl.world, muzzleOf(player, dir).x, muzzleOf(player, dir).y, dir, player) ===
+      'shoot' &&
     ctl.sideShotProb(player, enemies, dir) >= ctl.turnFireMinProb &&
     !ctl.dodgedShotHitsBase(player, dir)
   ) {
@@ -389,7 +404,7 @@ export function futureLeadScore(
   delay: number,
 ): number {
   const m = muzzleOf(player, dir)
-  if (shootClassAt(ctl.world, m.x, m.y, dir) !== 'shoot') return 0
+  if (shootClassAt(ctl.world, m.x, m.y, dir, player) !== 'shoot') return 0
   const bv = player.bulletSpeed
   if (!(bv > 0)) return 0
   let best = 0
@@ -443,7 +458,7 @@ export function crossWaitFor(
   limit = -1,
 ): number {
   const m = muzzleOf(player, dir)
-  if (shootClassAt(ctl.world, m.x, m.y, dir) !== 'shoot') return 0
+  if (shootClassAt(ctl.world, m.x, m.y, dir, player) !== 'shoot') return 0
   const bv = player.bulletSpeed
   if (!(bv > 0)) return 0
   const vertical = dir === 'up' || dir === 'down'
@@ -998,7 +1013,7 @@ export function classifyBlocked(ctl: GoalController, player: Tank, enemies: read
       continue
     }
     const m = muzzleOf(player, dir)
-    const cls = shootClassAt(ctl.world, m.x, m.y, dir)
+    const cls = shootClassAt(ctl.world, m.x, m.y, dir, player)
     if (cls === 'shoot') {
       clear += 1
       if (!enemyInClear && ctl.laneHasEnemy(player, dir, enemies)) enemyInClear = true
@@ -1012,7 +1027,7 @@ export function classifyBlocked(ctl: GoalController, player: Tank, enemies: read
     else {
       ctl.stats.blockedNoTarget += 1
       const fm = muzzleOf(player, player.dir)
-      if (shootClassAt(ctl.world, fm.x, fm.y, player.dir) !== 'shoot')
+      if (shootClassAt(ctl.world, fm.x, fm.y, player.dir, player) !== 'shoot')
         ctl.stats.blockedNoTargetFacingBlocked += 1
     }
     return
@@ -1061,7 +1076,7 @@ export function openLaneDir(
     const dir = AIM_DIRS[i]!
     if (baseInLine(ctl.world, player, dir)) continue
     const m = muzzleOf(player, dir)
-    if (shootClassAt(ctl.world, m.x, m.y, dir) !== 'shoot') continue
+    if (shootClassAt(ctl.world, m.x, m.y, dir, player) !== 'shoot') continue
     const score = (ctl.laneHasEnemy(player, dir, enemies) ? 1000 : 0) + ctl.clearRun(player, dir)
     if (score > bestScore) {
       bestScore = score
@@ -1096,7 +1111,7 @@ export function carveLaneDir(
     const dir = AIM_DIRS[i]!
     if (baseInLine(ctl.world, player, dir)) continue
     const m = muzzleOf(player, dir)
-    if (shootClassAt(ctl.world, m.x, m.y, dir) !== 'carve') continue
+    if (shootClassAt(ctl.world, m.x, m.y, dir, player) !== 'carve') continue
     const v = DIR_VECTORS[dir]
     for (let j = 0; j < enemies.length; j++) {
       const e = enemies[j]!
@@ -1152,9 +1167,22 @@ export function breachWorthwhile(ctl: GoalController, player: Tank, dir: Directi
         bad = true
         break
       }
-      const ter = w.tileMap.get(Math.floor(px / CELL), Math.floor(py / CELL))
-      if (ter === 'brick') bricks += 1
-      else if (ter === 'steel' || ter === 'base') {
+      const tc = Math.floor(px / CELL)
+      const tr = Math.floor(py / CELL)
+      const ter = w.tileMap.get(tc, tr)
+      if (ter === 'brick') {
+        if (isProtectedBrickCell(w, tc, tr, player)) {
+          bad = true
+          break
+        }
+        bricks += 1
+      } else if (ter === 'steel') {
+        if (canBreakSteel(player) && !isProtectedSteelCell(w, tc, tr)) bricks += 1
+        else {
+          bad = true
+          break
+        }
+      } else if (ter === 'base') {
         bad = true
         break
       }

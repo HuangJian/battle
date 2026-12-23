@@ -27,6 +27,7 @@ import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { stepFreeAt } from '../core/grid'
 import { muzzleOf } from '../core/shot-model'
+import { canBreakSteel, isProtectedBrickCell, isProtectedSteelCell } from '../core/breakable'
 
 export { muzzleOf }
 
@@ -194,6 +195,13 @@ function firstFireBandBlock(
         const tile = grid[rr]![cc]!
         // 水不挡子弹（引擎 `TileMap.blocksBullet`）。
         if (tile === 'brick' || tile === 'steel' || tile === 'base') {
+          // s36：可拆钢与砖同等（rayBlocked 里按砖处理）；受保护砖按硬墙处理。
+          if (tile === 'steel' && canBreakSteel(player) && !isProtectedSteelCell(world, cc, rr)) {
+            return { kind: 'brick', col: cc, row: rr }
+          }
+          if (tile === 'brick' && isProtectedBrickCell(world, cc, rr, player)) {
+            return { kind: 'steel', col: cc, row: rr }
+          }
           return { kind: tile, col: cc, row: rr }
         }
       }
@@ -313,8 +321,14 @@ export function rayBrickFreeToEdge(world: World, player: Tank, dir: Direction): 
     x += dvx * 4
     y += dvy * 4
     if (x < 0 || x >= 26 * CELL || y < 0 || y >= 26 * CELL) return true
-    const tile = world.tileMap.grid[Math.floor(y / CELL)]![Math.floor(x / CELL)]!
-    if (tile === 'brick') {
+    const cc = Math.floor(x / CELL)
+    const rr = Math.floor(y / CELL)
+    const tile = world.tileMap.grid[rr]![cc]!
+    const brickLike =
+      tile === 'brick'
+        ? !isProtectedBrickCell(world, cc, rr, player)
+        : tile === 'steel' && canBreakSteel(player) && !isProtectedSteelCell(world, cc, rr)
+    if (brickLike) {
       // 在途玩家弹会打碎它 ⇒ 之后就是通的
       for (const b of world.bullets) {
         if (!b.isPlayer) continue
@@ -325,10 +339,7 @@ export function rayBrickFreeToEdge(world: World, player: Tank, dir: Direction): 
         for (let k = 0; k < 120; k++) {
           bx += bvx * b.speed
           by += bvy * b.speed
-          if (
-            Math.floor(bx / CELL) === Math.floor(x / CELL) &&
-            Math.floor(by / CELL) === Math.floor(y / CELL)
-          ) {
+          if (Math.floor(bx / CELL) === cc && Math.floor(by / CELL) === rr) {
             return true
           }
           const t2 = world.tileMap.grid[Math.floor(by / CELL)]?.[Math.floor(bx / CELL)]
@@ -337,6 +348,8 @@ export function rayBrickFreeToEdge(world: World, player: Tank, dir: Direction): 
       }
       return false
     }
+    // 受保护砖/不可拆钢按硬墙处理（返回 false：不是砖-free）。
+    if (tile === 'steel' || tile === 'base') return false
   }
   return true
 }
@@ -355,7 +368,16 @@ export function rayBrickFreeToEdge(world: World, player: Tank, dir: Direction): 
  */
 export type ShotClass = 'shoot' | 'carve' | 'blocked'
 
-export function shootClassAt(world: World, bx: number, by: number, dir: Direction): ShotClass {
+export function shootClassAt(
+  world: World,
+  bx: number,
+  by: number,
+  dir: Direction,
+  /** 射击者（缺省 world.player）：s36 可拆钢/保护壁判定按它。 */
+  player?: Tank | null,
+): ShotClass {
+  const self = player !== undefined ? player : world.player
+  const canBreak = canBreakSteel(self)
   const dvx = dir === 'left' ? -1 : dir === 'right' ? 1 : 0
   const dvy = dir === 'up' ? -1 : dir === 'down' ? 1 : 0
   const W = 26 * CELL
@@ -450,8 +472,14 @@ export function shootClassAt(world: World, bx: number, by: number, dir: Directio
       let brick = false
       for (let c = cLo; c <= cHi; c++) {
         const tile = grid[r]![c]!
-        if (tile === 'steel' || tile === 'base') steel = true
-        else if (tile === 'brick') brick = true
+        if (tile === 'base') steel = true
+        else if (tile === 'steel') {
+          if (canBreak && !isProtectedSteelCell(world, c, r)) brick = true
+          else steel = true
+        } else if (tile === 'brick') {
+          if (isProtectedBrickCell(world, c, r, self)) steel = true
+          else brick = true
+        }
       }
       if (steel || brick) {
         iWall = i
@@ -478,8 +506,14 @@ export function shootClassAt(world: World, bx: number, by: number, dir: Directio
       let brick = false
       for (let r = rLo; r <= rHi; r++) {
         const tile = grid[r]![c]!
-        if (tile === 'steel' || tile === 'base') steel = true
-        else if (tile === 'brick') brick = true
+        if (tile === 'base') steel = true
+        else if (tile === 'steel') {
+          if (canBreak && !isProtectedSteelCell(world, c, r)) brick = true
+          else steel = true
+        } else if (tile === 'brick') {
+          if (isProtectedBrickCell(world, c, r, self)) steel = true
+          else brick = true
+        }
       }
       if (steel || brick) {
         iWall = i

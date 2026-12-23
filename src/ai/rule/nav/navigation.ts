@@ -31,7 +31,8 @@ import {
   THREAT_LANE_PENALTY,
 } from '../predict/threat'
 import { buildFireBonus } from '../predict/fire-route'
-import { isBrick, tankCell } from '../core/grid'
+import { tankCell } from '../core/grid'
+import { appendProtectedBreakCells, canBreakSteel, isCarveableCell } from '../core/breakable'
 import { GOAL_ATTACK, GOAL_HUNT } from '../contracts/types'
 import { DEFAULT_GOAL_CONTROLLER_OPTIONS } from '../contracts/options'
 
@@ -116,6 +117,27 @@ function ringBricksOf(world: World): Cell[] | undefined {
   return ringBricks.length > 0 ? ringBricks : undefined
 }
 
+/**
+ * s36（2026-12-22）：寻路时把 guard 道具召唤的己方守卫（allegiance='ally'、非诱饵、非自己）
+ * 当作硬障碍——把其 2×2 足迹格加入 A* 的 `hardBlockedCells`（普通/冰期/noBrick 口径都生效）。
+ */
+function appendAllyGuardCells(world: World, self: Tank | null | undefined, out: Cell[]): void {
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (!t.alive || t.allegiance !== 'ally' || t.isDecoy || t === self) continue
+    const c = tankCell(t)
+    for (let dr = 0; dr <= 1; dr++) {
+      for (let dc = 0; dc <= 1; dc++) {
+        const col = c.col + dc
+        const row = c.row + dr
+        if (col < 0 || row < 0 || col >= GRID || row >= GRID) continue
+        out.push({ col, row })
+      }
+    }
+  }
+}
+
 function findPathOptions(
   world: World,
   threat: Float64Array | null | undefined,
@@ -138,15 +160,22 @@ function findPathOptions(
   // 船期可压水面：规划器与足迹判定（`grid.blocksTank`）必须同口径。
   const self = player !== undefined ? player : world.player
   const boat = (self?.boatTimer ?? 0) > 0
+  // 硬阻断格：基地环砖（既有）+ s36 保护钢/砖 + 己方守卫足迹。
+  const hard: Cell[] = []
+  const ring = ringBricksOf(world)
+  if (ring) for (let i = 0; i < ring.length; i++) hard.push(ring[i]!)
+  appendProtectedBreakCells(world, self, hard)
+  appendAllyGuardCells(world, self, hard)
   return {
     breakBrick: true,
+    breakSteel: canBreakSteel(self),
     ignoreWater: boat,
     threatCosts,
     bonusCosts,
     coverCosts,
     heuristicScale,
     brickCost,
-    hardBlockedCells: ringBricksOf(world),
+    hardBlockedCells: hard.length > 0 ? hard : undefined,
   }
 }
 
@@ -304,13 +333,27 @@ export function planPath(
     const a = clampVertex(req.from)
     const b = clampVertex(req.to)
     if (a.col === b.col && a.row === b.row) return { path: [], cost: 0, usedFallback: false }
-    const p = findPath(world.tileMap, a, b, { breakBrick: true, ignoreWater: boat })
+    const hard: Cell[] = []
+    appendProtectedBreakCells(world, self, hard)
+    appendAllyGuardCells(world, self, hard)
+    const p = findPath(world.tileMap, a, b, {
+      breakBrick: true,
+      breakSteel: canBreakSteel(self),
+      ignoreWater: boat,
+      hardBlockedCells: hard.length > 0 ? hard : undefined,
+    })
     return p
       ? { path: p, cost: p.length, usedFallback: false }
       : { path: [], cost: Infinity, usedFallback: false }
   }
   if (req.mode === 'noBrick') {
-    const p = findPath(world.tileMap, req.from, req.to, { ignoreWater: boat })
+    const hard: Cell[] = []
+    appendAllyGuardCells(world, self, hard)
+    appendProtectedBreakCells(world, self, hard)
+    const p = findPath(world.tileMap, req.from, req.to, {
+      ignoreWater: boat,
+      hardBlockedCells: hard.length > 0 ? hard : undefined,
+    })
     return p
       ? { path: p, cost: p.length, usedFallback: false }
       : { path: [], cost: Infinity, usedFallback: false }
@@ -531,8 +574,9 @@ export class Navigation {
   replan(world: World, req: ReplanRequest): ReplanOutcome {
     const from = req.from
     const to = req.to
-    const self = this.self ? this.self() : undefined
-    const isBrickGoal = isBrick(world, to.row, to.col)
+    const selfTank = this.self ? this.self() : world.player
+    const self = this.self ? selfTank : undefined
+    const isBrickGoal = isCarveableCell(world, selfTank, to.col, to.row)
     this.refreshCosts(world, from, req.shielded)
     let threatCosts = this.threatAvoid && !req.shielded ? this.threatCache : null
     if (this.avoidTankBody && (req.goalType === GOAL_HUNT || req.goalType === GOAL_ATTACK)) {
@@ -571,7 +615,7 @@ export class Navigation {
         const dv = DIR_VECTORS[plan[i]!]
         cc += dv.dx
         cr += dv.dy
-        if (world.tileMap.get(cc, cr) === 'brick') {
+        if (isCarveableCell(world, selfTank, cc, cr)) {
           usesBrick = true
           break
         }

@@ -10,14 +10,8 @@ import type { Direction } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import type { Cell } from '../../../utils/pathfind'
-import {
-  baseInLine,
-  fireFront,
-  isBrick,
-  pixelStepBlocked,
-  stepFreeAt,
-  stepStatus,
-} from '../core/grid'
+import { baseInLine, fireFront, pixelStepBlocked, stepFreeAt, stepStatus } from '../core/grid'
+import { isCarveableCell } from '../core/breakable'
 
 /** `carvePlan` / `slideAlongWall` 需要读写的那一小撮状态（`GoalController` 直接当 io 传进来）。 */
 export interface MotionIO {
@@ -59,13 +53,15 @@ export function carvePlan(
   // 2×2 的中线：竖走时是右列（col+1），横走时是下行（row+1）
   const centerCol = cell.col + 1
   const centerRow = cell.row + 1
-  const brickA = vertical ? isBrick(world, front, cell.col) : isBrick(world, cell.row, frontCol)
+  const brickA = vertical
+    ? isCarveableCell(world, player, cell.col, front)
+    : isCarveableCell(world, player, frontCol, cell.row)
   const brickB = vertical
-    ? isBrick(world, front, cell.col + 1)
-    : isBrick(world, cell.row + 1, frontCol)
+    ? isCarveableCell(world, player, cell.col + 1, front)
+    : isCarveableCell(world, player, frontCol, cell.row + 1)
   const centerBrick = vertical
-    ? isBrick(world, front, centerCol)
-    : isBrick(world, centerRow, frontCol)
+    ? isCarveableCell(world, player, centerCol, front)
+    : isCarveableCell(world, player, frontCol, centerRow)
   if (!brickA && !brickB) return false
 
   if (centerBrick) {
@@ -87,10 +83,10 @@ export function carvePlan(
 
   // 中线已空、另一列还是砖：横移一格，让中线覆盖那一列
   const target: Direction = vertical
-    ? isBrick(world, front, cell.col)
+    ? isCarveableCell(world, player, cell.col, front)
       ? 'left'
       : 'right'
-    : isBrick(world, cell.row, frontCol)
+    : isCarveableCell(world, player, frontCol, cell.row)
       ? 'up'
       : 'down'
   if (stepStatus(world, player, target) === 'free') {
@@ -108,10 +104,14 @@ export function carvePlan(
 function bandCoversBrick(world: World, player: Tank, dir: Direction): boolean {
   const f = fireFront(player, dir)
   if (f.vertical) {
-    for (let s = f.band0; s <= f.band1; s++) if (isBrick(world, f.front, s)) return true
+    for (let s = f.band0; s <= f.band1; s++) {
+      if (isCarveableCell(world, player, s, f.front)) return true
+    }
     return false
   }
-  for (let s = f.band0; s <= f.band1; s++) if (isBrick(world, s, f.front)) return true
+  for (let s = f.band0; s <= f.band1; s++) {
+    if (isCarveableCell(world, player, f.front, s)) return true
+  }
   return false
 }
 
