@@ -525,3 +525,23 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 **被满池否决的方向（机制教训，勿重试广豁免）**：去 `turnWillCommit`、放宽 `minTicks`/`needTicks` 一刀切（`b2` 单臂满池 1834，拆家 188→226）、取消或放宽 `closeAligned`/`firingCommit` 豁免（Arm 3 满池 1859；`combo-a` 1828、拆家 246；`combo-b` 1824、拆家 251）、砖盲 `pixelStepBlocked` 横移（`pixT` 1860、砖盲 `final-cand` 1865）。共性机制：**压低玩家受击/命尽的同时把玩家拉出射击与守家弹线或取消本拍开火**（`refresh` 尾段垂直改向使 `moveDir !== fireAimDir` 令 `firing=false`），推高 `baseDead`。基线失败主渠道是拆家（188）而非命尽（44），凡是显著增加 `baseDead` 的「玩家少挨打」改动均不可收。
 
 **回归/门禁**：`tests/nn/rule-ai-early-hit-fixes.test.ts` 5 条（①–④ 在基线源码上确认红，⑤ 为冷却未好的负向护栏基线即绿，修复后 5 绿）；`bun run check` 退出码 0（3705 pass / 10 skip / 0 fail，typecheck/fmt/check-decisions 全过；其中一次运行曾遇 Bun worker `0xC0000005` 偶发原生崩溃假红，干净重跑全绿）、`bun run build` 绿。未 commit / 未 push；并行 UI 改动未触碰。
+
+## 2026-12-24 S34 Battlement 拆家取证、midLaneNoSteel 尾部顺手凿砖修复与否决清单（未 commit）
+
+**验收锚点与结果**：干净基线 = HEAD `c0525375` 满池 **1868/2100**（`baseDead` 194、`gameover` 232、S34 **38/60** 且 22 局败局全为拆家、命尽 0，`tmp/earlyfix/full-pixM.jsonl`）。本改动满池 AOT 2100（`tmp/s34-leashfix/gated-precarve-full-2100.jsonl`）= **1872/2100（+4，WL 23 / LW 27）**、`baseDead` **191（−3）**、`gameover` **227（−5）**；**S34 = 44/60（+6）**、`S34 baseDead` **16（−6）**、S34 击杀 **16.05→17.62**。逐关翻转：`midLaneNoSteel` 四关之外 **31 关 0 翻转**（`midLaneNoSteel` 只检 `steel`，砖不会变钢，故非命中关恒 false 逐字节不变）；命中关中 S34 WL6/LW12、S8 WL11/LW10（41→40，命尽 3→2 但拆家 16→18）、S21 WL4/LW3（55→54，含 id=1945 变 `max_ticks` 超时但基地满血/命 3）、S14 WL2/LW2（58→58 净 0）。
+
+**保留的两处改动与机制**：
+1. `exec/drive.ts`：`driveImpl` 末尾「顺手凿砖」只在 `!midLaneNoSteel(world)` 生效。**机制**：`step === 'brick'` 已先交给 `carvePlan` 清真正挡路砖；末尾这段多落在 `step === 'free'` 或路径方向 `dir` 与提交方向 `committed` 不一致的拍上，沿旧朝向/非挡路砖开枪白耗 ~50 拍玩家射速冷却。S34 W1（主凶手进威胁位→首发中基地）52 发里 **31 发来自 `tryDirectFire` 之外且 0 发中敌**（`drive:1316` 11 发全撞墙、南下压制 10 发全撞墙、`carvePlan` 8 发），而 `tryDirectFire` 21 发中 18 敌（86%）。单支半关（只关 `free` 步或只关旧朝向）在 S34 都无效（37/36），两支同关在 `midLaneNoSteel` 才净胜；全局关会让非 `midLaneNoSteel` 的 31 关合计 −16、全池 1864（−4）拆家 +10，故按 `midLaneNoSteel` 几何类收窄。凿砖仍完整保留给 `step === 'brick'` 的 `carvePlan`。
+2. `exec/super-items.ts`：F5 守卫回防距离 `walkDistField` 索引改为 `*25`（25×25 步长 25，原误用 `GRID=26`）并夹 `0..24`。单独满池 **0/2100 翻转**（classic35 该分支不影响这些局），修「玩家 7 格可达却误按 F5」的逻辑错。
+
+**诊断结论（Q1–Q3 口径，详见 `reports/html/s34-base-defense-20261224.html`）**：22 败局敌弹中基地 68 发：向左飞（敌在右）31、向右飞（敌在左）23、向下飞（敌在上）14（横向 79.4%）；首块环墙破口 20/22 在左右侧墙，破口到拆家中位 ~685 拍。识别层非瓶颈（W1 `defGoal` 99.6%、跟踪主凶手 76.1%）；玩家与凶手最近均值停在 ~8.6 格、`noTarget` 占就绪不开枪的 63.6%、`bodyOnLane` 仅 ~9.4%。打基地的 51 辆敌车在命中前窗口内平均只被玩家命中 **0.08 发/车**（对照组 197 辆未命中者 77.7% 在 120 拍内自行离开威胁位）——共性缺陷是守家站位重几何封路/粘滞，轻对持续停线射手的清剿与冷却保存。`bottom-row-lane` 本身强正收益（消融关掉满池 1840、S34 34），**禁全局拆**；`southLaneShotWait===0` 无弹压制属 g17 用户硬口径，**不得关闭**（`southNoBrickSuppress` S34 37）。
+
+**已否决清单（满池读数，防重开）**：
+- 底部顺手凿砖全局全关（不按 `midLaneNoSteel` 收窄）：1864（−4，WL95/LW91，拆家 204）。
+- `bottomRowInterceptCell` 错侧过滤 / BFS 上限放宽（F1 1867、F1+F2 1868 净 0、F1b 1865）；`walkStance` DEFEND 步行距离替代曼哈顿：1855（−13）；去 `HUNT.defend` 保 `GOAL_DEFEND` token：快照接管 8/22 vs 3/22 但闭环 **1802（−66，拆家 255）**——**快照接管增益不得直接当满池结论**。
+- `leashHold` 守位 NAVIGATE 自覆盖弹槽循环：bug 属实（id=2098 连续 132 拍、id=1258 连续 117 拍 `goalCell=null` `runDodgeOnly`，主循环 24 拍重注入当拍又弹空），但两种非冰期修复（跳过落远 HUNT 1866、近敌 HUNT/守位 SHOOT 1866）均净 −2（S34 37），暂不采纳；将来若要修须保 12 拍内恢复主动目标且不拉出守位。
+- `walkDistField` stride 另外两处（`stance-selector.ts`）：`edgeInterceptCell` 单独修 1866（−2，S34 0 翻转）；`defend-fallback` `wf` 单独修 1862（−6，S34 34）——修好 stride 让更多只过 `isPassable` 不过 `cellCanHit` 的 `defendCell` 格覆盖 `pickStance` 射击格；三处一起修 1859（−9）。`defend-fallback` 加 `cellCanHit` 门（`defendFallbackHitFix`）S34 也得 36，未收。
+- 砖代价/无砖路线：全局 `BRICK_ROUTE_COST=3` 满池 **1834（−34，拆家 +29）**（S34 单关 39 是陷阱）；`brickRouteCost` 1/2/8/12/20/40 在 S34 均 ≤38（bc1 24 灾难）；非冰期 HUNT 无砖绕行 `huntNoBrickDetourMax` 2/4/3/6 在 S34 得 37/33/38/34 全负。调高或调低砖代价均否。
+- 其它 S34 筛查无正收益：`huntAnyTarget:false`（22 灾难）、`huntBaseFallback:false`（34）、`briShootW`（0 翻转）、`carvePlan` 末支假枪单关关（S34 0 翻转，因 HUNT 少走进末支）、`defNoColdHold`（37）。
+
+**门禁与产物**：`tests/nn/rule-ai-s34-base-defense.test.ts` 3 条（C1、W3 基线确认红，C2 负对照基线即绿）；`bun run check` 3709 pass / 9 skip / 0 fail，`bun run build` 绿；报告 `reports/html/s34-base-defense-20261224.html` 与 `reports/html/rule-pool-c0525375-s34-precarve.html`；未 commit / 未 push，并行 UI 4 文件未触碰。

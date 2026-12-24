@@ -8,7 +8,6 @@ import { DIR_VECTORS } from '../../../utils/direction'
 import { shootClassAt } from '../predict/lead'
 import { muzzleOf } from '../predict/lead'
 import { baseOrRingInLine } from '../core/grid'
-import { GRID } from '../../../constants'
 import { defendCell } from '../goals/goal-defend'
 import { tankCell } from '../core/grid'
 import { walkDistField } from '../core/distance-field'
@@ -68,9 +67,10 @@ export function updateSuperItems(ctl: GoalController, player: Tank): void {
         const eSide = sideOf(ecc.col)
         if (pSide === 0 || eSide === 0 || pSide === eSide) continue
         const dc = defendCell(w, e)
+        // walkDistField 是 25×25 顶点格场（行步长 25），不能用 GRID(26) 当步长。
         const d =
-          dc && dc.col >= 0 && dc.row >= 0 && dc.col < GRID && dc.row < GRID
-            ? walk[dc.row * GRID + dc.col]!
+          dc && dc.col >= 0 && dc.row >= 0 && dc.col < 25 && dc.row < 25
+            ? walk[dc.row * 25 + dc.col]!
             : -1
         if (d < 0 || d > 8) {
           ctl.pressGuard = true

@@ -29,7 +29,7 @@ import { AIM_DIRS } from '../contracts/tuning'
 import { shootClassAt } from '../predict/lead'
 import { baseInLine } from '../core/grid'
 import { GOAL_SHOOT } from '../contracts/types'
-import { midLaneLowerHalfHunt } from '../goals/mid-lane'
+import { midLaneLowerHalfHunt, midLaneNoSteel } from '../goals/mid-lane'
 import { completeGoal } from './tracking'
 import { isCarveableCell } from '../core/breakable'
 import { GOAL_CARVE } from '../contracts/types'
@@ -1297,8 +1297,12 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
   // path 的 dir 与 setMove 实际提交方向不一致（转向冷却/方向保持闸退回旧朝向）时，
   // 不能按 dir 的 frontIsBrick 开火：子弹会沿旧朝向飞出（g19 k=1831 左向打钢墙）。
   // 旧朝向自己前缘也有砖（且不在基地弹道）时才允许顺手凿砖。
+  // 中路无钢图（S34 等）关闭这段尾部顺手凿砖：走到这里多半 step 已 free 或沿未提交的旧朝向打非路径砖，
+  // 白耗约 50 拍冷却（S34 W1 实测 11 发全撞墙、0 中敌）；凿砖交给上面 step==='brick' 的 carvePlan，
+  // 冷却留给 tryDirectFire 与对消。非中路无钢图保持原行为逐字节不变。
   const committed = ctl.moveDir
   if (
+    !midLaneNoSteel(world) &&
     frontIsBrick(world, player, dir) &&
     !baseInLine(world, player, dir) &&
     (committed === dir ||
