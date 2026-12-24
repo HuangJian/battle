@@ -825,13 +825,16 @@ function inferGoalsInner(
   let leashHold = -1
   if (baseLeash && player && best && bottomRowPrecursor(world, best) && dBaseOf(best) >= 18) {
     const hold = bottomRowInterceptCell(world, player, best)
-    // 冰冻期敌人不动：若守位格已被玩家 2×2 足迹覆盖，执行器会立刻 completeGoal 弹空槽 ⇒
+    // 若守位格已被玩家 2×2 足迹覆盖，执行器会在注入当拍 completeGoal 弹空槽 ⇒
     // 每次 replan 都重发同一个已覆盖 NAVIGATE = 整段 12–24 拍 HOLD 无限循环（g165 站桩 1200 拍）。
-    // 仅冰冻期跳过（平时敌人会动、下拍目标格/守位会变，改它会造成大范围时序翻转）。
+    // 非冰冻期同理（S34 取证 id=1258 连续 117 拍、id=2098 连续 132 拍 goalCell=null 只跑 runDodgeOnly）：
+    // leashHold NAVIGATE 常是最后一个可执行槽（[DEFEND, NAVIGATE] 中 DEFEND 被 resolveGoal 跳过），
+    // 弹空即 goalIdx 越过队尾、签名不变，只能等 ruleHoldRun>=24 重注入再当拍弹空。
+    // 跳过已覆盖的 leashHold 落回常规 HUNT；玩家一旦被带离守位覆盖（!holdCovered），下轮 replan 即恢复 leash。
     const holdCovered =
       hold !== null &&
       coversCell(hold.col + 25 * hold.row, tankCell(player).col, tankCell(player).row)
-    if (hold && !(world.freezeTimer > 0 && holdCovered)) {
+    if (hold && !holdCovered) {
       leashHold = hold.col + 25 * hold.row
     }
   }

@@ -28,6 +28,7 @@
 | 危险段预算 | 人类**没赢**的局，规则臂预算 = 接管时剩余敌数 × 300 拍；人类赢了的局维持 `frames + 2400` | §2026-12-14-rule-ai-tail700（§72） |
 | 残局判据 | 不能用剩余敌数，要用**基地受威胁压力**（`basePressure` 是因果判据，剩余敌数只是代理） | §2026-12-13-shoot-endgame-off（§49） |
 | 回防触发 | 「挨打之后回防」，不是「已经能打基地就插队」（`urgent` 臂 −3 胜/+6 拆，已删） | §2026-12-13-rule-ai-base-alert（§61） |
+| 机制类 bug 处置 | 「机制类bug，严格论证确认后，就算胜率微降也要修。如果满池胜率降低超过 1%，就要深入分析原因，修复bug后还要重新优化 Rule AI把胜率找补回来。」 | 2026-12-24 用户裁定（详见同日机制补齐条目） |
 | 限制条件数量 | 用户曾要求 hold-fire「只留不朝基地 + 还在冷却两条」，实测放开用 43 局完成率换命中总数（受击 2.4×）⇒ 维持全 5 条件。这是「用户要求 vs 数据」冲突的裁决先例 | §2026-12-11-hold-fire-limits-price（E2） |
 | Stage 1 工作点 | 用户裁定接受执行器缺省工作点（速度买枪数不买命中率）；重开须新 `--out` + 预注册兑换率 + 建掩体模型后重跑五臂 | §2026-12-11-stage1-operating-point（E13） |
 | 直击基地在飞弹拦截 | 「player 不能躲闪直击基地的炮弹，也不要提前规避；应提前移动到这些炮弹的前进路线上开枪对消，来不及就用身体硬扛」；地形上真能命中 base 的在飞敌弹免除全部避弹/提前规避路径，改走 priority 45 的 `baseIntercept` 提案（对齐弹带 3px 内即转向开枪对消；否则移入弹道车身压线；命中拍严格早于基地命中拍）。回归 `tests/nn/rule-ai-g89-fixes.test.ts`；验收：g89 接管 `gameover k=1134 base=0` → `stageclear k=2905 base=84 kills=20/20`，2100 局 **1699/2100**（基线 1691，+8） | 2026-12-19 g89 反馈 |
@@ -539,9 +540,33 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 **已否决清单（满池读数，防重开）**：
 - 底部顺手凿砖全局全关（不按 `midLaneNoSteel` 收窄）：1864（−4，WL95/LW91，拆家 204）。
 - `bottomRowInterceptCell` 错侧过滤 / BFS 上限放宽（F1 1867、F1+F2 1868 净 0、F1b 1865）；`walkStance` DEFEND 步行距离替代曼哈顿：1855（−13）；去 `HUNT.defend` 保 `GOAL_DEFEND` token：快照接管 8/22 vs 3/22 但闭环 **1802（−66，拆家 255）**——**快照接管增益不得直接当满池结论**。
-- `leashHold` 守位 NAVIGATE 自覆盖弹槽循环：bug 属实（id=2098 连续 132 拍、id=1258 连续 117 拍 `goalCell=null` `runDodgeOnly`，主循环 24 拍重注入当拍又弹空），但两种非冰期修复（跳过落远 HUNT 1866、近敌 HUNT/守位 SHOOT 1866）均净 −2（S34 37），暂不采纳；将来若要修须保 12 拍内恢复主动目标且不拉出守位。
-- `walkDistField` stride 另外两处（`stance-selector.ts`）：`edgeInterceptCell` 单独修 1866（−2，S34 0 翻转）；`defend-fallback` `wf` 单独修 1862（−6，S34 34）——修好 stride 让更多只过 `isPassable` 不过 `cellCanHit` 的 `defendCell` 格覆盖 `pickStance` 射击格；三处一起修 1859（−9）。`defend-fallback` 加 `cellCanHit` 门（`defendFallbackHitFix`）S34 也得 36，未收。
+- `leashHold` 守位 NAVIGATE 自覆盖弹槽循环：旧基线 `c0525375` 上 L1/V2 两臂均 1866（−2）曾暂缓；按 2026-12-24 机制类 bug 新口径，已在 `14ff7307` 上以最小 L1 修复合入（单独满池 1872 净 0），详见同日机制补齐条目。
+- `walkDistField` stride 另外两处（`stance-selector.ts`）：旧基线 `c0525375` 上 `edgeInterceptCell` 单独修 1866（−2）、`defend-fallback` 单独修 1862（−6，因裸修 stride 让只过 `isPassable` 不过 `cellCanHit` 的 `defendCell` 格覆盖 `pickStance` 射击格）、三处一起修 1859（−9）曾暂缓；按 2026-12-24 机制类 bug 新口径，在 `14ff7307` 上给 `defend-fallback` 同步加 `cellCanHit || sealsLaneAt` 门后两处一并修复，单独满池 **1887（+15）**，详见同日机制补齐条目。
 - 砖代价/无砖路线：全局 `BRICK_ROUTE_COST=3` 满池 **1834（−34，拆家 +29）**（S34 单关 39 是陷阱）；`brickRouteCost` 1/2/8/12/20/40 在 S34 均 ≤38（bc1 24 灾难）；非冰期 HUNT 无砖绕行 `huntNoBrickDetourMax` 2/4/3/6 在 S34 得 37/33/38/34 全负。调高或调低砖代价均否。
 - 其它 S34 筛查无正收益：`huntAnyTarget:false`（22 灾难）、`huntBaseFallback:false`（34）、`briShootW`（0 翻转）、`carvePlan` 末支假枪单关关（S34 0 翻转，因 HUNT 少走进末支）、`defNoColdHold`（37）。
 
-**门禁与产物**：`tests/nn/rule-ai-s34-base-defense.test.ts` 3 条（C1、W3 基线确认红，C2 负对照基线即绿）；`bun run check` 3709 pass / 9 skip / 0 fail，`bun run build` 绿；报告 `reports/html/s34-base-defense-20261224.html` 与 `reports/html/rule-pool-c0525375-s34-precarve.html`；未 commit / 未 push，并行 UI 4 文件未触碰。
+**门禁与产物**：`tests/nn/rule-ai-s34-base-defense.test.ts` 3 条（C1、W3 基线确认红，C2 负对照基线即绿）；`bun run check` 3709 pass / 9 skip / 0 fail，`bun run build` 绿；报告 `reports/html/rule-pool-c0525375-s34-precarve.html` 与 `reports/html/s34-base-defense-20261224.html`；已提交 `14ff7307`（详见下条机制补齐）；并行 UI 4 文件未触碰。
+
+## 2026-12-24 机制类 bug 补齐（leashHold 自弹空 + stance-selector 两处 stride）：用户新口径下全部修复，未 commit
+
+**口径触发**：用户裁定「机制类 bug 严格论证确认后，就算胜率微降也要修；若满池降幅 >1%，深入分析原因并重新优化找补」。先在高红线 `14ff7307`（1872/2100）上写 `tests/nn/rule-ai-mechanism-fixes.test.ts` 5 条确定性测试（M1/M2/M4/M5 在修复前源码上确认红，M3 正例对照基线即绿），再逐条落地：
+
+1. **`goals/goal-planner.ts::leashHold`**：跳过「守位格已被玩家当前 2×2 覆盖」的 `GOAL_NAVIGATE`（原仅冰冻期跳过）。修复后注入当拍不再 `completeGoal` 弹空槽、不进 23/24 拍 `goalCell=null` `runDodgeOnly` 停摆；玩家离开守位覆盖即恢复 NAVIGATE 拉回（M3 正例对照钉死）。S34 原实证 id=2098 连续停摆 132 拍、id=1258 连续 117 拍，M2 闭环 72/72 拍 `goalCell=null` → 修复后 ≤18。
+2. **`exec/stance-selector.ts::edgeInterceptCell`**：`walkDistField` 25×25 行步长 `row * 25 + ec`（原误用 `GRID=26`）+ `ec` 0..24 边界守卫。
+3. **`exec/stance-selector.ts::finalizeStance` `defend-fallback`**：`wf[alt.row * 25 + alt.col]` + `alt` 0..24 边界 + **`cellCanHit || sealsLaneAt` 门**（与 `defendStanceCell` 契约一致：兜底 `defendCell` 格必须能打到威胁或封住基地弹道，否则不覆盖 `pickStance` 已验证有射线的射击格；这正是旧基线裸修 stride 净 −6 的机制根因）。
+4. **`tests/nn/auto-goal.test.ts`**：「基地带 leash」用例夹具从 `(10,20)` 改 `(7,20)`——旧夹具的 `bottomRowInterceptCell` 返回 `(11,20)` 已被 `(10,20)` 2×2 覆盖，意外钉死了自弹空 NAVIGATE 而非「赶去守位」，测试标题语义未变。
+
+**满池 2100 验证（官方 AOT，seed0=43895720，对照 `14ff7307` 的 1872，并附对照最初 c0525375 的 1868）**：
+
+| 臂 | 满池胜局 | WL/LW vs 1872 | baseDead | gameover | S34 | S34 拆家 |
+|---|---|---|---|---|---|---|
+| `14ff7307` 基线 | 1872 | — | 191 | 227 | 44/60 | 16 |
+| 仅 `leashHold` 修复（消融 1） | 1872 | 4 / 4（净 0） | 191 | 227 | 44/60 | 16 |
+| 仅 `stance-selector` 两处修复 + 门（消融 2） | **1887** | 58 / 73（净 +15） | 182 | 211 | **47/60** | **13** |
+| **三处全收（最终工作树）** | **1886** | 58 / 72（净 **+14**） | **182（−9）** | **212（−15）** | **47/60** | **13（−3）** |
+
+对照最早干净基线 `c0525375`（1868，S34 38/60、拆家 22、baseDead 194、gameover 232）：最终 **1886/2100（+18，WL 74 / LW 92）**、**S34 47/60（+9）**、S34 拆家 **13（−9）**、全池拆家 **182（−12）**、`gameover` **212（−20）**。S34 相对 `14ff7307` 为 WL 0 / LW 3（768、1223、1258——1258 正是原 leashHold 停摆受害者之一），**零新增 S34 负翻转**。诚实负项：`max_ticks` 从 1 增至 2（id=1741、1945，均基地存活、命 2/3、击杀 18/19，末敌未清超时非拆家）。
+
+**机制结论**：旧基线 `c0525375` 上三处机制修复分别 −2/−6/−9 是与「尾部顺手凿砖」共存时的协同漂移，不是机制本身有害；`14ff7307` 移除尾部假枪后，`defend-fallback` 同步补上 `cellCanHit || sealsLaneAt` 门，使 stride 修复变成主正收益（+15）。新口径下无需 >1% 找补流程（实为净 +14/+18）。
+
+**门禁与产物**：`tests/nn/rule-ai-mechanism-fixes.test.ts` 5 条（4 红 1 绿 → 5 绿）、`tests/nn/rule-ai-s34-base-defense.test.ts` 3 绿、`auto-goal.test.ts` 全绿；`bun run check` **3714 pass / 9 skip / 0 fail**、`bun run build` 绿；最终读数 `tmp/s34-mechanism/final-full-2100.jsonl`；工作树未 commit / 未 push，并行 UI 4 文件未触碰。

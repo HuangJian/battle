@@ -1341,7 +1341,9 @@ describe('auto-goal 纯规则目标识别', () => {
     const w = makeWorld()
     w.baseMaxHp = 120
     w.baseHp = 70
-    w.player!.x = 10 * CELL
+    // 玩家须在守位格之外（旧取 (10,20)，但 bottomRowInterceptCell 对此场景返回 (11,20)，
+    // 已被 (10,20) 的 2×2 覆盖 ⇒ 钉成了「注入当拍即弹空 NAVIGATE」而非「赶去守位」）。
+    w.player!.x = 7 * CELL
     w.player!.y = 20 * CELL
     // 基地列南下前驱：远处（dBase 22）但底行可横向打基地。
     placeEnemy(w, BASE_POS.col, 2, 'basic', 'down')

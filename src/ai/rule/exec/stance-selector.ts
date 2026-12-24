@@ -63,7 +63,7 @@ import {
   midLaneNoSteel,
   midLanePostCell,
 } from '../goals/mid-lane'
-import { laneAhead, ringBricksLeft, sealPlate } from '../core/seal'
+import { laneAhead, ringBricksLeft, sealPlate, sealsLaneAt } from '../core/seal'
 import {
   alignedLaneClear,
   cellWouldBeHit,
@@ -81,7 +81,7 @@ import {
   tankCell,
   tankLaneCoversCell,
 } from '../core/grid'
-import { dBaseOf } from '../core/goal-geom'
+import { cellCanHit, dBaseOf } from '../core/goal-geom'
 import { stanceArriveTicks, stanceCellUnsafe } from '../predict/safe-entry'
 import {
   baseShooterNow,
@@ -379,10 +379,11 @@ export class StanceSelector {
     const er = Math.floor(target.y / CELL)
     const pc = tankCell(player)
     const row = Math.max(pc.row, er + 4)
-    if (row < 1 || row > GRID - 2) return null
+    if (row < 1 || row > GRID - 2 || ec < 0 || ec >= 25) return null
     if (!isPassable(this.world.tileMap, ec, row, false)) return null
+    // walkDistField 是 25×25 顶点格场（步长 25），不能用 26 列瓦片图的 GRID 当步长。
     const walk = walkDistField(this.world.tileMap, pc, 24)
-    const dWalk = walk[row * GRID + ec]!
+    const dWalk = walk[row * 25 + ec]!
     if (dWalk < 0) return null
     return { col: ec, row }
   }
@@ -1738,8 +1739,20 @@ export class StanceSelector {
       if (!post && player) {
         const alt = defendCell(this.world, enemy)
         if (alt) {
+          // walkDistField 是 25×25（步长 25）；兜底格还须能打到威胁或封住其基地弹道，
+          // 否则不应覆盖 pickStance 已验证有射线的射击格。
           const wf = walkDistField(this.world.tileMap, tankCell(player), DEFEND_FAR_WALK)
-          if (wf[alt.row * GRID + alt.col]! >= 0) post = alt
+          if (
+            alt.col >= 0 &&
+            alt.col < 25 &&
+            alt.row >= 0 &&
+            alt.row < 25 &&
+            wf[alt.row * 25 + alt.col]! >= 0 &&
+            (cellCanHit(this.world, player, alt.col, alt.row, enemy) ||
+              sealsLaneAt(this.world, alt.col, alt.row, enemy))
+          ) {
+            post = alt
+          }
         }
       }
       if (post) {
