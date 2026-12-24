@@ -318,7 +318,7 @@ describe('§107 SHOOT 质量门（当前代码行为）', () => {
 })
 
 describe('§114 HUNT 路径砖步 bandFire（当前代码行为）', () => {
-  it('drive：HUNT 路径砖步用 6px 子弹带凿前缘；SHOOT 不进 carvePlan；spatialGoal 分类未变', () => {
+  it('drive：HUNT/在途位置 SHOOT 路径砖步用 6px 子弹带凿前缘；站定 SHOOT 不进 carvePlan；spatialGoal 分类未变', () => {
     // 空间目标（PICKUP/NAVIGATE/DEFEND）仍算 spatial；SHOOT/HUNT 不算。
     expect(spatialGoal(undefined as never, GOAL_PICKUP)).toBe(true)
     expect(spatialGoal(undefined as never, GOAL_NAVIGATE)).toBe(true)
@@ -356,6 +356,20 @@ describe('§114 HUNT 路径砖步 bandFire（当前代码行为）', () => {
     expect(hunt.carves).toBeGreaterThan(0) // HUNT 路径砖步：bandFire 清前缘
     expect(hunt.firing).toBe(true)
     const shoot = run(GOAL_SHOOT)
-    expect(shoot.carves).toBe(0) // SHOOT 分支不调用 carvePlan
+    // 2026-12-24 位置 SHOOT 契约演进：未到位在途的位置型 SHOOT 会沿路径开砖前进（carvePlan bandFire）；
+    // 已到位站定的 SHOOT 才走独立扫射分支、永不进 carvePlan。
+    expect(shoot.carves).toBeGreaterThan(0)
+    // 站定（玩家已覆盖目标格）的位置型 SHOOT 走独立扫射分支，不进 carvePlan：
+    const wStill = makeWorld(9908, 14)
+    const ps = wStill.player!
+    ps.x = 3 * CELL
+    ps.y = 17 * CELL
+    ps.dir = 'right'
+    wStill.tanks.push(ps)
+    for (let r = 14; r <= 17; r++) wStill.tileMap.set(5, r, 'brick')
+    const ctlS = new GoalController(wStill, { threatStepHunt: false })
+    ctlS.setGoals([{ type: GOAL_SHOOT, targetKind: 1, cell: 3 + 25 * 17 }])
+    driveImpl(ctlS, ps)
+    expect(ctlS.stats.carves).toBe(0)
   })
 })

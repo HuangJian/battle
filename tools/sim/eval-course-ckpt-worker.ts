@@ -18,7 +18,7 @@
  */
 import { decodeStageGrid } from '../../src/nn/config-stage'
 import { readFileSync } from 'fs'
-import { runEvalOne } from './export-eval-game'
+import { runEvalOne, setRuleGoalOverride } from './export-eval-game'
 import type { OptionTelemetry } from '../../src/nn/hier-option-executor'
 
 export interface EvalJob {
@@ -39,6 +39,8 @@ export interface EvalCourseWorkerPayload {
   goalSource?: string
   /** nn-goal 的 1b-posthoc 软偏置强度（正数）；缺省 = 1a 硬掩码。 */
   goalBias?: string
+  /** Rule AI 目标层参数覆盖 JSON（--rule-goal-json 透传，跨 worker 显式传递不依赖 env）。 */
+  ruleGoalJson?: string
   stages: Array<{ name: string; json: string }>
   jobs: EvalJob[]
 }
@@ -186,6 +188,7 @@ self.onmessage = (ev: MessageEvent<EvalCourseWorkerPayload & { id?: number }>): 
     // nn-goal 的目标源/软偏置显式透传（不依赖 Worker env 继承语义）。
     if (p.goalSource) process.env.GOAL_SOURCE = p.goalSource
     if (p.goalBias) process.env.GOAL_BIAS = p.goalBias
+    setRuleGoalOverride(p.ruleGoalJson ? JSON.parse(p.ruleGoalJson) : null)
     // 统一 eval 入口的权重通道（2026-11-29）：同一份 --weights 快照按 policy 进
     // runEvalOne 的对应槽位——nn/nn-goal → NN 模型，intent-exec/hier-option →
     // intent 执行器，goal/goal-god → goal 执行器。god 无权重（导出的 else 分支
@@ -324,8 +327,10 @@ self.onmessage = (ev: MessageEvent<EvalCourseWorkerPayload & { id?: number }>): 
         thCostDirectAimed: res.thCostDirectAimed,
       })
     }
+    setRuleGoalOverride(null)
     self.postMessage({ results: rows, ...(p.id !== undefined ? { id: p.id } : {}) })
   } catch (e) {
+    setRuleGoalOverride(null)
     self.postMessage({
       results: [],
       error: `${p.label}: ${(e as Error).message}`,

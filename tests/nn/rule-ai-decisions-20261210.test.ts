@@ -98,7 +98,8 @@ describe('§2026-12-10-turnfire-two-shot（转向优势 × 两发视野）', () 
    * tryDirectFire 短路成 false，保证本拍进入 SHOOT 的转向裁决分支。
    */
   function shootCtl(w: World, nextLeadElsewhere: number): GoalController {
-    const ctl = manualGoal(w, GOAL_SHOOT, { col: 3, row: 2 }, ['up'])
+    // 目标格取玩家当前格 (3,10)：本组测的是站定 SHOOT 的转向优势数学，非在途走位。
+    const ctl = manualGoal(w, GOAL_SHOOT, { col: 3, row: 10 }, [])
     ctl.tryDirectFire = () => false
     ctl.blindScoreFor = (_p: Tank, _e: Tank[], dir: Direction): number =>
       dir === 'up' ? 1.0 : dir === 'left' ? 1.3 : 0

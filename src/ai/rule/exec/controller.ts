@@ -337,7 +337,11 @@ export class GoalController extends ControllerDelegates implements InputLike {
       this.watchCell = here
       this.watchCarves = this.stats.carves
       this.watchTick = 0
-      if (!moved && !carved) {
+      // 位置型 SHOOT 的「零位移站定狙击」就是目标本身，不是卡死：已站在据守格上时不弹槽。
+      const curTok = this.goals[this.goalIdx]
+      const posShootHolding =
+        curTok?.type === GOAL_SHOOT && (curTok.targetKind ?? 1) === 1 && this.standingAtGoal(player)
+      if (!moved && !carved && !posShootHolding) {
         this.stats.unreachable += 1
         this.stats.switches += 1
         advanceGoal(this)

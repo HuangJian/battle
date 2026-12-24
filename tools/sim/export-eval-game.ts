@@ -92,9 +92,10 @@ import { featuresEngine } from '../../src/nn/conv/conv'
 import { GoalExecutor } from '../../src/nn/goal-executor'
 import { GodAIInput, DEFAULT_GOD_AI_PARAMS } from '../../src/ai/GodAIInput'
 import { GoalController } from '../../src/ai/rule/controller'
-import { inferGoals } from '../../src/ai/rule/auto-goal'
+import { GoalFeed } from '../../src/ai/rule/exec/goal-feed'
+import type { AutoGoalOptions } from '../../src/ai/rule/contracts/options'
+import { DEFAULT_GOAL_OPTIONS } from '../../src/ai/rule/contracts/options'
 import type { GoalTokenLike } from '../../src/ai/rule/types'
-import { HOLD_REINJECT_TICKS } from '../../src/ai/rule/tuning'
 import { PANEL_EVERY, PANEL_EXECUTOR_OPTIONS, PANEL_GOAL_OPTIONS } from '../../src/ai/rule/panel'
 import type { InputLike } from '../../src/game/Input'
 import type { GameEvent } from '../../src/types'
@@ -611,20 +612,14 @@ export function buildRuleController(world: World): GoalController {
 /**
  * 面板缺省的目标层参数（`src/ai/rule/panel.ts`；与整局面板 parseArgs 缺省一致）。
  */
-const RULE_GOAL_OPTIONS: Parameters<typeof inferGoals>[1] = { ...PANEL_GOAL_OPTIONS }
-export function ruleGoalOptions(): Parameters<typeof inferGoals>[1] {
-  return RULE_GOAL_OPTIONS
+const RULE_GOAL_OPTIONS: AutoGoalOptions = { ...PANEL_GOAL_OPTIONS }
+let ruleGoalOverride: Partial<AutoGoalOptions> | null = null
+/** A/B 工具覆盖目标层参数（worker 每批任务显式 set/reset；缺省 null = PANEL_GOAL_OPTIONS 原值）。 */
+export function setRuleGoalOverride(o: Partial<AutoGoalOptions> | null): void {
+  ruleGoalOverride = o
 }
-
-/** 目标集签名（类型 + 目标 id/格 + priority）——用于「签名不变不重注入」。 */
-function ruleGoalSignature(goals: readonly GoalTokenLike[]): string {
-  let sig = ''
-  for (let i = 0; i < goals.length; i++) {
-    const g = goals[i]!
-    if (i > 0) sig += '|'
-    sig += `${g.type}:${g.trackId ?? g.cell ?? '?'}:${g.priority ?? 0}:${g.defend === true ? 'D' : '-'}`
-  }
-  return sig
+export function ruleGoalOptions(): AutoGoalOptions {
+  return ruleGoalOverride ? { ...DEFAULT_GOAL_OPTIONS, ...ruleGoalOverride } : RULE_GOAL_OPTIONS
 }
 
 /** 掩码 argmax：并列取最小索引（确定性）；全掩码时与 sampleCat 同退化为末位。 */
@@ -1594,59 +1589,68 @@ export function runRuleTraceOne(opts: {
   level: number
   ruleTrace: (sample: RuleTraceSample) => void
   onController?: (ctl: GoalController, world: World) => void
+  onFeed?: (feed: GoalFeed, world: World) => void
+  ruleGoalOverride?: Partial<AutoGoalOptions>
 }): EvalResult {
-  return runEvalOne(
-    0,
-    opts.stage,
-    opts.seed,
-    opts.difficulty,
-    opts.maxTicks,
-    '',
-    'rule',
-    '',
-    '',
-    0,
-    0,
-    opts.lives,
-    opts.level,
-    '',
-    null,
-    false,
-    DEFAULT_DECISION_K,
-    false,
-    true,
-    0,
-    2,
-    4,
-    'nearest',
-    false,
-    '',
-    'residual',
-    0.5,
-    '',
-    0,
-    false,
-    false,
-    0,
-    false,
-    '',
-    false,
-    null,
-    null,
-    false,
-    0,
-    null,
-    false,
-    0,
-    null,
-    0,
-    0,
-    0,
-    0,
-    -1,
-    opts.ruleTrace,
-    opts.onController ?? null,
-  )
+  const prevOverride = ruleGoalOverride
+  if (opts.ruleGoalOverride !== undefined) ruleGoalOverride = opts.ruleGoalOverride
+  try {
+    return runEvalOne(
+      0,
+      opts.stage,
+      opts.seed,
+      opts.difficulty,
+      opts.maxTicks,
+      '',
+      'rule',
+      '',
+      '',
+      0,
+      0,
+      opts.lives,
+      opts.level,
+      '',
+      null,
+      false,
+      DEFAULT_DECISION_K,
+      false,
+      true,
+      0,
+      2,
+      4,
+      'nearest',
+      false,
+      '',
+      'residual',
+      0.5,
+      '',
+      0,
+      false,
+      false,
+      0,
+      false,
+      '',
+      false,
+      null,
+      null,
+      false,
+      0,
+      null,
+      false,
+      0,
+      null,
+      0,
+      0,
+      0,
+      0,
+      -1,
+      opts.ruleTrace,
+      opts.onController ?? null,
+      opts.onFeed ?? null,
+    )
+  } finally {
+    ruleGoalOverride = prevOverride
+  }
 }
 
 export function runEvalOne(
@@ -1792,6 +1796,7 @@ export function runEvalOne(
   ruleTrace: ((sample: RuleTraceSample) => void) | null = null,
   /** 仅诊断：ruleCtl 构造后回调（用于包装实例方法抓 tick 内决策快照），不影响轨迹。 */
   onController: ((ctl: GoalController, world: World) => void) | null = null,
+  onFeed: ((feed: GoalFeed, world: World) => void) | null = null,
 ): EvalResult {
   const world = new World()
   world.rng.reseed(seed)
@@ -2202,15 +2207,9 @@ export function runEvalOne(
   let prevRow = -1
 
   let t = 0
-  // Rule AI 目标注入状态（仅 policy='rule' 使用）：与整局面板同口径——每 RULE_EVERY 拍
-  // 重算 inferGoals，签名不变不重注入；基地兜底激活时也不注入（面板 `!ctl.baseFallbackActive`）。
-  let ruleLastDecision = -RULE_EVERY
-  let ruleLastSig = ''
-  /** 规则目标签名的数值快照（避免每 12 拍拼字符串；相等语义与 ruleGoalSignature 一致）。 */
-  let ruleSigCur: number[] = []
-  let ruleSigPrev: number[] = []
-  /** 连续「目标层有目标、执行器无目标」拍数：冻结恢复（见 `HOLD_REINJECT_TICKS`）。 */
-  let ruleHoldRun = 0
+  // Rule AI 目标注入器（仅 policy='rule' 使用）：维护 prev/lastDefendFrame/lastShotFrame/lastHitFrame
+  // 与 consumeReplan，与游戏内玩家代驾 `RuleAIInput` 同一份状态契约。
+  const ruleFeed = ruleCtl !== null ? new GoalFeed() : null
   let outcome: SimOutcome = 'max_ticks'
   let lossDetail: 'base_destroyed' | 'lives_exhausted' | undefined
   // 新纪元死刑通道（plan §2 #9/P1-2 方案 a）：决策动作直方图 + 物理 idle 计数 + stop 段长。
@@ -2701,50 +2700,14 @@ export function runEvalOne(
       }
     }
 
-    // Rule AI：目标层按 RULE_EVERY 拍重算并注入执行器（面板 `auto-goal-game-run.ts`
-    // 的同口径：签名不变不重注入；`baseFallbackActive` 期间不抢方向盘）。只在
-    // sim.tick() **之前**做——inferGoals 读的是本拍决策时的世界。
-    if (ruleCtl !== null && t - ruleLastDecision >= RULE_EVERY) {
-      const goals = inferGoals(world, ruleGoalOptions())
-      // 与 ruleGoalSignature 逐字段等价的结构比较（免每拍/每 12 拍拼临时字符串）。
-      ruleSigCur.length = 0
-      for (let gi = 0; gi < goals.length; gi++) {
-        const g = goals[gi]!
-        ruleSigCur.push(
-          g.type,
-          g.trackId ?? g.cell ?? -2147483648,
-          g.priority ?? 0,
-          g.defend === true ? 1 : 0,
-        )
-      }
-      let sigChanged = ruleSigCur.length !== ruleSigPrev.length
-      if (!sigChanged) {
-        for (let gi = 0; gi < ruleSigCur.length; gi++) {
-          if (ruleSigCur[gi] !== ruleSigPrev[gi]) {
-            sigChanged = true
-            break
-          }
-        }
-      }
-      const frozen = ruleHoldRun >= HOLD_REINJECT_TICKS
-      if (goals.length > 0 && !ruleCtl.baseFallbackActive && (sigChanged || t === 0 || frozen)) {
-        ruleCtl.setGoals(goals)
-        ruleLastDecision = t
-        if (ruleTrace !== null) ruleLastSig = ruleGoalSignature(goals)
-        const tmp = ruleSigPrev
-        ruleSigPrev = ruleSigCur
-        ruleSigCur = tmp
-        ruleSigCur.length = 0
-        ruleHoldRun = 0
-      }
+    // Rule AI：目标层按 RULE_EVERY 拍（或执行器 consumeReplan 请求）重算并注入执行器，
+    // 回传 prev/时序帧号；签名不变不重注入；基地兜底激活时不抢方向盘。在 sim.tick() 之前做。
+    if (ruleCtl !== null && ruleFeed !== null) {
+      ruleFeed.step(world, ruleCtl, RULE_EVERY, ruleGoalOptions())
     }
+    if (ruleFeed !== null && onFeed !== null) onFeed(ruleFeed, world)
 
     sim.tick()
-    ruleHoldRun =
-      ruleCtl !== null &&
-      (ruleCtl.goalCell === null || ruleCtl.goals[ruleCtl.goalIdx] === undefined)
-        ? ruleHoldRun + 1
-        : 0
     // 方案 A：维护「连续零位移」拍数（与 idleTicks 同判据：活着且 !moving）。
     {
       const pl = world.player
@@ -2953,7 +2916,11 @@ export function runEvalOne(
         moveSrc: inputLive ? ruleCtl.moveSrc : '',
         fire: fireOutThisTick,
         fallback: ruleCtl.baseFallbackActive,
-        plannerSig: ruleLastSig,
+        plannerSig: ruleFeed
+          ? ruleFeed.lastGoals
+              .map((g) => `${g.type}:${g.trackId ?? g.cell ?? '?'}:${g.priority ?? 0}`)
+              .join('|')
+          : '',
         goals: ruleCtl.goals.map(ruleTraceGoalBrief).join('|'),
         goalIdx: ruleCtl.goalIdx,
         activeGoal: ag ? ruleTraceGoalBrief(ag) : null,

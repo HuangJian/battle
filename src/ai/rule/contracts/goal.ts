@@ -45,6 +45,22 @@ export interface GoalTokenLike {
    */
   exactCell?: boolean
   /**
+   * **目标层元数据（执行器忽略）**：冷却只针对「刚退出的那个格」（25×25 顶点格号）而不是全图禁 SHOOT。
+   * 配 `untilFrame` 使用：仅当想重新进入 `coolCell` 这个格时受冷却拦截，去其它格开/续 SHOOT 不受限；
+   * 也可在非防守 PICKUP 上携带原 SHOOT 位作为「捡完道具后优先回原位」的记忆格。由 `opts.prev` 回传。
+   */
+  coolCell?: number
+  /**
+   * **目标层元数据（执行器忽略）**：本段据守位 `cell` 开始**到位据守**的拍（首个 `covered` 拍写入）。
+   * 在途未覆盖据守格时不写（不拿走路时间消耗宽限/超时预算）；切到新 `cell` 时重置。
+   * 避免用全局「距上次开火/命中」阈值在超时后每 12 拍重复触发换位（极限环）。
+   */
+  stanceSince?: number
+  /** 目标层元数据（执行器忽略）：当前位置连续被敌方炮口覆盖的起始拍（`shootMuzzleExitTicks` 确认用）。 */
+  muzzleSince?: number
+  /** 目标层元数据（执行器忽略）：本位 `expect` 连续低于 `shootHoldMin` 的起始拍（`shootLowConfirmTicks` 确认用）。 */
+  lowSince?: number
+  /**
    * **DEFEND 模式的 HUNT**（用户口径 2026-12-13）：目标集里有 DEFEND 标记时，为每个威胁车
    * 出的 HUNT 都带它。执行器据此把站位限制在「能打到它、且不比它更远离基地」的格子上
    * （`goal-defend.ts::defendStanceCell`）。缺省无 ⇒ 行为与旧版逐字节一致。

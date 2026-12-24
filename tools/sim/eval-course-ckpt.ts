@@ -1167,6 +1167,7 @@ async function runLocalPoolChunks(
   opts: {
     onlyIds?: Set<number> | null
     reuseRows?: Map<number, EvalCourseRow> | null
+    ruleGoalJson?: string
   } = {},
 ): Promise<EvalCourseRow[]> {
   const jobs: EvalJob[] = []
@@ -1203,6 +1204,7 @@ async function runLocalPoolChunks(
         level: env.level,
         stages,
         jobs: slice,
+        ...(opts.ruleGoalJson ? { ruleGoalJson: opts.ruleGoalJson } : {}),
       })
     })
     if (tasks.length === 0) continue
@@ -1465,7 +1467,11 @@ async function main(): Promise<void> {
       },
       policy,
       poolJobs,
-      { onlyIds, reuseRows },
+      {
+        onlyIds,
+        reuseRows,
+        ...(arg('rule-goal-json') ? { ruleGoalJson: arg('rule-goal-json')! } : {}),
+      },
     )
     if (outPath) {
       mkdirSync(dirname(outPath), { recursive: true })

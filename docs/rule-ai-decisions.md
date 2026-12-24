@@ -570,3 +570,31 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 **机制结论**：旧基线 `c0525375` 上三处机制修复分别 −2/−6/−9 是与「尾部顺手凿砖」共存时的协同漂移，不是机制本身有害；`14ff7307` 移除尾部假枪后，`defend-fallback` 同步补上 `cellCanHit || sealsLaneAt` 门，使 stride 修复变成主正收益（+15）。新口径下无需 >1% 找补流程（实为净 +14/+18）。
 
 **门禁与产物**：`tests/nn/rule-ai-mechanism-fixes.test.ts` 5 条（4 红 1 绿 → 5 绿）、`tests/nn/rule-ai-s34-base-defense.test.ts` 3 绿、`auto-goal.test.ts` 全绿；`bun run check` **3714 pass / 9 skip / 0 fail**、`bun run build` 绿；最终读数 `tmp/s34-mechanism/final-full-2100.jsonl`；工作树未 commit / 未 push，并行 UI 4 文件未触碰。
+
+
+## 2026-12-24 位置型 SHOOT 自跑恢复（N11 版）：机制修复口径、否决清单与验收基线（用户指示先提交）
+
+**任务与纪律**：x222 人类录像对齐口径下，SHOOT 目标 = 据守位置（`targetKind:1` 位置格），不是敌人，也不因击杀结束；切出只有四种：① 基地威胁 → DEFEND/HUNT，② 被炮口覆盖无对枪优势，③ 高价值道具（freeze/bomb/fence）安全可达，④ 预期枯竭/超时转场。机制类 bug 严格论证确认后必收；满池降幅 ≤1% 可直接收机制修复，>1% 必须找补。用户 2026-12-24 明确指示：N11 达到 ≤1% 后不继续在这一版等收敛，**先提交一版 N11，再继续做人类对齐寻求胜率突破**。
+
+**自跑与守卫隔离口径（不变式）**：
+- 玩家自跑（满池评估与游戏内玩家代驾）统一走 `src/ai/rule/exec/goal-feed.ts` 的 `GoalFeed`：节拍、`baseFallbackActive` 硬门、签名不变不注入与基线满池 runner 同构；为避免污染非 SHOOT 分支（`nearLeadStickyId` HUNT 粘滞、`prevPickup` 锁存），对 planner 传 `prev: undefined`，SHOOT 状态专用 `shootPrev` 回传；`lastShotFrame` / `lastHitFrame` 从开局帧起跟踪，命中用纯读 `enemyHitTotal` 统计，绝不 `consumeEvents`。
+- 守卫（God 非玩家）走 legacy `planGoals` + `prev` + `PANEL_GUARD_GOAL_OPTIONS`（改前 `PANEL_GOAL_OPTIONS` 原样快照）。God `freeze:check` golden 必须保持 `e963eb044b72a7c275add0e635a409be86d6336964a934d6c601a62dc31d1f93`。
+
+**本次确认的机制 bug 与修复口径**：
+1. PANEL 旧缺省漏写 `shootStand`（落 false）且 `shootMode:'enemy'`、`shootAlignTakeoverOnly:true` 使自跑从不产生位置据守 SHOOT；位置型 `GOAL_SHOOT` 无行走路径且 240 拍零位移看门狗误弹站定位。现 PANEL 自跑走位置据守（`shootStand:true`、`shootMode:'spot'`、`shootAlignTakeoverOnly:false`），执行器位置 SHOOT 在途走 A* 到格并在站定时豁免零位移看门狗弹槽。
+2. 选位与守位预期改用**真实可发射模型**（`pickLosStance` / `evalStanceLosAt`：候选格像素位的 `frozenSafe` 与匀速提前量解），不用 `expectAtCell` 的无限射线+BFS 纸面预期；预筛 `alignClear` 必须带方位对齐与砖墙遮挡检查。
+3. 据守计时与反抖动：`stanceSince` 记本位段起点；`shootGraceTicks` 纯宽限与无开火 `shootStaleTicks`（自跑 `shootStaleByHit:false` 按开火帧，凿砖算活跃）解耦；`shootLowConfirmTicks` 预期低谷连续确认、`shootMuzzleExitTicks` 炮口连续确认（宽限未满不写冷却，只在 `muzzleExitNow` 真退出时由 `exitShoot` 写冷却）；`shootCooldownRadius` 封退出死位邻格防挪一格爬格重开；`pressureMax` 不杀在途/站定中的位置段（只拦开新段，且 `prevShootGate` 读 `shootPrev ?? prev`）。
+4. Q1/Q2/Q3 契约：入口不强制 `anyInLine`（人类 48% SHOOT 起始无当前火线），`shootNoSouthPull` 防止往南拉去蹲点；Q3 内部 `shootRelocateWalk` 换到更高预期格并排除当前 2×2 与上一死位，找不到再交回 HUNT；高价值切出（`pickupFirstSafe` 或 `freezeOverride`）真切 `PICKUP(priority=1)` 主槽 + 原 SHOOT 位副槽并记 `coolCell` 回家位，**不写 SHOOT 退出冷却**；`postDef` 分支不抢已有 `prevShoot` 锁存；护盾期不因暂无火线退出（`shootShieldCampExit:false`）。
+5. 执行器 `posShoot` 在途也调 `tryDirectFire`（有实弹解才截停赶路，`crossWait` 干等不截停）；站定无精确解时朝向走廊主向安静持火（北向隔砖且非基地/环墙方向凿砖），不走 `blindScoreFor` 四向低门槛盲射泼水；`posShoot` 隔离 HUNT 专属 `dead-end-reverse-duel` / `southLandingDuel`。
+6. **前置预警退场（防 `HUNT_def` 基地掉血）**：`shootExitPreBase:24` 在敌车进入基地外圈进攻几何时提前退出 SHOOT 交回普通 HUNT 截杀（`shootQuietBase:16`），不等 `defend`/`baseThreatTank` 触发后让敌车架上炮位。
+
+**否决清单（满池 2100 或机制实证否决，后续不得重踩）**：
+- 用 `expectAtCell` 数值直接选位（`laneWalkDist` 种子为整条无穷射线，砖后/绕路车计入 0.5 权重 → 选出的鬼位站定仅 17.5% 拍有敌进直弹道，人类 46.7%）。
+- `shootReentry` 裸发脚下 `pcIdx` token（不带 `stanceSince`/`exactCell`）绕过选位器；自跑 PANEL 中关闭（`shootReentry:false`）。
+- `pickupFirstSafe` 推 `HUNT` 而不推 `PICKUP`（道具放跑 + 白写冷却）；炮口单拍 `spotMuzzled` 预写 `cooldownUntil`（架空炮口宽限并打断在途锁）。
+- 全局 `shootStaleTicks` 从开局帧起算导致到位即超时爬格；`shootIdleExitTicks` 同时充当宽限期与 idle 超时阈值（一身二职导致宽限形同虚设）。
+
+**验收基线与满池读数（classic35 hard 全池 2100，`seed0=43895720`，`--policy rule`，官方 AOT 本地池）**：
+- 基线 HEAD `938a7420`：`1886/2100`（`gameover` 212、`baseDead` 182、`max_ticks` 2；基线位置 SHOOT 拍占比 **0.00%**，仅 `SHOOT_ent` 5.93%）。
+- **N11 版**：满池 **1873/2100**（相对基线 **−13 局 / −0.62%**，≤1% 机制修复硬门内；位置 SHOOT 拍占比 **18.07%**、站定杀率 **0.34 杀/百拍**、位置 SHOOT 期间基地掉血 0）。将 N11 参数固化为默认 `PANEL_GOAL_OPTIONS` 直跑复测 **1872/2100**（与原 JSON 覆盖臂 2093/2100 逐局 outcome/ticks/kills 一致），相对基线 −14 局（−0.67%）。
+- 后续人类对齐目标：**在 N11 基础上突破并超过 1886 基线**，不以「≤1% 微降」作为最终交付上限。

@@ -5,14 +5,15 @@
  * `goal-shoot.ts` 保留重导出兼容旧 import（tools/tests 无需改动）。
  * 纯函数、只读 World、零 RNG。
  */
-import { BASE_POS, CELL, DIR_VECTORS } from '../../../constants'
+import { BASE_POS, CELL, DIR_VECTORS, GRID } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { isPassable } from '../../../utils/grid-search'
 import { walkDistField } from '../core/distance-field'
 import { vertexForCell } from './freeze-goals'
-import { centerCell, isShielded, tankCell } from '../core/grid'
-import { SHOOT_DIRS, dBaseOf, northLaneClear } from '../core/goal-geom'
+import { baseInLine, centerCell, isShielded, tankCell } from '../core/grid'
+import { FROZEN_SAFE_PX } from '../contracts/tuning'
+import { SHOOT_DIRS, dBaseOf, northLaneClear, northLaneKind } from '../core/goal-geom'
 import { enemyLaneCoversBox } from '../predict/threat'
 import { shootClassAt } from '../predict/lead'
 import { predictHitTickAt } from '../core/shot-model'
@@ -20,7 +21,9 @@ import {
   buildStanceContext,
   duelOkAtCell,
   expectAtCell,
+  laneUse,
   shootTickAt,
+  spawnTopReachCols,
   stanceCandidateScore,
 } from '../predict/stance-eval'
 
@@ -505,4 +508,412 @@ export function uncoveredMuzzles(
     n += 1
   }
   return n
+}
+
+export interface SnipeStancePickOptions {
+  maxWalk: number
+  maxBase: number
+  minBase?: number
+  horizon: number
+  minExpect: number
+  minScore: number
+  stepW?: number
+  northW?: number
+  corridorW?: number
+  nearMin?: number
+  /** 北向为砖墙时的 `northVal`（默认 0.45）。 */
+  brickNorthVal?: number
+  preferCell?: number
+  preferBonus?: number
+  /** 冷却中的旧位格（冷却期内不选它；其它格不受冷却限制）。 */
+  excludeCell?: number
+  /** 额外排除的格集合（如刚放弃的上一死位，防 A→B→A 往返）。 */
+  excludeCells?: readonly number[]
+  /** 换位专用：排除玩家当前 2×2 足迹已覆盖的格（「换位」必须是物理移动，不是同格换标签）。 */
+  excludeCoveredByPlayer?: boolean
+}
+
+/**
+ * **走廊预占选位器**（用户口径 2026-12-24 SHOOT 三问题修复）：
+ * 为「据守狙击位」选格，而不是选「当前就能打中的敌车所在格」。
+ *
+ * 与人类 SHOOT 站位实测对齐的特征（x222 哈希已验证窗口内 1453 段）：
+ *   · 站位多落在出生点顶部横向走廊覆盖列（首段 97.7%、后段 99.1%）且朝北向弹带非钢挡（clear/brick）；
+ *   · **预占来路**：段首只有 33% 当前火线有敌车，但 `expectAtCell(240)` p50=2（≥0.9 占 83–89%）⇒
+ *     预期进火线车数为主项，**不把「当前 anyInLine」当硬门**；
+ *   · 玩家会主动走数格去更好的位（首段前 120 拍向北走 p50 5 格）⇒ 候选半径按真实 BFS `walk` 步数，
+ *     步数成本温和（每步 ~0.35 分，不能每步罚 2.5 分把人锁死在原地）；
+ *   · 安全：2×2 可站、不被无法对枪的炮口压（`duelOkAtCell`）、最近敌距 ≥ `nearMin`（默认 3 格）。
+ *
+ * 性能：先对过滤后的候选格做轻量预评分取前 10 名（外加 `preferCell` 若未进榜），只对这 ≤11 个格算
+ * `expectAtCell`（避免对上百个候选逐个跑 `laneWalkDist` BFS）。纯函数、只读 World、零 RNG。
+ */
+export function pickSnipeStance(
+  world: World,
+  player: Tank,
+  tanks: readonly Tank[],
+  o: SnipeStancePickOptions,
+): { cell: number; expect: number; score: number } | null {
+  const maxWalk = Math.max(0, Math.floor(o.maxWalk))
+  const minBase = Math.max(0, o.minBase ?? 5)
+  const stepW = o.stepW ?? 0.35
+  const northW = o.northW ?? 1.2
+  const corridorW = o.corridorW ?? 1.5
+  const nearMin = o.nearMin ?? 3
+  const brickNorthVal = o.brickNorthVal ?? 0.45
+  const preferCell = o.preferCell ?? -1
+  const preferBonus = o.preferBonus ?? 0
+  const excludeCell = o.excludeCell ?? -1
+  const from = tankCell(player)
+  const walk = walkDistField(world.tileMap, from, Math.max(1, maxWalk))
+  const reach = spawnTopReachCols(world)
+  const minC = Math.max(0, from.col - maxWalk)
+  const maxC = Math.min(GRID - 2, from.col + maxWalk)
+  const minR = Math.max(0, from.row - maxWalk)
+  const maxR = Math.min(GRID - 2, from.row + maxWalk)
+
+  interface Cand {
+    c: number
+    r: number
+    steps: number
+    pre: number
+  }
+  const cands: Cand[] = []
+  for (let r = minR; r <= maxR; r++) {
+    for (let c = minC; c <= maxC; c++) {
+      const idx = r * 25 + c
+      if (idx === excludeCell) continue
+      if (o.excludeCells && o.excludeCells.includes(idx)) continue
+      if (
+        o.excludeCoveredByPlayer &&
+        c >= from.col &&
+        c <= from.col + 1 &&
+        r >= from.row &&
+        r <= from.row + 1
+      )
+        continue
+      const steps = walk[idx]!
+      if (steps < 0 || steps > maxWalk) continue
+      const db = Math.abs(c - BASE_POS.col) + Math.abs(r - BASE_POS.row)
+      if (db < minBase || db > o.maxBase) continue
+      if (!isPassable(world.tileMap, c, r, false)) continue
+      if (!duelOkAtCell(world, player, c, r, tanks)) continue
+      let near = 999
+      for (let i = 0; i < tanks.length; i++) {
+        const t = tanks[i]!
+        if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+        const tc = centerCell(t)
+        const d = Math.abs(tc.col - c) + Math.abs(tc.row - r)
+        if (d < near) near = d
+      }
+      if (near < nearMin) continue
+      const nk = northLaneKind(world, c, r)
+      // 北向钢墙挡死给负分（不硬拒，允许四向其它向极好的位入选），防止滞回偏好把玩家留在龟缩位。
+      const northVal = nk === 'clear' ? 1 : nk === 'brick' ? brickNorthVal : -0.8
+      const cor =
+        (c > 0 && reach[c - 1] === 1) ||
+        reach[c] === 1 ||
+        (c + 1 < reach.length && reach[c + 1] === 1)
+          ? 1
+          : 0
+      let lanes = 0
+      for (let d = 0; d < SHOOT_DIRS.length; d++) {
+        if (laneUse(world, c, r, SHOOT_DIRS[d]!, 4, player) !== null) lanes++
+      }
+      const pre =
+        northW * northVal +
+        corridorW * cor +
+        0.15 * lanes -
+        stepW * steps +
+        (idx === preferCell ? preferBonus : 0)
+      cands.push({ c, r, steps, pre })
+    }
+  }
+  if (cands.length === 0) return null
+  cands.sort((a, b) => b.pre - a.pre || a.steps - b.steps || a.r * 25 + a.c - (b.r * 25 + b.c))
+  const shortlist = cands.slice(0, 10)
+  if (preferCell >= 0 && !shortlist.some((x) => x.r * 25 + x.c === preferCell)) {
+    const pc = cands.find((x) => x.r * 25 + x.c === preferCell)
+    if (pc) shortlist.push(pc)
+  }
+  let best: { cell: number; expect: number; score: number; steps: number } | null = null
+  for (const cd of shortlist) {
+    const exp = expectAtCell(world, player, tanks, cd.c, cd.r, o.horizon)
+    if (exp < o.minExpect) continue
+    const score = cd.pre + exp
+    if (score < o.minScore) continue
+    const cellIdx = cd.r * 25 + cd.c
+    if (
+      !best ||
+      score > best.score ||
+      (score === best.score &&
+        (cd.steps < best.steps || (cd.steps === best.steps && cellIdx < best.cell)))
+    ) {
+      best = { cell: cellIdx, expect: exp, score, steps: cd.steps }
+    }
+  }
+  return best ? { cell: best.cell, expect: best.expect, score: best.score } : null
+}
+
+export interface LosStancePickOptions {
+  maxWalk: number
+  maxBase: number
+  minBase?: number
+  /** 入选最低真实弹道价值（`nowGeo + leadW * leadGeo`；1.0/0.8 口径下代表至少 1 个可命中解）。 */
+  minValue: number
+  /** 匀速提前量拦截解允许的最大子弹飞行拍数（默认 90 拍 ≈ 1.5 秒）。 */
+  leadTicks?: number
+  /** 纯提前量解（当前弹带未直接套住敌框、但匀速拦截有解）的权重（默认 0.8）。 */
+  leadW?: number
+  stepW?: number
+  northW?: number
+  corridorW?: number
+  nearMin?: number
+  preferCell?: number
+  preferBonus?: number
+  excludeCell?: number
+  excludeCells?: readonly number[]
+  excludeCoveredByPlayer?: boolean
+  /** 禁止候选格比玩家当前 top-left 行更南超过 1 格（不往南拉去蹲点）。 */
+  noSouthPull?: boolean
+}
+
+/**
+ * 候选像素位置 `(x, y)` 的真实可发射价值（2026-12-24，替代 `expectAtCell` 的伪预期）：
+ * 从坦克假想左上角 `(x, y)` 朝四向评估 `predictHitTickAt`（不含会打中基地的方向）：
+ *   · `nowGeo`：`frozenSafe` 敌车数（静态射线可达且弹到前敌车位移 ≤8px 跑不出弹带）；
+ *   · `leadGeo`：非 `frozenSafe`、但匀速提前量拦截解在 `leadTicks` 拍内可命中的敌车数（同一敌车只计一次）。
+ * 与 `tryDirectFire` 的可发射模型一致：不计砖墙后敌人，也不计「静态弹带擦过但移动中打不中」的幻影。
+ * 纯函数、只读 World、零 RNG。
+ */
+export function evalStanceLosAt(
+  world: World,
+  player: Tank,
+  tanks: readonly Tank[],
+  x: number,
+  y: number,
+  leadTicks = 90,
+  leadW = 0.8,
+): { nowGeo: number; leadGeo: number; value: number } {
+  const fake = { ...player, x, y }
+  const bv = player.bulletSpeed
+  const nDir = SHOOT_DIRS.length
+  const baseFlags: boolean[] = []
+  for (let d = 0; d < nDir; d++) baseFlags.push(baseInLine(world, fake, SHOOT_DIRS[d]!))
+  let nowGeo = 0
+  let leadGeo = 0
+  for (let i = 0; i < tanks.length; i++) {
+    const e = tanks[i]!
+    if (!e.alive || e.allegiance !== 'enemy' || (e.spawnTimer ?? 0) > 0) continue
+    let evx = e.vx
+    let evy = e.vy
+    if (Math.hypot(evx, evy) < 0.05 && e.moving) {
+      const dv = DIR_VECTORS[e.dir]
+      evx = dv.dx * e.speed
+      evy = dv.dy * e.speed
+    }
+    const speed = Math.hypot(evx, evy)
+    // 与执行器 `tryDirectFire` 可发射判据对齐：frozenSafe（弹到前敌车移动 ≤8px）或匀速提前量拦截解。
+    // 纯静态框重叠但敌车在弹到前早已走出弹带的幻影不计（否则选位报高分、执行器无枪可开）。
+    let safeFrozen = false
+    for (let d = 0; d < nDir; d++) {
+      if (baseFlags[d]) continue
+      const fr = predictHitTickAt(world, x, y, player.w, player.h, bv, e, SHOOT_DIRS[d]!, true)
+      if (fr >= 0 && fr <= leadTicks && speed * fr <= FROZEN_SAFE_PX) {
+        safeFrozen = true
+        break
+      }
+    }
+    if (safeFrozen) {
+      nowGeo++
+      continue
+    }
+    if (leadW <= 0) continue
+    let leadHit = false
+    for (let d = 0; d < nDir; d++) {
+      if (baseFlags[d]) continue
+      const lt = predictHitTickAt(
+        world,
+        x,
+        y,
+        player.w,
+        player.h,
+        bv,
+        e,
+        SHOOT_DIRS[d]!,
+        false,
+        0,
+        evx,
+        evy,
+      )
+      if (lt >= 0 && lt <= leadTicks) {
+        leadHit = true
+        break
+      }
+    }
+    if (leadHit) leadGeo++
+  }
+  return { nowGeo, leadGeo, value: nowGeo + leadW * leadGeo }
+}
+
+/**
+ * 真实弹道视线选位器（`shootLosPick`）：在 BFS `maxWalk` 内挑 `value`（真实可命中敌车解数）最高的安全位。
+ * 预筛用「共行列对齐敌数 + 北向/出生走廊几何」取前 16 名做精确 `predictHitTickAt` 评估（计算量 ≤ 旧 `expectAtCell` 短名单）；
+ * 最终排序以真实弹道 `value` 为主项（1 辆可命中敌车压过走廊/步数的细调权重），辅以少量走廊/步数/滞回偏好。
+ */
+export function pickLosStance(
+  world: World,
+  player: Tank,
+  tanks: readonly Tank[],
+  o: LosStancePickOptions,
+): { cell: number; expect: number; score: number } | null {
+  const maxWalk = Math.max(0, Math.floor(o.maxWalk))
+  const minBase = Math.max(0, o.minBase ?? 5)
+  const stepW = o.stepW ?? 0.2
+  const northW = o.northW ?? 0.3
+  const corridorW = o.corridorW ?? 0.4
+  const nearMin = o.nearMin ?? 3
+  const leadTicks = o.leadTicks ?? 90
+  const leadW = o.leadW ?? 0.8
+  const preferCell = o.preferCell ?? -1
+  const preferBonus = o.preferBonus ?? 0
+  const excludeCell = o.excludeCell ?? -1
+  const from = tankCell(player)
+  const walk = walkDistField(world.tileMap, from, Math.max(1, maxWalk))
+  const reach = spawnTopReachCols(world)
+  const minC = Math.max(0, from.col - maxWalk)
+  const maxC = Math.min(GRID - 2, from.col + maxWalk)
+  const minR = Math.max(0, from.row - maxWalk)
+  const maxR = Math.min(GRID - 2, from.row + maxWalk)
+
+  interface Cand {
+    c: number
+    r: number
+    steps: number
+    pre: number
+    northVal: number
+    cor: number
+  }
+  const cands: Cand[] = []
+  for (let r = minR; r <= maxR; r++) {
+    for (let c = minC; c <= maxC; c++) {
+      const idx = r * 25 + c
+      if (idx === excludeCell) continue
+      if (o.excludeCells && o.excludeCells.includes(idx)) continue
+      if (
+        o.excludeCoveredByPlayer &&
+        c >= from.col &&
+        c <= from.col + 1 &&
+        r >= from.row &&
+        r <= from.row + 1
+      )
+        continue
+      if (o.noSouthPull && r > from.row + 1) continue
+      const steps = walk[idx]!
+      if (steps < 0 || steps > maxWalk) continue
+      const db = Math.abs(c - BASE_POS.col) + Math.abs(r - BASE_POS.row)
+      if (db < minBase || db > o.maxBase) continue
+      if (!isPassable(world.tileMap, c, r, false)) continue
+      if (!duelOkAtCell(world, player, c, r, tanks)) continue
+      let near = 999
+      let alignClear = 0
+      const grid = world.tileMap.grid
+      const isWall = (ch: string): boolean =>
+        ch === 'brick' || ch === 'steel' || ch === 'water' || ch === 'base'
+      for (let i = 0; i < tanks.length; i++) {
+        const t = tanks[i]!
+        if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+        const tc = centerCell(t)
+        const dc = Math.abs(tc.col - c)
+        const dr = Math.abs(tc.row - r)
+        const d = dc + dr
+        if (d < near) near = d
+        // 轻量可见对齐：先要求方位对齐（南北向要求列差≤1、东西向要求行差≤1），再沿带宽扫墙。
+        let okDir = false
+        if (dr >= dc || dc <= 1) {
+          if (tc.row < r && dc <= 1) {
+            okDir = true
+            for (let rr = r - 1; rr >= tc.row; rr--) {
+              if (isWall(grid[rr]![c]!) || isWall(grid[rr]![c + 1]!)) {
+                okDir = false
+                break
+              }
+            }
+          } else if (tc.row > r + 1 && dc <= 1) {
+            okDir = true
+            for (let rr = r + 2; rr <= tc.row; rr++) {
+              if (isWall(grid[rr]![c]!) || isWall(grid[rr]![c + 1]!)) {
+                okDir = false
+                break
+              }
+            }
+          }
+        }
+        if (!okDir && dc > 1) {
+          if (tc.col < c && dr <= 1) {
+            okDir = true
+            for (let cc = c - 1; cc >= tc.col; cc--) {
+              if (isWall(grid[r]![cc]!) || isWall(grid[r + 1]![cc]!)) {
+                okDir = false
+                break
+              }
+            }
+          } else if (tc.col > c + 1 && dr <= 1) {
+            okDir = true
+            for (let cc = c + 2; cc <= tc.col; cc++) {
+              if (isWall(grid[r]![cc]!) || isWall(grid[r + 1]![cc]!)) {
+                okDir = false
+                break
+              }
+            }
+          }
+        }
+        if (okDir) alignClear++
+      }
+      if (near < nearMin) continue
+      const nk = northLaneKind(world, c, r)
+      const northVal = nk === 'clear' ? 1 : nk === 'brick' ? 0.6 : -1
+      const cor =
+        (c > 0 && reach[c - 1] === 1) ||
+        reach[c] === 1 ||
+        (c + 1 < reach.length && reach[c + 1] === 1)
+          ? 1
+          : 0
+      const pre =
+        alignClear +
+        northW * northVal +
+        corridorW * cor -
+        stepW * steps +
+        (idx === preferCell ? preferBonus : 0)
+      cands.push({ c, r, steps, pre, northVal, cor })
+    }
+  }
+  if (cands.length === 0) return null
+  cands.sort((a, b) => b.pre - a.pre || a.steps - b.steps || a.r * 25 + a.c - (b.r * 25 + b.c))
+  const shortlist = cands.slice(0, 24)
+  if (preferCell >= 0 && !shortlist.some((x) => x.r * 25 + x.c === preferCell)) {
+    const pc = cands.find((x) => x.r * 25 + x.c === preferCell)
+    if (pc) shortlist.push(pc)
+  }
+  let best: { cell: number; expect: number; score: number; steps: number } | null = null
+  for (const cd of shortlist) {
+    const los = evalStanceLosAt(world, player, tanks, cd.c * CELL, cd.r * CELL, leadTicks, leadW)
+    if (los.value < o.minValue) continue
+    const cellIdx = cd.r * 25 + cd.c
+    const score =
+      los.value -
+      stepW * cd.steps +
+      0.4 * northW * cd.northVal +
+      0.3 * corridorW * cd.cor +
+      (cellIdx === preferCell ? preferBonus : 0)
+    if (
+      !best ||
+      score > best.score + 1e-9 ||
+      (Math.abs(score - best.score) <= 1e-9 &&
+        (cd.steps < best.steps || (cd.steps === best.steps && cellIdx < best.cell)))
+    ) {
+      best = { cell: cellIdx, expect: los.value, score, steps: cd.steps }
+    }
+  }
+  return best ? { cell: best.cell, expect: best.expect, score: best.score } : null
 }

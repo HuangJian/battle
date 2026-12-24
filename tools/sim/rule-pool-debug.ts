@@ -540,6 +540,7 @@ function cmdTrace(): void {
   const to = opt('to') !== undefined ? intOpt('to', 1e9) : 1e9
   const every = Math.max(1, intOpt('every', 1))
   const changesOnly = flag('changes')
+  const ruleGoalJson = opt('rule-goal-json')
   const outPath = opt('out')
   const asJson = flag('json')
   const lines: string[] = []
@@ -554,6 +555,7 @@ function cmdTrace(): void {
     maxTicks: course.env.maxTicks,
     lives: course.env.lives,
     level: course.env.level,
+    ...(ruleGoalJson ? { ruleGoalOverride: JSON.parse(ruleGoalJson) } : {}),
     ruleTrace: (sample) => {
       samples++
       if (sample.tick < from || sample.tick > to) return
@@ -658,6 +660,7 @@ function cmdRerun(): void {
   const cacheArg = opt('cache') ?? 'tmp/rule-flips.jsonl'
   const cachePath = repoPath(cacheArg)
   const metaPath = `${cachePath}.meta.json`
+  const ruleGoalJson = opt('rule-goal-json') ?? ''
   const meta = {
     version: 1,
     codeHash: computeCodeHash(),
@@ -665,6 +668,7 @@ function cmdRerun(): void {
     seed0,
     games,
     policy: 'rule',
+    ruleGoalJson,
   }
   let metaMatches = false
   let cacheNote = '缓存不存在，新建'
@@ -679,13 +683,15 @@ function cmdRerun(): void {
           seed0?: number
           games?: number
           policy?: string
+          ruleGoalJson?: string
         }
         metaMatches =
           old.codeHash === meta.codeHash &&
           old.course === meta.course &&
           old.seed0 === seed0 &&
           old.games === games &&
-          old.policy === meta.policy
+          old.policy === meta.policy &&
+          (old.ruleGoalJson ?? '') === meta.ruleGoalJson
         cacheNote = metaMatches
           ? '缓存 meta 匹配，复用已跑翻转局'
           : '缓存已过期（codeHash/course/seed 变了），重跑全部翻转局'
@@ -727,6 +733,7 @@ function cmdRerun(): void {
         idsFile,
         '--out',
         partOut,
+        ...(ruleGoalJson ? ['--rule-goal-json', ruleGoalJson] : []),
       ])
       if (proc.error) fail(`调用 eval-course-ckpt 失败: ${proc.error.message}`, 1)
       if (proc.status !== 0) fail(`eval-course-ckpt 退出码 ${proc.status}`, 1)

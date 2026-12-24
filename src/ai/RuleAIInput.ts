@@ -22,7 +22,13 @@ import type { World } from '../game/World'
 import type { InputLike } from '../game/Input'
 import { GoalController } from './rule/exec/controller'
 import { planGoals } from './rule/goals/goal-planner'
-import { PANEL_EVERY, PANEL_EXECUTOR_OPTIONS, PANEL_GOAL_OPTIONS } from './rule/panel'
+import { GoalFeed } from './rule/exec/goal-feed'
+import {
+  PANEL_EVERY,
+  PANEL_EXECUTOR_OPTIONS,
+  PANEL_GOAL_OPTIONS,
+  PANEL_GUARD_GOAL_OPTIONS,
+} from './rule/panel'
 import type { AutoGoalOptions, GoalControllerOptions } from './rule/contracts/options'
 import type { GoalTokenLike } from './rule/contracts/types'
 
@@ -59,6 +65,8 @@ export class RuleAIInput implements InputLike {
   private lastDecisionFrame = -1000
   private lastSig = ''
   private prevGoals: GoalTokenLike[] = []
+  private readonly goalExplicit: boolean
+  private readonly feed = new GoalFeed()
 
   constructor(
     world: World,
@@ -68,6 +76,7 @@ export class RuleAIInput implements InputLike {
   ) {
     this.world = world
     this.every = Math.max(1, opts.every ?? PANEL_EVERY)
+    this.goalExplicit = opts.goal !== undefined
     this.goal = opts.goal ?? PANEL_GOAL_OPTIONS
     const tank = controlledTank ?? opts.controlledTank
     // 有解析器 ⇒ 可能是 P2/守卫：只对玩家坦克（P1/P2）开放道具目标；守卫不捡地上道具。
@@ -90,15 +99,23 @@ export class RuleAIInput implements InputLike {
     if (w.state !== 'playing') return
     const frame = w.frame
     if (this.plannedFrame === frame) return
-    const wantReplan = this.ctl.consumeReplan()
-    if (this.plannedFrame >= 0 && !wantReplan && frame - this.lastDecisionFrame < this.every) return
 
     const tank = this.ctl.selfTank()
     const isPlayerTank = tank === w.player || tank === w.player2
-    const goalOpts =
-      this.pickupsForPlayersOnly && !isPlayerTank
-        ? { ...this.goal, pickupRadius: 0, pickupWide: 0, pickupFirstRadius: 0 }
-        : this.goal
+    if (isPlayerTank) {
+      // 玩家（P1/P2 督战/代驾）：与满池 `export-eval-game.ts` 共用同一 `GoalFeed` 状态契约。
+      this.feed.step(w, this.ctl, this.every, this.goal)
+      this.plannedFrame = frame
+      return
+    }
+
+    // 守卫等非玩家坦克：保持旧目标层快照与旧状态传参，逐字节兼容 God det freeze golden。
+    const wantReplan = this.ctl.consumeReplan()
+    if (this.plannedFrame >= 0 && !wantReplan && frame - this.lastDecisionFrame < this.every) return
+    const baseGoal = this.goalExplicit ? this.goal : PANEL_GUARD_GOAL_OPTIONS
+    const goalOpts = this.pickupsForPlayersOnly
+      ? { ...baseGoal, pickupRadius: 0, pickupWide: 0, pickupFirstRadius: 0 }
+      : baseGoal
     const goals = planGoals(
       w,
       { ...goalOpts, prev: this.prevGoals },
@@ -152,5 +169,6 @@ export class RuleAIInput implements InputLike {
     this.lastDecisionFrame = -1000
     this.lastSig = ''
     this.prevGoals = []
+    this.feed.reset()
   }
 }

@@ -36,6 +36,7 @@ import {
   DEFAULT_GOAL_CONTROLLER_OPTIONS,
   DEFAULT_GOAL_OPTIONS,
 } from '../../src/ai/rule/contracts/options'
+import { GoalFeed } from '../../src/ai/rule/exec/goal-feed'
 import { HOLD_REINJECT_TICKS } from '../../src/ai/rule/tuning'
 import { inferGoals } from '../../src/ai/rule/auto-goal'
 import { bestPickup, LOW_VALUE_PICKUPS, MEDIUM_VALUE_PICKUPS } from '../../src/ai/rule/goal-pickup'
@@ -591,10 +592,32 @@ describe('idx87 §rule-ai-hold-reinject — 24 拍重注入门', () => {
     expect(src).toContain('(sig !== lastSig || k === 1 || frozen)')
   })
 
-  it('当前分歧：export-eval-game 仍是硬门 !baseFallbackActive（未接 frozenLoose）', () => {
-    const src = repoFile('tools/sim/export-eval-game.ts')
-    expect(src).toContain('!ruleCtl.baseFallbackActive &&')
-    expect(src).not.toContain('frozenLoose')
+  it('满池 GoalFeed：baseFallbackActive 期间硬门不抢方向盘（与满池基线一致），兜底结束后允许重注入', () => {
+    const w = makeWorld(88)
+    w.state = 'playing'
+    placeEnemy(w, 3, 4, 'basic', 'down')
+    const ctl = new GoalController(w)
+    const feed = new GoalFeed()
+    // 先正常注入一次（非 baseFallback），再清空执行器目标并打开 baseFallbackActive 窗口。
+    feed.step(w, ctl, 12, { pickupRadius: 0, shoot: false })
+    expect(ctl.goals.length).toBeGreaterThan(0)
+    ctl.goals = []
+    ctl.goalIdx = 0
+    ctl.goalCell = null
+    ctl.baseFallbackAt = w.frame + 120
+    expect(ctl.baseFallbackActive).toBe(true)
+    // 兜底窗口内即使连续 24+ 拍 HOLD 也不注入：满池基线 `!ctl.baseFallbackActive` 是无条件硬门。
+    for (let i = 0; i < 26; i++) {
+      w.frame += 1
+      feed.step(w, ctl, 12, { pickupRadius: 0, shoot: false })
+    }
+    expect(ctl.goals.length).toBe(0)
+    // 兜底窗口结束后：holdRun 已满 HOLD_REINJECT_TICKS ⇒ 允许重注入恢复执行目标。
+    ctl.baseFallbackAt = w.frame - 1
+    expect(ctl.baseFallbackActive).toBe(false)
+    w.frame += 1
+    feed.step(w, ctl, 12, { pickupRadius: 0, shoot: false })
+    expect(ctl.goals.length).toBeGreaterThan(0)
   })
 
   it('原语：baseFallbackActive 是纯时间窗；activeGoal=null 即 HOLD', () => {

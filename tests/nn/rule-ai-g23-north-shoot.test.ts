@@ -14,7 +14,9 @@ import { northLaneKind, northLaneClear } from '../../src/ai/rule/core/goal-geom'
 import { spawnTopReachCols } from '../../src/ai/rule/predict/stance-eval'
 import { enemiesMostlyUpperHalf, pickStanceCell } from '../../src/ai/rule/goal-shoot'
 import { inferGoals } from '../../src/ai/rule/auto-goal'
-import { GOAL_NAVIGATE, GOAL_SHOOT } from '../../src/ai/rule/types'
+import { GOAL_SHOOT } from '../../src/ai/rule/types'
+import { GoalController } from '../../src/ai/rule'
+import { Simulation } from '../../src/game/Simulation'
 import { chooseAim } from '../../src/ai/rule/nav/navigation'
 
 function arena(): StageData {
@@ -175,7 +177,7 @@ describe('g23 north-facing SHOOT spot selection', () => {
     expect(pick).toBe(12 + 25 * 13)
   })
 
-  it('上半区模式：inferGoals 输出精确落位的 NAVIGATE，而不是原地/邻格 SHOOT；到位后才 SHOOT', () => {
+  it('上半区模式：输出带 exactCell 的位置型 SHOOT 并由执行器对齐弹带到据守格；弹带未对齐不算到位', () => {
     const w = makeWorld()
     addGrazingSteel(w)
     const e = placeEnemy(w, 8, 0, 'basic', 'left')
@@ -187,35 +189,40 @@ describe('g23 north-facing SHOOT spot selection', () => {
     eOther.vy = 0
     eOther.moving = false
     let goals = inferGoals(w, PANEL_PICK)
-    expect(goals[0]!.type).toBe(GOAL_NAVIGATE)
+    // 2026-12-24：不再借道 NAVIGATE 代运再弹槽换 SHOOT，直接发位置型 SHOOT（执行器负责走过去并对齐）。
+    expect(goals[0]!.type).toBe(GOAL_SHOOT)
     expect(goals[0]!.cell).toBe(12 + 25 * 13)
-    expect(goals[0]!.stanceHop).toBe(true)
+    expect(goals[0]!.targetKind).toBe(1)
     expect(goals[0]!.exactCell).toBe(true)
 
-    // 只「覆盖」目标格但左上角在 (11,13) ⇒ 不算到位，不能提前进 SHOOT。
-    const w2 = makeWorld()
-    addGrazingSteel(w2)
-    const e2 = placeEnemy(w2, 8, 0, 'basic', 'left')
-    e2.vx = 0
-    e2.vy = 0
-    e2.moving = false
-    w2.player!.x = 11 * CELL
-    w2.player!.y = 13 * CELL
-    goals = inferGoals(w2, {
-      ...PANEL_PICK,
-      prev: [
-        {
-          type: GOAL_NAVIGATE,
-          targetKind: 1,
-          cell: 12 + 25 * 13,
-          stanceHop: true,
-          exactCell: true,
-        },
-      ],
-    })
-    expect(goals.map((g) => g.type)).not.toContain(GOAL_SHOOT)
+    // 执行器在 x 弹带未对齐（玩家左上角在 (11,13)、弹带在 col11/12）时不判「已到位站定」，而是继续对齐 x。
+    // 用真实 Simulation 跑闭环，验证执行器把车带到 (12,13) 的北向弹带（bandLo=12, bandHi=13）。
+    const wSim = makeWorld()
+    addGrazingSteel(wSim)
+    const es = placeEnemy(wSim, 8, 0, 'basic', 'left')
+    es.vx = 0
+    es.vy = 0
+    es.moving = false
+    wSim.player!.x = 11 * CELL
+    wSim.player!.y = 13 * CELL
+    wSim.player!.dir = 'up'
+    const ctlSim = new GoalController(wSim, { replanEvery: 30 })
+    ctlSim.setGoals(goals)
+    const sim = new Simulation(wSim, ctlSim)
+    for (let i = 0; i < 180; i++) {
+      sim.tick()
+      ctlSim.endFrame()
+    }
+    const px = wSim.player!.x
+    const py = wSim.player!.y
+    const tcx = Math.floor(px / CELL)
+    const tcy = Math.floor(py / CELL)
+    // 到位契约 = 2×2 覆盖据守格 (12,13)（与 planner/执行器 `coversCell` 一致），且据守目标未弹槽
+    expect(12 >= tcx && 12 <= tcx + 1).toBe(true)
+    expect(13 >= tcy && 13 <= tcy + 1).toBe(true)
+    expect(ctlSim.activeGoal?.type).toBe(GOAL_SHOOT)
 
-    // 左上角精确到 (12,13) ⇒ 可以进 SHOOT，并把 exactCell 带下去做像素对齐。
+    // 左上角在 (12,13)、弹带已对齐 ⇒ planner 判为据守中并保持同一 cell 的 SHOOT。
     const w3 = makeWorld()
     addGrazingSteel(w3)
     const e3 = placeEnemy(w3, 8, 0, 'basic', 'left')
@@ -227,13 +234,7 @@ describe('g23 north-facing SHOOT spot selection', () => {
     goals = inferGoals(w3, {
       ...PANEL_PICK,
       prev: [
-        {
-          type: GOAL_NAVIGATE,
-          targetKind: 1,
-          cell: 12 + 25 * 13,
-          stanceHop: true,
-          exactCell: true,
-        },
+        { type: GOAL_SHOOT, targetKind: 1, cell: 12 + 25 * 13, exactCell: true, untilFrame: 9999 },
       ],
     })
     expect(goals[0]!.type).toBe(GOAL_SHOOT)
@@ -252,13 +253,7 @@ describe('g23 north-facing SHOOT spot selection', () => {
     goals = inferGoals(w4, {
       ...PANEL_PICK,
       prev: [
-        {
-          type: GOAL_NAVIGATE,
-          targetKind: 1,
-          cell: 12 + 25 * 13,
-          stanceHop: true,
-          exactCell: true,
-        },
+        { type: GOAL_SHOOT, targetKind: 1, cell: 12 + 25 * 13, exactCell: true, untilFrame: 9999 },
       ],
     })
     expect(goals[0]!.type).toBe(GOAL_SHOOT)

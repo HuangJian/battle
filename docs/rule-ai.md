@@ -197,6 +197,8 @@ HUNT 期间切换 goal / target 的五种情形（实现见 `auto-goal.ts` + `tr
   基地被拆从 48 涨到 99；改成「预期不足 ⇒ 交给 HUNT 追，追到位再站」后 60 局回到 38 胜 / 基地被拆 13。
   规则层只决定**什么时候站、什么时候撤**，不决定「跑到哪一格」。
 
+> **2026-12-24 自跑预设口径**：交付自跑 `PANEL_GOAL_OPTIONS` 已恢复位置据守 SHOOT（`shootStand:true`、`shootMode:'spot'`、`shootAlignTakeoverOnly:false`，选位走真实可发射 `pickLosStance` 而非纯 `expectAtCell`），守卫非玩家走 `PANEL_GUARD_GOAL_OPTIONS` 旧快照保持 freeze golden 不变。自跑注入器为 `src/ai/rule/exec/goal-feed.ts`（SHOOT 状态走 `shootPrev` 回传，非 SHOOT 分支 `prev` 语义与满池基线一致）。机制口径与验收基线见 `docs/rule-ai-decisions.md` 2026-12-24 位置型 SHOOT 条目。
+
 实现：`src/ai/rule/auto-goal.ts` 的 `shootStand` 分支（目标 = 25×25 顶点格，`targetKind:1`）+
 `goal-shoot.ts::expectAtCell` / `laneWalkDist` + 执行器 SHOOT 分支（站定扫四向开火）。承诺/冷却状态写在目标
 token 的 `untilFrame` 上（目标层时序元数据，执行器忽略）。

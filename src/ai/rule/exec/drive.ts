@@ -27,9 +27,10 @@ import { SHOOT_TURN_ADVANTAGE } from '../contracts/tuning'
 import { TICK_MS } from '../../../constants'
 import { AIM_DIRS } from '../contracts/tuning'
 import { shootClassAt } from '../predict/lead'
-import { baseInLine } from '../core/grid'
+import { baseInLine, baseOrRingInLine } from '../core/grid'
 import { GOAL_SHOOT } from '../contracts/types'
 import { midLaneLowerHalfHunt, midLaneNoSteel } from '../goals/mid-lane'
+import { northLaneKind } from '../core/goal-geom'
 import { completeGoal } from './tracking'
 import { isCarveableCell } from '../core/breakable'
 import { GOAL_CARVE } from '../contracts/types'
@@ -283,6 +284,33 @@ export function replan(ctl: GoalController, from: Cell, to: Cell, detour = false
  * 路径已空（已在本格但停在格内偏移像素）时也调用，否则 goal-planner 的弹带口径不认到位会活锁
  * （g25 k1427~1463：NAVIGATE 精确同格 ↔ HUNT 12 拍循环）。
  */
+function exactPosShootAlignDir(
+  ctl: GoalController,
+  player: Tank,
+  goal: { col: number; row: number },
+): Direction | null {
+  const lx = goal.col * CELL - player.x
+  const ly = goal.row * CELL - player.y
+  const xDir: Direction = lx > 0 ? 'right' : 'left'
+  const yDir: Direction = ly > 0 ? 'down' : 'up'
+  const cands: Array<[number, Direction]> =
+    Math.abs(lx) >= Math.abs(ly)
+      ? [
+          [lx, xDir],
+          [ly, yDir],
+        ]
+      : [
+          [ly, yDir],
+          [lx, xDir],
+        ]
+  for (const [delta, ad] of cands) {
+    if (Math.abs(delta) <= 2) continue
+    if (pixelStepBlocked(ctl.world, player, ad, Math.max(0.5, player.speed))) continue
+    if (turnWillCommit(ctl.world, player, ad)) return ad
+  }
+  return null
+}
+
 function exactStanceAlignDir(
   ctl: GoalController,
   player: Tank,
@@ -333,6 +361,19 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
   const cell = tankCell(player)
   const goalType = ctl.goals[ctl.goalIdx]?.type ?? GOAL_NONE
   const curToken = ctl.goals[ctl.goalIdx]
+  // 位置据守型 SHOOT（`targetKind:1`）：2×2 覆盖据守格即进入站定据守（与 planner `atStanceCell` 严格同一 `coversCell`），
+  // 覆盖前走 A* 路径前往（途中顺路前向开火）；旧实体 SHOOT（`targetKind:2`）保持原分支不变。
+  const posShoot = goalType === GOAL_SHOOT && (curToken?.targetKind ?? 1) === 1
+  const posShootTactical = posShoot && curToken?.exactCell === true
+  const posShootCovers =
+    posShoot &&
+    (posShootTactical
+      ? Math.abs(player.x - goal.col * CELL) <= 3 && Math.abs(player.y - goal.row * CELL) <= 3
+      : goal.col >= cell.col &&
+        goal.col <= cell.col + 1 &&
+        goal.row >= cell.row &&
+        goal.row <= cell.row + 1)
+  const posShootTransit = posShoot && !posShootCovers
   // 南下回防「一路直行」（用户口径 2026-12-19 g5 0:15）：距底行 ≥ 敌车两倍时只跑底行封路位，
   // 不为路过的敌人转头/停步开火（开火/转向交给到位后的正常守位逻辑）。只作用于追击目标。
   const southDash = (goalType === GOAL_HUNT || goalType === GOAL_ATTACK) && ctl.southDash(player)
@@ -403,7 +444,11 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     ctl.trackedId !== null
       ? world.allTanks.find((t) => t.id === ctl.trackedId && t.alive)
       : undefined
-  if (ctl.stanceSelector.state.lastStrategy === 'dead-end-reverse-duel' && trackedTank) {
+  if (
+    !posShoot &&
+    ctl.stanceSelector.state.lastStrategy === 'dead-end-reverse-duel' &&
+    trackedTank
+  ) {
     const ad = laneAlignDir(player, trackedTank)
     if (ad) {
       if (
@@ -424,7 +469,7 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
   const landingCell =
     ctl.stanceSelector.state.lastStrategy === 'south-landing-duel' &&
     trackedTank &&
-    (goalType === GOAL_HUNT || goalType === GOAL_ATTACK || goalType === GOAL_SHOOT)
+    (goalType === GOAL_HUNT || goalType === GOAL_ATTACK || (goalType === GOAL_SHOOT && !posShoot))
       ? southLandingDuelCell(world, player, trackedTank)
       : -1
   const landingCol = landingCell >= 0 ? landingCell % 25 : -1
@@ -461,7 +506,12 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
   const landingDuelMove = landingActive && !atLanding
 
   // SHOOT/HUNT 在射线上时直接开火；两者都打到击杀才算完成（SHOOT 是持续射击，不是单发）。
-  if (!landingDuelMove && !southDash && !southChase && ctl.tryDirectFire(player, goalType)) return
+  // 位置据守在途（posShootTransit）：有实弹射击解（firing=true）就顺手打这一枪，不闭眼走到位；
+  // 若只是 crossWait 预瞄持火（返回 true 但 firing=false）则不截停赶路，继续走 A* 去据守位。
+  if (posShootTransit) {
+    if (ctl.tryDirectFire(player, goalType) && ctl.firing) return
+  } else if (!landingDuelMove && !southDash && !southChase && ctl.tryDirectFire(player, goalType))
+    return
   // 冰冻期 HUNT（用户口径 2026-12-17 g20 二次回放）：当前能打到目标就不换位；
   // 例外 = 沿炮口方向（始终朝向目标）前进一格且距离目标/下一目标/道具缩短。
   if (ctl.world.freezeTimer > 0 && (goalType === GOAL_HUNT || goalType === GOAL_ATTACK)) {
@@ -477,17 +527,43 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
   // **直接取消玩家的这一次开火**（`!turnAccepted && isPlayer ⇒ return`）。
   // 所以只有「朝向已经对」的那一发能真正打出去；朝向不对的拍只转向、不开火。
   // 诊断：就绪+firing 却没发出子弹 ~1,012 拍，全部是这类被取消的枪。
-  if (goalType === GOAL_SHOOT) {
+  if (goalType === GOAL_SHOOT && !posShootTransit) {
     // 精确站位（`exactCell`）：先像素对齐到 top-left = cell*16 再据守开火。
     // 北向弹带横跨 col/col+1；落位停在格右缘 15px（从右进入）会让弹带偏到 col+1/col+2。
     {
-      const ad = exactStanceAlignDir(ctl, player, goal, curToken?.exactCell === true)
+      const ad = posShootTactical
+        ? exactPosShootAlignDir(ctl, player, goal)
+        : exactStanceAlignDir(ctl, player, goal, curToken?.exactCell === true)
       if (ad) {
         ctl.setMove(ad)
         return
       }
     }
     ctl.stats.shootTicks += 1
+    // 位置据守（planner 自产 `exactCell` 位置 SHOOT）在 `tryDirectFire` 无精确射击解后的安静持火分支：
+    // 对齐走廊主向（优先北向非钢挡）后停稳持火，不跑 `blindScoreFor` 四向低门槛盲射泼水/乱转头；
+    // 北向隔砖且非基地/环墙方向先凿砖打开走廊（人类 72% 开局站位北向隔砖先凿后守）。开火交给 tryDirectFire。
+    if (posShootTactical) {
+      const holdDir = tacticalCorridorDir(ctl, player)
+      const curDir = player.dir
+      if (holdDir !== null && holdDir !== curDir) {
+        ctl.setMove(holdDir)
+        ctl.stats.shootIdleTicks += 1
+        return
+      }
+      if (frontIsBrick(world, player, curDir) && !baseOrRingInLine(world, player, curDir)) {
+        ctl.setMove(null)
+        ctl.firing = true
+        ctl.fireAimDir = curDir
+        ctl.stats.carves += 1
+        return
+      }
+      ctl.setMove(null)
+      ctl.firing = false
+      ctl.shootIdleRun = 0
+      ctl.stats.shootIdleTicks += 1
+      return
+    }
     const enemies = ctl.world.allTanks.filter(
       (t) => t.alive && t.allegiance === 'enemy' && t.spawnTimer <= 0,
     )
@@ -545,7 +621,9 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     // SHOOT 清火线（用户口径 2026-12-13）：四向都没有射击解、但某一向只隔砖、砖后这条
     // 车道里有敌车 ⇒ 先凿开。人类首个 SHOOT 段 68.9 拍照样带 CARVE 标签。
     if (ctl.shootCarve) {
-      const cd = ctl.carveLaneDir(player, enemies)
+      const cd = posShoot
+        ? posShootCarveDir(ctl, player, enemies)
+        : ctl.carveLaneDir(player, enemies)
       if (cd) {
         if (cd === facing) {
           ctl.setMove(null)
@@ -559,7 +637,12 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     }
     // 空闲转向开放走廊（A/B 2026-12-13）：没有射击解、朝向还被砖挡着 ⇒ 转到一条通的车道。
     if (ctl.shootIdleFace) {
-      const idleDir = ctl.openLaneDir(player, enemies)
+      let idleDir = ctl.openLaneDir(player, enemies)
+      // 位置据守 SHOOT：北向走廊畅通时优先朝北压走廊（人类段内 ~89% 朝北）。
+      if (posShoot && !baseInLine(world, player, 'up')) {
+        const mUp = muzzleOf(player, 'up')
+        if (shootClassAt(world, mUp.x, mUp.y, 'up', player) === 'shoot') idleDir = 'up'
+      }
       if (idleDir && idleDir !== facing) {
         ctl.stats.idleFaces += 1
         ctl.setMove(idleDir)
@@ -828,7 +911,13 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     ctl.lastCell = cell
   }
   if (ctl.path.length === 0) {
-    if (curToken?.exactCell === true) {
+    if (posShootTactical) {
+      const ad = exactPosShootAlignDir(ctl, player, goal)
+      if (ad) {
+        ctl.setMove(ad)
+        return
+      }
+    } else if (curToken?.exactCell === true) {
       const ad = exactStanceAlignDir(ctl, player, goal, true)
       if (ad) {
         ctl.setMove(ad)
@@ -910,7 +999,7 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
   // 战术逻辑（拦截/凿墙），临时换步会打断节奏、烧完成率。
   if (
     ctl.threatStep &&
-    (ctl.spatialGoal(goalType) || (ctl.threatStepHunt && goalType === GOAL_HUNT))
+    (ctl.spatialGoal(goalType) || posShootTransit || (ctl.threatStepHunt && goalType === GOAL_HUNT))
   )
     dir = ctl.safeStep(player, dir)
 
@@ -1122,10 +1211,11 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
   // 一路直行回防期（g5 0:15）：只允许沿当前行进方向顺路开火（不转头、不停步）；转向/站定开火
   // 交给到位后的正常守位逻辑。这里用完整弹道模型补前向枪（比 opportunisticFire 覆盖面大），
   // 避免「R 值满足就整段哑火」把池胜率打坏。
-  const opfireOk =
-    goalType !== GOAL_SHOOT &&
-    goalType !== GOAL_ATTACK &&
-    (goalType !== GOAL_HUNT || ctl.opfireHunt)
+  const opfireOk = posShootTransit
+    ? true
+    : goalType !== GOAL_SHOOT &&
+      goalType !== GOAL_ATTACK &&
+      (goalType !== GOAL_HUNT || ctl.opfireHunt)
   if (!landingDuelMove && !ctl.carveCell && !southBackstab) {
     if (southDash || southChase) {
       // 用户口径 2026-12-22：赶往目标途中，当前朝向前方**任何敌车**都可顺手开火；
@@ -1289,7 +1379,15 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
   if (step === 'brick') {
     // `bandFire`：空间目标 + HUNT 的**路径砖步**用 6px 子弹带清前缘；
     // 只有 `step === 'brick'` 才会走到这里（不是正常交火中乱凿），HUNT 学人类用拆墙开道。
-    if (carvePlan(ctl, player, cell, dir, ctl.spatialGoal(goalType) || goalType === GOAL_HUNT))
+    if (
+      carvePlan(
+        ctl,
+        player,
+        cell,
+        dir,
+        ctl.spatialGoal(goalType) || goalType === GOAL_HUNT || posShootTransit,
+      )
+    )
       return
   }
 
@@ -1321,4 +1419,48 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     ctl.fireAimDir = committed
     ctl.stats.carves += 1
   }
+}
+
+/**
+ * 位置据守 SHOOT 的安全清火线方向：只朝「不先打自家基地/环墙砖」的隔砖走廊开火。
+ * 优先复用 `carveLaneDir`（车道里有敌车），否则朝「隔砖但未钢挡的北向走廊」凿开挡路砖压来路。
+ */
+function posShootCarveDir(
+  ctl: GoalController,
+  player: Tank,
+  enemies: readonly Tank[],
+): Direction | null {
+  const cd = ctl.carveLaneDir(player, enemies)
+  if (cd && !baseOrRingInLine(ctl.world, player, cd)) return cd
+  const c0 = tankCell(player)
+  if (
+    northLaneKind(ctl.world, c0.col, c0.row) === 'brick' &&
+    !baseOrRingInLine(ctl.world, player, 'up') &&
+    frontIsBrick(ctl.world, player, 'up')
+  ) {
+    return 'up'
+  }
+  return null
+}
+
+function tacticalCorridorDir(ctl: GoalController, player: Tank): Direction | null {
+  const w = ctl.world
+  const c0 = tankCell(player)
+  if (northLaneKind(w, c0.col, c0.row) !== 'steel' && !baseOrRingInLine(w, player, 'up')) {
+    return 'up'
+  }
+  const dirs: readonly Direction[] = ['right', 'left', 'down', 'up']
+  let best: Direction | null = null
+  let bestRun = -1
+  for (const d of dirs) {
+    if (baseOrRingInLine(w, player, d)) continue
+    const m = muzzleOf(player, d)
+    if (shootClassAt(w, m.x, m.y, d, player) !== 'shoot') continue
+    const run = ctl.clearRun(player, d)
+    if (run > bestRun) {
+      bestRun = run
+      best = d
+    }
+  }
+  return best
 }

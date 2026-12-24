@@ -1272,6 +1272,8 @@ export interface GoalOptions {
 
   /** 上一份目标集（粘滞用；缺省 null = 不粘滞）。只读，调用方持有状态。 */
   prev?: readonly GoalTokenLike[]
+  /** 仅 SHOOT 状态机消费的上一份目标集（不连带激活非 SHOOT 的 `prev` 分支）；未传时回退 `opts.prev`。 */
+  shootPrev?: GoalTokenLike[]
 
   /**
    * 上一次 DEFEND 生效的拍（缺省 `-1` = 从未防守）。由调用方逐拍维护（返回目标集里带 DEFEND/defend 的拍）。
@@ -1312,6 +1314,45 @@ export interface GoalOptions {
 
   /** stale 门按「上次命中」而非「上次开火」计（缺省 false）：盲射/空枪不重置计时。 */
   shootStaleByHit?: boolean
+
+  /** 走廊预占选位器 `pickSnipeStance` 的每步 BFS 步数成本（默认 0.35，温和扣分以允许走数格去更好的位）。 */
+  shootSnipeStepW?: number
+  /** `pickSnipeStance` 北向走廊畅通分权重（clear=1 / brick=0.5 / steel=0；默认 1.2，不硬拒 steel）。 */
+  shootSnipeNorthW?: number
+  /** `pickSnipeStance` 出生点顶部横向走廊覆盖分权重（默认 1.5）。 */
+  shootSnipeCorridorW?: number
+  /** 敌重心移走 / 原位枯竭时换位找新 SHOOT 位的最大 BFS 步数（默认 8）。 */
+  shootRelocateWalk?: number
+  /** 原位仍有预期时主动换位的最小预期差（默认 0.5）；原位低于 holdMin 时不受此差值限制。 */
+  shootRelocateMargin?: number
+  /** 目标位滞回加分（默认 1.0）：在途目标位 / 捡道具前的原位加分，防止 12 拍周期邻格抖动换格。 */
+  shootStancePreferW?: number
+  /** 新选 SHOOT 位距基地的最小曼哈顿格距（默认 5，避免贴环墙/贴身）。 */
+  shootEntryMinBase?: number
+  /**
+   * **到位宽限期**（拍，默认 0=关）：从玩家首次覆盖据守格（`stanceSince`）起算的纯宽限时间窗。
+   * 宽限期内即使 `expectAtCell` 临时跌破 `shootHoldMin` 或距上次开火已超过 `shootStaleTicks`，也不驱逐
+   * 该段位置 SHOOT（基地威胁 / 炮口覆盖 / 高价值道具等硬切出不受宽限豁免）。与 stale 超时阈值分离。
+   */
+  shootGraceTicks?: number
+  /** 护盾期无当前火线是否撤出 SHOOT（默认 true 保留旧 shieldCamp 行为；位置据守自跑可设 false 用无敌期预占）。 */
+  shootShieldCampExit?: boolean
+  /** SHOOT 退出冷却的 Chebyshev 作用半径（格，默认 0 = 只锁 `coolCell` 精确格；设 1 封住周边 3×3 防挪一格爬格重开）。 */
+  shootCooldownRadius?: number
+  /** `pickSnipeStance` 北向为砖墙时的相对分（0..1，默认 0.45；人类 72% 开局站位北向隔砖先凿后守）。 */
+  shootBrickNorthVal?: number
+  /** 位置 SHOOT 选位改用真实弹道视线（`pickLosStance`/`evalStanceLosAt`，替代 `expectAtCell` BFS 纸面预期）；默认 false 保留旧口径。 */
+  shootLosPick?: boolean
+  /** `shootLosPick` 匀速提前量解的最大飞行拍数窗口（默认 90）。 */
+  shootLosLeadTicks?: number
+  /** `shootLosPick` 纯提前量解权重（相对当前弹带直接命中的 1.0，默认 0.8）。 */
+  shootLosLeadW?: number
+  /** 炮口覆盖退出的连续确认拍数（默认 0 = 旧单拍即退；>0 时未满确认窗保持据守并把起始帧记在 token `muzzleSince`）。 */
+  shootMuzzleExitTicks?: number
+  /** `expectHere < shootHoldMin` 预期低谷的连续确认拍数（默认 0 = 立即判 `!keep`；>0 时满 N 拍才确认枯竭）。 */
+  shootLowConfirmTicks?: number
+  /** 位置 SHOOT 选位禁止往南拉玩家蹲点（候选行 ≤ 玩家 top-left row + 1；默认 false）。 */
+  shootNoSouthPull?: boolean
 
   /** 「基地附近」门（格，缺省 16）：没有敌人该距离内时，允许先打玩家身边 5 格内的车（g143 口径）。 */
   nearBaseDist?: number
@@ -1671,6 +1712,23 @@ export const DEFAULT_GOAL_OPTIONS = {
   shootQuietBase: 12,
   shootReentry: true,
   shootStaleByHit: false,
+  shootSnipeStepW: 0.35,
+  shootSnipeNorthW: 1.2,
+  shootSnipeCorridorW: 1.5,
+  shootRelocateWalk: 8,
+  shootRelocateMargin: 0.5,
+  shootStancePreferW: 1.0,
+  shootEntryMinBase: 5,
+  shootGraceTicks: 0,
+  shootShieldCampExit: true,
+  shootCooldownRadius: 0,
+  shootBrickNorthVal: 0.45,
+  shootLosPick: false,
+  shootLosLeadTicks: 90,
+  shootLosLeadW: 0.8,
+  shootMuzzleExitTicks: 0,
+  shootLowConfirmTicks: 0,
+  shootNoSouthPull: false,
   shootStaleMaxEnemies: 999,
   shootStaleTicks: 0,
   shootStand: false,

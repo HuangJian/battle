@@ -369,7 +369,7 @@ export function trackAimMisses(
 }
 
 /** 全场敌车命中计数总和（「这一发有没有打中任何敌人」的口径，零分配）。 */
-function enemyHitTotal(world: World): number {
+export function enemyHitTotal(world: World): number {
   let sum = 0
   const tanks = world.allTanks
   for (let i = 0; i < tanks.length; i++) {
