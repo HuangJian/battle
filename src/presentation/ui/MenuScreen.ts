@@ -2,6 +2,9 @@ import type { World } from '../../game/World'
 import { DIFFICULTIES, DIFFICULTY_KEYS } from '../../config/difficulty'
 import { THEME_DEFINITIONS } from '../../config/theme'
 import { STAGES, localizedStageName } from '../../config/stages'
+import { SPRITE_URLS } from '../../assets/sprites'
+import { themedSpriteDataUrl } from '../../assets/sprites/theming'
+import type { SpritePalette } from '../../config/types'
 import { i18n, t } from '../../i18n'
 import { menuRowIndex, type MenuRowKey } from '../../game/UIState'
 
@@ -55,6 +58,17 @@ export class MenuScreen {
   private startHint: HTMLElement | null = null
   private controlsHint: HTMLElement | null = null
 
+  // ---- Title tanks: theme-recoloured art + the periodic background duel ----
+  private titleTankP1: HTMLImageElement | null = null
+  private titleTankP2: HTMLImageElement | null = null
+  /** Resolved tank image URLs per theme key (stock URL or recoloured data URI). */
+  private tankSrcCache = new Map<string, { p1: string; p2: string }>()
+  private tankThemeKey = ''
+  /** Duel only runs while the start menu owns the foreground. */
+  private duelActive = false
+  private duelTimer: ReturnType<typeof setTimeout> | null = null
+  private duelCleanup: ReturnType<typeof setTimeout> | null = null
+
   /** Whether a resumable manual snapshot exists (set after boot hydration). */
   private hasResume = false
   private resumeTarget: { stage: number; stageName: string; score: number } | null = null
@@ -92,7 +106,15 @@ export class MenuScreen {
     screen.innerHTML = `
       <div class="menu-panel">
         <div class="menu-header">
-          <h1 class="menu-title" data-i18n="menu.title">BATTLE CITY</h1>
+          <h1 class="menu-title">
+            <span class="title-duel" aria-hidden="true">
+              <span class="duel-shell duel-shell-p1"></span>
+              <span class="duel-shell duel-shell-p2"></span>
+            </span>
+            <img class="menu-title-tank menu-title-tank-p1" alt="" aria-hidden="true" />
+            <span data-i18n="menu.title">BATTLE CITY</span>
+            <img class="menu-title-tank menu-title-tank-p2" alt="" aria-hidden="true" />
+          </h1>
           <p class="menu-subtitle" data-i18n="menu.subtitle">Faithful to the classic. Designed for the future.</p>
         </div>
         <div class="menu-section">
@@ -136,14 +158,21 @@ export class MenuScreen {
           <span class="menu-enter-hint" data-menu="controls-hint" data-i18n="menu.controls.hint">Enter ↵</span>
         </div>
         <div class="menu-controls">
-          <span data-i18n="menu.nav.select">↑ ↓ Select</span>
-          <span data-i18n="menu.nav.change">← → Change</span>
+          <span class="menu-control"><kbd>↑</kbd><kbd>↓</kbd><span data-i18n="menu.nav.select">Select</span></span>
+          <span class="menu-control"><kbd>←</kbd><kbd>→</kbd><span data-i18n="menu.nav.change">Change</span></span>
         </div>
         <div class="menu-hiscore">
           <span data-i18n="menu.hiscoreLabel">High Score:</span> <span data-menu="hiscore">0</span>
         </div>
       </div>
     `
+
+    // Title decorations: P1 tank on the left, P2 on the right. Stock sprite
+    // URLs first — syncTheme() below swaps in the theme-recoloured data URI.
+    this.titleTankP1 = screen.querySelector<HTMLImageElement>('.menu-title-tank-p1')
+    if (this.titleTankP1) this.titleTankP1.src = SPRITE_URLS['tank.player1']
+    this.titleTankP2 = screen.querySelector<HTMLImageElement>('.menu-title-tank-p2')
+    if (this.titleTankP2) this.titleTankP2.src = SPRITE_URLS['tank.player2']
 
     // Populate difficulty options
     const diffContainer = screen.querySelector('[data-difficulty="options"]')!
@@ -262,6 +291,156 @@ export class MenuScreen {
         ? t('menu.start.newGame')
         : t('menu.start.startGame')
     }
+  }
+
+  // ---- Title tanks: theme skin + background duel ----
+
+  /**
+   * Re-skin the flanking title tanks to the active theme. Themes without a
+   * sprite palette (Modern Retro) keep the stock art; others fetch the
+   * registered SVG, recolour it with the same role mapping as the canvas
+   * sprites, and show it as a data URI. Guarded per theme key; async result
+   * applies only if that theme is still current.
+   */
+  syncTheme(themeKey: string): void {
+    if (themeKey === this.tankThemeKey) return
+    this.tankThemeKey = themeKey
+    const def = THEME_DEFINITIONS.find((d) => d.key === themeKey)
+    void this.resolveTankSources(def?.sprite, themeKey)
+  }
+
+  private async resolveTankSources(palette: SpritePalette | undefined, cacheKey: string) {
+    let pair = this.tankSrcCache.get(cacheKey)
+    if (!pair) {
+      const [p1, p2] = await Promise.all([
+        themedSpriteDataUrl('tank.player1', palette),
+        themedSpriteDataUrl('tank.player2', palette),
+      ])
+      pair = { p1, p2 }
+      this.tankSrcCache.set(cacheKey, pair)
+    }
+    if (this.tankThemeKey !== cacheKey) return
+    if (this.titleTankP1) this.titleTankP1.src = pair.p1
+    if (this.titleTankP2) this.titleTankP2.src = pair.p2
+  }
+
+  /**
+   * Arm/disarm the periodic title duel (P1/P2 trade shells, fireworks over the
+   * title). Only active while the start menu owns the foreground — i.e. the
+   * background demo has not started or is paused; a real game disarms it.
+   */
+  setDuelActive(active: boolean): void {
+    if (active === this.duelActive) return
+    this.duelActive = active
+    if (!active) {
+      this.clearDuel()
+      return
+    }
+    this.scheduleDuel()
+  }
+
+  /** Next volley in a random 15–20 s (presentation-only randomness). */
+  private scheduleDuel(): void {
+    this.clearDuelTimer()
+    this.duelTimer = setTimeout(
+      () => {
+        this.duelTimer = null
+        if (!this.duelActive) return
+        this.playDuel()
+        this.scheduleDuel()
+      },
+      15_000 + Math.random() * 5_000,
+    )
+  }
+
+  /**
+   * Run one CSS-driven volley: shells converge, then 2–3 staggered firework
+   * bursts above/near the title, each with its own 2–3 expanding shock rings.
+   * Burst DOM is generated per volley so positions/layers/counts stay random.
+   */
+  private playDuel(): void {
+    if (document.visibilityState !== 'visible') return
+    const title = this.el.querySelector<HTMLElement>('.menu-title')
+    const stage = this.el.querySelector<HTMLElement>('.title-duel')
+    if (!title || !stage) return
+
+    // Clear any leftovers from a still-playing previous volley.
+    stage.querySelectorAll('.duel-burst').forEach((b) => b.remove())
+    if (this.duelCleanup !== null) {
+      clearTimeout(this.duelCleanup)
+      this.duelCleanup = null
+    }
+
+    title.classList.add('dueling')
+
+    const shellsDoneMs = 560
+    const bursts = 2 + Math.floor(Math.random() * 2) // 2–3
+    let total = 0
+    for (let n = 0; n < bursts; n++) {
+      const delay = shellsDoneMs + n * (140 + Math.random() * 140)
+      total = Math.max(total, delay + 900)
+      stage.appendChild(this.makeBurst(delay))
+    }
+
+    this.duelCleanup = setTimeout(() => {
+      title.classList.remove('dueling')
+      stage.querySelectorAll('.duel-burst').forEach((b) => b.remove())
+      this.duelCleanup = null
+    }, total)
+  }
+
+  /**
+   * One firework burst at a random spot near the title: 2–3 shock rings plus a
+   * fan of sparks, all randomized. `--d` staggers the layers in time.
+   */
+  private makeBurst(delayMs: number): HTMLElement {
+    const burst = document.createElement('span')
+    burst.className = 'duel-burst'
+    burst.style.left = `${28 + Math.random() * 44}%`
+    burst.style.top = `${-22 + Math.random() * 16}%`
+
+    const scale = 0.75 + Math.random() * 0.6
+    const ringColors = ['var(--theme-accent-primary)', 'var(--theme-accent-secondary)', '#ffffff']
+
+    const rings = 2 + Math.floor(Math.random() * 2) // 2–3
+    for (let r = 0; r < rings; r++) {
+      const ring = document.createElement('span')
+      ring.className = 'duel-ring'
+      ring.style.setProperty('--d', `${delayMs + r * 90}ms`)
+      ring.style.setProperty('--ring-scale', ((1.5 + r * 0.5) * scale).toFixed(2))
+      ring.style.borderColor = ringColors[r % ringColors.length]
+      burst.appendChild(ring)
+    }
+
+    const sparks = 10 + Math.floor(Math.random() * 4)
+    for (let i = 0; i < sparks; i++) {
+      const spark = document.createElement('i')
+      const angle = (360 / sparks) * i + Math.random() * 18
+      const dist = (20 + Math.random() * 22) * scale
+      spark.style.setProperty('--ang', `${angle.toFixed(1)}deg`)
+      spark.style.setProperty('--dist', `${dist.toFixed(1)}px`)
+      spark.style.setProperty('--d', `${delayMs}ms`)
+      spark.style.background = ringColors[i % ringColors.length]
+      burst.appendChild(spark)
+    }
+    return burst
+  }
+
+  private clearDuelTimer(): void {
+    if (this.duelTimer !== null) {
+      clearTimeout(this.duelTimer)
+      this.duelTimer = null
+    }
+  }
+
+  private clearDuel(): void {
+    this.clearDuelTimer()
+    if (this.duelCleanup !== null) {
+      clearTimeout(this.duelCleanup)
+      this.duelCleanup = null
+    }
+    this.el.querySelectorAll('.duel-burst').forEach((b) => b.remove())
+    this.el.querySelector<HTMLElement>('.menu-title')?.classList.remove('dueling')
   }
 
   /**

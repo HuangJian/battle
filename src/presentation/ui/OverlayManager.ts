@@ -44,6 +44,13 @@ export class OverlayManager {
    */
   onScreenAction: ((action: OverlayScreenAction) => void) | null = null
 
+  /**
+   * Mouse handler for recovery menu rows (`[data-recovery-option]`).
+   * Wired by UIManager → Game: the index routes through the same confirm path
+   * as keyboard Enter, so clicking a row selects AND activates it.
+   */
+  onRecoveryOptionClick: ((index: number) => void) | null = null
+
   private stageClearName: HTMLElement | null = null
   private victoryScoreEl: HTMLElement | null = null
   /** Optional "· 2P: N" segment, shown only when a second player is active. */
@@ -145,51 +152,45 @@ export class OverlayManager {
 
   private createRecoveryScreen(): HTMLElement {
     const screen = this.createElement('div', 'ui-screen ui-recovery')
-    // Five options, in RECOVERY_OPTIONS order (plan §11):
-    // continue · loadLatest · replayStage · restartStage · chooseSnapshot
+    // Four options, in RECOVERY_OPTIONS order (plan §11):
+    // loadLatest · replayStage · chooseSnapshot · restartStage
     screen.innerHTML = `
       <div class="recovery-menu" data-recovery="menu">
-        <h2 class="recovery-title ui-danger" data-i18n="recovery.title">MISSION FAILED</h2>
-        <p class="recovery-subtitle" data-i18n="recovery.subtitle">Rewind time and try again</p>
+        <h2 class="recovery-title ui-danger" data-i18n="recovery.title">SO CLOSE!</h2>
         <div class="recovery-options">
           <div class="recovery-option" data-recovery-option="0">
-            <span class="recovery-option-icon">🏳</span>
+            <span class="recovery-option-icon">⏪</span>
             <div class="recovery-option-text">
-              <span class="recovery-option-label" data-i18n="recovery.option.continue.label">Continue</span>
-              <span class="recovery-option-desc" data-i18n="recovery.option.continue.desc">Accept defeat — classic game over</span>
+              <span class="recovery-option-label" data-i18n="recovery.option.loadLatest.label">Turn Back Time</span>
+              <span class="recovery-option-desc" data-i18n="recovery.option.loadLatest.desc">Jump back to your latest save</span>
             </div>
           </div>
           <div class="recovery-option" data-recovery-option="1">
-            <span class="recovery-option-icon">⏪</span>
+            <span class="recovery-option-icon">↻</span>
             <div class="recovery-option-text">
-              <span class="recovery-option-label" data-i18n="recovery.option.loadLatest.label">Load Latest Snapshot</span>
-              <span class="recovery-option-desc" data-i18n="recovery.option.loadLatest.desc">Return to the most recent safe moment</span>
+              <span class="recovery-option-label" data-i18n="recovery.option.replay.label">Retry This Stage</span>
+              <span class="recovery-option-desc" data-i18n="recovery.option.replay.desc">Load the save from the start of this stage</span>
             </div>
           </div>
           <div class="recovery-option" data-recovery-option="2">
-            <span class="recovery-option-icon">↻</span>
+            <span class="recovery-option-icon">🗂</span>
             <div class="recovery-option-text">
-              <span class="recovery-option-label" data-i18n="recovery.option.replay.label">Replay This Stage</span>
-              <span class="recovery-option-desc" data-i18n="recovery.option.replay.desc">Load the stage-start snapshot</span>
+              <span class="recovery-option-label" data-i18n="recovery.option.choose.label">Load a Save…</span>
+              <span class="recovery-option-desc" data-i18n="recovery.option.choose.desc">Browse your saves</span>
             </div>
           </div>
           <div class="recovery-option" data-recovery-option="3">
             <span class="recovery-option-icon">⚑</span>
             <div class="recovery-option-text">
-              <span class="recovery-option-label" data-i18n="recovery.option.restart.label">Restart Without Loading</span>
-              <span class="recovery-option-desc">Fresh stage start — no snapshot</span>
-            </div>
-          </div>
-          <div class="recovery-option" data-recovery-option="4">
-            <span class="recovery-option-icon">🗂</span>
-            <div class="recovery-option-text">
-              <span class="recovery-option-label" data-i18n="recovery.option.choose.label">Choose a Snapshot…</span>
-              <span class="recovery-option-desc" data-i18n="recovery.option.choose.desc">Open the Snapshot Browser</span>
+              <span class="recovery-option-label" data-i18n="recovery.option.restart.label">Start Over</span>
+              <span class="recovery-option-desc" data-i18n="recovery.option.restart.desc">Accept the loss and go again</span>
             </div>
           </div>
         </div>
         <div class="recovery-controls">
-          <span data-i18n="recovery.controls">↑ ↓ Select    Enter Confirm    Alt+R Menu</span>
+          <span class="recovery-control"><kbd>↑</kbd><kbd>↓</kbd><span data-i18n="recovery.controls.select">Select</span></span>
+          <span class="recovery-control"><kbd>Enter</kbd><span data-i18n="recovery.controls.confirm">Confirm</span></span>
+          <span class="recovery-control"><kbd>Alt+R</kbd><span data-i18n="recovery.controls.menu">Menu</span></span>
         </div>
       </div>
       <div class="recovery-countdown" data-recovery="countdown">
@@ -198,10 +199,11 @@ export class OverlayManager {
       </div>
     `
 
-    // Cache option elements
+    // Cache option elements + wire mouse activation (click = Enter on that row).
     const opts = screen.querySelectorAll('[data-recovery-option]')
-    opts.forEach((el) => {
+    opts.forEach((el, i) => {
       this.recoveryOptions.push(el as HTMLElement)
+      el.addEventListener('click', () => this.onRecoveryOptionClick?.(i))
     })
 
     return screen

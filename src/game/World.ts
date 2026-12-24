@@ -507,9 +507,9 @@ export class World {
 
   /**
    * Roll a fresh seed and restart the RNG stream from it. The UI's run-start
-   * paths (menu NEW GAME, recovery Restart Without Loading) call this before
-   * `startGame()` so every run gets its own random stream instead of
-   * inheriting the page-load seed for the whole session.
+   * paths (menu NEW GAME) call this before `startGame()` so every run gets
+   * its own random stream instead of inheriting the page-load seed for the
+   * whole session.
    *
    * Deliberately NOT part of `startGame()`: headless harnesses seed
    * `world.rng` themselves before `startGame` and must stay reproducible.

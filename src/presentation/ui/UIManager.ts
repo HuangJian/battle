@@ -65,6 +65,11 @@ export class UIManager {
    * Set by Game; routed from OverlayManager.onScreenAction.
    */
   onEndScreenConfirm: (() => void) | null = null
+  /**
+   * Mouse handler for the MISSION FAILED recovery menu rows (index into
+   * RECOVERY_OPTIONS). Set by Game; routed from OverlayManager clicks.
+   */
+  onRecoveryOptionSelect: ((index: number) => void) | null = null
   /** Callback when the duel-bonus medal finishes and the bonus should settle. */
   onDuelBonusSettled: ((winner: 1 | 2, amount: number) => void) | null = null
 
@@ -154,6 +159,8 @@ export class UIManager {
       if (action === 'resume') this.onResumeClick?.()
       else this.onEndScreenConfirm?.()
     }
+    // Recovery menu rows are clickable too — same path as keyboard Enter.
+    this.overlays.onRecoveryOptionClick = (i) => this.onRecoveryOptionSelect?.(i)
 
     this.overlay.appendChild(this.menu.el)
     this.overlay.appendChild(this.overlays.pauseScreen)
@@ -385,6 +392,12 @@ export class UIManager {
         world.state === 'recovery' ||
         this.replayController.isActive)
     this.fpsBadge.classList.toggle('visible', fpsVisible)
+
+    // Title decorations: follow the active theme, and run the little P1/P2
+    // duel only while the start menu owns the foreground (background demo not
+    // started / paused). A real game disarms it on its first UI update.
+    this.menu.syncTheme(world.themeKey)
+    this.menu.setDuelActive(world.state === 'menu')
 
     // While the controls panel is open it owns the overlay (manually
     // toggled), so skip the per-frame screen sync that would otherwise

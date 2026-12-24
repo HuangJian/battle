@@ -1004,6 +1004,11 @@ body.theme-modern .ui-menu {
 }
 
 .menu-title {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(10px, 3vw, 22px);
   font-family: var(--font-mono);
   font-size: clamp(28px, 5vw, 42px);
   font-weight: 900;
@@ -1011,6 +1016,173 @@ body.theme-modern .ui-menu {
   color: var(--theme-accent-primary);
   text-shadow: 0 0 20px var(--theme-accent-primary);
   animation: title-glow 3s ease-in-out infinite;
+}
+
+/* P1/P2 tank icons flanking the title — rotated to face inward. */
+.menu-title-tank {
+  width: clamp(26px, 4.5vw, 40px);
+  height: auto;
+  filter: drop-shadow(0 0 6px var(--theme-accent-primary));
+}
+
+.menu-title-tank-p1 {
+  transform: rotate(90deg);
+}
+
+.menu-title-tank-p2 {
+  transform: rotate(-90deg);
+}
+
+/* ---- Title duel: P1/P2 trade shells, fireworks over the title ----
+   Purely decorative; driven by the `.dueling` class toggled from
+   MenuScreen (background demo idle / paused only). */
+.title-duel {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.duel-shell {
+  position: absolute;
+  top: 50%;
+  width: 9px;
+  height: 5px;
+  border-radius: 3px;
+  opacity: 0;
+  transform: translateY(-50%);
+}
+
+.duel-shell-p1 {
+  left: 8%;
+  background: var(--theme-accent-primary);
+  box-shadow: 0 0 6px var(--theme-accent-primary);
+}
+
+.duel-shell-p2 {
+  left: 84%;
+  background: var(--theme-accent-secondary);
+  box-shadow: 0 0 6px var(--theme-accent-secondary);
+}
+
+/* Firework bursts are generated per volley by MenuScreen: random count,
+   position, ring-layer count and spark fan. Each child carries its own
+   `--d` (delay), `--ang` / `--dist` (spark direction and reach). */
+.duel-burst {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+/* 2–3 expanding shock rings, staggered by `--d`. */
+.duel-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 30px;
+  height: 30px;
+  margin: -15px 0 0 -15px;
+  border: 2px solid var(--theme-accent-primary);
+  border-radius: 50%;
+  opacity: 0;
+  animation: duel-ring 0.65s ease-out var(--d, 0ms) forwards;
+}
+
+.duel-burst i {
+  position: absolute;
+  left: -3px;
+  top: -3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  opacity: 0;
+  animation: duel-spark 0.8s cubic-bezier(0.16, 0.8, 0.3, 1) var(--d, 0ms) forwards;
+}
+
+.menu-title.dueling .duel-shell-p1 {
+  animation: duel-shell-left 0.5s linear 0.1s forwards;
+}
+.menu-title.dueling .duel-shell-p2 {
+  animation: duel-shell-right 0.5s linear 0.1s forwards;
+}
+.menu-title.dueling .menu-title-tank {
+  animation: duel-tank-flash 0.5s ease-out 0.1s;
+}
+
+/* Shells fade out BEFORE the exact midpoint so no streak lingers at the
+   cancellation point; the first firework covers the meeting instant. */
+@keyframes duel-shell-left {
+  0% {
+    left: 8%;
+    opacity: 0;
+    transform: translateY(-50%) scale(0.7);
+  }
+  12% {
+    opacity: 1;
+    transform: translateY(-50%) scale(1);
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    left: calc(50% - 8px);
+    opacity: 0;
+    transform: translateY(-50%) scale(0.3);
+  }
+}
+
+@keyframes duel-shell-right {
+  0% {
+    left: 84%;
+    opacity: 0;
+    transform: translateY(-50%) scale(0.7);
+  }
+  12% {
+    opacity: 1;
+    transform: translateY(-50%) scale(1);
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    left: calc(50% + 8px);
+    opacity: 0;
+    transform: translateY(-50%) scale(0.3);
+  }
+}
+
+@keyframes duel-ring {
+  0% {
+    transform: scale(0.25);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(var(--ring-scale, 2));
+    opacity: 0;
+  }
+}
+
+@keyframes duel-spark {
+  0% {
+    transform: rotate(var(--ang)) translateY(0) scale(1);
+    opacity: 1;
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    transform: rotate(var(--ang)) translateY(calc(-1 * var(--dist))) scale(0.15);
+    opacity: 0;
+  }
+}
+
+@keyframes duel-tank-flash {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 6px var(--theme-accent-primary));
+  }
+  30% {
+    filter: brightness(1.8) drop-shadow(0 0 14px var(--theme-accent-primary));
+  }
 }
 
 @keyframes title-glow {
@@ -1336,10 +1508,17 @@ body.theme-modern .ui-menu {
 .menu-controls {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 16px;
   justify-content: center;
   font-size: 10px;
   color: var(--theme-text-muted);
+}
+
+/* One hint group = key caps + label, e.g. "↑↓ 选择". */
+.menu-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .menu-controls kbd {
@@ -1556,12 +1735,6 @@ body.theme-modern .ui-menu {
   }
 }
 
-.recovery-subtitle {
-  font-size: 12px;
-  color: var(--theme-text-secondary);
-  letter-spacing: 1px;
-}
-
 .recovery-options {
   display: flex;
   flex-direction: column;
@@ -1581,6 +1754,10 @@ body.theme-modern .ui-menu {
   cursor: pointer;
   transition: all var(--transition);
   opacity: 0.6;
+}
+
+.recovery-option:hover:not(.disabled) {
+  opacity: 0.9;
 }
 
 .recovery-option.selected {
@@ -1626,11 +1803,18 @@ body.theme-modern .ui-menu {
 .recovery-controls {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 16px;
   justify-content: center;
   font-size: 10px;
   color: var(--theme-text-muted);
   margin-top: 8px;
+}
+
+/* One hint group = key caps + label, e.g. "↑↓ 选择". */
+.recovery-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .recovery-controls kbd {
@@ -1973,7 +2157,7 @@ body.theme-modern .ui-menu {
 }
 
 /* ================================================================
-   Recovery — disabled options (5-option menu, plan §11)
+   Recovery — disabled options (4-option menu, plan §11)
    ================================================================ */
 .recovery-option.disabled {
   opacity: 0.35;
@@ -2938,7 +3122,7 @@ body.theme-modern .ui-menu {
   color: #fff;
 }
 
-/* Compact the 5-option recovery menu so it fits the playfield */
+/* Compact the 4-option recovery menu so it fits the playfield */
 .recovery-options .recovery-option {
   padding: 8px 14px;
 }

@@ -36,6 +36,26 @@ export function getCachedThemedSpriteLibrary(cacheKey: string): SpriteLibrary | 
 }
 
 /**
+ * Data URL of ONE sprite recoloured for a theme palette. Themes without a
+ * palette (Modern Retro) get the stock registered URL back. Any failure falls
+ * back to the stock URL — callers (e.g. the menu title tanks) must not break
+ * because one decoration could not be re-skinned.
+ */
+export async function themedSpriteDataUrl(key: string, palette?: SpritePalette): Promise<string> {
+  const url = SPRITE_URLS[key]
+  if (!palette) return url
+  try {
+    const res = await fetch(url)
+    if (!res.ok) return url
+    const raw = await res.text()
+    const svg = recolorSpriteSvg(raw, palette, key)
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+  } catch {
+    return url
+  }
+}
+
+/**
  * Build (and cache) a sprite library recoloured for `palette`. Failures on
  * individual sprites are skipped — the renderer falls back to procedural art
  * for anything missing, matching the stock library's tolerance.

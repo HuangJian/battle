@@ -465,18 +465,17 @@ describe('Snapshot Framework — queries', () => {
 })
 
 // ============================================================
-// Recovery flow (§11) — five options
+// Recovery flow (§11) — four options
 // ============================================================
 
 describe('Recovery Controller — mission failed flow', () => {
-  it('exposes exactly the five plan options', () => {
-    expect(RECOVERY_OPTION_COUNT).toBe(5)
+  it('exposes exactly the four plan options', () => {
+    expect(RECOVERY_OPTION_COUNT).toBe(4)
     expect(RECOVERY_OPTIONS).toEqual([
-      'continue',
       'loadLatest',
       'replayStage',
-      'restartStage',
       'chooseSnapshot',
+      'restartStage',
     ])
   })
 
@@ -490,11 +489,10 @@ describe('Recovery Controller — mission failed flow', () => {
     expect(rc.phase).toBe('menu')
   })
 
-  it('availability: snapshot options need snapshots; continue/restart never do', () => {
+  it('availability: snapshot options need snapshots; restart never does', () => {
     const mgr = makeManager()
     const rc = new RecoveryController(mgr)
     const world = makePlayingWorld()
-    expect(rc.isOptionAvailable('continue', world)).toBe(true)
     expect(rc.isOptionAvailable('restartStage', world)).toBe(true)
     expect(rc.isOptionAvailable('loadLatest', world)).toBe(false)
     expect(rc.isOptionAvailable('chooseSnapshot', world)).toBe(false)
@@ -504,17 +502,6 @@ describe('Recovery Controller — mission failed flow', () => {
     expect(rc.isOptionAvailable('loadLatest', world)).toBe(true)
     expect(rc.isOptionAvailable('chooseSnapshot', world)).toBe(true)
     expect(rc.isOptionAvailable('replayStage', world)).toBe(true)
-  })
-
-  it('continue hands back to the classic game over', () => {
-    const mgr = makeManager()
-    const rc = new RecoveryController(mgr)
-    const world = makePlayingWorld()
-    rc.start(world)
-    const result = rc.select('continue', world)
-    expect(result.kind).toBe('continue')
-    expect(world.state).toBe('gameover')
-    expect(rc.phase).toBe('idle')
   })
 
   it('loadLatest runs fade → restore → countdown → playing', () => {
@@ -548,18 +535,17 @@ describe('Recovery Controller — mission failed flow', () => {
     expect(mgr.create('manual', world)!.parentId).toBe(snap.id)
   })
 
-  it('restartStage restarts fresh without loading any snapshot', () => {
+  it('restartStage asks for the start menu instead of restarting immediately', () => {
     const mgr = makeManager()
     const rc = new RecoveryController(mgr)
     const world = makePlayingWorld(3)
     world.score = 5555
     world.state = 'gameover'
     rc.start(world)
-    expect(rc.select('restartStage', world).kind).toBe('transition')
-    rc.update(world, 600)
-    expect(world.stageIndex).toBe(3) // same stage
-    expect(world.score).toBe(0) // but a clean start
-    expect(rc.phase).toBe('countdown')
+    expect(rc.select('restartStage', world).kind).toBe('menu')
+    expect(rc.phase).toBe('idle') // flow over — Game.resetToMenu() tears down the world
+    expect(world.state as string).toBe('recovery') // teardown is the Game layer's job
+    expect(world.score).toBe(5555) // untouched here
   })
 
   it('chooseSnapshot only requests the browser — no world mutation', () => {

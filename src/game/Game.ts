@@ -228,6 +228,8 @@ export class Game {
         this.refreshStaticScreen()
       }
     }
+    // MISSION FAILED recovery rows are clickable — same confirm path as Enter.
+    this.presentation.ui.onRecoveryOptionSelect = (i) => this.snapCtl.selectRecoveryOption(i)
     // Duel bonus settles only once its medal animation has finished.
     this.presentation.ui.onDuelBonusSettled = () => this.world.settleDuelBonus()
 

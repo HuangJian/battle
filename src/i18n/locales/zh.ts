@@ -27,8 +27,8 @@ export const zh: Catalog = {
   'menu.start.hint': 'Enter ↵',
   'menu.controls': '操作设置',
   'menu.controls.hint': 'Enter ↵',
-  'menu.nav.select': '↑ ↓ 选择',
-  'menu.nav.change': '← → 切换',
+  'menu.nav.select': '选择',
+  'menu.nav.change': '切换',
   // 仅标签文本 —— 分数在单独的 <span>（data-menu="hiscore"）里。
   'menu.hiscoreLabel': '最高分：',
   'menu.hiscore': '最高分：{score}',
@@ -76,18 +76,18 @@ export const zh: Catalog = {
   'hint.or': '或',
 
   // ---- Recovery (mission failed) ----
-  'recovery.title': '任务失败',
-  'recovery.subtitle': '让时间倒流，再试一次',
-  'recovery.option.continue.label': '继续',
-  'recovery.option.continue.desc': '接受失败 —— 经典游戏结束',
-  'recovery.option.loadLatest.label': '读取最近存档',
+  'recovery.title': '失之交臂',
+  'recovery.option.loadLatest.label': '时光倒流',
   'recovery.option.loadLatest.desc': '回到最近的安稳时刻',
   'recovery.option.replay.label': '重玩本关',
   'recovery.option.replay.desc': '读取本关开始时的存档',
-  'recovery.option.restart.label': '重新开始',
   'recovery.option.choose.label': '选择存档…',
   'recovery.option.choose.desc': '打开存档浏览器',
-  'recovery.controls': '↑ ↓ 选择    Enter 确认    Alt+R 菜单',
+  'recovery.option.restart.label': '东山再起',
+  'recovery.option.restart.desc': '直视失败，从头再战',
+  'recovery.controls.select': '选择',
+  'recovery.controls.confirm': '确认',
+  'recovery.controls.menu': '菜单',
   'recovery.countdown': '准备',
 
   // ---- Controls / key bindings panel ----
