@@ -135,8 +135,8 @@ export class ControlCenter {
             <span data-i18n="cc.lieBackWin">Lie-Back Win</span>
             <span class="cc-perf-meta"><span class="cc-perf-state" data-cc="coop-state">OFF</span></span>
           </button>
-          <button class="cc-btn" data-cc="spectate" type="button" aria-pressed="false" title="Toggle Supervise Mode (God AI as Player 1)" data-i18n-attr="title:cc.titleSpectate">
-            <span data-i18n="cc.spectate">Supervise</span>
+          <button class="cc-btn" data-cc="spectate" type="button" aria-pressed="false" title="Cycle Autopilot (Rule AI as Player 1)" data-i18n-attr="title:cc.titleSpectate">
+            <span data-i18n="cc.spectate">Autopilot</span>
             <span class="cc-perf-meta"><span class="cc-perf-state" data-cc="spectate-state">OFF</span></span>
           </button>
           <div class="cc-info" data-cc="gameplay">—</div>

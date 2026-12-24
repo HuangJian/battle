@@ -83,7 +83,7 @@ export class HudView {
         </div>
         <div class="hud-item hud-spectate" data-hud="spectate" hidden>
           <span class="hud-spectate-dot"></span>
-          <span class="hud-label" data-i18n="hud.spectate">SPECTATE</span>
+          <span class="hud-label" data-i18n="hud.spectate">AUTOPILOT</span>
         </div>
         <div class="hud-item hud-speed" data-hud="speed" hidden>
           <span class="hud-label" data-i18n="hud.speed">SPEED</span>
@@ -155,6 +155,18 @@ export class HudView {
     this.el.classList.toggle('visible', visible)
   }
 
+  /**
+   * Re-render the localized stage name immediately after a language switch.
+   * `syncWorld` would pick the new locale up on its next call, but the HUD is
+   * not always in the per-frame update path (static / replay-parked screens),
+   * so UIManager.refreshText calls this directly on every locale change.
+   */
+  refreshLocalized(): void {
+    const name = localizedStageName(Math.max(0, this.lastStage))
+    this.stageNameEl.textContent = name
+    this.lastStageName = name
+  }
+
   /** Show or hide the persistent REPLAY indicator in the HUD center area. */
   setReplayBadge(isReplay: boolean, difficulty?: string): void {
     this.replayBadge.hidden = !isReplay
@@ -187,9 +199,10 @@ export class HudView {
     // Replay playback: display metadata.stage while world.stageIndex keeps the
     // recorded scoring caliber (course exports run with loadIndex 0).
     const stageIndex = stageIndexOverride ?? world.stageIndex
-    if (stageIndex !== this.lastStage) {
+    const prevStage = this.lastStage
+    this.lastStage = stageIndex
+    if (stageIndex !== prevStage) {
       this.stageEl.textContent = String(stageIndex + 1).padStart(2, '0')
-      this.lastStage = stageIndex
       this.lastStageName = '' // force the name to re-render for the new stage
     }
     // Stage name (localized) — re-render when the stage changes OR when the

@@ -191,7 +191,7 @@ export class PlayerHud {
     this.rightEl.innerHTML = `
       <h3 class="hud-side-title" data-i18n="hud.player2">2UP</h3>
       <div class="hud-item">
-        <span class="hud-label" data-i18n="hud.god">GOD</span>
+        <span class="hud-label" data-i18n="hud.score">SCORE</span>
         <span class="hud-value" data-player="score2">—</span>
       </div>
       <div class="hud-item">

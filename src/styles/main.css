@@ -135,8 +135,8 @@ body {
   display: flex;
   align-items: center;
   gap: 16px;
-  /* Keep the group shrinkable so a long stage name ellipsizes instead of
-     forcing the bar wider. */
+  /* Left/right groups may shrink on very narrow bars (the stage name in the
+     center is protected by .hud-center { flex-shrink: 0 }). */
   min-width: 0;
 }
 
@@ -150,6 +150,13 @@ body {
 .buff-chip,
 .buff-time {
   white-space: nowrap;
+}
+
+/* The stage name sizes itself to its (localized) text: no max-width cap,
+   no ellipsis, no wrap. The center group refuses to shrink so the full
+   name is always visible instead of being clipped. */
+.hud-center {
+  flex-shrink: 0;
 }
 
 /* HUD items are single-line rows too: label and value share one baseline
@@ -184,7 +191,7 @@ body {
    instead of the footnote styling it had before. */
 .hud-bar .hud-stage-name {
   margin-top: 0;
-  max-width: 110px;
+  max-width: none;
   font-size: 18px;
   font-weight: 800;
   color: var(--theme-text-primary);
@@ -558,9 +565,7 @@ body {
   color: var(--theme-text-muted);
   line-height: 1;
   margin-top: 1px;
-  max-width: 110px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  width: max-content;
   white-space: nowrap;
 }
 
@@ -976,14 +981,24 @@ body {
 }
 
 /* Override text colours for dark overlay readability — applies only when
-   the body has class "theme-modern" (set by UIManager on theme change).
-   Modern Retro's text tokens are tuned for the cream canvas; on the
-   semi-transparent dark overlay they become unreadable. Classic and Neon
-   already have light-on-dark tokens and don't need these overrides. */
+   the body has a theme-* class (set by UIManager on theme change). These
+   themes' text tokens are tuned for a LIGHT field (cream / pale ice); on the
+   menu's dark translucent overlay they wash out, so the menu swaps in
+   light-on-dark tokens. Dusk already ships light tokens and needs nothing. */
 body.theme-modern .ui-menu {
   --theme-text-primary: #f8f4ec;
   --theme-text-secondary: #e8dcc8;
   --theme-text-muted: #e0d0b0;
+}
+
+/* Glacial: brighter cyan accent (teal-on-teal selected chips were 2:1) and a
+   stronger scrim, so both muted labels and accent text clear AA on the menu. */
+body.theme-glacial .ui-menu {
+  --theme-text-primary: #f2fbff;
+  --theme-text-secondary: #dceefb;
+  --theme-text-muted: #c2e3f2;
+  --theme-accent-primary: #8fe8ff;
+  background: rgba(8, 24, 36, 0.78);
 }
 
 .menu-panel {
@@ -1999,12 +2014,16 @@ body.theme-modern .ui-menu {
    ================================================================ */
 .footer {
   width: 100%;
-  /* Span the canvas width (the wrapper is sized to the canvas). Allow the
-     hint line to wrap on very narrow screens instead of overflowing. */
+  /* Span the canvas width (the wrapper is sized to the canvas). The hint
+     groups are centred as one row and may wrap on very narrow screens. */
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 5px 8px;
   font-size: 11px;
   line-height: 1.4;
   color: var(--theme-text-muted);
-  text-align: center;
   padding: 8px;
   font-family: var(--font-sans);
   opacity: 0;
@@ -2021,7 +2040,18 @@ body.theme-modern .ui-menu {
   pointer-events: auto;
 }
 
-.footer span {
+/* One hint = key caps + label, vertically middle-aligned. */
+.footer-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.footer-sep {
+  color: var(--theme-text-muted);
+}
+
+.footer-hint > span {
   color: var(--theme-accent-primary);
   font-weight: 600;
 }

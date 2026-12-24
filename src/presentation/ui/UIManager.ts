@@ -193,10 +193,13 @@ export class UIManager {
     // Footer
     this.footer = this.createElement('div', 'footer')
     this.footer.innerHTML = `
-      <kbd>P</kbd> <span data-i18n="footer.pause">Pause</span> &nbsp;·&nbsp;
-      <kbd>Alt+R</kbd> <span data-i18n="footer.reset">Reset</span> &nbsp;·&nbsp;
-      <kbd>Alt+S</kbd> <span data-i18n="footer.save">Save</span> &nbsp;·&nbsp;
-      <kbd>Alt+&lt;</kbd> <kbd>Alt+&gt;</kbd> <span data-i18n="footer.speed">Speed</span>
+      <span class="footer-hint"><kbd>P</kbd><span data-i18n="footer.pause">Pause</span></span>
+      <span class="footer-sep">·</span>
+      <span class="footer-hint"><kbd>Alt+R</kbd><span data-i18n="footer.reset">Reset</span></span>
+      <span class="footer-sep">·</span>
+      <span class="footer-hint"><kbd>Alt+S</kbd><span data-i18n="footer.save">Save</span></span>
+      <span class="footer-sep">·</span>
+      <span class="footer-hint"><kbd>Alt+&lt;</kbd><kbd>Alt+&gt;</kbd><span data-i18n="footer.speed">Speed</span></span>
     `
 
     // Probe session bar (human-opening-probe.plan) — hidden until a probe run
@@ -272,6 +275,10 @@ export class UIManager {
     // ReplayController appends directly to <body> (the end-of-replay card).
     localizeRoot(document.body)
     this.menu.refreshLocalized()
+    // HUD stage name is built from live data (not data-i18n), so re-localize it
+    // explicitly — otherwise a language switch on a static screen leaves it in
+    // the previous locale until the next world sync.
+    this.hud.refreshLocalized()
     // Super-item key labels (name + current binding) follow the locale.
     this.updateSuperKeyLabels()
   }
@@ -291,9 +298,12 @@ export class UIManager {
   /** Apply theme colors as CSS variables */
   private applyTheme(colors: ThemeColors, themeKey?: string): void {
     const root = document.documentElement
-    // Toggle body class for theme-specific CSS overrides (e.g. .ui-menu
-    // text colours on dark overlay for Modern Retro only).
-    document.body.classList.toggle('theme-modern', themeKey === 'modern')
+    // Toggle body classes for theme-specific CSS overrides (e.g. .ui-menu
+    // text colours on dark overlay for themes whose tokens are tuned for a
+    // light field — currently Modern Retro and Glacial).
+    for (const key of ['modern', 'glacial']) {
+      document.body.classList.toggle(`theme-${key}`, themeKey === key)
+    }
     const vars: Record<string, string> = {
       '--theme-bg': colors.bgGradient
         ? `linear-gradient(180deg, ${colors.bgGradient[0]}, ${colors.bgGradient[1]})`
