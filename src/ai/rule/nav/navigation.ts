@@ -33,7 +33,7 @@ import {
 import { buildFireBonus } from '../predict/fire-route'
 import { tankCell } from '../core/grid'
 import { appendProtectedBreakCells, canBreakSteel, isCarveableCell } from '../core/breakable'
-import { GOAL_ATTACK, GOAL_HUNT } from '../contracts/types'
+import { GOAL_ATTACK, GOAL_HUNT, GOAL_PICKUP } from '../contracts/types'
 import { DEFAULT_GOAL_CONTROLLER_OPTIONS } from '../contracts/options'
 
 /** 路线长度「不可达」哨兵（与 goals/freeze-goals 既有口径一致）。 */
@@ -302,8 +302,11 @@ function withBodyCosts(world: World, base: Float64Array | null): Float64Array {
     const t = tanks[i]!
     if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
     const c = tankCell(t)
-    for (let dr = 0; dr < 2; dr++) {
-      for (let dc = 0; dc < 2; dc++) {
+    // 2×2 车体按「像素偏移」留 1 格余量：玩家左上角顶点在 [c-2, c+1]×[c-2, c+1]
+    // 任意像素偏移下都可能与敌车 AABB 相交（2026-12-24：3×3 仍会在顶点右侧
+    // 15px 处被 tankBlockingStep 判挡，路线需要多留一列/行直到完全对齐）。
+    for (let dr = -2; dr <= 1; dr++) {
+      for (let dc = -2; dc <= 1; dc++) {
         const col = c.col + dc
         const row = c.row + dr
         if (col < 0 || row < 0 || col >= GRID || row >= GRID) continue
@@ -589,10 +592,12 @@ export class Navigation {
       const tanks = world.allTanks
       for (let i = 0; i < tanks.length; i++) {
         const t = tanks[i]!
-        if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
+        if (!t.alive || t.allegiance !== 'enemy') continue
+        // 2026-12-24：冰期 PICKUP 路线也避开静止敌车车体；出生闪烁期同样占位。
+        if (t.spawnTimer > 0 && world.freezeTimer <= 0) continue
         const c = tankCell(t)
-        for (let dr = 0; dr < 2; dr++) {
-          for (let dc = 0; dc < 2; dc++) {
+        for (let dr = -2; dr <= 1; dr++) {
+          for (let dc = -2; dc <= 1; dc++) {
             const col = c.col + dc
             const row = c.row + dr
             if (col < 0 || row < 0 || col >= GRID || row >= GRID) continue
@@ -634,7 +639,11 @@ export class Navigation {
     const isBrickGoal = isCarveableCell(world, selfTank, to.col, to.row)
     this.refreshCosts(world, from, req.shielded)
     let threatCosts = this.threatAvoid && !req.shielded ? this.threatCache : null
-    if (this.avoidTankBody && (req.goalType === GOAL_HUNT || req.goalType === GOAL_ATTACK)) {
+    const freezePickup = world.freezeTimer > 0 && req.goalType === GOAL_PICKUP
+    if (
+      (this.avoidTankBody && (req.goalType === GOAL_HUNT || req.goalType === GOAL_ATTACK)) ||
+      freezePickup
+    ) {
       threatCosts = this.mergeBodyCosts(world, threatCosts)
     }
     if (req.lowerHalfRoute) {

@@ -462,3 +462,32 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 - 间距方向消融（FF60 口径）：最后一命全兵种/近距离放开会引入 FF 负翻转（`full_face` FF50，丢 123/1733；`life_min4max6_stick` FF52 救 7 个 lives0 但丢 123/263/333/2048；f20d8avoid 无 armor/距离门 FF52 多救 158/1348/1418/1978 但丢 123/263/1733）。只对 armor 且距离门筛选：D≥8 FF51（LW 53/403/1348/1418/2013，WL 1733/2048）；**D≥10 FF53（LW 53/1348/1418/1558/2013，WL 0）**；D≥12/15 FF52（LW 53/1348/1418/2013，WL 0）。另：hp<hurt 启动的 face-only 在 H1 上无额外救局（FF51 与 H1 同分），四分之一血阈值、lane 触发、sticky 关闭等均未过门。按用户提议试「需要≥2发击毙（`enemy.hp > player.damage`）替代 armor 类型」：FF60 52（救 53/1348/1418 + baseDead 2013，丢 1558 救局），满池 **1861（净 0，较 armor 版 −5，17 局相对翻转）**，否决；残血 armor 仍走背/侧正是 1558 保留的关键。按 kind 拆（只 basic/armor、排除 power/fast、armor+power）FF60 均 51–52 仍丢 1558。
 **回归/门禁**：`tests/nn/rule-ai-s19-frozen-fixes.test.ts` 共 10 条（A 让位 3 条 + 最后一命远距 armor 4 条：背/侧选位、非最后命对照、非 armor 对照、<10 格对照；相关新断言在 HEAD 上为红，修复后全绿）；`bun lint --no-script --max-warnings=0` 0 问题、`bun fmt --check` 全绿、`bun tools/typecheck-gate.ts` 0 错、`check-decisions`/`check-agents-budget` 绿；根测试 `bun tools/run-root-tests.ts` 3689 pass / 9 skip / 0 fail。
 **状态**：未 commit / 未 push；待用户确认后仅提交本任务文件（stance-selector.ts / aim.ts / 测试 / 本文档），并在提交后生成正式 `reports/html/rule-pool-<commit>.html`。
+
+### x222 尾 2500 拍接管：道具拾取率对齐（2026-12-24）
+
+**来源**：用户口径「对比 x222 人类录像集尾 2500 拍接管数据，Rule AI 的道具拾取率相比人类低了十几个百分点；参照方法论优化，让拾取率向人类看齐，进而提高满池胜率」。复现命令：`bun tools/sim/human-replay/last100-cmp.ts --games 222 --jobs 8 --tail 2500 --out tmp/last2500`；基线 220 局窗口内掉落 789 / 拾取 579 = **73.4%**（人类 960/825 = 85.9%），规则胜 206 / 人类胜 210。
+
+**逐道具诊断**（`tmp/pickup-diag.ts` 复用面板快照逐道具追踪；与报告同口径核对：掉落 789、rWin 206 完全对齐）：未拾取的 151 个窗口内道具里，**从不选 65（平均掉落距离 15.1 格）**、**选了没主动 1**、**主动但没拿到 85**；0–2 格转化 100%、3–5 格 92%、6–8 格 88%，>12 格仅 ~54%。PICKUP active ticks 中 16.1% 零位移（最长连续 187 拍），其中「被车体挡住」44%、「无移动请求（hold/躲弹/等出生）」48%——长停滞是时间浪费但不是转化率主因。
+
+**改动（`goals/goal-planner.ts` + `goals/goal-pickup.ts`）**：
+1. 低价值（boat/repair/mine/decoy）基地安全且非 DEFEND/SHOOT/南下紧迫时的半径 **5→8**（`lowRadius: lowFree ? 8 : 4`）；
+2. 中价值（star/tank/shield/frenzy/guard/rewind/sacrifice）半径 **10→12**（`mediumRadius: 12`）；
+3. **tank 计入高价值**（新增 planner 局部 `HIGH_VALUE_PICKUPS_TANK` / `..._ALERT_TANK`，享受 `valueBonus` 距离折扣与 `highRadius` 放宽）；
+4. 修 `bestPickup` 高/中价值重叠口径：`med` 绕路门只对**非高价值**生效（`med = mediumTypes.has(t) && !high`），否则同时属于两集的 tank 会被中价值绕路门提前 `continue` 踢掉，高价值分支永远轮不到。
+
+**验收（面板 + 满池）**：
+- x222 尾 2500 面板：窗口内 **73.4% → 75.2%（+1.8pp）**，tank 转化 **70%→83%**、boat 58%→72%、mine 53%→66%、repair 71%→76%；规则胜场 206→203（面板子集噪声，非验收门槛）。
+- 满池 2100 局 `--seed0 43895720`：**1866/2100**，与基线 `9f2c4be5`（`tmp/rule-hard-s19-armor-space.jsonl` 1866）**逐局 0 翻转**（`tmp/rule-hard-pickpkg2.jsonl`）。
+- 消融：单独 mediumRadius 12 或 lowRadius 8 均 1866 / 0 翻转；更激进的 low12+medium14 面板 −5 胜（否决）；wide18、mediumDetour 4、pickupFirstRadius 8 均为负/无增益（否决）。
+- 回归：新增 `tests/nn/rule-ai-pickup-radius.test.ts` 3 条（先红后绿）；更新 `rule-ai-g24-t2500-pickup-fixes.test.ts` / `rule-ai-drive-contracts.test.ts` idx72 的旧 5/10 格口径断言；相关契约测试全绿。
+**状态**：未 commit / 未 push（用户明确禁止自行 commit）。剩余差距主要是**掉落供给几何**（规则远距击杀更多 ⇒ 远距掉落占比更高）与窗口口径，不是近距选择/执行问题。
+
+**续（2026-12-24，x222 尾 2500 拍「边打边捡」+ 锁存 + 终局保留）**：基线沿用上一轮 `tmp/last2500`（同口径：窗口内掉落 789 / 拾 579 → 73.4%，面板胜 203）。本轮机制：
+1. `goal-pickup.ts`：低/中价值超出自身半径/绕路门时不再 `continue`，改走**顺路宽半径兜底**（`far=16`、绕路 `≤pickupDetour(6)`）——人类会边打边向道具靠拢，远掉落不代表战斗移动后仍远；修复后该分支不再被提前 `continue` 变成死代码。
+2. `goal-planner.ts`：常规分支**PICKUP 锁存**上一拍 PICKUP 目标（道具仍存活、允许拾取、基地危险时只保留 8 格内/守家价值门），不再随 HUNT 目标移动逐拍丢弃；`endgameGoals` 对 `prev` 同 cell 的 PICKUP 与 `priority===1` PICKUP 不被严格顺路门剥掉（修 g94 shield 483 拍振荡）。
+3. `nav/navigation.ts`：冰冻期 PICKUP 路径启用 `mergeBodyCosts`、冻结/出生闪烁敌车纳入 2×2 车体代价，车体占位按像素偏移扩为 4×4 顶点邻域（修 g108 freeze 墙角绕不过静止敌车）。
+4. 其余：`tank` 计入高价值集的修正（上一轮遗留）、`mediumRadius=12`、低价值 `lowFree ? 8 : 4`。
+
+**验收**：x222 尾 2500 面板 `tmp/last2500-final`：窗口拾取率 **75.19% → 76.17%**（拾取-库存 601/789；原始 83.52%），同窗口人类 85.94%（825/960，其库存 56）；规则胜 **203 → 205**。满池 2100 局 `--seed0 43895720`：**1867/2100**（基线 `tmp/rule-hard-pickpkg2.jsonl` 1866；WL 10 / LW 9，胜负翻转在噪声带内，无倒退；`tmp/rule-hard-pickfinal.jsonl`）。回放面板 `reports/replays` 导出 14 条 worse。
+**被否决/回退**：`safeStep` 对已有在飞弹一律等弹不后撤（wait）：面板胜 204 / 拾 651，且 g189 由 3 拾取+胜变为 0 拾取+负（−7 拾取、−1 胜）；仅对 freeze 目标启用等弹仍为 204/653 且 g189 崩塌；已整体回退。另：`goal-pickup` 低/中价值宽半径对 `star/tank` 等提升有限，剩余主要差距是掉落供给 RNG（规则 789 drops vs 人类 960）与长距离 PICKUP 被评测 harness 150 拍切 token 后的执行损耗。
+**回归**：`rule-ai-pickup-radius.test.ts`（3）、`rule-ai-pickup-latch.test.ts`（4，含终局 prev/priority1）、`rule-ai-freeze-pickup-route.test.ts`（3）、`rule-ai-drive-contracts.test.ts` idx72 契约更新、`goal-threat-step` 既有；相关 54 条全绿。限制：未运行浏览器/未看 UI；未 commit/push。

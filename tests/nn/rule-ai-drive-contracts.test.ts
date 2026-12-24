@@ -211,7 +211,7 @@ describe('idx72 §rule-ai-tail700 — 低/中价值拾取分档', () => {
     expect(MEDIUM_VALUE_PICKUPS.has('star')).toBe(true)
   })
 
-  it('low（inferGoals）：基地安全时 ≤5 格不要求顺路（decoy）；>5 不捡（g24-t2500 新口径）', () => {
+  it('low（inferGoals）：基地安全时 ≤8 格不要求顺路（decoy）；>8 不捡（2026-12-24 口径）', () => {
     const mk = (col: number, row: number): World => {
       const w = makeWorld()
       const p = w.player!
@@ -231,24 +231,26 @@ describe('idx72 §rule-ai-tail700 — 低/中价值拾取分档', () => {
     }
     // (5,5)：d=2、绕路 0 ⇒ 捡。
     expect(inferGoals(mk(5, 5), opts).some((g) => g.type === GOAL_PICKUP)).toBe(true)
-    // (11,6)：d=5 ≤ 5，基地无威胁 ⇒ 不再要求顺路，捡（g24-t2500 0:34 口径）。
+    // (11,6)：d=5 ≤ 8，基地无威胁 ⇒ 不再要求顺路，捡（g24-t2500 0:34 口径）。
     expect(inferGoals(mk(11, 6), opts).some((g) => g.type === GOAL_PICKUP)).toBe(true)
+    // (14,6)：d=8 ≤ 8 ⇒ 仍在放宽半径内，捡。
+    expect(inferGoals(mk(14, 6), opts).some((g) => g.type === GOAL_PICKUP)).toBe(true)
     // (8,4)：d=4 但绕路 4 > 2 ⇒ 基地无威胁免除顺路门，捡。
     expect(inferGoals(mk(8, 4), opts).some((g) => g.type === GOAL_PICKUP)).toBe(true)
-    // (12,6)：d=6 > 5 ⇒ 太远，不捡。
-    expect(inferGoals(mk(12, 6), opts).some((g) => g.type === GOAL_PICKUP)).toBe(false)
+    // (15,6)：d=9 > 8 ⇒ 太远，不捡。
+    expect(inferGoals(mk(15, 6), opts).some((g) => g.type === GOAL_PICKUP)).toBe(false)
   })
 
-  it('分档接线（goal-planner）：lowRadius=lowFree?5:4 / mediumRadius=10 / mediumDetour=3，mid 只在非 DEFEND', () => {
+  it('分档接线（goal-planner）：lowRadius=lowFree?8:4 / mediumRadius=12 / mediumDetour=3，mid 只在非 DEFEND', () => {
     const src = repoFile('src/ai/rule/goals/goal-planner.ts')
-    expect(src).toContain('lowRadius: lowFree ? 5 : 4')
-    expect(src).toContain('mediumRadius: 10')
+    expect(src).toContain('lowRadius: lowFree ? 8 : 4')
+    expect(src).toContain('mediumRadius: 12')
     expect(src).toContain('mediumDetour: 3')
     expect(src).toContain('lowTypes: baseSafe ? LOW_VALUE_PICKUPS : NO_PICKUPS')
     expect(src).toContain('mediumTypes: baseSafe && !defending ? MEDIUM_VALUE_PICKUPS : NO_PICKUPS')
   })
 
-  it('bestPickup 直钉：low ≤4 格 + 绕路 ≤2；mid ≤10 格 + 绕路 ≤3', () => {
+  it('bestPickup 直钉：低/中价值各自半径门 + 顺路宽半径（16 格、绕路 ≤6）', () => {
     const w = makeWorld()
     const p = w.player!
     p.x = 5 * CELL
@@ -272,18 +274,20 @@ describe('idx72 §rule-ai-tail700 — 低/中价值拾取分档', () => {
         mediumDetour: 3,
       })
     }
-    // low：d=4、绕路 0 ⇒ 收。
+    // low：d=4、绕路 0 ⇒ 收（低价值半径内）。
     expect(call('decoy', 6, 10)?.type).toBe('decoy')
-    // low：d=5 ⇒ 不收。
-    expect(call('decoy', 6, 11)).toBeNull()
-    // low：d=4 但绕路 4 ⇒ 不收。
-    expect(call('decoy', 8, 8)).toBeNull()
+    // low：d=5 超低价值半径，但在去战斗目标的顺路宽半径内（绕路 0）⇒ 收。
+    expect(call('decoy', 6, 11)?.type).toBe('decoy')
+    // low：d=4 但绕路 4，仍在宽半径顺路门（≤6）内 ⇒ 收。
+    expect(call('decoy', 8, 8)?.type).toBe('decoy')
+    // low：d=17 > far(16) ⇒ 不收。
+    expect(call('decoy', 6, 23)).toBeNull()
     // mid：d=10、绕路 0 ⇒ 收。
     expect(call('star', 6, 16)?.type).toBe('star')
-    // mid：d=11 ⇒ 不收。
-    expect(call('star', 6, 17)).toBeNull()
-    // mid：d=10 但绕路 4 ⇒ 不收。
-    expect(call('star', 8, 14)).toBeNull()
+    // mid：d=11 超中价值半径，但顺路宽半径内（绕路 0）⇒ 收。
+    expect(call('star', 6, 17)?.type).toBe('star')
+    // mid：d=17 > far(16) ⇒ 不收。
+    expect(call('star', 6, 23)).toBeNull()
   })
 })
 

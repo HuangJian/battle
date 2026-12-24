@@ -289,22 +289,33 @@ export function bestPickup(world: World, player: Tank, o: PickupChoice): PickupT
       if (wd < 0 || wd > o.maxWalk) continue
     }
     // 低价值：不参与常规近半径/绕路，只在自己低价值半径内；基地无威胁时免除顺路门。
-    if (o.lowTypes && o.lowTypes.has(pu.type)) {
+    // 超出低价值半径时仍可走下方「顺路宽半径」分支：人类会一边打一边向道具靠拢，
+    // 掉落时远不代表战斗移动后仍远；旧实现这里 `continue` 让 far/on-way 成了死代码。
+    let lowOwn = false
+    const low = o.lowTypes !== undefined && o.lowTypes.has(pu.type) && !high
+    if (low) {
       const lr = o.lowRadius ?? 0
-      if (lr <= 0 || d > lr) continue
-      if (!o.lowNoDetour) {
-        // “顺路”只算绕路 ≤2 格（g40：放宽到“4 格内”会为它拐出去，丢一局）。
-        const rest = Math.abs(o.dest.col - col) + Math.abs(o.dest.row - row)
-        if (o.maxDetour <= 0 || d + rest - direct > 2) continue
+      if (lr > 0 && d <= lr) {
+        if (o.lowNoDetour) {
+          lowOwn = true
+        } else {
+          // “顺路”只算绕路 ≤2 格（g40：放宽到“4 格内”会为它拐出去，丢一局）。
+          const rest = Math.abs(o.dest.col - col) + Math.abs(o.dest.row - row)
+          if (o.maxDetour > 0 && d + rest - direct <= 2) lowOwn = true
+        }
       }
     }
     // 中价值：非 DEFEND 且安全可达（半径 + 绕路）才参与；否则直接忽略（不穿火线）。
-    const med = o.mediumTypes !== undefined && o.mediumTypes.has(pu.type)
+    // 已是高价值的类型（tank 2026-12-24 起）不再被中价值绕路门提前踢掉：
+    // 高价值分支有自己的 `highRadius` 与距离折扣，重叠时以高价值口径为准。
+    // 和低价值一样：超出中价值半径/绕路门时不 `continue`，交给下方顺路宽半径分支。
+    const med = o.mediumTypes !== undefined && o.mediumTypes.has(pu.type) && !high
+    let medOk = false
     if (med) {
       const mr = o.mediumRadius ?? 0
-      if (mr <= 0 || d > mr) continue
       const restM = Math.abs(o.dest.col - col) + Math.abs(o.dest.row - row)
-      if (o.maxDetour <= 0 || d + restM - direct > (o.mediumDetour ?? 3)) continue
+      if (mr > 0 && d <= mr && o.maxDetour > 0 && d + restM - direct <= (o.mediumDetour ?? 3))
+        medOk = true
     }
     // DEFEND 期低价值不得借通用近半径离开守位（用户口径 2026-12-21 g183 1:23）：
     // defend target 优先级远高于低价值拾取。例外只有「贴身（≤lowRadius）」与
@@ -321,8 +332,14 @@ export function bestPickup(world: World, player: Tank, o: PickupChoice): PickupT
       }
       if (!closeOk && !baseOk) continue
     }
-    let ok = d <= o.near || (high && d <= o.highRadius) || med
-    if (!ok && o.maxDetour > 0 && o.far > o.near) {
+    // 低/中价值只认各自门或顺路宽半径分支；普通道具仍走 near；高价值走 highRadius。
+    let ok = low ? lowOwn : med ? medOk : d <= o.near || (high && d <= o.highRadius)
+    if (!ok && !low && !med && o.maxDetour > 0 && o.far > o.near) {
+      const rest = Math.abs(o.dest.col - col) + Math.abs(o.dest.row - row)
+      ok = d <= o.far && d + rest - direct <= o.maxDetour
+    }
+    if (!ok && (low || med) && o.maxDetour > 0 && o.far > 0) {
+      // 边打边靠拢：低/中价值在宽半径内、绕路 ≤ pickupDetour 即可选（顺路去战斗目标）。
       const rest = Math.abs(o.dest.col - col) + Math.abs(o.dest.row - row)
       ok = d <= o.far && d + rest - direct <= o.maxDetour
     }

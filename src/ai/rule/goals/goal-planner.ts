@@ -89,6 +89,7 @@ import {
   safeValuePickup,
   type PickupTarget,
 } from './goal-pickup'
+import { pickupAllowedForTank } from './pickup-policy'
 import { matchKeyOf } from '../contracts/goal-set'
 import {
   anyInLine,
@@ -136,6 +137,16 @@ const ENDGAME_ONWAY_PICKUPS: ReadonlySet<string> = new Set([
   'mine',
   'repair',
   'shield',
+])
+
+/**
+ * 价值优先拾取的高价值集 + `tank`（2026-12-24）：tank 提供持续 ally 火力，
+ * 人类对 tank 的拾取率 95%（本规则臂仅 70–73%），按高价值计分/放宽半径。
+ */
+const HIGH_VALUE_PICKUPS_TANK: ReadonlySet<string> = new Set([...HIGH_VALUE_PICKUPS, 'tank'])
+const HIGH_VALUE_PICKUPS_ALERT_TANK: ReadonlySet<string> = new Set([
+  ...HIGH_VALUE_PICKUPS_ALERT,
+  'tank',
 ])
 
 /**
@@ -305,10 +316,20 @@ function endgameGoals(
   const ordered = orderedEnemies(world, opts, player, defendingNow)
   const primary = ordered.length > 0 ? ordered[0]! : null
   const keep: GoalTokenLike[] = []
+  // 上一目标集里已锁存的 PICKUP（人类 PICKUP latch 口径）：终局主 HUNT 目标移动时
+  // 不再按「此刻是否严格顺路」把它剥掉→下一拍再放回（g94 shield 483 拍振荡）。
+  const prevPick = opts.prev?.some(
+    (g) => g.type === GOAL_PICKUP && g.cell !== undefined && g.cell >= 0,
+  )
+    ? opts.prev?.find((g) => g.type === GOAL_PICKUP && g.cell !== undefined && g.cell >= 0)
+    : undefined
   for (let i = 0; i < normal.length; i++) {
     const g = normal[i]!
     if (g.type !== GOAL_PICKUP) continue
-    if (pickupStrictlyOnWay(world, player, g, primary)) keep.push(g)
+    const latched = prevPick !== undefined && prevPick.cell === g.cell
+    // priority=1 的拾取（安全近价值/下半区/竞速）本身已压过普通 HUNT；终局径路门
+    // 不再把它剥掉→下一拍叉放回（g94 shield 逐拍振荡 473 拍）。
+    if (g.priority === 1 || latched || pickupStrictlyOnWay(world, player, g, primary)) keep.push(g)
   }
   return huntAllGoals(defendingNow, ordered, keep)
 }
@@ -950,8 +971,34 @@ function inferGoalsInner(
       // 中价值与非高价值一律不捡，避免离开守位去捡 star、放走压家/南下敌车。
       target = safeDefendPickup(world, player, 12, 12)
     } else {
-      target =
-        pickupValueBonus > 0
+      // 拾取锁存（2026-12-24，人类 PICKUP latch 口径）：上一目标集里的 PICKUP 仍在、
+      // 道具仍存活且允许拾取 ⇒ 继续执行它；不再随 HUNT 目标移动在「顺路/不顺路」间
+      // 逐拍重算而丢掉（x222 g94 在 shield 6 格外来回折返 483 拍直到过期）。
+      let latchedPickup: PickupTarget | null = null
+      const prevPickup = opts.prev?.find(
+        (g) => g.type === GOAL_PICKUP && g.cell !== undefined && g.cell >= 0,
+      )
+      if (prevPickup && prevPickup.cell !== undefined) {
+        const pcell = prevPickup.cell
+        for (let i = 0; i < world.powerUps.length; i++) {
+          const pu = world.powerUps[i]!
+          if (!pu.alive) continue
+          const col = Math.floor((pu.x + pu.w / 2) / CELL)
+          const row = Math.floor((pu.y + pu.h / 2) / CELL)
+          if (vertexForCell(world, col, row) !== pcell) continue
+          if (!pickupAllowedForTank(player, pu.type)) continue
+          const pcc = centerCell(player)
+          const ld = Math.abs(col - pcc.col) + Math.abs(row - pcc.row)
+          // 基地变危险时只保留 8 格内或高防守价值目标；守家期不锁存远处中/低价值。
+          if (!baseSafe && ld > pickupRadius) continue
+          if (defending && ld > pickupRadius && !DEFEND_VALUE_PICKUPS.has(pu.type)) continue
+          latchedPickup = { cell: pcell, type: pu.type, d: ld }
+          break
+        }
+      }
+      target = latchedPickup
+        ? latchedPickup
+        : pickupValueBonus > 0
           ? bestPickup(world, player, {
               near: pickupRadius,
               far: pickupWide,
@@ -960,16 +1007,16 @@ function inferGoalsInner(
               valueBonus: pickupValueBonus,
               highRadius: highRadiusNow,
               // 基地受威胁 ⇒ fence 也算高价值（用户口径 2026-12-14）。
-              highTypes: baseSafe ? HIGH_VALUE_PICKUPS : HIGH_VALUE_PICKUPS_ALERT,
+              highTypes: baseSafe ? HIGH_VALUE_PICKUPS_TANK : HIGH_VALUE_PICKUPS_ALERT_TANK,
               // 低价值（boat/repair/mine）：基地无威胁时 5 格内捡（不要求顺路）；受威胁不捡。
               lowTypes: baseSafe ? LOW_VALUE_PICKUPS : NO_PICKUPS,
-              lowRadius: lowFree ? 5 : 4,
+              lowRadius: lowFree ? 8 : 4,
               lowNoDetour: lowFree,
               // 中价值（frenzy/star/tank 等）：非 DEFEND 时 10 格内、绕路 ≤3 才捡（用户口径 2026-12-14）。
               mediumTypes: baseSafe && !defending ? MEDIUM_VALUE_PICKUPS : NO_PICKUPS,
               // DEFEND 期连「近半径顺捡」也关掉（见 goal-pickup 的门控说明，g178）。
               defending,
-              mediumRadius: 10,
+              mediumRadius: 12,
               mediumDetour: 3,
               // 可走距离上限（A/B：12 格只拦非高价值 → PICKUP 23%→22.2%，但胜 194→193，收益不抵；保持关）。
               maxWalk: 0,

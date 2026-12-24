@@ -121,7 +121,9 @@ describe('g24-t2500 低价值道具与下半区全拾取', () => {
     const w = makeWorld()
     positionPlayer(w, 6, 16, 'left')
     placeEnemy(w, 4, 12, 'basic', 'right') // 中心 (5,13) 下半区
-    w.powerUps.push(makePowerUp(6, 22, 'mine')) // 中心 (7,23)，d=6（超出基地无威胁 5 格近邻）
+    // 2026-12-24 起基地安全时低价值半径 5→8：这里放 d=9（超出新半径），
+    // 仍验证「不在下半区全拾取窗口 ⇒ 不因窗口升 priority」。
+    w.powerUps.push(makePowerUp(6, 25, 'mine')) // 中心 (7,25)，d=9（超出 8 格近邻）
     expect(allEnemiesNorthHalf(w)).toBe(false)
     expect(midLaneIntact(w)).toBe(true)
     const goals = inferGoals(w, PICKUP_OPTS)
