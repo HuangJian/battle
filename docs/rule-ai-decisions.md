@@ -491,3 +491,37 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 **验收**：x222 尾 2500 面板 `tmp/last2500-final`：窗口拾取率 **75.19% → 76.17%**（拾取-库存 601/789；原始 83.52%），同窗口人类 85.94%（825/960，其库存 56）；规则胜 **203 → 205**。满池 2100 局 `--seed0 43895720`：**1867/2100**（基线 `tmp/rule-hard-pickpkg2.jsonl` 1866；WL 10 / LW 9，胜负翻转在噪声带内，无倒退；`tmp/rule-hard-pickfinal.jsonl`）。回放面板 `reports/replays` 导出 14 条 worse。
 **被否决/回退**：`safeStep` 对已有在飞弹一律等弹不后撤（wait）：面板胜 204 / 拾 651，且 g189 由 3 拾取+胜变为 0 拾取+负（−7 拾取、−1 胜）；仅对 freeze 目标启用等弹仍为 204/653 且 g189 崩塌；已整体回退。另：`goal-pickup` 低/中价值宽半径对 `star/tank` 等提升有限，剩余主要差距是掉落供给 RNG（规则 789 drops vs 人类 960）与长距离 PICKUP 被评测 harness 150 拍切 token 后的执行损耗。
 **回归**：`rule-ai-pickup-radius.test.ts`（3）、`rule-ai-pickup-latch.test.ts`（4，含终局 prev/priority1）、`rule-ai-freeze-pickup-route.test.ts`（3）、`rule-ai-drive-contracts.test.ts` idx72 契约更新、`goal-threat-step` 既有；相关 54 条全绿。限制：未运行浏览器/未看 UI；未 commit/push。
+
+
+### 满池命尽局三类问题接手修复（2026-12-24，未 commit）
+
+**背景**：上一版 v1 `tmp/rule-hard-lives-v1.jsonl` **1852/2100**（基线 `tmp/rule-hard-pickfinal.jsonl` 1867），翻转 166 负 / 151 胜（net −15）。按 317 翻转局重跑 + 满池消融逐条定位 v1 的逻辑问题：
+1. **问题1（入口门/移动脱离）**：入口门放在 `firingCommit` 返回之前，射击提交拍也会被改向；且不分敌车是否即将开火，冷线也绕路；移动多火线强制脱离在满池单独 1861（−6，受击 1889→1891）无收益。入口门单独满池 1867（净 0）。
+2. **问题2（背/侧对火线）**：v1 三处改动满池全部为负：rule4 仅面朝才对枪对齐（I2A）单独满池 **1819（−48，受击 1889→1930）**；`wrongFacingCover` 无站定限制绕过 firingCommit；枪口豁免加面朝/守家门。对枪对齐与单非 power 豁免本身在满池是正收益，不能一刀切取消。
+3. **问题3（snap 飞弹门）**：snap 模拟单独满池 **1869（+2，受击 1889→1770）**，正向，保留。
+
+**最终改动**：`predict/threat.ts` + `survival/evade.ts`
+- 问题3：`existingBulletWouldHitStep` 传 `snapPerp=true`，已有敌弹按引擎垂直轴 snap 外推落点。
+- 问题1：入口门移到 `firingCommit` 之后；只在非 DEFEND HUNT 移动且目标格会切入 **≥2 辆 24 拍内即将开火**敌车覆盖时改道（`stepEntersMultiLaneHot`），冷线不绕路；删除移动中多火线强制脱离。
+- 问题2：只保留窄保命例外：非 DEFEND 站定、背/侧对唯一敌车火线、`hp<=100`（再中一发即死）、原地会被已有在飞弹命中时，不被 firingCommit 提前返回压掉躲弹；不改对枪对齐与枪口豁免。
+
+**满池结果（2100 局，`--seed0 43895720`，`tmp/full-final.jsonl`）**：**1867/2100**（与基线持平，较 v1 +15；翻转 61 负 / 61 胜）。受击 1889→**1737**（−152）、玩家伤害 650812→619754、命尽负局（lives0）54→**44**（−10）、baseDead 178→188（+10）、gameover 233→232。消融否决：snap+无热入口 1866、hot32 1866（小翻转集 union3 显示 +7 但满池 −1，不按小集选参）、snap+entry+i2a 1842、snap+entry+i2b（广版）1864、move 1861、i2a 1819。
+
+**回归/门禁**：`tests/nn/rule-ai-lives-fixes.test.ts` 3 条通过（问题1 热窗口、问题2 残血+在飞弹+侧对 firingCommit、问题3 snap）；`bun run check` 3701 pass / 9 skip / 0 fail；`bun run build` 绿；未 commit / 未 push。工作区并行改动（ControlCenter.ts/main.css 等）未触碰。
+
+### 前 800 拍受击三处规则逻辑修复（含砖像素切出 + 不朝弹心回退 + 站定对消，2026-12-24，未 commit）
+
+**口径与干净基线锚点**：`classic35` hard、lives 3、level 0、max_ticks 36000，games 2100、`seed0=43895720`（stageId=2000+id%35）。满池干净基线 `tmp/earlyfix/base-clean.jsonl`：**1867** 胜、`gameover` 232、`max_ticks` 1、全程受击 **1737**、承伤 **619754**、命尽 `lives<=0` **44**、拆家 `baseAlive=0` **188**。前 800 拍基线 `tmp/earlyfix/clean-base-ec.jsonl`：受击 **1421**、死亡 **105**、承伤 **128232**、有受击局 **937**（`s.tick<=800` 的 `player_hit`）。注意旧 `tmp/earlyfix/base-ec.jsonl`（1422）是 Arm 3 代码残留期产物，**不是基线**；JSONL 的 `baseAlive` 是数值 0/1，判拆家须用 `!r.baseAlive`。
+
+**归因结论**：基线前 800 拍 1421 次受击中 **1390（97.8%）在敌弹开火时玩家已在弹带内**，92% 从进带到受击从未离开；1118 个可追踪样本中 887 个横向净位移 `<2px`，**0 个**曾达到 `|off|>=19px` 后再被拉回（大量峰值卡在 `off≈16–17`，差 1–2px 清出弹带）。主因不是「振荡后回带」，而是**进带后长期横移几乎为零或沿弹轴平行移动**。`stayHit` 且 `evDir=null` 的高频门因：16px `stepStatus` 判砖/障碍挡掉横移、`turnWillCommit`/`firingCommit`/`closeAligned` 早退，以及 `noInward` 前 `offAxisStep` 回退朝弹心侧找补。
+
+**保留的三处最小修复**（`pixelStepBlocked`、`blocksTank` 既有契约不动）：
+1. **含砖像素可走判定 `pixelMoveBlocked`**（`core/grid.ts` 纯新增导出，砖也挡车、带 `snapPerp`）：`survival/evade.ts` 在飞弹横移 `canStep` 与 `core/bullet-intercept.ts::lateralEscapeFeasible` 改用 `!pixelMoveBlocked(..., px)` + `turnWillCommit`（后者 `px=max(2, speed)`），不再用 16px `stepStatus` 整格探测。**契约边界**：`pixelStepBlocked` 走 `blocksTank`（只挡 steel/base/无船 water，故意不含砖供砖后微调），躲避切出弹带必须用含砖的 `pixelMoveBlocked`，否则会把车开向砖墙原地不动。
+2. **不朝弹心回退 `noInward`**（`predict/threat.ts::evadeDir` 可选参数，**缺省 false**，保留 `goal-evade.test.ts` ② 底层 `offAxisStep` 回退旧契约）：`evade.ts` 在飞弹躲避传 `noInward: true`——远离弹心侧不可走即返回 `null`，不回退横穿弹心方向；`readyMuzzleDir` 仍走旧回退。
+3. **站定对消窄接管**（`exec/controller.ts::applyPlayerBulletIntercept`）：`committedMoveDir === null` 时，仅当原地会被已有在飞弹命中（`existingBulletWouldHitStay`）且 `fireReady` 与 `turnWillCommit(plan.faceDir)` 均成立才继续对消流程（后段 `perpA/perpB` 不抢方向盘与 `stayHit` 门不变），不再一刀切 `return false`。
+
+**验收（满池 2100 + 前 800 拍）**：前 800 拍受击 **1421→1346**（−75，−5.3%）、死亡 **105→94**（−11）、承伤 **128232→121904**、有受击局 **937→904**（改善 93 / 恶化 36 / 不变 1971）；满池胜率 **1867→1868**（W→L 84 / L→W 85，McNemar 精确双侧 p=1.0），`gameover` **232→232**，`max_ticks` 1→0，全程受击 **1737→1644**（−93）、全程承伤 **619754→589064**（−5.0%）。失败结构：命尽 **44→38**（−6）、拆家 **188→194**（+6），两者抵消使 `gameover` 总数持平。读数文件：`tmp/earlyfix/{full-pixM.jsonl,pixM-ec.jsonl}`。
+
+**被满池否决的方向（机制教训，勿重试广豁免）**：去 `turnWillCommit`、放宽 `minTicks`/`needTicks` 一刀切（`b2` 单臂满池 1834，拆家 188→226）、取消或放宽 `closeAligned`/`firingCommit` 豁免（Arm 3 满池 1859；`combo-a` 1828、拆家 246；`combo-b` 1824、拆家 251）、砖盲 `pixelStepBlocked` 横移（`pixT` 1860、砖盲 `final-cand` 1865）。共性机制：**压低玩家受击/命尽的同时把玩家拉出射击与守家弹线或取消本拍开火**（`refresh` 尾段垂直改向使 `moveDir !== fireAimDir` 令 `firing=false`），推高 `baseDead`。基线失败主渠道是拆家（188）而非命尽（44），凡是显著增加 `baseDead` 的「玩家少挨打」改动均不可收。
+
+**回归/门禁**：`tests/nn/rule-ai-early-hit-fixes.test.ts` 5 条（①–④ 在基线源码上确认红，⑤ 为冷却未好的负向护栏基线即绿，修复后 5 绿）；`bun run check` 退出码 0（3705 pass / 10 skip / 0 fail，typecheck/fmt/check-decisions 全过；其中一次运行曾遇 Bun worker `0xC0000005` 偶发原生崩溃假红，干净重跑全绿）、`bun run build` 绿。未 commit / 未 push；并行 UI 改动未触碰。

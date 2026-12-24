@@ -1453,6 +1453,8 @@ export interface RuleTraceSample {
   player: {
     col: number
     row: number
+    x: number
+    y: number
     dir: Direction
     hp: number
     maxHp: number
@@ -1461,6 +1463,12 @@ export interface RuleTraceSample {
     shieldTimer: number
     moving: boolean
     lives: number
+    prevMoveDir?: Direction
+    lastTurnMs?: number
+    vx?: number
+    vy?: number
+    actionDir?: Direction | null
+    actionFire?: boolean
   } | null
   baseHp: number
   baseAlive: boolean
@@ -1471,9 +1479,15 @@ export interface RuleTraceSample {
     kind: string
     col: number
     row: number
+    x: number
+    y: number
     dir: Direction
     hp: number
     spawnTimer: number
+    fireTimer?: number
+    aiLevel?: string
+    lastFire?: number
+    nextFireInterval?: number
   }>
   powerUps: Array<{ id: number; type: string; col: number; row: number }>
   move: Direction | null
@@ -1488,6 +1502,53 @@ export interface RuleTraceSample {
   pathLen: number
   strategy: string
   events: string[]
+  /** 逐拍在飞弹快照（仅诊断：命中归因/弹道复现用；正常评估不分配）。 */
+  bullets: Array<{
+    id: number
+    ownerId: number
+    isPlayer: boolean
+    x: number
+    y: number
+    dir: Direction
+    speed: number
+  }>
+  /** 本拍新开火的弹（事件流快照，含真实炮口出生点）。 */
+  firedBullets: Array<{
+    id: number
+    ownerId: number
+    ownerKind: string
+    isPlayer: boolean
+    x: number
+    y: number
+    dir: Direction
+    speed: number
+  }>
+  /** 本拍玩家被命中事件（含子弹/射手归因）。 */
+  hitEvents: Array<{
+    kind: 'player_hit' | 'player_damage'
+    damage: number
+    bulletId: number
+    bulletOwnerId: number
+  }>
+  /** 本拍 survival 仲裁快照（仅 trace 诊断：endFrame 前抓取）。 */
+  surv?: {
+    draftDir: Direction | null
+    draftMoveSrc: string
+    path0: Direction | null
+    props: Array<{ s: string; trig: boolean; d: Direction | null; r: number }>
+    stance: boolean
+    defend: boolean
+    landing: boolean
+    fire: boolean
+    opfire: boolean
+    turnFire: boolean
+    carve: boolean
+    muzzleCd: number
+    heldDir: Direction | null
+    heldTicks: number
+    stanceFace: number
+    safeHold: number
+  } | null
 }
 
 function ruleTraceGoalBrief(g: GoalTokenLike): string {
@@ -1532,6 +1593,7 @@ export function runRuleTraceOne(opts: {
   lives: number
   level: number
   ruleTrace: (sample: RuleTraceSample) => void
+  onController?: (ctl: GoalController, world: World) => void
 }): EvalResult {
   return runEvalOne(
     0,
@@ -1583,6 +1645,7 @@ export function runRuleTraceOne(opts: {
     0,
     -1,
     opts.ruleTrace,
+    opts.onController ?? null,
   )
 }
 
@@ -1727,6 +1790,8 @@ export function runEvalOne(
   freezePlan = -1,
   /** Rule AI 逐拍 trace 钩子（缺省 null = 零额外工作，旧调用逐字节不变）。 */
   ruleTrace: ((sample: RuleTraceSample) => void) | null = null,
+  /** 仅诊断：ruleCtl 构造后回调（用于包装实例方法抓 tick 内决策快照），不影响轨迹。 */
+  onController: ((ctl: GoalController, world: World) => void) | null = null,
 ): EvalResult {
   const world = new World()
   world.rng.reseed(seed)
@@ -1902,6 +1967,7 @@ export function runEvalOne(
     })
   } else if (isRule) {
     ruleCtl = buildRuleController(world)
+    if (onController !== null) onController(ruleCtl, world)
   }
   // goal 层测试：nn-goal 的转向器（外部目标源 = GOAL_SOURCE env，缺省 'god'）。
   // GOAL_BIAS > 0 ⇒ 1b-posthoc 软偏置（logits += β·align），否则 1a 硬掩码。
@@ -2895,6 +2961,35 @@ export function runEvalOne(
         pathLen: ruleCtl.path.length,
         strategy: ruleCtl.stanceSelector.state.lastStrategy,
         events: [],
+        bullets: [],
+        firedBullets: [],
+        hitEvents: [],
+        surv: null,
+      }
+      const sc = ruleCtl.survivalCtx
+      const st = ruleCtl.survivalState
+      ruleTraceInput.surv = {
+        draftDir: ruleCtl.draftDir,
+        draftMoveSrc: ruleCtl.draftMoveSrc,
+        path0: ruleCtl.path[0] ?? null,
+        props: ruleCtl.survivalProposals.map((p) => ({
+          s: p.source,
+          trig: p.triggered,
+          d: p.dir,
+          r: p.reasonCode ?? 0,
+        })),
+        stance: sc.standingAtGoal,
+        defend: sc.defendPeriod === true,
+        landing: sc.landingDuel === true,
+        fire: sc.firing,
+        opfire: sc.opfireFired,
+        turnFire: sc.turnFireDir !== null,
+        carve: sc.carveCell !== null,
+        muzzleCd: sc.state.muzzleEvadeAt - world.frame,
+        heldDir: st.heldDir,
+        heldTicks: st.heldTicks,
+        stanceFace: ruleCtl.stanceFace,
+        safeHold: ruleCtl.safeEntryHoldRun,
       }
     }
     // 录制须在 endFrame 前（endFrame 会清掉本 tick 的决策态）——与 runner 同采样点。
@@ -2955,6 +3050,35 @@ export function runEvalOne(
     for (let ei = 0; ei < evs.length; ei++) {
       const e = evs[ei]!
       if (ruleTraceEvents) ruleTraceEvents.push(ruleTraceEvent(e))
+      if (ruleTraceInput) {
+        if (e.type === 'bullet_fired') {
+          const b = e.bullet
+          ruleTraceInput.firedBullets.push({
+            id: b.id,
+            ownerId: b.ownerId,
+            ownerKind: b.ownerKind,
+            isPlayer: b.isPlayer,
+            x: b.x,
+            y: b.y,
+            dir: b.dir,
+            speed: b.speed,
+          })
+        } else if (e.type === 'player_hit') {
+          ruleTraceInput.hitEvents.push({
+            kind: 'player_hit',
+            damage: 0,
+            bulletId: e.bulletId ?? -1,
+            bulletOwnerId: e.bulletOwnerId ?? -1,
+          })
+        } else if (e.type === 'player_damage') {
+          ruleTraceInput.hitEvents.push({
+            kind: 'player_damage',
+            damage: e.damage,
+            bulletId: e.bulletId ?? -1,
+            bulletOwnerId: e.bulletOwnerId ?? -1,
+          })
+        }
+      }
       if (e.type === 'tank_destroyed') {
         if (e.by === 'player' && tel.firstKillTick === undefined) tel.firstKillTick = t - 1
         // 命中归因探针：玩家击杀的敌车 id（与 `k:'h'` 配对，算「几发一杀」）。
@@ -3178,6 +3302,8 @@ export function runEvalOne(
         ? {
             col: pCell!.col,
             row: pCell!.row,
+            x: pl.x,
+            y: pl.y,
             dir: pl.dir,
             hp: pl.hp,
             maxHp: pl.maxHp,
@@ -3186,6 +3312,12 @@ export function runEvalOne(
             shieldTimer: pl.shieldTimer ?? 0,
             moving: pl.moving,
             lives: world.lives,
+            prevMoveDir: pl.prevMoveDir,
+            lastTurnMs: pl.lastTurnMs ?? 0,
+            vx: pl.vx,
+            vy: pl.vy,
+            actionDir: pl.lastActionDir ?? null,
+            actionFire: (pl.lastActionFire ?? 0) > 0,
           }
         : null
       ruleTraceInput.frame = world.frame
@@ -3202,9 +3334,15 @@ export function runEvalOne(
           kind: tk.kind,
           col: Math.floor((tk.x + tk.w / 2) / CELL),
           row: Math.floor((tk.y + tk.h / 2) / CELL),
+          x: tk.x,
+          y: tk.y,
           dir: tk.dir,
           hp: tk.hp,
           spawnTimer: tk.spawnTimer,
+          fireTimer: tk.aiState?.fireTimer ?? -1,
+          aiLevel: tk.aiState?.level ?? '',
+          lastFire: tk.lastFire ?? -1,
+          nextFireInterval: tk.nextFireInterval ?? -1,
         })
       }
       ruleTraceInput.enemies = enemies
@@ -3221,6 +3359,21 @@ export function runEvalOne(
       }
       ruleTraceInput.powerUps = pus
       ruleTraceInput.events = ruleTraceEvents ?? []
+      const bl: RuleTraceSample['bullets'] = []
+      for (let i = 0; i < world.bullets.length; i++) {
+        const b = world.bullets[i]!
+        if (!b.alive) continue
+        bl.push({
+          id: b.id,
+          ownerId: b.ownerId,
+          isPlayer: b.isPlayer,
+          x: b.x,
+          y: b.y,
+          dir: b.dir,
+          speed: b.speed,
+        })
+      }
+      ruleTraceInput.bullets = bl
       ruleTrace(ruleTraceInput)
     }
     // 停滞检出（与 export-rl-rollout 同式；上报取整局 max streak）。

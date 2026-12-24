@@ -180,6 +180,37 @@ export function pixelStepBlocked(
   return false
 }
 
+/**
+ * 朝 dir 只挪 `px` 像素时的**物理阻挡**判定：与 `pixelStepBlocked`（只算钢/水/基地硬障碍，
+ * 允许砖后凿路微调）不同，这里把**砖也算阻挡** —— 坦克不先把砖打掉就挪不进砖里。
+ * 供「必须真挪出几像素才能脱离弹带」的躲避/切出物理判定用。
+ */
+export function pixelMoveBlocked(
+  world: World,
+  player: Tank,
+  dir: 'up' | 'down' | 'left' | 'right',
+  px = 2,
+): boolean {
+  const dc = dir === 'left' ? -1 : dir === 'right' ? 1 : 0
+  const dr = dir === 'up' ? -1 : dir === 'down' ? 1 : 0
+  const s = snapPerp(player, dir)
+  const canBoat = (player.boatTimer ?? 0) > 0
+  const nx = s.x + dc * px
+  const ny = s.y + dr * px
+  const c0 = Math.floor(nx / CELL)
+  const c1 = Math.floor((nx + player.w - 1) / CELL)
+  const r0 = Math.floor(ny / CELL)
+  const r1 = Math.floor((ny + player.h - 1) / CELL)
+  for (let r = r0; r <= r1; r++) {
+    for (let c = c0; c <= c1; c++) {
+      if (r < 0 || r >= 26 || c < 0 || c >= 26) return true
+      const tile = world.tileMap.grid[r]![c]!
+      if (tile === 'brick' || blocksTank(tile, canBoat)) return true
+    }
+  }
+  return false
+}
+
 /** 前缘（坦克像素矩形之外、朝 dir 的那一条边）是否有砖。 */
 export function frontIsBrick(
   world: World,

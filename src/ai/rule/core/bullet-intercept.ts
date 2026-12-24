@@ -14,7 +14,7 @@ import type { Bullet, Tank } from '../../../types'
 import type { World } from '../../../game/World'
 import { OPPOSITE } from '../contracts/tuning'
 import { isBaseBoundBullet } from './base-intercept'
-import { stepStatus } from './grid'
+import { pixelMoveBlocked } from './grid'
 import { shotSpawnAtX, shotSpawnAtY } from './shot-model'
 import { turnWillCommit } from '../../../utils/turn-gate'
 
@@ -80,7 +80,7 @@ function lateralEscapeFeasible(world: World, player: Tank, b: Bullet, hitTick: n
   for (let i = 0; i < sides.length; i++) {
     const d = sides[i]!
     if (!turnWillCommit(world, player, d)) continue
-    if (stepStatus(world, player, d) !== 'free') continue
+    if (pixelMoveBlocked(world, player, d, Math.max(2, speed))) continue
     return true
   }
   return false

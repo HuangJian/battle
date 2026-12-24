@@ -802,7 +802,11 @@ export class GoalController extends ControllerDelegates implements InputLike {
     if (this.committedMoveDir === perpA || this.committedMoveDir === perpB) return false
     // 执行器已被「在飞弹门」刹停（本拍无可提交方向）时也不抢：那说明该方向正踩在另一发弹的
     // 步点门上（g3 ①：枪未就绪时保持绕步，别先拧进弹道）。
-    if (this.committedMoveDir === null) return false
+    if (this.committedMoveDir === null) {
+      if (!existingBulletWouldHitStay(this.world, player)) return false
+      if (!fireReady(this.world, player) || !turnWillCommit(this.world, player, plan.faceDir))
+        return false
+    }
     // 对消接管不得绕过「在飞弹门」：原地不会中弹、而朝对消方向迈一步会被命中 ⇒ 不接管。
     // 原地也已中弹时移动无额外风险，放行。
     if (

@@ -5,16 +5,21 @@
 import { BULLET, TICK_MS, type Direction } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
-import { isShielded, stepStatus } from '../core/grid'
+import { isShielded, pixelMoveBlocked, stepStatus, tankCell } from '../core/grid'
 import {
   alignedDuelShotEnemy,
   closeAlignedDuelEnemy,
   duelAlignDir,
+  existingBulletWouldHitStay,
   evadeDir,
+  facingSingleLaneCover,
   multiLaneEscapeDir,
   readyMuzzleDir,
+  singleEnemyLaneCoverTank,
   singleNonPowerLaneCover,
+  stepEntersMultiLaneHot,
 } from '../predict/threat'
+import { pickSafeEntryDir } from '../predict/safe-entry'
 import { bulletAheadRingOrBase } from '../core/seal'
 import { DIR_VECTORS } from '../../../utils/direction'
 import { fireReady } from '../predict/aim'
@@ -23,6 +28,9 @@ import { TURN_HOLD_TICKS } from '../contracts/tuning'
 import { GOAL_HUNT, GOAL_SHOOT } from '../contracts/types'
 import { planPlayerBulletIntercept } from '../core/bullet-intercept'
 import { type BaseMove, type MoveProposal, type SurvivalContext, SURVIVAL_REASON } from './proposal'
+
+/** 入口门只防「即将开火」的敌车：离下一次开火 > 该拍数视为冷线，不绕路。 */
+const HUNT_ENTRY_HOT_TICKS = 24
 
 export function evadeProposal(
   out: MoveProposal,
@@ -83,14 +91,60 @@ export function evadeProposal(
       }
     }
   }
-  if (firingCommit && !isShoot) return
+  // 保命例外（问题 2）：非 DEFEND 站定且背对/侧对唯一敌车火线、残血（≤100，再中一发即死）
+  // 且已有在飞弹会命中原地时，不因「定点射击提交」跳过躲弹。只放开这一种；
+  // 不加面朝门去改对枪对齐/枪口豁免，也不在行进中触发（满池实测那三处都会掉胜率）。
+  if (firingCommit && !isShoot) {
+    const urgentWrongFacing =
+      atStance &&
+      !ctx.defendPeriod &&
+      player.hp <= 100 &&
+      singleEnemyLaneCoverTank(world, player) !== null &&
+      !facingSingleLaneCover(world, player) &&
+      existingBulletWouldHitStay(world, player)
+    if (!urgentWrongFacing) return
+  }
+  // 入口门（问题 1）：非 DEFEND HUNT 本拍该步会切入 ≥2 辆**即将开火**敌车的火线 ⇒
+  // 改走一个不切入热多火线的方向（无备选时维持原路，避免路口活锁）。
+  // 放在 firingCommit 之后：射击提交拍不改向，避免打断开火/路线。
+  if (
+    !ctx.defendPeriod &&
+    !firingCommit &&
+    !freezeFarFromThaw &&
+    ctx.goalType === GOAL_HUNT &&
+    !isShoot &&
+    baseMove.dir !== null
+  ) {
+    const entersHotMulti = (d: Direction): boolean =>
+      stepEntersMultiLaneHot(world, player, d, HUNT_ENTRY_HOT_TICKS)
+    if (entersHotMulti(baseMove.dir)) {
+      const goal = ctx.goalCell ?? tankCell(player)
+      const alt = pickSafeEntryDir(world, player, baseMove.dir, goal, entersHotMulti)
+      if (alt !== null) {
+        out.triggered = true
+        out.dir = alt
+        out.gate = 'force'
+        out.holdTicks = TURN_HOLD_TICKS
+        out.replan = true
+        out.cancelFire = false
+        out.moveSrc = 'dodge'
+        out.reasonCode = SURVIVAL_REASON.EVADE
+        return
+      }
+    }
+  }
   // 守家站定 + 单辆非 power 对齐对枪（s34-t87 t4780 用户口径）：来袭弹躲开会继续飞进
   // 自家环墙/基地 ⇒ 站住与其对枪（冷却赶得及则开枪对消），不横向躲闪。
   if (!isShoot && ctx.defendPeriod && atStance && defendDuelHold(world, player)) return
+  // 在飞弹横移躲避按真实像素步（2px + snap 垂直轴）判可走：只剩几像素就能清出弹带时
+  // 不被 16px 整格 `stepStatus` 误杀；砖本身挡车，仍算物理阻挡。
+  const evadeCanStep = (dir: Direction): boolean =>
+    !pixelMoveBlocked(world, player, dir, 2) && turnWillCommit(world, player, dir)
   let d = evadeDir(world, player, {
     clearancePx: cfg.huntEvadeClearance,
     minTicks: cfg.huntEvadeMinTicks,
-    canStep,
+    canStep: evadeCanStep,
+    noInward: true,
   })
   // g100 0:31（用户口径 2026-12-20）：横向躲避已经来不及（命中前清不出弹丸
   // 命中框）且开火对消也来不及（冷却未就绪 / 朝向转不过去 / 不同弹带）时，不要做

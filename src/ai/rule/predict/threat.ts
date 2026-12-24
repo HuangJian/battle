@@ -194,6 +194,7 @@ function simulatedHit(
   includeNextShot = true,
   iceTrack = false,
   iceDir: Direction | null = null,
+  snapPerp = false,
 ): boolean {
   const speed = player.speed > 0.1 ? player.speed : 1
   const trackHorizon = Math.min(horizon, TRACK_MAX - 1)
@@ -229,8 +230,14 @@ function simulatedHit(
         py = TRACK_Y[ti]!
       } else {
         const moved = Math.min(maxMovePx, t * speed)
+        // 实际引擎在移动轴上先 snap 垂直轴（`SimulationCombat.updateMovement`）：
+        // 转向/移动的落点可能横移 ≤8px 进入已有敌弹路径，不能按旧坐标线性外推。
         px = startX + moveDx * moved
         py = startY + moveDy * moved
+        if (snapPerp) {
+          if (moveDx !== 0 && moveDy === 0) py = Math.round(startY / CELL) * CELL
+          else if (moveDy !== 0 && moveDx === 0) px = Math.round(startX / CELL) * CELL
+        }
       }
       if (bulletOverlapsTank(bx, by, px, py, player.w, player.h)) return true
     }
@@ -363,6 +370,7 @@ export function existingBulletWouldHitStep(
     false,
     ice,
     ice ? dir : null,
+    true,
   )
 }
 
@@ -1054,6 +1062,145 @@ export function singleNonPowerLaneCoverTank(
  * 已进入 ≥2 个炮口覆盖时，找能**降低覆盖数**的横向脱离方向（垂直于炮口轴线）。
  * 规则 5：同一行/列多个炮口朝向玩家 ⇒ 尽快横向离开，不继续沿轴线站着。
  */
+/** 只被一辆敌车炮口覆盖时返回那辆车（任意 kind；不含直击基地的裸奔弹道）；0 或 ≥2 辆返回 null。 */
+export function singleEnemyLaneCoverTank(
+  world: World,
+  player: Tank,
+  maxCells = THREAT_LANE_MAX_CELLS,
+): Tank | null {
+  let cover: Tank | null = null
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const e = tanks[i]!
+    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+    if (laneAhead(world, e) === 'base') continue
+    if (!enemyLaneCoversBox(world, e, player.x, player.y, player.w, player.h, maxCells)) continue
+    if (cover) return null
+    cover = e
+  }
+  return cover
+}
+
+/**
+ * 玩家是否正**面朝**唯一覆盖自己的敌车（同轴、横向误差 < 半格、朝向指向敌车）。
+ * 背对/侧对/错身时为 false：此时「站定对枪 / 对齐对枪」不成立，应脱离开火轴线。
+ */
+export function facingSingleLaneCover(
+  world: World,
+  player: Tank,
+  maxCells = THREAT_LANE_MAX_CELLS,
+): boolean {
+  const e = singleEnemyLaneCoverTank(world, player, maxCells)
+  if (!e) return false
+  const ev = DIR_VECTORS[e.dir]
+  const pv = DIR_VECTORS[player.dir]
+  const vertical = ev.dx === 0
+  const pcx = player.x + player.w / 2
+  const pcy = player.y + player.h / 2
+  const ecx = e.x + e.w / 2
+  const ecy = e.y + e.h / 2
+  if (vertical) {
+    if (pv.dx !== 0) return false
+    if (Math.abs(pcx - ecx) >= CELL / 2) return false
+    return (ecy - pcy) * pv.dy > 0
+  }
+  if (pv.dy !== 0) return false
+  if (Math.abs(pcy - ecy) >= CELL / 2) return false
+  return (ecx - pcx) * pv.dx > 0
+}
+
+/** 本拍沿 dir 移动后（引擎垂直轴 snap）的落点足迹被多少辆敌车炮口覆盖。 */
+export function stepLaneCoverCount(
+  world: World,
+  player: Tank,
+  dir: Direction,
+  maxCells = THREAT_LANE_MAX_CELLS,
+): number {
+  if (!player.alive) return 0
+  const v = DIR_VECTORS[dir]
+  let x = player.x
+  let y = player.y
+  if (v.dx !== 0 && v.dy === 0) y = Math.round(y / CELL) * CELL
+  else if (v.dy !== 0 && v.dx === 0) x = Math.round(x / CELL) * CELL
+  x += v.dx * CELL
+  y += v.dy * CELL
+  if (x < 0 || y < 0 || x + player.w > GRID * CELL || y + player.h > GRID * CELL) return 0
+  return laneCoverCountOnBox(world, x, y, player.w, player.h, maxCells)
+}
+
+/**
+ * 本拍沿 dir 移动是否会从「<2 条火线覆盖」切入「≥2 条敌车炮口火线覆盖」的格
+ * （按引擎垂直轴 snap 后的落点足迹判定）。用于非 DEFEND 移动 HUNT 的入口门。
+ */
+export function stepEntersMultiLane(
+  world: World,
+  player: Tank,
+  dir: Direction,
+  maxCells = THREAT_LANE_MAX_CELLS,
+): boolean {
+  if (!player.alive) return false
+  if (laneCoverCountOnBox(world, player.x, player.y, player.w, player.h, maxCells) >= 2)
+    return false
+  return stepLaneCoverCount(world, player, dir, maxCells) >= 2
+}
+
+/** 仅统计即将开火（≤readyTicks）的敌车炮口覆盖数。 */
+function laneCoverCountOnBoxHot(
+  world: World,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  readyTicks: number,
+  maxCells: number,
+): number {
+  let n = 0
+  const tanks = world.tanks
+  for (let i = 0; i < tanks.length; i++) {
+    const e = tanks[i]!
+    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+    if (fireReadyInTicks(world, e) > readyTicks) continue
+    if (enemyLaneCoversBox(world, e, x, y, w, h, maxCells)) n += 1
+  }
+  return n
+}
+
+/** 本拍沿 dir 移动后的落点（snap 后）被多少辆即将开火的敌车炮口覆盖。 */
+export function stepLaneCoverCountHot(
+  world: World,
+  player: Tank,
+  dir: Direction,
+  readyTicks = 24,
+  maxCells = THREAT_LANE_MAX_CELLS,
+): number {
+  if (!player.alive) return 0
+  const v = DIR_VECTORS[dir]
+  let x = player.x
+  let y = player.y
+  if (v.dx !== 0 && v.dy === 0) y = Math.round(y / CELL) * CELL
+  else if (v.dy !== 0 && v.dx === 0) x = Math.round(x / CELL) * CELL
+  x += v.dx * CELL
+  y += v.dy * CELL
+  if (x < 0 || y < 0 || x + player.w > GRID * CELL || y + player.h > GRID * CELL) return 0
+  return laneCoverCountOnBoxHot(world, x, y, player.w, player.h, readyTicks, maxCells)
+}
+
+/** 本拍沿 dir 移动是否会切入 ≥2 辆**即将开火**敌车的炮口火线覆盖。 */
+export function stepEntersMultiLaneHot(
+  world: World,
+  player: Tank,
+  dir: Direction,
+  readyTicks = 24,
+  maxCells = THREAT_LANE_MAX_CELLS,
+): boolean {
+  if (!player.alive) return false
+  if (
+    laneCoverCountOnBoxHot(world, player.x, player.y, player.w, player.h, readyTicks, maxCells) >= 2
+  )
+    return false
+  return stepLaneCoverCountHot(world, player, dir, readyTicks, maxCells) >= 2
+}
+
 export function multiLaneEscapeDir(
   world: World,
   player: Tank,
@@ -1182,6 +1329,8 @@ export function evadeDir(
     minTicks?: number
     /** 只关心这么远以内的弹（格）。 */
     maxCells?: number
+    /** 为 true 时远离弹心侧不可走即返回 null，不回退朝弹心方向横穿。 */
+    noInward?: boolean
     /** 候选方向过滤（引擎这一拍真的会执行吗）；缺省全许可。 */
     canStep?: (dir: Direction) => boolean
     /**
@@ -1219,7 +1368,7 @@ export function evadeDir(
     if (arrival < minTicks || arrival >= bestArrival) continue
     // 弹道先撞墙 ⇒ 这发到不了我这里，不用躲。
     if (axisBlocked(world, bcx, bcy, vertical ? 0 : v.dx, vertical ? v.dy : 0, fwd)) continue
-    const pick = offAxisStep(vertical, off, canStep, opts?.score)
+    const pick = offAxisStep(vertical, off, canStep, opts?.score, opts?.noInward)
     if (!pick) continue
     bestDir = pick
     bestArrival = arrival
@@ -1325,6 +1474,7 @@ function offAxisStep(
   off: number,
   canStep: ((dir: Direction) => boolean) | undefined,
   score: ((dir: Direction) => number) | undefined,
+  noInward = false,
 ): Direction | null {
   const first: Direction = vertical ? (off > 0 ? 'right' : 'left') : off > 0 ? 'down' : 'up'
   const second: Direction = vertical ? (off > 0 ? 'left' : 'right') : off > 0 ? 'up' : 'down'
@@ -1336,7 +1486,7 @@ function offAxisStep(
     return s2 > s1 ? second : first
   }
   if (firstOk) return first
-  if (secondOk) return second
+  if (!noInward && secondOk) return second
   return null
 }
 
