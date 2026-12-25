@@ -811,3 +811,17 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
   - 最终「刚起步 ≤2 拍 + 垂直转弯」：**1855/2100（净 0，WL107/LW107；`tmp/rule-hard-s20-fresh.jsonl`）**；id=439 由 `gameover@1808 k3 lives3` → `stage_clear@6357 k20 lives3 baseAlive=true damage=172 powerUps=7`，`tmp/trace-s20-fresh.jsonl` 同读数。
 - **回归**：`tests/nn/rule-ai-s20-base-fixes.test.ts` 3 条（改前 HEAD 工作树 2 fail/1 pass 复现，修复后 3/3 绿）；覆盖冷却已过刚起步垂直转弯放行、相反/已连续行走/冷却中仍锁、`turnDefer=false` 旧契约、t1264 Bastion 几何（清砖表 + 残留 `heldDir=right/heldTicks=2`）下目标为 HUNT #2 且立即下底拦截。`bun run check` = 3781 pass / 9 skip / 0 fail；`bun run build` 绿。
 - **提交**：改动仅 `src/ai/rule/survival/survival.ts` + `tests/nn/rule-ai-s20-base-fixes.test.ts` + 本文档条目；已提交，未 push。
+
+
+### 2026-12-25 hard-s28-base-l4-t38 回放两问题修复（未提交）
+
+- **录像**：`reports/replays/hard-s28-base-l4-t38-seed43895779.replay`（stageIndex=27 / stageId=2027 Thicket / seed=43895779 / 满池 id=2092）；`verify-replay` = `OK`、`hash=ok`，改前 `gameover@2287 kills=4 lives=4 baseAlive=false damage=200`（`tmp/trace-s28-before.jsonl`）。
+- **问题1（t1787）根因**：默认 `pickupValueBonus=0` 走 `nearestPickup`，DEFEND 期仍选中半径内低价值 `repair@3,23`（p0），而 `canonicalRank(PICKUP) < canonicalRank(HUNT)` 把拾取排到 defend/southStrike HUNT 之前；东侧 `southStrikeThreat` 南下时 player 向西捡 repair，最终基地被拆。
+- **问题2（t1832）根因**：目标层 tier 虽规定 `defend > south_lane`，但 `target-priority.ts` 的 `southmost` 等排序后特例可把非 defend 的南下车插到队首，压过真 defend 候选，player 在底行西部左右摇摆。
+- **修复**：
+  - `goal-planner.ts`：新增零分配 `southStrikeGuardActive`（任意存活敌方 `southStrikeThreat`）；若选中的拾取属于中低价值（`isMediumOrLowValuePickup`，repair/star 等），将 `pickup.priority` 降为 `-1`（排在 HUNT 之后，仍可顺路/清敌后执行）；高价值 freeze/bomb/fence/emp 保持原口径。
+  - `target-priority.ts`：`rankTargets` 末尾加护栏——队首为非 defend（且非 base_now）的 `southStrikeThreat` 时，把第一个真 defend 候选（`tier==='defend'` 且 `threatensBase || spawnTimer>0`）提到队首；g165 夹具里非威胁横向路过 defend 不触发（保留其多南下车最南端优先契约）。
+- **行为证据**：新 trace `tmp/trace-s28-cand7.jsonl`：t1787 为高价值 fence（`t3:5,23:p1`，允许）后 t1795 切回 `t8:id2:p0:D` 回防；t1832 active `t8:id2:p0:D`、goalCell `{20,24}` 向右推进，不再左右摇摆；终局 `stage_clear@6362 kills=20/20 lives=2 baseAlive=true damage=400 powerUps=3`。
+- **调优/对照臂**：cand1/cand2（仅拾取降级）单局 `gameover@5864 k16 lives1`；全量 `tier==='defend'` 提权 cand3/cand4 单局 `stage_clear@6361` 但 g165 测试 1 红（非威胁横向 defend 被提权）；仅 `threatensBase` 门 cand5 `gameover@5864`；最终 `threatensBase || spawnTimer>0` `stage_clear@6362` 且 g165 绿。
+- **满池 2100 AOT**（`--seed0 43895720`，`tmp/rule-hard-s28.jsonl` vs 基线 `tmp/rule-hard-s20-fresh.jsonl`）：**1855/2100（净 0，WL 111 / LW 111，WW 1744 / LL 134）**；`gameover` 245→245、kills 39,868→39,936（+68）、`playerDamageTaken` 529,348→529,200（−148）；id=2092 由 `gameover@2287 k4` 转为 `stage_clear@6362 k20`。
+- **测试/门禁**：新增 `tests/nn/rule-ai-s28-base-fixes.test.ts` 4 条（HEAD worktree 3 fail / 1 pass 高价值 fence 正例对照；修复后 4/4 绿）；g165 8 条绿；`bun run check` **3785 pass / 9 skip / 0 fail**（3794 tests / 425 files）；`bun run build` 绿；`bun fmt` 过；未 commit/push。

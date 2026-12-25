@@ -60,6 +60,7 @@ import {
   southQuickColumnEnemy,
   southReturnWorthy,
   southRowsToBottom,
+  southStrikeThreat,
   southUrgentStrikeTarget,
 } from './south-lane'
 import { dBaseOf, northLaneClear, northLaneKind } from '../core/goal-geom'
@@ -990,6 +991,18 @@ function inferGoalsInner(
   // 已凿穿（环墙顶砖可能仍在）同样算，普通砖墙未凿穿的预防性 DEFEND 不在此列。
   const midLaneGuardActive =
     findDirectBaseLaneThreat(world) !== null || findMidLaneBreachThreat(world) !== null
+  // 用户口径 2026-12-25（hard-s28）：场上有 southStrikeThreat 时，中低价值拾取不得压过 HUNT；
+  // 仅降为 priority=-1（HUNT 之后仍可顺路/清敌后执行），不改高价值拾取与无南下车局。
+  let southStrikeGuardActive = false
+  if (player) {
+    for (let i = 0; i < tanks.length; i++) {
+      const t = tanks[i]!
+      if (t.alive && t.allegiance === 'enemy' && southStrikeThreat(world, t)) {
+        southStrikeGuardActive = true
+        break
+      }
+    }
+  }
   // `pickupRadius: 0` = 战斗期拾取全关：所有分支（近半径 / 高价值 / 顺路）都不进候选。
   // 旧实现只把 `near` / `far` 置 0，`highRadius` 在基地不安静时仍回退到 `pickupFirstRadius`，
   // 于是 `pickupValueBonus > 0` 时「关闭拾取」的 A/B 仍会返回 PICKUP。
@@ -1236,6 +1249,8 @@ function inferGoalsInner(
       // （hard-s08 问题3：t2060 repair@9,3 把玩家从中路 #162 面前拉向西边，基地随后被 #162 拆毁）。
       target = null
     }
+    const southStrikeDemote =
+      target !== null && southStrikeGuardActive && isMediumOrLowValuePickup(target.type)
     if (target) {
       pickup = { type: GOAL_PICKUP, targetKind: 1, cell: target.cell, slot: 0 }
       if (freezeOverride) {
@@ -1264,6 +1279,7 @@ function inferGoalsInner(
       // 直击位敌车在场时，未获 priority=1 提权的拾取（priority=0）会因 canonicalRank(PICKUP) <
       // canonicalRank(HUNT) 排到 defend HUNT 之前当主槽执行；显式压到 HUNT 之后（-1）。
       if (midLaneGuardActive && pickup.priority === undefined) pickup.priority = -1
+      if (southStrikeDemote) pickup.priority = -1
     }
   }
   // 残血不贴脸：先退到「能打到威胁的基地侧格」，下一份目标集会自然回到 HUNT。

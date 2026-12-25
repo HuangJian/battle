@@ -444,5 +444,26 @@ export function rankTargets(
       }
     }
   }
+  // 用户口径 2026-12-25（hard-s28）：defend 目标优先级高于 southStrikeThreat；
+  // R1/nearLead/southmost 等特例不得把非 defend 的南下车顶到真 defend 目标之前。
+  if (
+    out.length > 1 &&
+    out[0]!.tier !== 'defend' &&
+    out[0]!.tier !== 'base_now' &&
+    !out[0]!.defend &&
+    southStrikeThreat(world, out[0]!.tank)
+  ) {
+    for (let i = 1; i < out.length; i++) {
+      // 真 defend 目标（威胁基地，或仍在出生闪烁、已被 defendThreats 计入 DEFEND 队列）
+      // 不得被非 defend 南下车压住；g165 夹具里的非威胁横向路过 defend 不算
+      // （其意图是「多辆南下车最南端优先」，不能反过来让路过车压过最南端 ST）。
+      const cand = out[i]!
+      if (cand.tier === 'defend' && (cand.threatensBase || (cand.tank.spawnTimer ?? 0) > 0)) {
+        const [def] = out.splice(i, 1)
+        out.unshift(def!)
+        break
+      }
+    }
+  }
   return out.length
 }
