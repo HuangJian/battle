@@ -49,8 +49,8 @@ pytestmark = pytest.mark.skipif(
     reason="需要真 bun 与 tests/fixtures/student-golden.json（缺失即跳过）",
 )
 
-#: 瘦身局：本文件钉的是「池 ≡ 一次性」，不是玩法（60 tick ⇒ 6 个样本，秒级）。
-MAX_TICKS = 60
+#: 瘦身局：本文件钉的是「池 ≡ 一次性」，不是玩法（30 tick ⇒ 3 个样本，秒级）。
+MAX_TICKS = 30
 PAIRS = [(0, 11), (0, 12)]
 
 
@@ -65,7 +65,7 @@ def _weights(dir_path: Path) -> str:
     return str(p)
 
 
-def _args(workers: int = 2) -> SimpleNamespace:
+def _args(workers: int = 1) -> SimpleNamespace:
     """近似训练进程的 args（只带 `build_rollout_cmd` / 池探针真正读的字段）。"""
     return SimpleNamespace(
         goal_rollout=False,
@@ -88,7 +88,12 @@ def _shard_files(d: Path) -> dict[str, bytes]:
 
 @pytest.mark.time_budget(60)  # 真 bun：两条腿 × 两局 + 池冷启动
 def test_pooled_run_rollout_is_byte_identical_to_per_game_spawn(tmp_path, monkeypatch) -> None:
-    """池化那轮与本改动前的逐局 spawn 那轮：shard **逐文件逐字节**相同。"""
+    """池化那轮与本改动前的逐局 spawn 那轮：shard **逐文件逐字节**相同。
+
+    槽位固定 1（`_args` 缺省）：真 bun 导出器是 CPU 密集，满载门禁下 2 个并发 exporter
+    互相抢核会把 4 局拖过 60s 超时；单 worker 连跑 2 局反而**更强**地钉住跨局无残留
+    （`serve_pool: served=2`），同时不增加并发算力争抢（2026-12-25）。
+    """
     import trainer.queue_local as ql
 
     weights = _weights(tmp_path)

@@ -25,14 +25,25 @@ import os
 from common.paths import REPO_ROOT
 
 
-def compute_code_hash() -> str:
-    entries = _collect_code_hash_files()
-    entries.sort(key=lambda e: e[0])
+def compute_code_hash_from_entries(entries: list[tuple[str, bytes]]) -> str:
+    """按 codeHash 配方算一组 `(relPath, content)`；排序在内部完成。"""
+    ordered = sorted(entries, key=lambda e: e[0])
     h = hashlib.sha256()
-    for rel, content in entries:
+    for rel, content in ordered:
         h.update(rel.encode())
         h.update(hashlib.sha256(content).digest())
     return h.hexdigest()
+
+
+def compute_code_hash(
+    repo_root: str | os.PathLike[str] | None = None,
+    manifest_path: str | os.PathLike[str] | None = None,
+) -> str:
+    """工作区 codeHash。缺省 = `REPO_ROOT` + `CODE_HASH_MANIFEST`（旧行为逐字节不变）。
+
+    `repo_root` 供 dev 快照在**解包后的临时根**上重算；`manifest_path` 仅测试/fixture 用。
+    """
+    return compute_code_hash_from_entries(_collect_code_hash_files(repo_root, manifest_path))
 
 
 CODE_HASH_MANIFEST = os.path.join(REPO_ROOT, "sampler", "codehash-files.txt")
@@ -54,7 +65,10 @@ def _skip_codehash_file(name: str) -> bool:
     )
 
 
-def _collect_code_hash_files() -> list[tuple[str, bytes]]:
+def _collect_code_hash_files(
+    repo_root: str | os.PathLike[str] | None = None,
+    manifest_path: str | os.PathLike[str] | None = None,
+) -> list[tuple[str, bytes]]:
     """按 SSOT 清单 codehash-files.txt 展开 codeHash 文件集（与 sampler-agent.ts 同源）。
 
     清单每行一个条目：'#' 注释 / 空行忽略；以 '/' 结尾 = 目录（递归纳入其下所有
@@ -62,30 +76,40 @@ def _collect_code_hash_files() -> list[tuple[str, bytes]]:
     不存在则跳过，单文件条目不过滤）。两侧读同一清单、按同一规则展开，杜绝单侧
     硬编码漂移（2026-09-01 事故教训）。
     """
+    root = os.fspath(repo_root) if repo_root is not None else REPO_ROOT
+    manifest = (
+        os.fspath(manifest_path)
+        if manifest_path is not None
+        else (
+            CODE_HASH_MANIFEST
+            if repo_root is None
+            else os.path.join(root, "sampler", "codehash-files.txt")
+        )
+    )
     out: list[tuple[str, bytes]] = []
     try:
-        with open(CODE_HASH_MANIFEST, encoding="utf-8") as f:
+        with open(manifest, encoding="utf-8") as f:
             specs = [ln.strip() for ln in f if ln.strip() and not ln.lstrip().startswith("#")]
     except OSError:
         return out
     for spec in specs:
         spec = spec.replace("\\", "/")
         if spec.endswith("/"):
-            root = os.path.join(REPO_ROOT, *spec.rstrip("/").split("/"))
-            for dirpath, dirnames, files in os.walk(root):
+            target = os.path.join(root, *spec.rstrip("/").split("/"))
+            for dirpath, dirnames, files in os.walk(target):
                 # F3：跳过隐藏/缓存目录（剪枝不递归），再按文件规则过滤。
                 dirnames[:] = [d for d in dirnames if not _skip_codehash_dir(d)]
                 for name in files:
                     if _skip_codehash_file(name):
                         continue
                     p = os.path.join(dirpath, name)
-                    rel = os.path.relpath(p, REPO_ROOT).replace("\\", "/")
+                    rel = os.path.relpath(p, root).replace("\\", "/")
                     with open(p, "rb") as f:
                         out.append((rel, f.read()))
         else:
-            p = os.path.join(REPO_ROOT, *spec.split("/"))
+            p = os.path.join(root, *spec.split("/"))
             if os.path.isfile(p):
-                rel = os.path.relpath(p, REPO_ROOT).replace("\\", "/")
+                rel = os.path.relpath(p, root).replace("\\", "/")
                 with open(p, "rb") as f:
                     out.append((rel, f.read()))
     return out

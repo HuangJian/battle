@@ -71,7 +71,15 @@ export function selfNodeSpec(cfg: RlConfig): ProcSpec {
     key: 'selfNode',
     name: 'self-node',
     course: '',
-    cmd: [process.execPath, 'run', SELF_NODE_ENTRY, '--port', String(cfg.rl.agent_port)],
+    // 本机可信：显式开启 dev 代码快照（远端节点仍由运维在 runbook 里自行加 `--dev-code`）。
+    cmd: [
+      process.execPath,
+      'run',
+      SELF_NODE_ENTRY,
+      '--port',
+      String(cfg.rl.agent_port),
+      '--dev-code',
+    ],
     // 入口是仓库相对路径（bun run sampler/sampler-agent.ts）—— cwd 必须钉死
     // REPO_ROOT，否则控制台以 dashboard/ 为 cwd 启动时 bun 解析不到入口，直接
     // Module not found 退出（2026-09-14）。

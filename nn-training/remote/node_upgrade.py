@@ -103,6 +103,24 @@ def is_self_node(url: str, node_id: str = "") -> bool:
     return _is_self_node(url, node_id)
 
 
+def agent_code_is_stale(
+    ping: dict | None, *, agent_version: str = "", agent_code_hash: str = ""
+) -> bool:
+    """节点 agent 本体是否 stale（缺参考 ⇒ 保守判 stale，仍允许重启）。
+
+    `codeHash` 是**当前执行代码**（dev 快照下会变），`agentCodeHash` 是 agent 启动时的
+    代码身份，`agentVersion` 是 git 短 hash。dev sync 活跃时，`codeHash` 不符只说明 exporter
+    旧，可由 `/v1/code` 下一轮重推；只有 agent 本体也变了才值得重启。
+    """
+    if not isinstance(ping, dict):
+        return True
+    if not agent_version and not agent_code_hash:
+        return True
+    if agent_version and str(ping.get("agentVersion") or "") != agent_version:
+        return True
+    return bool(agent_code_hash and str(ping.get("agentCodeHash") or "") != agent_code_hash)
+
+
 def request_upgrade(url: str, auth_key: str, branch: str, timeout: float = 20.0) -> bool:
     """远控重启（M8）：POST /v1/restart {pullBranch}。
 
@@ -287,7 +305,7 @@ def request_upgrade_guarded(spec: UpgradeAsk) -> tuple[bool, str]:
 
 @dataclass(frozen=True, kw_only=True)
 class UpgradeScanSpec:
-    """`upgrade_stale_nodes` 的旋钮袋（P0-3：8 参 → 一个对象；死参 `dirty` 随刀删除）。"""
+    """`upgrade_stale_nodes` 的旋钮袋（P0-3：位置参数 → 一个对象；死参 `dirty` 随刀删除）。"""
 
     cfg: dict
     expected_hash: str
@@ -296,6 +314,12 @@ class UpgradeScanSpec:
     restart_timeout: float = 20.0
     max_nodes: int = 16
     cooldown_sec: float | None = None
+    #: dev 快照活跃：exporter stale 只靠 `/v1/code` 重推，不重启；agent 本体 stale 仍重启。
+    dev_code_sync: bool = False
+    #: agent 本体参考（self ping 的 agentVersion / agentCodeHash）。空 = 无参考，保守重启。
+    agent_version: str = ""
+    agent_code_hash: str = ""
+
 
 def upgrade_stale_nodes(spec: UpgradeScanSpec) -> list[dict]:
     """主动升级扫描：ping 每个 enabled 节点，codeHash ≠ expected（stale）→
@@ -320,6 +344,13 @@ def upgrade_stale_nodes(spec: UpgradeScanSpec) -> list[dict]:
         ping_hash = str(ping.get("codeHash"))
         if ping_hash == expected_hash:
             out.append({"id": nid, "upgraded": False, "reason": "current"})
+            continue
+        if spec.dev_code_sync and not agent_code_is_stale(
+            ping,
+            agent_version=spec.agent_version,
+            agent_code_hash=spec.agent_code_hash,
+        ):
+            out.append({"id": nid, "upgraded": False, "reason": "dev-code"})
             continue
         ok, reason = request_upgrade_guarded(
             UpgradeAsk(

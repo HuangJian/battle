@@ -16,7 +16,7 @@ import type { Admission } from '../admission-queue'
 import { REPO_ROOT } from '../codehash-files'
 import { OUTPUT_LINE_EVERY_MS, formatOutputLine } from '../output-window'
 import { persistModeFor, type PersistAttempt } from '../persist-pool'
-import type { RolloutRunner } from '../rollout-runner'
+import type { LaunchPlan, RolloutRunner } from '../rollout-runner'
 import { WORK_DIR } from './paths'
 import type { PersistRuntime, PoolWorker } from './persist-runtime'
 import { serveResult } from './result-cache'
@@ -37,6 +37,23 @@ export interface TaskRunOptions {
   startedAtMs?: number
 }
 
+/**
+ * 选择一次性 spawn 的入口（§6.3）：dev 快照只有 TS 源码，node 预打包产物始终
+ * 来自 REPO_ROOT。任务 cwd 已切到快照，若还走 node 打包产物就会「报新 codeHash、
+ * 跑旧代码」——因此自定义根强制 bun 臂；repo 根保持既有引擎选择。
+ */
+export function launchPlanFor(
+  runner: Pick<RolloutRunner, 'launch'>,
+  entryTs: string,
+  args: string[],
+  activeRoot: string,
+  repoRoot: string,
+): LaunchPlan {
+  if (path.resolve(activeRoot) !== path.resolve(repoRoot))
+    return { cmd: process.execPath, argv: args, engine: 'bun' }
+  return runner.launch(entryTs, args)
+}
+
 /** 任务执行的全部依赖（入口单点构造；测试可注入假 runtime/persist）。 */
 export interface TaskRunnerDeps {
   runtime: AgentRuntime
@@ -53,10 +70,16 @@ export interface TaskRunnerDeps {
   workDir?: string
   /** 测试注入仓库根；生产缺省 `REPO_ROOT`。 */
   repoRoot?: string
+  /** 当前 activeCode 根（dev 快照）；缺省用 repoRoot。 */
+  codeRoot?: () => string
 }
 
 /** 工厂补完默认值后的内部依赖（runGame 不再处理 undefined）。 */
-type ResolvedTaskRunnerDeps = TaskRunnerDeps & { workDir: string; repoRoot: string }
+type ResolvedTaskRunnerDeps = TaskRunnerDeps & {
+  workDir: string
+  repoRoot: string
+  codeRoot: () => string
+}
 
 export interface TaskRunner {
   runGame(req: TaskRequest, opts?: TaskRunOptions): Promise<Buffer>
@@ -378,7 +401,10 @@ async function runGame(
                 ? 'export-option-low-rollout'
                 : 'export-rl-rollout'
     const runner = deps.runner()
-    const nodeLabel = `${runner.engine}-${process.pid}`
+    const activeRoot = deps.codeRoot()
+    const launchEngine =
+      path.resolve(activeRoot) === path.resolve(deps.repoRoot) ? runner.engine : 'bun'
+    const nodeLabel = `${launchEngine}-${process.pid}`
     let args: string[]
     if (isEvalGate) {
       args = [
@@ -531,7 +557,7 @@ async function runGame(
     // 字段把整个 BCV2 容器 gunzip + 重压（真实容器 3.1–12.6 MB frame，实测
     // 13–44 ms/局同步阻塞主线程）。缺席该参数时导出器回退自己的 t0，旧口径不变。
     if (serviceStartedAtMs > 0) args.push('--service-started-at-ms', String(serviceStartedAtMs))
-    const plan = runner.launch(entryTs, args)
+    const plan = launchPlanFor(runner, entryTs, args, activeRoot, deps.repoRoot)
     let packBuf: Buffer | null = null
     // §368：--persist 时 per-tick rollout 走长驻 worker（省每局进程启动/JIT 预热/wasm 编译），
     // 失败自动回退一次性 spawn（本局不丢）。
@@ -557,7 +583,7 @@ async function runGame(
     if (!packBuf) {
       // ---- 一次性 spawn（默认路径 / 长驻不可用或失败时的兜底）----
       const child = spawn(plan.cmd, plan.argv, {
-        cwd: deps.repoRoot,
+        cwd: deps.codeRoot(),
         stdio: ['ignore', 'pipe', 'pipe'],
         // Windows：隐藏子进程控制台窗口（否则 self 节点每个对局都会弹黑窗抢焦点）。
         windowsHide: true,
@@ -622,6 +648,7 @@ export function createTaskRunner(deps: TaskRunnerDeps): TaskRunner {
     ...deps,
     workDir: deps.workDir ?? WORK_DIR,
     repoRoot: deps.repoRoot ?? REPO_ROOT,
+    codeRoot: deps.codeRoot ?? (() => deps.repoRoot ?? REPO_ROOT),
   }
   return {
     runGame: (req, opts) => runGame(withDefaults, req, opts),

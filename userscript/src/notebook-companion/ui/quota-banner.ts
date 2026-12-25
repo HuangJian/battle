@@ -8,7 +8,7 @@
  * 横幅住 Shadow DOM（与 panel 同款），样式不污染 Kaggle；可拖动，位置存 GM。
  */
 import type { Runtime } from '../../runtime'
-import { clamp } from '../../utils'
+import { clampToViewport } from './viewport'
 
 export const QUOTA_POS_KEY = 'bnc:quotaBannerPos'
 export const QUOTA_HOST_ID = 'bnc-quota-banner-host'
@@ -139,23 +139,6 @@ const CSS = `
 .bq[data-dragging='1'] { opacity: .85; box-shadow: 0 8px 24px rgba(0,0,0,.28); }
 .row .ok { color: #15803d; } .row .warn { color: #b45309; } .row .danger { color: #b91c1c; }
 `
-
-const DRAG_MARGIN = 6
-
-function clampToViewport(
-  el: HTMLElement,
-  view: Window | null,
-  left: number,
-  top: number,
-): { left: number; top: number } {
-  const vw = view?.innerWidth ?? 0
-  const vh = view?.innerHeight ?? 0
-  if (vw <= 0 || vh <= 0) return { left, top }
-  return {
-    left: clamp(left, DRAG_MARGIN, Math.max(DRAG_MARGIN, vw - el.offsetWidth - DRAG_MARGIN)),
-    top: clamp(top, DRAG_MARGIN, Math.max(DRAG_MARGIN, vh - el.offsetHeight - DRAG_MARGIN)),
-  }
-}
 
 export interface QuotaBanner {
   /** 主动同步一次（轮询也会调）；返回是否上屏/更新。 */

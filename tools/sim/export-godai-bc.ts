@@ -33,14 +33,15 @@ import {
 } from '../../src/nn/obs-encoder'
 import { npyBytes } from '../../src/nn/npy'
 import { buildPack, serviceElapsedSec } from './pack-container'
+import { runServe } from './serve-loop'
 
 const EXPORTER_VERSION = '1.0.0'
 
-function main(): void {
-  const argv = process.argv.slice(2)
+/** 池化入口：argv 不含脚本路径（`serve-any` 传入的参数原样）；坏参数抛错，不杀 worker。 */
+export function main(argv = process.argv.slice(2)): void {
   const arg = (name: string, fallback = ''): string => {
-    const i = process.argv.indexOf(`--${name}`)
-    return i >= 0 && i + 1 < process.argv.length ? process.argv[i + 1] : fallback
+    const i = argv.indexOf(`--${name}`)
+    return i >= 0 && i + 1 < argv.length ? argv[i + 1] : fallback
   }
   const stage = parseInt(arg('stage', ''), 10)
   const seed = parseInt(arg('seed', ''), 10)
@@ -56,12 +57,11 @@ function main(): void {
   const nodeLabel = arg('node-label', '')
   const packPath = arg('pack', '')
   if (!Number.isInteger(stage) || !Number.isInteger(seed) || !packPath) {
-    console.error(
+    throw new Error(
       'usage: bun tools/sim/export-godai-bc.ts --stage N --seed N --pack <path> ' +
         '[--difficulty hard] [--max-ticks N] [--wins 0|1] [--near-miss-times N] ' +
         '[--stage-json <json>] [--lives-override N] [--player-level N]',
     )
-    process.exit(2)
   }
 
   const t0 = Date.now()
@@ -165,5 +165,12 @@ function main(): void {
 }
 
 if (import.meta.main) {
-  main()
+  if (process.argv.includes('--serve')) runServe(main)
+  else
+    try {
+      main()
+    } catch (e) {
+      console.error(e instanceof Error ? e.message : e)
+      process.exit(2)
+    }
 }

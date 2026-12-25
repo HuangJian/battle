@@ -105,6 +105,12 @@ def test_wire_diet_is_a_first_class_rl_knob() -> None:
     assert S.check_rl_config({"rl": {"wire_diet": 0}}) == []
 
 
+def test_dev_code_sync_is_a_first_class_rl_knob() -> None:
+    """`rl.dev_code_sync` 已登记白名单 —— 它是 `POST /v1/code` 的显式开关。"""
+    assert S.allowed_keys("rl") >= {"dev_code_sync"}
+    assert S.check_rl_config({"rl": {"dev_code_sync": True}}) == []
+
+
 def test_freeform_sections_are_not_drilled() -> None:
     cfg = {
         "nodes": [{"id": "a", "authKey": "k", "whatever_field": 1}],

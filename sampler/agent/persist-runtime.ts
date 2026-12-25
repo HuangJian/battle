@@ -19,7 +19,7 @@ import {
   type PersistAttempt,
   type PersistBreaker,
 } from '../persist-pool'
-import { REPO_ROOT } from '../codehash-files'
+import type { ActiveCode } from './active-code'
 import type { LaunchPlan } from '../rollout-runner'
 
 export const PERSIST_TASK_TIMEOUT_MS = 600_000
@@ -31,6 +31,10 @@ export const PREWARM_DRY_LIMIT = 2
 
 export interface PoolWorker {
   child: ChildProcess
+  /** spawn 时的 activeCode generation；切代码后旧 worker 必须退役。 */
+  generation: number
+  /** 已标记退役：在飞时等这一局结束再杀，空闲时立即杀。 */
+  retire: boolean
   busy: boolean
   /** 已打出 `__SERVE_READY__`（冷启 = bun + 整图 TS transpile + JIT + 权重装载都付清了）。 */
   ready: boolean
@@ -85,7 +89,9 @@ export interface PersistRuntimeOptions {
   poolIdleMs: number
   enabled: boolean
   prewarmEnabled: boolean
-  launch: () => LaunchPlan
+  /** 当前训练代码（root 决定 worker cwd；generation 决定新旧 worker 隔离）。 */
+  activeCode: () => ActiveCode
+  launch: (code: ActiveCode) => LaunchPlan
   log: (line: string) => void
   now?: () => number
   /** 测试注入；缺省 node:child_process.spawn。 */
@@ -95,6 +101,8 @@ export interface PersistRuntimeOptions {
 export interface PersistStats {
   size: number
   ready: number
+  /** 当前 active generation 的 ready worker 数（旧 gen 在飞/退役的不算）。 */
+  readyCurrent: number
   failStreak: number
   stopped: boolean
 }
@@ -105,7 +113,12 @@ export interface PersistRunResult {
 }
 
 export interface PersistRuntime {
-  prewarm(): Promise<void>
+  /** 预热到 `target`（缺省 `workers`；0 = 不铺）。 */
+  prewarm(target?: number): Promise<void>
+  /** 切代码不是 worker 故障：清掉停补位熔断，让新 generation 能重新预热。 */
+  resetBreaker(): void
+  /** 切代码后调用：空闲旧 worker 立即回收，在飞旧 worker 标记退役（结算后回收）。 */
+  recycleStale(): number
   reapIdle(nowMs?: number): number
   startReapTicker(): void
   run(
@@ -128,6 +141,8 @@ interface PoolContext {
   spawnFn: typeof nodeSpawn
   pool: PoolWorker[]
   breaker: { value: PersistBreaker }
+  /** spawn→ready 串行门的队尾；预热与任务惰性 spawn 共用。 */
+  spawnGate: Promise<void>
 }
 
 function settleWorker(w: PoolWorker, outcome: WorkerSettle, msg: string, now: () => number): void {
@@ -144,15 +159,18 @@ function settleWorker(w: PoolWorker, outcome: WorkerSettle, msg: string, now: ()
 function spawnPoolWorker(ctx: PoolContext): PoolWorker | null {
   const { opts, pool } = ctx
   try {
-    const plan = opts.launch()
+    const code = opts.activeCode()
+    const plan = opts.launch(code)
     const child = ctx.spawnFn(plan.cmd, [plan.argv[0]!, '--serve'], {
-      cwd: REPO_ROOT,
+      cwd: code.root,
       // serve worker 靠 stdin 收任务 → 必须 'pipe'（一次性 spawn 的 stdin=ignore 是另一条路径）
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     })
     const w: PoolWorker = {
       child,
+      generation: code.generation,
+      retire: false,
       busy: false,
       ready: false,
       readyWait: null,
@@ -225,14 +243,47 @@ function waitForReady(w: PoolWorker): Promise<boolean> {
   })
 }
 
-async function prewarmPool(ctx: PoolContext, spawnWorker: () => PoolWorker | null): Promise<void> {
+/**
+ * spawn→ready 串行门：任何时刻只允许一个 worker 处于「spawn → `__SERVE_READY__`」。
+ *
+ * 为什么要门：异步预热和首波任务都会惰性 spawn；弱机上 N 个同时 fork 会互相饿死事件循环
+ * （2026-09-28 冷池 31.6s/局就是 6 个同起）。已就绪的空闲 worker 不经过这里，任务直接复用。
+ *
+ * `release` 必须由持有者在就绪、启动失败、超时或 worker 退出时调用；重复调用是安全的。
+ */
+function acquireSpawnGate(ctx: PoolContext): Promise<() => void> {
+  const prior = ctx.spawnGate
+  let release!: () => void
+  ctx.spawnGate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  return prior.then(() => {
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      release()
+    }
+  })
+}
+
+async function prewarmPool(
+  ctx: PoolContext,
+  spawnWorker: () => PoolWorker | null,
+  target = ctx.opts.workers,
+): Promise<void> {
   const { opts, now } = ctx
   if (!opts.prewarmEnabled || !opts.enabled) return
+  const limit = Number.isFinite(target)
+    ? Math.max(0, Math.min(opts.workers, Math.trunc(target)))
+    : opts.workers
+  if (limit <= 0) return
+  const generation = opts.activeCode().generation
   const t0 = now()
   let spawned = 0
   let ready = 0
   let dry = 0
-  while (ctx.pool.length < opts.workers) {
+  while (ctx.pool.filter((w) => w.generation === generation && !w.retire).length < limit) {
     if (now() - t0 > PREWARM_BUDGET_MS) break
     // 连着几个都「生出来就死」⇒ 入口本身坏了（缺模块 / 语法错 / 权限），别再一个一个烧预算：
     // 2026-09-28 上机实测（推上去的 `export-rl-rollout.ts` 引了设备上不存在的模块）：每个 worker
@@ -243,16 +294,34 @@ async function prewarmPool(ctx: PoolContext, spawnWorker: () => PoolWorker | nul
       )
       break
     }
+    // 排队等门期间，任务路径可能已经补满目标；复选后再决定要不要 spawn。
+    const release = await acquireSpawnGate(ctx)
+    if (
+      now() - t0 > PREWARM_BUDGET_MS ||
+      opts.activeCode().generation !== generation ||
+      ctx.pool.filter((w) => w.generation === generation && !w.retire).length >= limit
+    ) {
+      release()
+      break
+    }
     // ⚠️ launch 对 bun 臂**直接透传 argv**（不像 runGame 那样自己拼 entryTs）⇒ argv[0] 必须就是
     // entryTs。传空数组会 spawn 出 `bun undefined --serve`，预热 worker 立刻 code=1 退出
     // （2026-09-28 首次上机实测：日志「persist prewarm: 4 worker(s)」紧跟 4 条 `closed code=1`）。
     const w = spawnWorker()
-    if (!w) break
+    if (!w) {
+      release()
+      break
+    }
     spawned++
-    if (await waitForReady(w)) {
-      ready++
-      dry = 0
-    } else dry++
+    try {
+      if (await waitForReady(w)) {
+        ready++
+        dry = 0
+      } else dry++
+    } finally {
+      // 就绪/退出/超时才释放下一个 spawn；预热和任务不会同时 fork。
+      release()
+    }
     await new Promise((r) => setTimeout(r, PREWARM_GAP_MS))
   }
   if (spawned > 0)
@@ -295,16 +364,49 @@ async function runPoolTask(
 ): Promise<PersistRunResult> {
   const { opts, pool, breaker, now } = ctx
   if (signal?.aborted) return { outcome: 'failed', worker: null }
-  // 同质池：任意空闲 worker 都能服务任意 mode（不再按 key 找“对腿的那个”）。
-  let w: PoolWorker | undefined = pool.find((x) => !x.busy)
+  // 同质池：**当前 generation** 的任意空闲 worker 都能服务任意 mode；旧 generation 的
+  // 空闲 worker 已由 recycleStale 回收，在飞的等它结算后回收，不再接新任务。
+  const code = opts.activeCode()
+  let w: PoolWorker | undefined = pool.find(
+    (x) => !x.busy && !x.retire && x.generation === code.generation,
+  )
   if (!w) {
     // 池满 = 纯背压（协调器并发门可能 > workers，eval 与 rollout 共池）⇒ busy，不是失败。
-    if (pool.length >= opts.workers) return { outcome: 'busy', worker: null }
+    // 只数当前 generation：在飞的旧 worker 不阻塞新代码接单（最多短暂多一个进程）。
+    if (pool.filter((x) => x.generation === code.generation && !x.retire).length >= opts.workers)
+      return { outcome: 'busy', worker: null }
     // 熔断/半开冷却 = 停补位：暖 worker 照常服务，只是这一波不再新建。
     if (!persistSpawningAllowed(breaker.value, now())) return { outcome: 'busy', worker: null }
-    w = spawnWorker() ?? undefined
-    if (w)
+    // 与预热共用串行门：等门期间可能已有一个 worker 就绪（或被任务占住），复选后再 spawn。
+    const release = await acquireSpawnGate(ctx)
+    const current = opts.activeCode()
+    if (current.generation !== code.generation) {
+      release()
+      return { outcome: 'busy', worker: null }
+    }
+    w = pool.find((x) => !x.busy && !x.retire && x.generation === current.generation)
+    if (!w) {
+      if (
+        pool.filter((x) => x.generation === current.generation && !x.retire).length >=
+          opts.workers ||
+        !persistSpawningAllowed(breaker.value, now())
+      ) {
+        release()
+        return { outcome: 'busy', worker: null }
+      }
+      w = spawnWorker() ?? undefined
+      if (!w) {
+        release()
+        return { outcome: 'failed', worker: null }
+      }
       opts.log(`[sampler-agent] persist worker spawned (${path.basename(PERSIST_SERVE_ENTRY)})`)
+      // 任务可以立刻写 stdin（协议缓冲），但门要握到这个 worker 打出 ready 或退出：
+      // 否则另一个任务会在它冷启期间再 fork，弱机又回到互踩。
+      if (w.ready) release()
+      else void waitForReady(w).finally(release)
+    } else {
+      release()
+    }
   }
   if (!w) return { outcome: 'failed', worker: null }
   w.busy = true
@@ -366,6 +468,11 @@ async function runPoolTask(
   // 结算（ok/taskErr/dead 三态）后立刻撤销：定时器只属于**这一个**任务（回归见上）。
   detachAbort()
   taskTimer.cancel()
+  // 旧 generation：这一局是在旧代码上跑的；无论成败都不再接新任务。
+  if (w.retire || w.generation !== opts.activeCode().generation) {
+    recycle(w)
+    return { outcome: settled === 'ok' ? 'ok' : 'failed', worker: null }
+  }
   if (settled === 'ok') {
     try {
       await fs.promises.access(path.join(gameDir, '_result.pack'))
@@ -389,13 +496,35 @@ export function createPersistRuntime(opts: PersistRuntimeOptions): PersistRuntim
     spawnFn: opts.spawn ?? nodeSpawn,
     pool: [],
     breaker: { value: newPersistBreaker() },
+    spawnGate: Promise.resolve(),
   }
   const spawnWorker = (): PoolWorker | null => spawnPoolWorker(ctx)
   const recycle = (w: PoolWorker | null): void => recyclePoolWorker(ctx, w)
   const reapIdle = (nowMs?: number): number => reapPool(ctx, recycle, nowMs)
 
   return {
-    prewarm: () => prewarmPool(ctx, spawnWorker),
+    prewarm: (target) => prewarmPool(ctx, spawnWorker, target),
+
+    resetBreaker() {
+      ctx.breaker.value = newPersistBreaker()
+    },
+
+    recycleStale() {
+      const generation = opts.activeCode().generation
+      let count = 0
+      for (const w of ctx.pool.slice()) {
+        if (w.generation === generation || w.retire) continue
+        count++
+        if (w.busy || w.pending) w.retire = true
+        else recycle(w)
+      }
+      if (count > 0)
+        opts.log(
+          `[sampler-agent] persist pool generation ${generation}: ${count} stale worker(s) retired`,
+        )
+      return count
+    },
+
     reapIdle,
 
     startReapTicker() {
@@ -440,9 +569,12 @@ export function createPersistRuntime(opts: PersistRuntimeOptions): PersistRuntim
     },
 
     stats() {
+      const generation = opts.activeCode().generation
       return {
         size: ctx.pool.length,
         ready: ctx.pool.filter((w) => w.ready).length,
+        readyCurrent: ctx.pool.filter((w) => w.generation === generation && w.ready && !w.retire)
+          .length,
         failStreak: ctx.breaker.value.streak,
         stopped: ctx.breaker.value.stopped,
       }

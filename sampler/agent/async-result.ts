@@ -14,6 +14,8 @@ export interface AsyncSubmitDeps {
   admit: (signal: AbortSignal) => Promise<Response | null>
   begin: (key: string) => void
   release: () => void
+  /** 准入后、begin 前的最后一道闸（dev 代码切换中 ⇒ 503）。 */
+  canBegin?: () => boolean
 }
 
 /** `x-async:1` 的提交分支：已有同键 → running；否则准入后 begin 并回 accepted。 */
@@ -29,6 +31,10 @@ export async function acceptAsyncTask(
   if (deps.isRunning(key)) {
     deps.release()
     return jsonResponse({ status: 'running', token: key }, 202)
+  }
+  if (deps.canBegin && !deps.canBegin()) {
+    deps.release()
+    return jsonResponse({ error: 'code-updating', retryAfter: 2 }, 503)
   }
   deps.begin(key)
   return jsonResponse({ status: 'accepted', token: key }, 202)

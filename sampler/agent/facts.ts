@@ -18,6 +18,8 @@ export interface AgentFactsDeps {
   cpus: number
   workers: number
   codeHash: () => string
+  codeSource: () => 'repo' | 'dev'
+  agentCodeHash: () => string
   agentVersion: () => string
 }
 
@@ -29,6 +31,8 @@ export function createAgentFacts(deps: AgentFactsDeps): () => AgentFacts {
       bootId: deps.runtime.bootId,
       instanceGuard: deps.runtime.instanceGuard,
       codeHash: deps.codeHash(),
+      codeSource: deps.codeSource(),
+      agentCodeHash: deps.agentCodeHash(),
       bunVersion: Bun.version,
       agentVersion: deps.agentVersion(),
       cpus: deps.cpus,

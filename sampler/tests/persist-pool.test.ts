@@ -98,17 +98,20 @@ describe('同质入口（mode token 取代「腿」）', () => {
     expect(PERSIST_SERVE_ENTRY).toBe('tools/sim/serve-any.ts')
   })
 
-  it('mode 表的值域 = 五个导出器，且 persistModeFor 对表外条目给 null（BC 走一次性）', () => {
+  it('mode 表的值域 = 七个导出器，且 persistModeFor 对表外条目给 null', () => {
     expect(Object.keys(PERSIST_MODE_BY_ENTRY).sort()).toEqual([
       'tools/sim/export-eval-game.ts',
       'tools/sim/export-goal-rollout.ts',
+      'tools/sim/export-godai-bc.ts',
       'tools/sim/export-intent-rollout.ts',
+      'tools/sim/export-option-low-gate.ts',
       'tools/sim/export-option-low-rollout.ts',
       'tools/sim/export-rl-rollout.ts',
     ])
-    expect(new Set(Object.values(PERSIST_MODE_BY_ENTRY)).size).toBe(5)
+    expect(new Set(Object.values(PERSIST_MODE_BY_ENTRY)).size).toBe(7)
     expect(persistModeFor('tools/sim/export-eval-game.ts')).toBe('eval')
-    expect(persistModeFor('tools/sim/export-godai-bc.ts')).toBeNull()
+    expect(persistModeFor('tools/sim/export-godai-bc.ts')).toBe('bc')
+    expect(persistModeFor('tools/sim/export-option-low-gate.ts')).toBe('eval-gate')
   })
 })
 
@@ -180,8 +183,10 @@ describe('sampler-agent 接线（源级钉子）', () => {
     expect(taskRunSrc.includes('persistModeFor(entryTs)')).toBe(true)
   })
 
-  it('池是按「空闲」挑 worker，不再按 key 找「对腿的那个」', () => {
-    expect(runtimeSrc.includes('pool.find((x) => !x.busy)')).toBe(true)
+  it('池按「当前 generation 的空闲 worker」挑，不再按 key 找「对腿的那个」', () => {
+    expect(runtimeSrc.includes('!x.busy && !x.retire && x.generation === code.generation')).toBe(
+      true,
+    )
     // 旧形态：persistPool.find((x) => !x.busy && x.key === key)
     expect(runtimeSrc.includes('!x.busy && x.key === key')).toBe(false)
   })
@@ -210,9 +215,11 @@ describe('sampler-agent 接线（源级钉子）', () => {
   })
 
   it('池满 / 停补位冷却走 busy（不计失败），新建前查 persistSpawningAllowed', () => {
-    expect(runtimeSrc.includes("if (pool.length >= opts.workers) return { outcome: 'busy'")).toBe(
-      true,
-    )
+    expect(
+      runtimeSrc.includes(
+        'pool.filter((x) => x.generation === code.generation && !x.retire).length >= opts.workers',
+      ),
+    ).toBe(true)
     expect(runtimeSrc.includes('persistSpawningAllowed(breaker.value')).toBe(true)
   })
 

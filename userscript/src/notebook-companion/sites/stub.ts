@@ -79,6 +79,9 @@ export class StubSessionAdapter implements SessionAdapter {
   sessionState(): 'running' | 'idle' | 'stopped' | 'unknown' {
     return 'unknown'
   }
+  markState(): 'running' | 'idle' | 'stopped' | 'unknown' {
+    return this.sessionState()
+  }
   sessionId(): string {
     return `${this.site}-unknown`
   }

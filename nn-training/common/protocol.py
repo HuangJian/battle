@@ -330,6 +330,15 @@ ROLE_HEADER = "X-Battle-Offline"
 ROLE_HEADER_VALUE = "1"
 
 
+def sampler_auth_key(node: dict) -> str:
+    """采样节点鉴权键的唯一口径：兼容归一化配置 `key` 与 `rl-config.json` 原始 `authKey`。
+
+    原先 `remote/dev_code.py::_node_auth` 与 `worker/option_low_gate.py::_auth_key`
+    逐字节重复；放在 L0 协议层让两条腿共用一份，避免一边改了兼容规则另一边静默 401。
+    """
+    return str(node.get("key") if node.get("key") is not None else node.get("authKey", ""))
+
+
 def role_from_header(raw: object) -> str:
     """角色头 → 角色（缺头 / 空 / `0` / `false` 一律 = **online**）。
 

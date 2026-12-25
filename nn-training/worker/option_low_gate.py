@@ -45,6 +45,7 @@ from common.codehash_ref import reference_code_hash
 from common.hashing import sha256_file
 from common.platform_utils import POPEN_NO_WINDOW
 from common.proc import version_mm
+from common.protocol import sampler_auth_key
 from common.scheduling import node_id, sampler_nodes
 from common.task_client import FetchTaskSpec, fetch_task
 from common.weights_client import PushHooks, post_weights_parallel
@@ -530,17 +531,13 @@ def _post_layers(nodes: list[dict], spec: ClusterGateSpec) -> list[dict]:
     return alive
 
 
-def _auth_key(node: dict) -> str:
-    return str(node.get("key") if node.get("key") is not None else node.get("authKey", ""))
-
-
 def row_task_spec(
     node: dict, spec: ClusterGateSpec, *, stage: int, seed: int, stage_json: str
 ) -> FetchTaskSpec:
     """一行 gate 任务的 `FetchTaskSpec`（纯函数：单测直接对拍，不必打 HTTP）。"""
     return FetchTaskSpec(
         url=str(node.get("url") or ""),
-        auth_key=_auth_key(node),
+        auth_key=sampler_auth_key(node),
         iter_id=spec.iter_id,
         wver=spec.low_wver,
         stage=stage,

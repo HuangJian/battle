@@ -14,6 +14,7 @@ import type { StageJson } from '../../src/nn/config-stage'
 import { courseStagesOf, parseCourseJsonc } from './eval-course-ckpt'
 import { buildPack, serviceElapsedSec } from './pack-container'
 import { runGateRow, type GateRow } from './option-low-gate-arms'
+import { runServe } from './serve-loop'
 
 interface LevelJson {
   stages?: StageJson[]
@@ -42,18 +43,20 @@ const VALUE_FLAGS = new Set([
   'service-started-at-ms',
 ])
 
+/** 用法/配置错误：CLI 顶层退 2；池化时由 serve-any 捕获成 __SERVE_ERR__，worker 不死。 */
+class GateUsageError extends Error {}
+
 function fail(msg: string): never {
-  console.error(`[gate-ol exporter] ${msg}`)
-  process.exit(2)
+  throw new GateUsageError(`[gate-ol exporter] ${msg}`)
 }
 
-function arg(name: string, fallback = ''): string {
-  const i = process.argv.indexOf(`--${name}`)
-  return i >= 0 && i + 1 < process.argv.length ? process.argv[i + 1] : fallback
+function arg(argv: readonly string[], name: string, fallback = ''): string {
+  const i = argv.indexOf(`--${name}`)
+  return i >= 0 && i + 1 < argv.length ? argv[i + 1] : fallback
 }
 
 function validateArgv(argv: readonly string[]): void {
-  for (let i = 2; i < argv.length; i++) {
+  for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (!a.startsWith('--')) fail(`unexpected positional argument: ${a}`)
     const name = a.slice(2)
@@ -94,17 +97,18 @@ export function buildGateManifest(input: {
   }
 }
 
-function main(): void {
-  validateArgv(process.argv)
-  const stage = parseInt(arg('stage'), 10)
-  const seed = parseInt(arg('seed'), 10)
-  if (!Number.isInteger(stage) || stage < 2000) fail(`--stage invalid: ${arg('stage')}`)
-  if (!Number.isInteger(seed)) fail(`--seed invalid: ${arg('seed')}`)
-  const lowWeightsPath = arg('low-weights')
-  const optionWeightsPath = arg('option-weights')
-  const wver = arg('wver')
-  const optionWver = arg('option-wver')
-  const outDir = arg('out')
+/** 池化入口：argv 不含脚本路径（`serve-any` 传入的参数原样）；坏参数抛错，不杀 worker。 */
+export function main(argv = process.argv.slice(2)): void {
+  validateArgv(argv)
+  const stage = parseInt(arg(argv, 'stage'), 10)
+  const seed = parseInt(arg(argv, 'seed'), 10)
+  if (!Number.isInteger(stage) || stage < 2000) fail(`--stage invalid: ${arg(argv, 'stage')}`)
+  if (!Number.isInteger(seed)) fail(`--seed invalid: ${arg(argv, 'seed')}`)
+  const lowWeightsPath = arg(argv, 'low-weights')
+  const optionWeightsPath = arg(argv, 'option-weights')
+  const wver = arg(argv, 'wver')
+  const optionWver = arg(argv, 'option-wver')
+  const outDir = arg(argv, 'out')
   if (!lowWeightsPath) fail('--low-weights required')
   if (!optionWeightsPath) fail('--option-weights required')
   if (!wver || !optionWver) fail('--wver and --option-wver required')
@@ -113,14 +117,14 @@ function main(): void {
   // 「节点会不会把 0.5 硬编码进 argv」由 trainer 侧的能力位 `optionLowAlphaSupport`
   // 兜底（worker/option_low_gate.py::_capable_nodes fail-closed 拒派），不在这一层拦：
   // 这一层拦不住的事（旧 agent 根本不传 `--alpha`）照样发生，只会把新 agent 挡在门外。
-  const alpha = Number(arg('alpha', '0.5'))
+  const alpha = Number(arg(argv, 'alpha', '0.5'))
   if (!Number.isFinite(alpha) || alpha < 0 || alpha > 1) {
-    fail(`--alpha 必须在 [0,1]，收到 ${arg('alpha')}`)
+    fail(`--alpha 必须在 [0,1]，收到 ${arg(argv, 'alpha')}`)
   }
 
-  const levelPath = arg('level')
+  const levelPath = arg(argv, 'level')
   const level = levelPath ? (parseCourseJsonc(readFileSync(levelPath, 'utf8')) as LevelJson) : null
-  const stageJsonRaw = arg('stage-json')
+  const stageJsonRaw = arg(argv, 'stage-json')
   let stageObj: StageJson | null = null
   if (stageJsonRaw) {
     try {
@@ -136,17 +140,17 @@ function main(): void {
     fail('--stage-json or --level required')
   }
 
-  const difficulty = arg('difficulty', level?.difficulty ?? 'hard')
-  const maxTicks = parseInt(arg('max-ticks', String(level?.max_ticks ?? 36000)), 10)
-  const livesRaw = arg('lives-override')
-  const levelRaw = arg('player-level')
+  const difficulty = arg(argv, 'difficulty', level?.difficulty ?? 'hard')
+  const maxTicks = parseInt(arg(argv, 'max-ticks', String(level?.max_ticks ?? 36000)), 10)
+  const livesRaw = arg(argv, 'lives-override')
+  const levelRaw = arg(argv, 'player-level')
   const lives = livesRaw ? parseInt(livesRaw, 10) : (level?.player?.lives ?? null)
   const playerLevel = levelRaw ? parseInt(levelRaw, 10) : (level?.player?.level ?? null)
   if (livesRaw && !Number.isInteger(lives)) fail(`--lives-override invalid: ${livesRaw}`)
   if (levelRaw && !Number.isInteger(playerLevel)) fail(`--player-level invalid: ${levelRaw}`)
 
   const stageName = stageObj.name ?? String(stage)
-  const nodeLabel = arg('node-label')
+  const nodeLabel = arg(argv, 'node-label')
   const t0 = Date.now()
   const row: GateRow = runGateRow({
     id: 0,
@@ -178,9 +182,9 @@ function main(): void {
     alpha,
     stageName,
     nodeLabel,
-    elapsedSec: serviceElapsedSec(t0, process.argv),
+    elapsedSec: serviceElapsedSec(t0, argv),
   })
-  const packPath = arg('pack')
+  const packPath = arg(argv, 'pack')
   if (packPath) {
     writeFileSync(
       packPath,
@@ -194,10 +198,12 @@ function main(): void {
 }
 
 if (import.meta.main) {
-  try {
-    main()
-  } catch (e) {
-    console.error(e)
-    process.exit(1)
-  }
+  if (process.argv.includes('--serve')) runServe(main)
+  else
+    try {
+      main()
+    } catch (e) {
+      console.error(e instanceof Error ? e.message : e)
+      process.exit(e instanceof GateUsageError ? 2 : 1)
+    }
 }

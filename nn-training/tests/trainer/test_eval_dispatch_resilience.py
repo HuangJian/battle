@@ -204,6 +204,34 @@ class _Harness:
         }
 
 
+def test_dev_code_sync_routes_eval_through_ensure_cluster_code(tmp_path, monkeypatch) -> None:
+    """`rl.dev_code_sync=true` ⇒ eval 门走 `ensure_cluster_code`（复用并行 pings）。"""
+    from remote.dev_code import CodeSyncResult
+
+    h = _Harness(tmp_path, monkeypatch, games=1)
+    h.cfg["rl"] = {"dev_code_sync": True}
+    calls: list[tuple] = []
+
+    def fake_ensure(nodes, probes=None, *, sync=None, log=None):
+        calls.append((list(nodes), probes, sync))
+        return CodeSyncResult(expected="deadbeef", probes=probes or [], mode="clean")
+
+    _set(monkeypatch, ed, ensure_cluster_code=fake_ensure)
+
+    def fetch(*_a, **kw):
+        kw = dict(_a[0].__dict__) if _a else kw
+        return h.manifest(kw["stage"], kw["seed"]), {}
+
+    rows = h.run(fetch)
+
+    assert [r for r in rows if r.get("event") == "eval"]
+    assert len(calls) == 1, calls
+    nodes, probes, sync = calls[0]
+    assert sync is True
+    assert [n["id"] for n in nodes] == ["a97"]
+    assert probes is not None and probes[0][0] == "a97"
+
+
 def test_transient_502_does_not_trip_node_and_games_settle(tmp_path, monkeypatch) -> None:
     """连续 3 次 502（隧道抖动）不得熔断节点，也不得丢局（旧实现：丢局 + 熔断）。"""
     h = _Harness(tmp_path, monkeypatch, games=4)

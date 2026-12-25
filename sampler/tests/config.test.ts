@@ -27,6 +27,8 @@ describe('agent/config：默认值与表驱动解析', () => {
       forceBun: false,
       persistEnabled: true,
       prewarmEnabled: true,
+      allowJobs: false,
+      devCode: false,
       takeover: false,
       help: false,
       unknown: [],
@@ -34,10 +36,21 @@ describe('agent/config：默认值与表驱动解析', () => {
   })
 
   it('所有无值开关只置位，不需要额外参数', () => {
-    expect(parse(['--no-node', '--no-persist', '--no-prewarm', '--takeover'])).toMatchObject({
+    expect(
+      parse([
+        '--no-node',
+        '--no-persist',
+        '--no-prewarm',
+        '--allow-jobs',
+        '--dev-code',
+        '--takeover',
+      ]),
+    ).toMatchObject({
       forceBun: true,
       persistEnabled: false,
       prewarmEnabled: false,
+      allowJobs: true,
+      devCode: true,
       takeover: true,
     })
   })
@@ -70,6 +83,8 @@ describe('agent/config：默认值与表驱动解析', () => {
       '--no-node',
       '--no-persist',
       '--no-prewarm',
+      '--allow-jobs',
+      '--dev-code',
       '--takeover',
       '--print-code-hash',
       '--print-code-hash-files',

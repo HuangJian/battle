@@ -15,12 +15,14 @@ import pytest
 
 from common.paths import REPO_ROOT
 from common.settings import (
+    DEV_CODE_SYNC_ENV,
     EVALBOARD_DATA_ENV,
     EVALBOARD_DATA_ROOT,
     HUB_TOKEN_ENV,
     MIGRATED_ENV,
     PUSH_NODE_ENV,
     RUN_ID_ENV,
+    dev_code_sync_from_env,
     evalboard_data_root,
     hub_token_from_env,
     push_node_from_env,
@@ -75,8 +77,17 @@ def test_run_id_is_stripped_or_random() -> None:
 def test_migrated_knobs_are_registered() -> None:
     """G13 的单家判据从 `MIGRATED_ENV` 取；新旋钮忘了登记 = 门禁静默放行。"""
     assert set(MIGRATED_ENV) == {
+        DEV_CODE_SYNC_ENV,
         EVALBOARD_DATA_ENV,
         HUB_TOKEN_ENV,
         PUSH_NODE_ENV,
         RUN_ID_ENV,
     }
+
+
+def test_dev_code_sync_from_env_truthy_values() -> None:
+    """一次性 dev 快照开关只在 1/true/yes/on 时开（归一化只写一次）。"""
+    assert not dev_code_sync_from_env({})
+    assert not dev_code_sync_from_env({DEV_CODE_SYNC_ENV: "0"})
+    for val in ("1", " true ", "yes", "on"):
+        assert dev_code_sync_from_env({DEV_CODE_SYNC_ENV: val})

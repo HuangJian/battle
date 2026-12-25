@@ -10923,3 +10923,242 @@ FPS 角标游戏中 60 FPS、暂停隐藏、恢复重现；中英双语文案齐
 **影响面**：仅 God 局且召唤守卫时轨迹变化（21 组合中 4 组）；分控后全量签名逐字节回到 e963eb04 纪元（109,305 行）。Rule AI 局 / 人类局行为逐字节不变（s36 满池读数不受影响）。新纪元 60-seed 三难度基线（eval-suite v7，35 关 × 60 seeds / maxTicks 18000）：hard SUITE 0.5114 / win 69%（上一钉 0.5130 / 69%）· classic 0.7284 / 88%（持平）· chaos 0.4692 / 64%（上一钉 0.4653 / 63%）——与 e963eb04 纪元读数一致，均在噪声带内。golden 重钉 ea7e7601 → e963eb04（109,274 → 109,305 签名行）；freeze:check 绿。
 
 **验证**：typecheck / lint / fmt / `bun run build` 绿；`tests/rule-ai-guard.test.ts` 新增「God 局 ⇒ GodAIInput / 人类缺省 ⇒ RuleAIInput」两条；`tests/godai-hub-fields.test.ts` allowlist 同步 `guardControl`。
+  1. `ui/favicon.ts` 改为**接管** `doc.head` 里每条 `link[rel~=icon]`（`shortcut icon` 也算）：
+     记下原 `href`/`type`，把它们指到我们的 PNG data URL（`type` 一并改 `image/png`）。
+     候选只剩我们的图，顺序与尺寸都无所谓。
+  2. 撤状态（`''` 或 `destroy()`）逐字段还原；页面中途自己改写/新加图标 ⇒ 每秒的
+     `refresh()` 重新接管（幂等，不比较 `shown`）。接管前记下的原值是还原口径，
+     站点中途的改写不追。
+  3. 页面本来没有图标时才自己补一条（`data-bnc-favicon` 标记），有了站点图标就撤掉自己的。
+  4. 渲染失败（无 canvas）⇒ 立刻还原站点图标，下一拍重试，不把「已上屏」缓存成永久失败。
+- **被否决**：继续追加第二条但补 `sizes`（声明分打平后仍按 DOM 顺序输给站点）；删掉站点
+  `<link>` 再插自己的（Colab 的 `#favicon-link` 有 id，页面自己会 `getElementById` 改 href，
+  删了会让页内代码抛错）；先删后插（head 由 SPA 重建，元素引用失效）。
+- **验证**：`userscript/test/favicon.test.ts` 扩到 6 例（接管/还原/站点改写后重取/
+  页面后加图标/无图标页自补/渲染失败不动站点图）；`cd userscript && bun run check` 全绿
+  （typecheck / oxlint 0 warning / 375 pass / build）。
+- **落点**：`userscript/src/notebook-companion/ui/favicon.ts`、`userscript/test/favicon.test.ts`。
+
+## §2026-12-08-goalnn-adhoc-p0-contracts（ad-hoc/dev 快照 P0：先钉共享契约与闭包门禁）
+
+- **背景**：`plan/ad-hoc-sim-jobs.plan.md` 与 `plan/dev-code-snapshot.plan.md` 评审发现：
+  bundle 只有形状描述、规模闸门/resume 无判据、codeHash 清单不是 import-closed（`src/constants.ts`、
+  `src/replay/**`、`src/snapshot/**` 曾漏登记）；这会让「改了代码但节点不升级」或「resume 跨代码混账」
+  静默发生。
+- **决定**：
+  1. 共享格式固定为 `dev-json-v1`，唯一解析/路径/逐文件 sha/整体 digest 实现在
+     `sampler/code-snapshot.ts`；gzip 自动识别，上限 8MB 压缩/32MB 解压/64MB 单文件/4096 条。
+  2. `sampler/codehash-files.ts` 的收集函数接受 `root`，新增 `computeCodeHashAt`；manifest 条目
+     拒绝绝对路径、盘符、NUL、空段、`..`，快照重算先过路径校验。
+  3. 新增 `tools/lib/code-bundle.ts` 做入口闭包：`Bun.Transpiler.scanImports()` 之外补词法扫描
+     非字面量 `import(`/`require(`/`new URL(..., import.meta.url)`；`src|tools|sampler` 整树前缀允许
+     动态依赖，`tmp` helper 动态依赖必须失败。
+  4. 新增 `tools/sim/ab-policy.ts`：>100 局必须集群（无节点 exit 2，不做本机兜底）；resume meta
+     绑定 `{jobId,bundleHash,entry,params}`，只跳过成功行；A/B 合并键 `(jobId,id)`。
+  5. 清单补 `src/constants.ts`、`src/replay/`、`src/snapshot/`、`sampler/code-snapshot.ts` 及
+     BC/gate/rollout 实际闭包文件；`tests/codehash-closure.test.ts` 守住 exporter 闭包 ⊆ 清单，
+     allowlist 只放表现层（audio/i18n）与 gate CLI 管道，逐条写理由。
+- **被否决**：让协调器自己拼 `{path,sha256,base64}`（两套格式必漂移）；resume 只比 jobId（跨代码
+  续跑会混账）；`scanImports` 能覆盖变量 import（实测不返回，必须词法补）；把所有被 import 的
+  CLI 管道都入 codeHash（无关工具改动会制造重启波，按 allowlist 隔离）。
+- **验证**：`tests/lib/code-bundle.test.ts`、`tests/sim/ab-policy.test.ts`、
+  `sampler/tests/code-snapshot.test.ts`、`tests/codehash-closure.test.ts` 全绿；
+  `bun run check` 2875 pass / 40 skip / 0 fail，`cd sampler && bun run check` 343 pass / 0 fail；
+  `bun run build` 与根/`sampler` oxlint 绿。
+- **落点**：`sampler/code-snapshot.ts`、`sampler/codehash-files.ts`、`sampler/codehash-files.txt`、
+  `tools/lib/code-bundle.ts`、`tools/sim/ab-policy.ts`、`tests/lib/code-bundle.test.ts`、
+  `tests/sim/ab-policy.test.ts`、`sampler/tests/code-snapshot.test.ts`、`tests/codehash-closure.test.ts`。
+  节点 `/v1/bundle`、`/v1/code`、JobPool、CLI 仍是 P1，未交付。
+
+## §2026-12-08-goalnn-adhoc-p1-node-jobs（ad-hoc 节点作业 + CLI + activeCode generation）
+
+- **背景**：P0 只钉了 bundle/task/resume/闸门的纯逻辑；节点没有 `/v1/bundle`/`/v1/job`，
+  `dist-job.ts` 与 activeCode generation 都不存在。要让「临时入口脚本跑几百局」真正可用，
+  必须把内容寻址 bundle、单局任务幂等、训练让路和代码切换的旧 worker 隔离一次接齐。
+- **决定**：
+  1. 端点固定为 `GET/POST /v1/bundle`（探测/上传）、`POST /v1/job`（建作业）、
+     `POST /v1/job/task`（202 + `token`，同 `(jobId,id)` 幂等）、`GET /v1/job/result`
+     （200/202/404）、`GET/DELETE /v1/job/:id`；`/v1/code` 复用同一 `dev-json-v1` 落盘后切
+     `activeCode` generation。`/v1/ping` 报 `jobSupport/jobWorkers`，`/v1/status` 报
+     `codeGeneration/codeRoot/jobs`。
+  2. 训练优先：`/v1/task` 接单刷新 90s `trainingLeaseUntil`；lease 有效或在飞训练 >0 时
+     `/v1/job/task` 429 `training-busy`（协调器退避，不判节点失败）。
+  3. 作业执行用常驻池（`sampler/agent/job-runner.ts`）：`bun <root>/tools/sim/sim-job-serve.ts --serve`，
+     cwd = bundle 根，env `SIM_JOB_ENTRY`；单局 `__JOB_RESULT__ <json>` + `__SERVE_OK__`，
+     任务异常回 `ok:false` 不杀 worker。入口契约在建作业时用 `--check` 探针，缺 `runOne` ⇒ 422。
+  4. activeCode generation 穿过 `PoolWorker`：worker 记住 spawn 时的 generation；切代码时空闲旧
+     worker 立即回收、在飞旧 worker 标记 retire 并在结算后回收，新任务只发当前 generation。
+     自定义代码根强制 bun 臂（node 预打包缓存只按 REPO_ROOT 构建）。
+  5. `tools/sim/dist-job.ts`：`--include`/`--include-code` 进 bundle；`--resume` 首行 meta 必须
+     全字段一致且只跳过成功行；>100 局在打包前 `assertAbScale`（无集群 exit 2），≤100 全节点
+     失败且 `--local-slots>0` 才本机兜底；最终 JSONL 按 id 排序、同 id 优先成功去重。
+- **偏差（已实现，非 plan 原文）**：不生成 `__sim_job_entry.ts`，改 env `SIM_JOB_ENTRY` 动态 import
+  ——bundle 根保持只读，job 不写代码根；generation 用 bundle digest，未在路由层重算 manifest codeHash。
+  `POST /v1/code` 的 busy-quiesce 后由 §2026-12-09-dev-code-busy-quiesce-and-p3 补齐（真机压测仍待）。
+- **被否决**：每局挂一个 HTTP 响应（单局可达 ~480s，必须 202+轮询）；`POST /v1/bundle` 后回
+  `cached:true` 当缓存探测（字节已经过网）；切代码时 mid-game 杀旧 worker（丢在飞结果）；
+  按裸 `id` 合并 A/B（两臂 id 撞车）；resume 只比 jobId（跨代码混账）。
+- **验证**：`sampler/tests/job-routes.test.ts`、`sampler/tests/persist-generation.test.ts`、
+  `sampler/tests/job-runner.test.ts`、`tests/sim/dist-job.test.ts`（fake-node HTTP）18 pass；
+  `cd sampler && bun run check` 355 pass / 0 fail；`bun run check` 2881 pass / 0 fail；
+  `bun run build` 与根/`sampler` oxlint 绿。
+- **仍未交付**：`--fresh-every`、bundle/job 根 boot 孤儿清理与引用计数、BC/gate 池化、
+  低权限/secret 隔离、真机双实例 500 局与训练优先压测、Python 侧 `/v1/code` 推送。
+- **落点**：`sampler/agent/{active-code,dev-bundles,jobs,job-runner}.ts`、`sampler/agent/routes/jobs.ts`、
+  `sampler/agent/{persist-runtime,config,capabilities,router,handler,runtime}.ts`、
+  `sampler/agent/routes/{task,status}.ts`、`sampler/sampler-agent.ts`、`tools/sim/{sim-job-serve,dist-job}.ts`、
+  `tools/lib/code-bundle.ts`、`sampler/tests/{job-routes,persist-generation}.test.ts`、
+  `tests/sim/dist-job.test.ts`。
+
+## §2026-12-08-goalnn-adhoc-p2-bc-gate-and-roots（BC/gate 池化 + 作业根生命周期）
+
+- **背景**：P1 后同质池仍只有 5 个 mode，BC 与 G3 gate 每局冷启动；`jobs/` 根的启动残留、
+  bundle LRU（固定 keep=5）会把活跃作业/activeCode 的 bundle 删掉、长驻 worker 无换新逃生口。
+- **决定**：
+  1. BC（`bc`）与 gate（`eval-gate`）进 7-mode 池：TS 的 `SERVE_MODES` / `PERSIST_MODE_BY_ENTRY` /
+     `NODE_BUNDLE_ENTRIES` 与 Python 的 `SERVE_MODE_BY_SCRIPT` / `SERVE_CAPABLE_SCRIPTS` 同步；
+     两个导出器改成 `main(argv = process.argv.slice(2))`，坏参数抛错（池里不能 `process.exit`），
+     CLI 顶层再退 2/1；两者同时支持自带 `--serve`，与其余导出器同规。
+  2. `BundleStore.prune(keep, protect)`：protect = 活跃作业的 bundleHash + activeCode；这两个集合
+     不参与 LRU 删除。`/v1/code`、`/v1/bundle`、DELETE job 后都按此 prune。
+  3. 启动孤儿：拿到单实例锁后 `sweepOrphanJobRoots(jobsDir)` 清所有合法 jobId 目录（此时注册表为空）；
+     只认同 `JOB_ID_RE` 的目录，未知文件留给运维。
+  4. `--fresh-every N`：`/v1/job` body → `JobSpec.freshEvery` → job-runner 每个 worker 结算满 N 局
+     后杀进程，下一局惰性重 spawn（不 mid-game）；`dist-job --fresh-every N` 透传。
+- **被否决**：让 BC/gate 保留 `process.exit(2)`（一进池就杀 worker）；按总任务数而非每 worker 计数
+  （多 worker 时换新时机不可预测）；启动时按 LRU 保留 job 根（注册表为空，残根不可复用且可能半局）；
+  bundle prune 只看 keep 数（会把在飞作业的代码根删掉）。
+- **验证**：`tests/serve-any.test.ts`（BC/gate 同进程池化 vs 一次性逐字节等价，忽略 elapsed）、
+  `sampler/tests/{job-routes,job-runner,persist-pool}.test.ts`、`tests/sim/dist-job.test.ts`；
+  `bun run check` 2883 pass / 40 skip / 0 fail；`cd sampler && bun run check` 358 pass / 0 fail；
+  `bash tools/githook/nn-py-safe.sh -m pytest nn-training/tests/worker/test_remote_serve_pool.py -q`
+  36 pass；`bun run build` 过。
+- **落点**：`tools/sim/{serve-any,export-godai-bc,export-option-low-gate,dist-job}.ts`、
+  `sampler/{persist-pool,rollout-runner}.ts`、`sampler/agent/{dev-bundles,jobs,job-runner,routes/jobs}.ts`、
+  `sampler/sampler-agent.ts`、`nn-training/{common/manifest,worker/serve_pool}.py`、对应测试。
+
+## §2026-12-08-goalnn-adhoc-p2b-pool-and-activecode（作业池运维闭环 + dev 切换闸门）
+
+- **背景**：P2 后作业池仍只惰性 spawn，没有预热/串行门/作业级熔断；训练到达不回收空闲 job worker；
+  多 job 只有全局上限，首个 job 可独占；job 根只在启动清理；`dist-job` 缺 `--nodes`/本机 wrapper/
+  2s 进度；一次性 spawn 仍固定 `REPO_ROOT`，`/v1/code` 切换不清结果缓存。
+- **决定**：
+  1. `JobRunner.prewarm()` 后台铺满 `workers`，预热与惰性 spawn 共用 `ensureSlot` 串行门；
+     连续 3 次 worker 启动失败 ⇒ `stopped=true`，停止补位并在 `JobSummary.breakerStopped` 暴露。
+  2. `/v1/job` 创建与 manager 双查训练忙（`training-busy`）；`/v1/task` 接单时 `jobs.recycleIdle()`
+     只杀空闲 worker；`canSpawn` 在训练忙时阻止新 worker。
+  3. 新 job 超出全局 `workers` 预算 ⇒ 429 `job-capacity`；`pumpAll` 按 `ceil(total/jobs)` 轮转，
+     空槽再补发；job 根按 mtime 保 active + 最近 5 个（boot/ticker/DELETE 后都 prune bundle）。
+  4. `dist-job` 支持 `--nodes a,b`、任务超时 = 节点失败并回队、本机 fallback 写临时 bundle 根后走
+     `sim-job-serve --once`（`workDir`/`SIM_JOB_ID`）、2s 进度 + per-node/per-param 汇总；
+     `--wait-training` 只在注入 `deps.isTrainingBusy` 时等待，无探针则响亮报错。
+  5. `task-run` 的 `codeRoot` 贯穿一次性 spawn；`agentFacts`/`instanceIdentity` 读 activeCode hash；
+     `/v1/code` 用 `runtime.codeUpdating` 停新准入，切换成功清 `resultCache`/`failedTasks`。
+- **被否决/未做**：不为预热再加 `X-Prewarm-Workers`（`workers` 已是上界）；不主动 `DELETE /v1/job`
+  （保留 30min TTL，结果已落 JSONL）；`backend` 字段要有 `runOne` 契约才能加，不在 CLI 猜；
+  真机双实例 500 局、低权限隔离、`docs/nn/` 文档仍是外部验收/文档项。
+- **验证**：`bun run check` 2884 pass / 40 skip / 0 fail；`cd sampler && bun run check` 364 pass；
+  `bun run build` 过；新增 `job-manager.test.ts`，补 `job-runner` 预热/回收与 `dist-job --nodes`。
+- **落点**：`sampler/agent/{jobs,job-runner,routes/{jobs,task,status},handler,runtime,capabilities,task-run,result-cache}.ts`、
+  `sampler/sampler-agent.ts`、`tools/sim/{dist-job,sim-job-serve}.ts`、`plan/ad-hoc-sim-jobs.plan.md`、对应测试。
+
+## §2026-12-09-goalnn-adhoc-backend-and-devcode-manifest（结果后端契约 + dev 快照清单/下发）
+
+- **背景**：ad-hoc 结果行没有后端标识，跨 native/wasm 的逐字节比较会被误信；`/v1/code` 只验
+  bundle 自身 digest，不验快照里的 `sampler/codehash-files.txt` 与启动清单；Python 侧没有把
+  工作区代码打成 `dev-json-v1` 并推给节点的路径。
+- **决定**：
+  1. `dist-job` 结果行固定写 `backend: native|wasm|ts|unknown`。入口返回对象可带 `backend`
+     （首选）或历史导出器的 `feat`；两者都非法/缺失时记 `unknown`，CLI 不读环境变量猜。
+  2. `dev-json-v1` 增加可选头 `digest`：`codeHash` 是代码身份（dev 快照 = 清单展开值），
+     `digest` 是全部条目的传输 digest。旧格式无 `digest` 时仍要求 `codeHash == digest`
+     （ad-hoc 行为逐字节不变）。
+  3. `/v1/code` 在落盘后依次校验启动 manifest sha（409 `manifest-changed`）、在快照根重算
+     codeHash（422 `codehash-mismatch`）、启动 agent 字节 guard（409 `agent-code-changed`）；
+     `GET /v1/code` 增加 `active`。
+  4. Python `remote/dev_code.py` 用 `pack_ts_code_zip` 同一文件集打包，先在临时根重算再发；
+     `ensure_cluster_code` 接 rollout/eval/batch 三条腿，开关 `rl.dev_code_sync`
+     （`NN_DEV_CODE_SYNC=1` 一次性覆盖），并提供 `tools/dev_code_push.py`。
+- **被否决**：让 dev 快照 `codeHash` 继续等于全部条目 digest（清单外测试/数据件会让节点校验
+  永远算不出同一 hash）；CLI 按导入的 nn 模块猜后端（同一入口可动态选择）；把 manifest 校验
+  只放在 Python 侧（节点不能信任协调器）。
+- **验证**：`tests/sim/dist-job.test.ts` backend 用例；`sampler/tests/{code-snapshot,job-routes}.test.ts`；
+  `nn-training/tests/remote/test_dev_code.py` + `common/test_codehash.py`；`ruff check` 过；
+  trainer 三条腿 import smoke 过。
+
+## §2026-12-09-dev-code-opt-in-and-wiring（`--dev-code` 显式开关 + 三腿接线守卫）
+
+- **背景**：`/v1/code` 已能下发 dev 快照，但默认无能力门就会接受代码；Python 也会向旧 agent
+  或无能力节点推送，只能靠 404 事后失败。训练侧三条腿（rollout/eval/batch）虽已接
+  `ensure_cluster_code`，但没有用例钉住「同步开关打开时必须走它」。
+- **决定**：
+  1. `sampler-agent` 新增 `--dev-code`（默认关）；关闭时 `GET/POST /v1/code` 与旧 agent 一致
+     返回 404，`/v1/ping` 的 `devCodeSupport` 为 false。开启后该位为 true，端点才可用。
+  2. Python `ensure_cluster_code` 只向 `devCodeSupport is True` 的节点推送；无该位/为 false
+     的节点不打包、不探针、不 POST，保持旧 hash 由 codeHash 门排除（fail-closed）。
+     结果对象新增 `unsupported` 节点列表，日志点名 `needs --dev-code`。
+  3. dashboard `selfNodeSpec` 显式带 `--dev-code`（本机可信）；远端节点仍由运维显式开启。
+  4. 三条训练腿各加接线用例：`rl.dev_code_sync=true` 时 `ensure_cluster_code` 收到
+     `sync=True` 与现有 probes，返回的 `expected` 进入节点门。
+- **被否决**：把 `devCodeSupport` 放进 `CAPABILITIES` 常量表（它随 CLI 变化，和 `jobSupport`
+  一样必须是运行期位）；关闭时返回 403（旧 agent 是 404，Python 的兼容判据会分叉）。
+- **验证**：`sampler/tests/{config,status-payload,job-routes,router}.test.ts`；dashboard
+  `training-selfnode-cwd.test.ts`；Python `test_dev_code.py`、
+  `test_rollout_dispatch_resilience.py`、`test_eval_dispatch_resilience.py`、
+  `test_batch_runner_phases.py`；预算门禁（text/source/broad/monkeypatch/loc）全绿。
+
+## §2026-12-09-dev-code-busy-quiesce-and-p3（切代码先关闸、再验零在飞；P3 观测/预热与 dev-aware 节点升级）
+
+- **背景**：`POST /v1/code` 先读 body 才置 `codeUpdating`，且不拒绝在飞任务，切换会混代码/结果；
+  `P3` 需要能从 `/v1/status` 看出执行面与缓存，并让训练侧按批量降档预热；`node_upgrade` 在
+  dev sync 下会把「exporter 旧」误当成「agent 本体旧」而重启节点。
+- **决定**：
+  1. `/v1/code` 在读 body **前**同步置 `codeUpdating`；先查 `inflight>0` ⇒ 409
+     `{error:'busy',reason:'inflight'}`；已有切换 ⇒ 409 `busy/updating`。同 root+hash 幂等：
+     不清缓存/不重置 breaker/不重复预热。
+  2. `/v1/task` 入口、同步准入 await 后、异步 `begin` 前各查一次；命中 ⇒ 503
+     `{error:'code-updating',retryAfter:2}`，同步/异步都归还刚拿到的准入槽。
+  3. `/v1/status`/`/v1/ping` 基础字段加 `codeSource`、`agentCodeHash`；status 加
+     `codeCache={active,snapshots,bytes}`。`agentCodeHash` 是启动时 memo，不随 dev 快照变。
+  4. `X-Prewarm-Workers` 缺省 `workers`、非法回退、夹到 `0..workers`；`?prewarm=wait` 保持
+     `codeUpdating` 到预热完成，失败只记日志仍 200；切代码重置 persist 熔断。
+  5. `node_upgrade`：dev sync 下 `codeHash` 不符且 agent 本体（`agentVersion`/`agentCodeHash`）
+     与 self 参考一致 ⇒ 只记 `dev-code` 不重启；agent 本体 stale 或没有 self 参考 ⇒ 仍走
+     push+restart（保守，避免永远修不好 agent）。
+- **被否决**：切换时等待/杀掉在飞任务（会丢结果，真机压测后再考虑有界 quiesce）；把训练 lease
+  也算进 `inflight`（lease 是让路提示，不是任务）；幂等 POST 仍重置 breaker（导致健康池被无谓重铺）；
+  dev sync 下一刀切跳过所有 stale 重启（agent 本体升级会被永久压制）。
+- **验证**：`sampler/tests/{job-routes,router,status-payload,persist-generation}.test.ts`（409/503、
+  预热带宽/等待、status 字段、`prewarm(0)`）；`nn-training/tests/remote/test_node_upgrade.py` 与
+  `test_rollout_dispatch_resilience.py`；`test_p0_3_spec_bags.py` 字段表同步。根 `bun run check`/
+  `bun run build`、sampler 378、dashboard 2286、Python 聚焦全绿。真机压测/多节点零 push 仍未做。
+
+## §2026-12-09-dev-code-pool-stats-and-spawn-gate（`/v1/code` 报池状态；预热与任务共用 spawn→ready 串行门）
+
+- **背景**：`/v1/code` 异步预热后协调器看不到当前 generation 的 ready 槽；预热与首波任务
+  各自惰性 spawn，弱机上会同时 fork 多个 worker（2026-09-28 冷池 31.6s/局即 6 个同起）。
+  dashboard 也只能看到 workers 总数，看不出代码来源、bundle 缓存和预热/停补位状态。
+- **决定**：
+  1. `POST /v1/code` 200 增加 `pool:{ready,target}`。`ready` 只数当前 generation 已就绪且未退役
+     的 worker；`target` 是本请求的有效预热槽（`X-Prewarm-Workers` 夹取后的值；同 hash 幂等
+     空操作报 `workers`，不把「本次没预热」误报成池目标 0）。
+  2. persist 池加一条 promise 链串行门：预热与任务惰性 spawn 都先 acquire；预热把门握到
+     `__SERVE_READY__`/退出/60s 超时才 release，任务 spawn 可先写 stdin 但同样握到 ready。
+     任务等门后**先复用已就绪的空闲 worker**，再复查 generation/容量/熔断，避免等门期间白 spawn；
+     预热等门后也复查 generation 与目标槽数，避免超过 `X-Prewarm-Workers`。
+  3. dashboard `NodeStats` 顶部加两个只读徽标：`SelfCodeBadge` 显示 `codeSource`、generation、
+     `codeCache` 命中/快照数/字节；`SelfWarmBadge` 显示 `persistReady/workers` 与停补位。旧 agent
+     缺字段时整块不画（不伪造 0）。
+- **被否决**：只给预热加锁、任务路径仍可自由 spawn（首波任务照样绕过门）；任务等门后不复选就
+  spawn（预热已补上的 worker 被浪费，且可能超槽）；把 pool 统计做成 dashboard 自己探测（重复
+  `/v1/status` 且口径分裂）；用 `persistReady` 的旧总池计数当 current generation（切代码时旧 gen
+  在飞会虚高）。
+- **验证**：`sampler/tests/persist-generation.test.ts` 用假 spawn 钉「前一个 ready 前不并行
+  fork」；`job-routes.test.ts` 钉 `pool.ready/target`；`web-app-nodestats.test.ts`、
+  `self-status-contract.test.ts` 钉两个徽标与旧 agent 降级。根 `bun run check` 2885 pass / 40 skip、
+  `bun run build`；sampler 380 pass；dashboard 2290 pass + `build:ui` 四 bundle。
+- **落点**：`sampler/agent/persist-runtime.ts`、`sampler/agent/routes/jobs.ts`、
+  `sampler/agent/handler.ts`、`sampler/tests/{persist-generation,job-routes,router}.test.ts`、
+  `dashboard/src/{server/api/pool.ts,web/view/pool-types.ts,web/app/panels/NodeStats.tsx}`、
+  `dashboard/tests/{self-status-contract,web-app-nodestats}.test.ts`、`sampler/README.md`、
+  `docs/nn/remote-transport.md §170`、`plan/dev-code-snapshot.plan.md`。

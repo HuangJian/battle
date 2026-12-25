@@ -16,6 +16,8 @@
  */
 import type { Runtime } from '../../runtime'
 import type { NotebookSite } from '../protocol'
+import { dashboardFetch } from './dashboard'
+import { API } from './endpoints'
 
 export interface OpEntry {
   v: 1
@@ -81,14 +83,13 @@ export function createOpLog(deps: OpLogDeps): OpLog {
 
   const send = async (entry: OpEntry): Promise<boolean> => {
     try {
-      const r = await deps.runtime.gmRequest({
+      const r = await dashboardFetch(deps.runtime, deps.dashboardBase, {
         method: 'POST',
-        url: `${deps.dashboardBase}/api/notebookOp`,
-        headers: { 'Content-Type': 'application/json', 'X-Notebook-Companion': '1' },
-        data: JSON.stringify(entry),
+        path: API.notebookOp,
+        body: entry,
         timeout: 5000,
       })
-      return r.status >= 200 && r.status < 300
+      return r.ok
     } catch {
       return false
     }

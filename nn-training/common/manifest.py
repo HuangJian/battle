@@ -202,6 +202,10 @@ GOAL_SCRIPT = "tools/sim/export-goal-rollout.ts"
 INTENT_SCRIPT = "tools/sim/export-intent-rollout.ts"
 #: P′-4c（2026-12-01）：option-low 的 per-tick 24 联合动作导出器（远端 PPO 已接线）。
 OPTION_LOW_SCRIPT = "tools/sim/export-option-low-rollout.ts"
+#: BC 单局教师导出器（God-AI 一局 → BCV2 容器；2026-12-08 进同质池）。
+BC_SCRIPT = "tools/sim/export-godai-bc.ts"
+#: G3 配对门单行导出器（同 (stage, seed) 两臂 → gate_row.json；2026-12-08 进同质池）。
+OPTION_LOW_GATE_SCRIPT = "tools/sim/export-option-low-gate.ts"
 
 #: 长驻池的**同质入口**（2026-09-28）：一个 worker 按每行首个 **mode token** 分派到任一导出器。
 #:
@@ -222,6 +226,8 @@ SERVE_MODE_BY_SCRIPT: Mapping[str, str] = {
     GOAL_SCRIPT: "goal",
     INTENT_SCRIPT: "intent",
     OPTION_LOW_SCRIPT: "option-low",
+    BC_SCRIPT: "bc",
+    OPTION_LOW_GATE_SCRIPT: "eval-gate",
 }
 
 

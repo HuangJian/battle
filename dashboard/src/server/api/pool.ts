@@ -140,6 +140,14 @@ export interface SelfStatusBody {
   workers?: number
   gamesDoneTotal?: number
   inflight?: unknown[]
+  codeSource?: string
+  codeGeneration?: number
+  codeCache?: { active?: boolean; snapshots?: number; bytes?: number }
+  persist?: boolean
+  persistReady?: number
+  persistPoolSize?: number
+  persistStopped?: boolean
+  persistFailStreak?: number
   diskFreeMB?: number | null
   diskLevel?: string | null
   diskWarnMB?: number | null
@@ -158,6 +166,21 @@ export function parseSelfStatus(body: unknown): SelfStatus | null {
     workers: Number(b.workers ?? 0),
     inflight: Array.isArray(b.inflight) ? b.inflight.length : 0,
     gamesDoneTotal: Number(b.gamesDoneTotal ?? 0),
+    codeSource: b.codeSource === 'repo' || b.codeSource === 'dev' ? b.codeSource : null,
+    codeGeneration: typeof b.codeGeneration === 'number' ? b.codeGeneration : null,
+    codeCache:
+      b.codeCache && typeof b.codeCache === 'object'
+        ? {
+            active: b.codeCache.active === true,
+            snapshots: Number(b.codeCache.snapshots ?? 0),
+            bytes: Number(b.codeCache.bytes ?? 0),
+          }
+        : null,
+    persist: b.persist === true,
+    persistReady: Number(b.persistReady ?? 0),
+    persistPoolSize: Number(b.persistPoolSize ?? 0),
+    persistStopped: b.persistStopped === true,
+    persistFailStreak: Number(b.persistFailStreak ?? 0),
     diskFreeMB: typeof b.diskFreeMB === 'number' ? b.diskFreeMB : null,
     diskLevel:
       b.diskLevel === 'ok' || b.diskLevel === 'warn' || b.diskLevel === 'critical'

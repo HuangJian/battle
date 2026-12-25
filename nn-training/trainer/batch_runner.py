@@ -42,7 +42,6 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-import common.codehash
 import common.codehash_ref as codehash_ref
 import common.distribution
 import common.runtime
@@ -52,6 +51,7 @@ from biz.batch_plan import batch_iter_id, kind_for_policy
 from common.log import default_router, log
 from common.proc import TOOLCHAIN
 from remote import weights_standard
+from remote.dev_code import dev_code_sync_enabled, ensure_cluster_code
 from trainer.batch_lanes import UnitLedger, _UnitLanes, _UnitPlan
 from trainer.batch_store import BatchStore, data_root
 from worker.eval_yield import EVAL_LOCAL_SLOTS_DEFAULT
@@ -291,7 +291,16 @@ class BatchEvalRunner:
         # 被 ping、不再重传同一份权重；失联节点每 recover_ping_sec 重探，通了立即派单。
         enabled_nodes = [n for n in self.cfg.get("nodes", []) if n.get("enabled", True)]
         # 节点门指纹（2026-09-17 统一；2026-11-15 起参考值 = self 自报）：与 rollout 同源。
-        code_hash_local = codehash_ref.reference_code_hash(enabled_nodes, timeout=status_timeout)
+        code_hash_local = (
+            ensure_cluster_code(
+                enabled_nodes,
+                sync=True,
+                log=log,
+                status_timeout=status_timeout,
+            ).expected
+            if dev_code_sync_enabled(self.cfg)
+            else codehash_ref.reference_code_hash(enabled_nodes, timeout=status_timeout)
+        )
         # 本机槽位不需要任何门/权重 ⇒ 与节点通道并行、**立刻**开工。
         local_on = local_weights is not None and local_slots > 0
         log(

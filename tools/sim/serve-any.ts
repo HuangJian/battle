@@ -12,7 +12,8 @@
  * serve-loop 全收进去了）。所以：**一个入口，按每行的 mode 分派**，池里不再有腿。
  *
  * 协议（`serve-loop.ts` 是唯一实现）：stdin 每行 = 一个任务的 argv（JSON 数组），
- * 本入口的第一个元素是 **mode token**（`rollout` / `eval` / `goal` / `intent`），其余照旧是
+ * 本入口的第一个元素是 **mode token**（`rollout` / `eval` / `goal` / `intent` / `option-low` /
+ * `bc` / `eval-gate`），其余照旧是
  * 该导出器的 argv（**不含入口路径**）。跑完 `__SERVE_OK__` / 失败 `__SERVE_ERR__ <msg>`。
  *
  * mode 表与 `tools/agent/persist-pool.ts` 的 `PERSIST_MODE_BY_ENTRY` 同集（单测对拍，见
@@ -28,6 +29,8 @@ import { main as evalMain } from './export-eval-game'
 import { main as goalMain } from './export-goal-rollout'
 import { main as intentMain } from './export-intent-rollout'
 import { main as optionLowMain } from './export-option-low-rollout'
+import { main as bcMain } from './export-godai-bc'
+import { main as evalGateMain } from './export-option-low-gate'
 
 /** mode token → 导出器 main（= `PERSIST_MODE_BY_ENTRY` 的值域）。 */
 export const SERVE_MODES: Readonly<Record<string, (argv: string[]) => void>> = {
@@ -36,6 +39,8 @@ export const SERVE_MODES: Readonly<Record<string, (argv: string[]) => void>> = {
   goal: goalMain,
   intent: intentMain,
   'option-low': optionLowMain,
+  bc: bcMain,
+  'eval-gate': evalGateMain,
 }
 
 /** 一条任务行 = `[mode, ...导出器 argv]`。未知/缺失 mode ⇒ 抛（响亮，不许静默兜底）。 */

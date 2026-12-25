@@ -59,6 +59,7 @@ from typing import NamedTuple, cast
 
 from common import protocol as _protocol
 from common import runtime
+from common.manifest import BC_SCRIPT, OPTION_LOW_GATE_SCRIPT
 from common.platform_utils import kill_process_tree, popen_own_group
 from common.protocol import SERVE_ANY_SCRIPT as _SERVE_ANY_SCRIPT
 from common.protocol import serve_mode_for as _serve_mode_for
@@ -87,7 +88,7 @@ EVAL_SCRIPT = _protocol.EVAL_SCRIPT
 _BUNDLE_MODE = "conv"
 
 SERVE_CAPABLE_SCRIPTS: frozenset[str] = frozenset(
-    {ROLLOUT_SCRIPT, EVAL_SCRIPT, "replay_converter.js"}
+    {ROLLOUT_SCRIPT, EVAL_SCRIPT, BC_SCRIPT, OPTION_LOW_GATE_SCRIPT, "replay_converter.js"}
 )
 
 #: 池 worker 的**唯一入口**（同质）：一个进程按每行首个 mode token 分派到任一导出器。

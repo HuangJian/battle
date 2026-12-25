@@ -1,6 +1,7 @@
 # 采样节点搭建手册（sampler-agent）
 
 > 目标：把额外的机器接入 RL 分布式采样队列，作为协调器之外的采样算力。
+> 安全提醒：`--allow-jobs` 与 `--dev-code` 都会把节点变成远程代码执行面，默认关闭。
 > 已验证/规划的平台：**Android 平板**（Termux）、**Google Cloud Shell**（cloudflared 隧道）；
 > 任何能跑 bun 1.4.x 且满足三道硬门的盒子同理。
 > 本文是自足 runbook：按序执行即可，无需其他上下文。仓库约束见根目录 `AGENTS.md`。
@@ -25,6 +26,49 @@
   加/改节点**不需要重启训练**，下一轮迭代自动生效。
 - 任务级超时 900s 由协调器兜底回队重试；协议自带 20s 心跳字节防中间设备
   空闲回收连接——长任务可安全穿过反向代理。
+
+### 0.1 ad-hoc 作业（`--allow-jobs`，默认关）
+
+`POST /v1/bundle` + `/v1/job` 让协调器把任意入口脚本作为**单局任务**发到节点执行。
+开启 `--allow-jobs` 等价于**远程代码执行**：job 代码能读节点上的 `sampler/agent.auth`、环境变量
+secrets、权重与仓库文件；`--include` 的路径校验只约束「传什么」，不是运行时沙箱。
+只给专用低权限用户/容器、仓库只读、job 环境不含 secrets 的节点开启。入口契约、CLI、协议、
+完整排障与安全 runbook 见 **`docs/nn/ad-hoc-jobs.md`**（设计：`plan/ad-hoc-sim-jobs.plan.md`）。
+
+- 入口：`runOne(task)` 同步单局；结果随 HTTP 回传（没有 `task.out`）；`--check` 探针失败回
+  `422 entry-contract`。
+- 协调器：`bun tools/sim/dist-job.ts --entry tmp/... --games N --include ... --out ...`；
+  支持 `--nodes a,b`（`--node` 兼容）、`--tasks`、`--param`、`--fresh-every N`、`--resume`
+  （meta 全字段绑定）、`--local-slots`（仅 ≤100 全节点失败时本机 fallback；>100 永不本地续跑）。
+- 节点端点：`GET/POST /v1/bundle`、`POST /v1/job`、`POST /v1/job/task`（202+token，同
+  `(jobId,id)` 幂等）、`GET /v1/job/result`、`GET/DELETE /v1/job/:id`；`/v1/ping` 报
+  `jobSupport`/`jobWorkers`，`/v1/status` 报 `trainingLeaseUntil`/`jobs[]`（含 `breakerStopped`）。
+  训练 lease（90s）或训练在飞 ⇒ `429 training-busy`；超出 `--job-max-workers` 预算 ⇒
+  `429 job-capacity`；worker 连续失败阈值 ⇒ 作业级熔断停止补位。
+- 根与保留：`WORK_DIR/bundles/<bundleHash>/` 只读共享；`WORK_DIR/jobs/<jobId>/` 可写；
+  job 闲置默认 30min（`--job-idle-ms`）回收池但保留根；`DELETE` 清根；非活跃根与 bundle 各
+  保留最近 K=5（保护活跃 job/activeCode）；启动清孤儿根与半包。`--fresh-every N` 每 N 局换
+  worker 进程（防长驻模块状态漂移）。
+- 安全预检：`--allow-jobs` / `--dev-code` 启动前检查 root、仓库可写、secret 类环境变量名并
+  响亮告警（不打印值）；`SAMPLER_JOB_SAFETY_STRICT=1` 时有告警即拒绝启动。runbook：专用低权限
+  用户/容器、仓库只读、`env -i` 清 secrets、`WORK_DIR` 单独授权。
+
+### 0.2 dev 代码快照（`--dev-code`，默认关）
+
+`POST /v1/code` 让训练侧把工作区新代码（含未提交改动）推到节点上切换执行面，
+用于「改 `src/nn/**` 不 commit/push 直接跑集群」。这也等价于**远程代码执行**：
+只给可信节点开启；关闭时端点与旧 agent 一样返回 404，ping 的 `devCodeSupport` 为 false。
+本机 self-node 由控制台显式带 `--dev-code`，远端节点需在启动命令中自行加。
+
+切换契约：读包前先置 `codeUpdating`，有在飞任务回 409 `busy/inflight`，并发切换回 409
+`busy/updating`；期间 `/v1/task` 回 503 `code-updating`。`X-Prewarm-Workers: N` 控制预热槽数
+（`0..workers`），`?prewarm=wait` 等预热完成再应答；预热失败只记日志，不影响切换成功。
+响应里的 `pool:{ready,target}` 是当前 generation 已就绪数 / 本次预热目标。预热与任务的惰性
+spawn 共用串行门，首个 worker 打出 `__SERVE_READY__` 前不会并行 fork；已就绪 worker 直接复用。
+`/v1/status` 的 `codeSource` / `agentCodeHash` / `codeCache` 可供运维确认当前执行面与缓存占用。
+排障：先看 `/v1/status.codeGeneration/codeRoot/codeCache`，再看日志里的
+`activeCode generation=… prewarm=…`；`agentCodeHash` 与部署版本不符说明 agent 本体需要
+push+restart，而不是重推 dev 快照。
 
 ## 1. 三道硬门（任一不过，节点当轮被剔除）
 

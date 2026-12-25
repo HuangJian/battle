@@ -399,6 +399,38 @@ def test_provenance_is_loud_when_remote_never_participated(monkeypatch) -> None:
     assert len(lines) == 1  # 只剩 provenance 一行
 
 
+def test_open_unit_routes_dev_sync_through_ensure_cluster_code(tmp_path, monkeypatch) -> None:
+    """`rl.dev_code_sync=true` ⇒ B 层门走 `ensure_cluster_code`（不再自算 self 参考）。"""
+    from remote.dev_code import CodeSyncResult
+
+    monkeypatch.setenv("EVALBOARD_DATA", str(tmp_path))
+    calls: list[tuple] = []
+
+    def fake_ensure(nodes, probes=None, *, sync=None, log=None, **kw):
+        calls.append((list(nodes), probes, sync, kw))
+        return CodeSyncResult(expected="deadbeef", probes=probes or [], mode="clean")
+
+    _set(monkeypatch, br, log=lambda _line: None, ensure_cluster_code=fake_ensure)
+    r = _runner(
+        cfg={
+            "nodes": [{"id": "n1", "url": "http://n1"}],
+            "policy": {},
+            "rl": {"dev_code_sync": True},
+        },
+        policy="god",
+    )
+    out = br.BatchEvalRunner._open_unit(r)
+
+    assert not isinstance(out, dict), out
+    assert len(calls) == 1, calls
+    nodes, probes, sync, kw = calls[0]
+    assert sync is True
+    assert [n["id"] for n in nodes] == ["n1"]
+    assert probes is None
+    assert kw["status_timeout"] > 0
+    assert out.code_hash_local == "deadbeef"
+
+
 def test_open_unit_short_circuits_without_weights(tmp_path, monkeypatch) -> None:
     """nn 单元没有权重 ⇒ 直接 0 局返回（**相位短路**，不是抛错也不是干等）。"""
     monkeypatch.setenv("EVALBOARD_DATA", str(tmp_path))

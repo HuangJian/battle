@@ -26,6 +26,8 @@ export interface ResultCache {
   get(key: string): Buffer | null
   /** 只把已存在的 key 移到 MRU；返回是否存在。 */
   touch(key: string): boolean
+  /** 代码切换时清空，防止旧代码结果按同 key 回放。 */
+  clear(): void
   stats(): ResultCacheStats
 }
 
@@ -87,6 +89,10 @@ export function createResultCache(opts: ResultCacheOptions): ResultCache {
 
     touch(key) {
       return moveToMr(key)
+    },
+    clear() {
+      entries.clear()
+      bytes = 0
     },
 
     stats() {

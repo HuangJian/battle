@@ -29,20 +29,28 @@
  *      [--admission-wait-ms N] [--admission-queue-max N]（池满时排队等空槽；0 = 旧行为立即 busy）
  * 首启生成随机 authKey 写同目录 agent.auth 并打印一次；运维复制到 rl-config.json。
  */
+import fs from 'node:fs'
+import path from 'node:path'
 import { physicalCores } from '../tools/lib/cores'
 import { ADMISSION_QUEUE_MAX, ADMISSION_WAIT_MS, createAdmission } from './admission-queue'
+import { createActiveCodeStore, type ActiveCode } from './agent/active-code'
+import { createSnapshotBootGuard } from './code-snapshot'
 import { cachedGitShortHash, createAuthKey } from './agent/auth'
 import { ConfigError, parseAgentArgs, processArgv, resolveAgentConfig, usage } from './agent/config'
 import { createAdmit } from './agent/admission'
 import { createAgentFacts } from './agent/facts'
+import { createBundleStore } from './agent/dev-bundles'
 import { createAgentHandler } from './agent/handler'
+import { checkJobSafety } from './agent/job-safety'
+import { createJobRunner, probeJobEntry } from './agent/job-runner'
+import { createJobManager, sweepOrphanJobRoots } from './agent/jobs'
 import { installShutdownHandlers } from './agent/lifecycle'
 import { createLogger } from './agent/log'
 import { BUNDLE_DIR, WORK_DIR } from './agent/paths'
 import { createPersistRuntime } from './agent/persist-runtime'
 import { createResultCache } from './agent/result-cache'
 import { createGitPull } from './agent/routes/control'
-import { createAgentRuntime } from './agent/runtime'
+import { createAgentRuntime, noteTrainingLease, trainingBusy } from './agent/runtime'
 import { serveWithRetry } from './agent/serve'
 import { createTaskRunState } from './agent/task-state'
 import { createTaskRunner } from './agent/task-run'
@@ -105,6 +113,10 @@ const {
   forceBun,
   persistEnabled,
   prewarmEnabled,
+  allowJobs,
+  devCode,
+  jobMaxWorkers,
+  jobIdleMs,
   takeover: cliTakeover,
 } = CLI_CONFIG
 
@@ -133,23 +145,89 @@ function rolloutRunner(): RolloutRunner {
   return rt.runner
 }
 
-/** 长驻池运行时（W3b）：状态/熔断/进程 IO 都在模块里，入口只给启动计划。 */
+/** 当前训练代码（`POST /v1/code` 切换；generation 用来隔离旧池 worker）。 */
+const activeCode = createActiveCodeStore({
+  generation: 0,
+  root: REPO_ROOT,
+  codeHash: memoizedCodeHash(),
+  source: 'repo',
+})
+
+/** 启动字节锁存：dev 快照只能换引擎/导出器，不能换正在运行的 agent。 */
+const bootGuard = createSnapshotBootGuard(REPO_ROOT)
+
+/**
+ * 长驻池运行时（W3b）：状态/熔断/进程 IO 都在模块里，入口只给启动计划。
+ * 自定义代码根（dev 快照）强制 bun 臂：node 预打包缓存只按 REPO_ROOT 构建。
+ */
 const persistRuntime = createPersistRuntime({
   workers,
   poolFloor,
   poolIdleMs,
   enabled: persistEnabled,
   prewarmEnabled,
-  launch: () => rolloutRunner().launch(PERSIST_SERVE_ENTRY, [PERSIST_SERVE_ENTRY]),
+  activeCode: () => activeCode.current(),
+  launch: (code: ActiveCode) =>
+    code.root === REPO_ROOT
+      ? rolloutRunner().launch(PERSIST_SERVE_ENTRY, [PERSIST_SERVE_ENTRY])
+      : {
+          cmd: process.execPath,
+          argv: [path.join(code.root, PERSIST_SERVE_ENTRY)],
+          engine: 'bun' as const,
+        },
   log,
 })
+
+// ---------------- ad-hoc 作业（默认关；--allow-jobs 才接受任意入口代码） ----------------
+const tasks = createTaskRunState()
+const bundles = createBundleStore({ dir: path.join(WORK_DIR, 'bundles'), log })
+const JOBS_DIR = path.join(WORK_DIR, 'jobs')
+const BUNDLE_KEEP = 5
+const jobs = createJobManager({
+  bundles,
+  jobsDir: JOBS_DIR,
+  allowJobs,
+  maxConcurrent: jobMaxWorkers,
+  idleMs: jobIdleMs,
+  rootKeep: BUNDLE_KEEP,
+  canStartJob: () => trainingBusy(rt, tasks.inflight.size),
+  log,
+  createRunner: (spec) =>
+    createJobRunner({
+      root: spec.root,
+      entry: spec.entry,
+      jobId: spec.jobId,
+      workers: spec.workers,
+      freshEvery: spec.freshEvery,
+      canSpawn: () => !trainingBusy(rt, tasks.inflight.size),
+      log,
+    }),
+  probeEntry: (root, entry) => probeJobEntry({ root, entry }),
+})
+
+/** bundle 引用：活跃 job + activeCode；boot/闲置回收后也要 prune（含 `.tmp-*`）。 */
+const pruneBundles = (): void => {
+  const pinned = new Set(jobs.list().map((job) => job.bundleHash))
+  pinned.add(activeCode.current().codeHash)
+  bundles.prune(BUNDLE_KEEP, pinned)
+}
+
+// 切代码：空闲旧 worker 立即回收，在飞旧 worker 结算后回收。预热由 `/v1/code`
+// 按 `X-Prewarm-Workers` 显式触发（`?prewarm=wait` 时把 codeUpdating 保持到预热完成）。
+activeCode.subscribe(() => {
+  persistRuntime.recycleStale()
+})
+
+const shutdownAll = (): void => {
+  persistRuntime.shutdown()
+  jobs.shutdown()
+}
 
 // ---------------- 运维控制：git pull（/v1/update、/v1/restart 共用） ----------------
 const runGitPull = createGitPull(REPO_ROOT)
 const authKey = createAuthKey(log, logErr)
 
 // ---------------- state ----------------
-const tasks = createTaskRunState()
 const admission = createAdmission({
   capacity: () => workers,
   queueMax: admissionQueueMax,
@@ -168,6 +246,7 @@ const taskRunner = createTaskRunner({
   logErr,
   workDir: WORK_DIR,
   repoRoot: REPO_ROOT,
+  codeRoot: () => activeCode.current().root,
 })
 
 const admit = createAdmit({ admission, workers, log })
@@ -180,7 +259,9 @@ const agentFacts = createAgentFacts({
   runner: rolloutRunner,
   cpus: CPUS,
   workers,
-  codeHash: memoizedCodeHash,
+  codeHash: () => activeCode.current().codeHash,
+  codeSource: () => activeCode.current().source,
+  agentCodeHash: memoizedCodeHash,
   agentVersion: cachedGitShortHash,
 })
 const instanceIdentity: InstanceIdentity = {
@@ -188,7 +269,7 @@ const instanceIdentity: InstanceIdentity = {
   bootId: rt.bootId,
   startedAt: rt.startedAt,
   authKey,
-  codeHash: memoizedCodeHash,
+  codeHash: () => activeCode.current().codeHash,
 }
 
 // ---------------- HTTP 路由 ----------------
@@ -211,12 +292,25 @@ const handler = createAgentHandler({
   releaseAdmission: () => admission.release(),
   taskRunner,
   persistEnabled,
+  jobs,
+  bundles,
+  activeCode,
+  isTrainingBusy: () => trainingBusy(rt, tasks.inflight.size),
+  workers,
+  prewarmPersist: (target) => persistRuntime.prewarm(target),
+  resetPersistBreaker: () => persistRuntime.resetBreaker(),
+  noteTrainingLease: () => noteTrainingLease(rt),
+  allowJobs,
+  devCode,
+  jobWorkers: jobMaxWorkers,
+  bundleKeep: BUNDLE_KEEP,
+  bootGuard,
   persistStats: () => persistRuntime.stats(),
   persistFloor: Math.min(poolFloor, workers),
   poolIdleMs,
   facts: agentFacts,
   runGitPull,
-  killPersistPool: () => persistRuntime.shutdown(),
+  killPersistPool: shutdownAll,
   removeInstanceLock: () => removeInstanceLock(),
   writeInstanceLock: () => writeInstanceLock(instanceIdentity),
   restartArgv: processArgv(),
@@ -241,6 +335,30 @@ if (import.meta.main) {
     log(usage())
     process.exit(0)
   }
+  // --allow-jobs / --dev-code 都是远程代码执行面：启动前做能力性预检并响亮告警。
+  // 代码层不能替代 OS 隔离；严格模式（SAMPLER_JOB_SAFETY_STRICT=1）下拒绝带告警启动。
+  if (allowJobs || devCode) {
+    const safety = checkJobSafety({
+      allowJobs,
+      devCode,
+      uid: typeof process.getuid === 'function' ? process.getuid() : null,
+      repoWritable: (() => {
+        try {
+          fs.accessSync(REPO_ROOT, fs.constants.W_OK)
+          return true
+        } catch {
+          return false
+        }
+      })(),
+      env: process.env,
+    })
+    for (const warning of safety.warnings) logErr(`[sampler-agent] WARNING job safety: ${warning}`)
+    if (safety.warnings.length === 0) log('[sampler-agent] job safety preflight: ok')
+    if (process.env.SAMPLER_JOB_SAFETY_STRICT === '1' && safety.warnings.length > 0) {
+      logErr('[sampler-agent] job safety strict preflight failed; refusing to start')
+      process.exit(2)
+    }
+  }
   // 只在真起服务时告警：bun test 的 argv 也含 --timeout/--parallel，不能在 import 时刷屏。
   if (CLI_CONFIG.unknown.length > 0) {
     logErr(`[sampler-agent] 忽略未知参数: ${CLI_CONFIG.unknown.join(' ')}`)
@@ -256,6 +374,10 @@ if (import.meta.main) {
     log,
     logErr,
   })
+  // 单实例锁拿到后再清：注册表为空 ⇒ jobs/ 下所有目录都是上次进程的孤儿。
+  sweepOrphanJobRoots(JOBS_DIR, [], log)
+  // 启动时 bundle 也收敛：清 `.tmp-*`/无 `.complete` 半目录，保 activeCode + 最近 K。
+  pruneBundles()
   // §353：先探测 node + 预打包 exporter（日志进启动行之前，便于巡检一眼看到引擎）。
   rolloutRunner()
   // 启动预热：**bind 之前** await（理由见 persist-runtime.prewarm 头注释——a95/proot 上
@@ -281,7 +403,7 @@ if (import.meta.main) {
   installShutdownHandlers({
     runtime: rt,
     log,
-    shutdownPool: () => persistRuntime.shutdown(),
+    shutdownPool: shutdownAll,
     removeLock: () => removeInstanceLock(),
   })
   rt.activeServer = serveWithRetry(port, (req) =>
@@ -295,6 +417,18 @@ if (import.meta.main) {
   writeInstanceLock(instanceIdentity)
   // 空闲回收节拍（默认开：floor=min(4, workers)、阈值 30min；`--pool-idle-ms 0` 关）。
   persistRuntime.startReapTicker()
+  // 作业闲置回收节拍（默认 30min；`--job-idle-ms 0` 关）。
+  if (jobIdleMs > 0) {
+    const jobTicker = setInterval(() => {
+      try {
+        jobs.sweep()
+        pruneBundles()
+      } catch {
+        /* best effort */
+      }
+    }, 60_000) as ReturnType<typeof setInterval> & { unref?: () => void }
+    jobTicker.unref?.()
+  }
   // 近 30 分钟产出摘要（每 10 分钟一行；2026-10-18 用户指令——两个 log 都看不出最近贡献）。
   taskRunner.startOutputTicker()
 }

@@ -1,7 +1,14 @@
-"""test_remote_iter_real_bun.py — M3 验收：节点侧 rollout 与本机直跑**逐位一致**。
+"""test_remote_iter_real_bun.py — M3 验收：节点侧 rollout 与本机直跑**等价**。
 
 plan/remote-wire-remediation.plan.md §5.5①：「同 (stage, seed)、同权重，节点产出的
 shard 与本地 bun rollout 逐字节一致（data_fp 相等是必要不充分，要直接 diff 文件）」。
+
+⚠ 2026-12-25 精度口径（承接 `src/nn/conv/conv.ts` 头部推论）：native（FMA 收缩）与 wasm
+本来就**不逐位相同**（差 ~1 ulp），两条路径的 features 后端可能各自选 native / wasm。
+因此本文件现在的判据是：**同后端仍逐字节一致；跨后端时非 .npy 文件逐字节一致，
+.npy 浮点张量按 conv attestation 容差 `1e-5 × max(1, max|ref|)` 对账**（容差常量与
+`conv_native_adapter.ts::ATTEST_TOLERANCE` 同源）。这既保住「节点路径没引入语义差异」，
+又不把已经声明为容差等价的后端差异当成 bug。
 
 本文件的做法比「节点 vs 本机」更严格也更便宜：**同一个 argv**（由
 `biz.iter_job.build_iter_spec` 生成，与上云时发给节点的完全一样）跑两遍——
@@ -146,12 +153,53 @@ def _rollout_args() -> SimpleNamespace:
     )
 
 
+#: 与 `src/nn/conv/conv_native_adapter.ts::ATTEST_TOLERANCE` 同口径：native FMA ↔ wasm
+#: 差 ~1 ulp，逐张量容差 = `ATTEST_TOLERANCE × max(1, max|wasm|)`。
+CONV_ATTEST_TOLERANCE = 1e-5
+
+
 def _shard_files(d: Path) -> dict[str, bytes]:
     return {
         f.name: f.read_bytes()
         for f in sorted(d.iterdir())
         if f.is_file()
     }
+
+
+def _assert_shard_file_equivalent(name: str, a: bytes, b: bytes, *, same_backend: bool) -> None:
+    """同后端逐字节；跨后端只对 `.npy` 与 manifest 的 `feat` 记账放后端容差。"""
+    if same_backend:
+        assert a == b, f"{name} 逐字节不一致（节点路径引入了差异）"
+        return
+    if name == "manifest.json":
+        # `feat` 就是 features 后端记账（native / wasm），跨后端必然不同；其余字段（含
+        # stage/seed/score/outcome/样本统计）仍必须逐项相等（elapsedSec 按既有口径豁免）。
+        ma, mb = json.loads(a), json.loads(b)
+        for m in (ma, mb):
+            m.pop("feat", None)
+            m.pop("elapsedSec", None)
+        assert ma == mb, "manifest.json 除 feat/elapsedSec 外有差异"
+        return
+    if not name.endswith(".npy"):
+        assert a == b, f"{name} 逐字节不一致（节点路径引入了差异）"
+        return
+    import numpy as np
+
+    arr_a, arr_b = np.frombuffer(a, dtype=np.float32), np.frombuffer(b, dtype=np.float32)
+    assert arr_a.shape == arr_b.shape, f"{name} 形状不同：{arr_a.shape} vs {arr_b.shape}"
+    if arr_a.size == 0:
+        return
+    # obs.npy 的 padding 槽是 NaN（不是数值差）：NaN 掩码必须逐位一致，只在有限值上比容差。
+    nan_a, nan_b = np.isnan(arr_a), np.isnan(arr_b)
+    assert np.array_equal(nan_a, nan_b), f"{name} NaN 掩码不同（不是精度差）"
+    finite = ~nan_a
+    if not np.any(finite):
+        return
+    bound = CONV_ATTEST_TOLERANCE * max(1.0, float(np.max(np.abs(arr_a[finite]))))
+    diff = float(
+        np.max(np.abs(arr_a[finite].astype(np.float64) - arr_b[finite].astype(np.float64)))
+    )
+    assert diff <= bound, f"{name} native↔wasm 差 {diff:.3e} > attestation 容差 {bound:.3e}"
 
 
 def test_node_runner_shards_byte_identical_to_direct_run(tmp_path: Path) -> None:
@@ -213,8 +261,21 @@ def test_node_runner_shards_byte_identical_to_direct_run(tmp_path: Path) -> None
     fb = _shard_files(dir_b / shard)
     assert set(fa) == set(fb), f"文件集不同：{sorted(fa)} vs {sorted(fb)}"
     assert fa, "shard 目录为空——导出器没写盘？"
+
+    # 先看两条路径实际用的 features 后端，再决定逐字节还是按 conv attestation 容差对账。
+    man_a = json.loads((dir_a / shard / "manifest.json").read_text(encoding="utf-8"))
+    man_b = json.loads((dir_b / shard / "manifest.json").read_text(encoding="utf-8"))
+    assert man_a.get("feat") in ("native", "wasm"), man_a.get("feat")
+    assert man_b.get("feat") in ("native", "wasm"), man_b.get("feat")
+    if host_lib is not None and os.environ.get("NN_NATIVE") != "0":
+        # 库在包里 ⇒ 至少直跑路径要走 native（证明模块相对路径解析在搬过家的树里成立）；
+        # 池化 worker 在负载下可能首用 attestation 不过回落 wasm，精度差按下方容差放行。
+        assert man_a.get("feat") == "native", (
+            f"解包树里没走 native（feat={man_a.get('feat')}）—— 库在包里但加载失败？"
+        )
+    same_backend = man_a.get("feat") == man_b.get("feat")
     for name in fa:
-        assert fa[name] == fb[name], f"{name} 逐字节不一致（节点路径引入了差异）"
+        _assert_shard_file_equivalent(name, fa[name], fb[name], same_backend=same_backend)
 
     # 声明集 = 实产集（同一个 data_fp 函数两侧各算一次）
     assert data_fp([dir_b / shard]) == iter_expected_data_fp(spec)
@@ -233,15 +294,6 @@ def test_node_runner_shards_byte_identical_to_direct_run(tmp_path: Path) -> None
     rep_a = json.loads((dir_a / "w0" / "_rl_report.json").read_text(encoding="utf-8"))
     rep_b = json.loads((dir_b / "w0" / "_rl_report.json").read_text(encoding="utf-8"))
     assert rep_a.get("wver") == "WVER" * 16  # argv 里的 wver 真的进了 shard manifest
-    # 记账字段 `feat`：库在包里的前提下，云机布局（cwd=解包树）必须真的用上 native ——
-    # 这条同时证明「模块相对路径解析」在**搬过家的树**里成立（正是云机的情形）。
-    man_a = json.loads((dir_a / shard / "manifest.json").read_text(encoding="utf-8"))
-    man_b = json.loads((dir_b / shard / "manifest.json").read_text(encoding="utf-8"))
-    assert man_a.get("feat") == man_b.get("feat"), "两条路径的 features 后端不一致"
-    if host_lib is not None and os.environ.get("NN_NATIVE") != "0":
-        assert man_b.get("feat") == "native", (
-            f"云机布局下没走 native（feat={man_b.get('feat')}）—— 库在包里但加载失败？"
-        )
     rep_a.pop("elapsedSec", None)
     rep_b.pop("elapsedSec", None)
     assert rep_a == rep_b

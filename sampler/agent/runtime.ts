@@ -23,10 +23,14 @@ export interface AgentRuntime {
   restartPending: boolean
   pendingChildPid: number | null
   updating: boolean
+  /** dev activeCode 切换中：停新准入，避免旧代码缓存被回放。 */
+  codeUpdating: boolean
   instanceGuard: InstanceGuard
   authKey: string | null
   /** rollout 子进程运行时单例（node/V8 vs bun/JSC；首次使用时创建）。 */
   runner: RolloutRunner | null
+  /** 训练 lease 到期时刻：ad-hoc 作业在此前一律让路（429 training-busy）。 */
+  trainingLeaseUntil: number
   /** 已产出/取消/拒收计数与最近一次失败摘要（/v1/status 与日志共用）。 */
   gamesDoneTotal: number
   cancelledTotal: number
@@ -36,6 +40,19 @@ export interface AgentRuntime {
   gameSeq: number
   /** /v1/result 404 调试窗口：30s 一条 + suppressed 汇总。 */
   missLog: { at: number; suppressed: number }
+}
+
+/** 训练 lease 时长（ms）：每个训练任务接单时刷新；到期后 ad-hoc 作业恢复可用。 */
+export const TRAINING_LEASE_MS = 90_000
+
+/** 训练任务接单：把 lease 刷新到 now + 90s。 */
+export function noteTrainingLease(runtime: AgentRuntime, now = Date.now()): void {
+  runtime.trainingLeaseUntil = now + TRAINING_LEASE_MS
+}
+
+/** 训练优先判据：在飞训练 > 0 或 lease 未过期 ⇒ ad-hoc 作业让路。 */
+export function trainingBusy(runtime: AgentRuntime, inflight: number, now = Date.now()): boolean {
+  return inflight > 0 || now < runtime.trainingLeaseUntil
 }
 
 export interface AgentRuntimeOptions {
@@ -54,9 +71,11 @@ export function createAgentRuntime(opts: AgentRuntimeOptions): AgentRuntime {
     restartPending: false,
     pendingChildPid: null,
     updating: false,
+    codeUpdating: false,
     instanceGuard: 'fresh',
     authKey: null,
     runner: null,
+    trainingLeaseUntil: 0,
     gamesDoneTotal: 0,
     cancelledTotal: 0,
     rejectedCount: 0,

@@ -45,7 +45,17 @@ export interface TaskRouteDeps {
     opts: { storeForPoll: boolean },
   ) => string
   cancelTask: (key: string) => CancelVerdict
+  /** 训练任务接单时刷新 lease：ad-hoc 作业在 lease 有效期内让路。 */
+  noteTrainingLease: () => void
+  /** 训练到达：回收空闲 ad-hoc worker（不杀在飞）。 */
+  reclaimIdleJobs?: () => void
+  /** dev activeCode 切换中：停新准入。 */
+  isCodeUpdating?: () => boolean
   logErr: (line: string) => void
+}
+
+function codeUpdatingResponse(): Response {
+  return jsonResponse({ error: 'code-updating', retryAfter: 2 }, 503)
 }
 
 export function createTaskRoute(deps: TaskRouteDeps): RouteHandler {
@@ -55,6 +65,7 @@ export function createTaskRoute(deps: TaskRouteDeps): RouteHandler {
 
     if (deps.runtime.updating)
       return jsonResponse({ error: 'agent updating (git pull in progress)', retryAfter: 30 }, 503)
+    if (deps.isCodeUpdating?.()) return codeUpdatingResponse()
     const parsed = parseTaskQuery(url.searchParams)
     if (!parsed.ok) return jsonResponse({ error: parsed.error }, 400)
     const taskReq = parsed.request
@@ -101,17 +112,28 @@ export function createTaskRoute(deps: TaskRouteDeps): RouteHandler {
     // 202+token，游戏后台执行，trainer 轮询 /v1/result 取包。同 key 在跑 → 幂等回同一
     // token（不重复 spawn）；旧 trainer 不发此头，走下方同步流式路径，行为不变。
     if (req.headers.get('x-async') === '1') {
+      deps.noteTrainingLease()
+      deps.reclaimIdleJobs?.()
       // 202/running/accepted 的状态码与 body 由纯路由模块生产（HTTP 集成测试同源）。
       return acceptAsyncTask(key, req, {
         isRunning: (k) => deps.tasks.inflight.has(k),
         admit: deps.admit,
         begin: (k) => deps.beginTask(k, taskReq),
         release: deps.releaseAdmission,
+        canBegin: () => !deps.isCodeUpdating?.(),
       })
     }
 
     const noticed = await deps.admit(req.signal)
     if (noticed) return noticed
+    // 准入 await 打开过窗口：切换可能刚好在这里开始。必须在 spawn 前复查，
+    // 且把刚拿到的槽位归还，否则一次被拒绝的任务会永久占住并发额度。
+    if (deps.isCodeUpdating?.()) {
+      deps.releaseAdmission()
+      return codeUpdatingResponse()
+    }
+    deps.noteTrainingLease()
+    deps.reclaimIdleJobs?.()
     const task = newInflightTask(taskReq.stage, taskReq.seed)
     deps.tasks.inflight.set(key, task)
     // 保活流式响应：单局可能长达 ~480s，而 Bun.serve idleTimeout 上限仅 255s。若连接全程静默，

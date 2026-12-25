@@ -12,8 +12,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-import common.codehash
-import common.codehash_ref as codehash_ref
 import common.distribution
 import common.protocol
 import common.runtime
@@ -27,6 +25,7 @@ from common.proc import TOOLCHAIN
 from common.proc import version_mm as _mm
 from common.settings import run_id_from_env
 from remote import weights_standard
+from remote.dev_code import dev_code_sync_enabled, ensure_cluster_code
 from trainer.dispatch_state import DispatchSpec, DispatchState, admit_rollout_nodes
 from trainer.queue_local import (
     QueueEdgeGate,
@@ -245,9 +244,24 @@ class RolloutDispatcher:
             with common.runtime.Runtime(scope="dispatch-probe") as _rt:
                 probe_results = list(_rt.map(_probe, cfg_nodes, workers=min(8, len(cfg_nodes))))
 
-        # 参考 codeHash = self 自报的（2026-11-15）：不是 hub 工作区现算的那份
-        # （脏工作区时那套 hash 没人在跑，会把整个集群判成代码不符）。
-        code_hash = codehash_ref.reference_code_hash(cfg_nodes, probe_results)
+        # 参考 codeHash：同步关闭 = self 自报的（2026-11-15，脏工作区不判全群 stale）；
+        # 同步开启 = 工作区 hash，并经 `/v1/code` 把同一份代码推到节点（plan §7.6）。
+        dev_sync = dev_code_sync_enabled(cfg)
+        synced = ensure_cluster_code(
+            cfg_nodes,
+            probe_results,
+            sync=dev_sync,
+            log=log,
+        )
+        probe_results = synced.probes
+        code_hash = synced.expected
+        st.dev_code_sync = dev_sync
+        # agent 本体参考取 self ping；没有 self 时留空 ⇒ node_upgrade 保守重启（不静默跳过）。
+        for (nid, ping), n in zip(probe_results, cfg_nodes, strict=False):
+            if ping is not None and remote.node_upgrade.is_self_node(str(n.get("url") or ""), nid):
+                st.self_agent_version = str(ping.get("agentVersion") or "")
+                st.self_agent_code_hash = str(ping.get("agentCodeHash") or "")
+                break
         # 准入判据从 `st` 读：先把本相位算出的字段写进去（方法末尾的写入是给后续相位的）。
         st.code_hash, st.upgrade_branch = code_hash, upgrade_branch
         st.local_bun = local_bun

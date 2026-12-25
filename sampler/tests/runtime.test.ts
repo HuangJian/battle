@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'bun:test'
 import { createResultCache } from '../agent/result-cache'
-import { createAgentRuntime } from '../agent/runtime'
+import {
+  createAgentRuntime,
+  noteTrainingLease,
+  trainingBusy,
+  TRAINING_LEASE_MS,
+} from '../agent/runtime'
 
 function cache() {
   return createResultCache({ maxBytes: 1024, maxItems: 2 })
@@ -38,5 +43,16 @@ describe('AgentRuntime 骨架', () => {
     expect(b.authKey).toBeNull()
     a.missLog.suppressed = 2
     expect(b.missLog.suppressed).toBe(0)
+  })
+
+  it('training lease：接单刷新 90s；有效期内 busy，过期且无在飞后放行', () => {
+    const rt = createAgentRuntime({ cache: cache() })
+    const t0 = 1_000_000
+    expect(trainingBusy(rt, 0, t0)).toBe(false)
+    noteTrainingLease(rt, t0)
+    expect(rt.trainingLeaseUntil).toBe(t0 + TRAINING_LEASE_MS)
+    expect(trainingBusy(rt, 0, t0 + 1)).toBe(true)
+    expect(trainingBusy(rt, 0, t0 + TRAINING_LEASE_MS)).toBe(false)
+    expect(trainingBusy(rt, 1, t0 + TRAINING_LEASE_MS + 1)).toBe(true)
   })
 })

@@ -38,8 +38,9 @@ export const PERSIST_SERVE_ENTRY = 'tools/sim/serve-any.ts'
  * 在 serve-any.ts 里导出）是为了 agent**不导入任何导出器**——`tools/sim/**` 会拖进 World/Simulation/
  * `src/nn/**` 的整图，那是每局子进程该付的账，不该加在 agent 启动上。
  * 与 `tools/sim/serve-any.ts` 的 `SERVE_MODES` 同集由单测对拍（`tests/serve-any.test.ts`）。
- * 表的**键集本身就是准入名单**：不在这里的导出器（如 BC 的 `export-godai-bc.ts`）不可池化，
- * 走一次性 spawn（`persistModeFor` 返回 null ⇒ 调用方不送池）。
+ * 表的**键集本身就是准入名单**：不在这里的导出器不可池化，走一次性 spawn
+ * （`persistModeFor` 返回 null ⇒ 调用方不送池）。BC 与 G3 单行 gate 自 2026-12-08 起进池
+ * （两者都是 `runServe` 同构的无状态单局外壳）。
  */
 export const PERSIST_MODE_BY_ENTRY: Readonly<Record<string, string>> = {
   'tools/sim/export-rl-rollout.ts': 'rollout',
@@ -47,10 +48,12 @@ export const PERSIST_MODE_BY_ENTRY: Readonly<Record<string, string>> = {
   'tools/sim/export-goal-rollout.ts': 'goal',
   'tools/sim/export-intent-rollout.ts': 'intent',
   'tools/sim/export-option-low-rollout.ts': 'option-low',
+  'tools/sim/export-godai-bc.ts': 'bc',
+  'tools/sim/export-option-low-gate.ts': 'eval-gate',
 }
 
 /**
- * 这一局该送给池 worker 的 mode token；`null` = 这个导出器不进池（BC / 未知条目）。
+ * 这一局该送给池 worker 的 mode token；`null` = 这个导出器不进池（未知条目）。
  * 唯一准入判据：同质池的所有 worker 都只认 `SERVE_MODES` 里的 token。
  */
 export function persistModeFor(entryTs: string): string | null {

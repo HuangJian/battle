@@ -304,6 +304,9 @@ CASES = [
             "restart_timeout",
             "max_nodes",
             "cooldown_sec",
+            "dev_code_sync",
+            "agent_version",
+            "agent_code_hash",
         ),
     ),
     (

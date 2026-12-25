@@ -90,6 +90,11 @@ class DispatchState:
     meta_path: Path = field(default_factory=lambda: Path("."))
     code_hash: str = ""
     upgrade_branch: str = ""
+    #: dev 快照同步活跃（exporter stale 不触发远端重启）。
+    dev_code_sync: bool = False
+    #: self ping 的 agent 本体参考；空 = 无参考，保守重启。
+    self_agent_version: str = ""
+    self_agent_code_hash: str = ""
     cfg_nodes: list[dict] = field(default_factory=list)
     nodes: list[dict] = field(default_factory=list)
     # ---- ② 权重下发产物 ----
@@ -184,10 +189,24 @@ def _stale_code(
     """
     code_hash = st.code_hash
     upgrade_branch = st.upgrade_branch
-    # codeHash 不符 ⇒ 节点可能 pull/restart 丢权重——缓存必须失效
-    common.distribution.forget_weights_node(nid)
     local_short = code_hash[:8]
     remote_short = str(ping.get("codeHash") or "")[:8] or "none"
+    # dev sync 活跃：exporter 旧（codeHash 不符）可由 `/v1/code` 重推，不要重启节点；
+    # 只有 agent 本体（agentVersion / agentCodeHash）也旧时才值得走 push+restart。
+    if st.dev_code_sync and not remote.node_upgrade.agent_code_is_stale(
+        ping,
+        agent_version=st.self_agent_version,
+        agent_code_hash=st.self_agent_code_hash,
+    ):
+        log(
+            f"[dist] node {nid}: codeHash mismatch "
+            f"(local={local_short} remote={remote_short}) — dev-sync exporter stale, "
+            "skip restart; excluded this round"
+        )
+        dedup_streak.pop(nid, None)
+        return
+    # codeHash 不符 ⇒ 节点可能 pull/restart 丢权重——缓存必须失效
+    common.distribution.forget_weights_node(nid)
     if not upgrade_branch:
         log(
             f"[dist] node {nid}: codeHash mismatch "

@@ -10,6 +10,12 @@
 
 ---
 
+## §5 2026-12-09：新增 `rl.dev_code_sync`（dev 代码快照显式开关，默认关）
+
+* 训练侧把工作区新代码推到节点执行面的开关；语义与安全边界见 `docs/nn/remote-transport.md §170`。
+* 配置值 `true` 或一次性环境变量 `NN_DEV_CODE_SYNC=1` 均可开启；缺省关闭时三条训练腿完全不发 `/v1/code`。
+* 已登记进 `rl_config.schema.json` 的 `rl` 白名单，避免启动时被当成拼错的未知键告警。
+
 ## §4 2026-10-09：`curricula/*.jsonc` 里的 `workers` 成死键（机器侧并发只认 rl-config / 节点核数）
 
 * 课程侧的 `workers` **读面已删**（`plan/course-workers-removal`）：并发是**机器侧**属性

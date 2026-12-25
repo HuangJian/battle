@@ -1,5 +1,6 @@
 /** config.ts — GM 配置（plan §4.7）：每个字段都做形状/范围校验，非法值回默认、绝不抛。 */
 import type { Runtime } from '../runtime'
+import { MAX_TEXT_BYTES } from './protocol'
 
 export interface BncConfig {
   dashboardBase: string
@@ -43,7 +44,7 @@ export const DEFAULT_CONFIG: BncConfig = {
   dashboardBase: 'http://127.0.0.1:8900',
   enabled: true,
   shipIntervalSec: 5,
-  maxChunkBytes: 48 * 1024,
+  maxChunkBytes: MAX_TEXT_BYTES,
   maxBytesPerTick: 1024 * 1024,
   backlogDropBytes: 8 * 1024 * 1024,
   keepBytes: 1024 * 1024,
@@ -102,7 +103,7 @@ export function sanitizeConfig(raw: unknown): BncConfig {
     dashboardBase: base,
     enabled: bool(o, 'enabled'),
     shipIntervalSec: num(o, 'shipIntervalSec', 1, 60),
-    maxChunkBytes: num(o, 'maxChunkBytes', 1024, 48 * 1024),
+    maxChunkBytes: num(o, 'maxChunkBytes', 1024, MAX_TEXT_BYTES),
     maxBytesPerTick: num(o, 'maxBytesPerTick', 4096, 8 * 1024 * 1024),
     backlogDropBytes: num(o, 'backlogDropBytes', 1024 * 1024, 64 * 1024 * 1024),
     keepBytes: num(o, 'keepBytes', 1024, 4 * 1024 * 1024),
@@ -123,10 +124,6 @@ export function sanitizeConfig(raw: unknown): BncConfig {
 /** 从 GM 存储读配置；坏值由 `sanitizeConfig` 逐字段兜底（读本身也不抛）。 */
 export function loadConfig(runtime: Runtime): BncConfig {
   return sanitizeConfig(runtime.getValue(CONFIG_KEY, null))
-}
-
-export function saveConfig(runtime: Runtime, config: BncConfig): void {
-  runtime.setValue(CONFIG_KEY, sanitizeConfig(config))
 }
 
 function sanitizeAutoSave(raw: unknown, fallback: AutoSaveSettings): AutoSaveSettings {
@@ -151,6 +148,22 @@ export function loadAutoSave(
 }
 
 /** 只写本页键；绝不回写 `bnc:config`（否则又会串到同站的其他页面）。 */
+/**
+ * 面板改自动保存后的唯一写入口（W4-4 U13）：写本页键 + 更新当前生效快照。
+ * 面板/console 不再直接改 config 字段。
+ */
+export function applyAutoSaveSetting(
+  runtime: Runtime,
+  page: string,
+  config: BncConfig,
+  enabled: boolean,
+  intervalSec: number,
+): void {
+  config.autoSaveEnabled = enabled
+  config.autoSaveIntervalSec = intervalSec
+  saveAutoSave(runtime, page, { enabled, intervalSec })
+}
+
 export function saveAutoSave(runtime: Runtime, page: string, settings: AutoSaveSettings): void {
   runtime.setValue(
     autoSaveKeyFor(page),

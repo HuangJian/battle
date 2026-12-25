@@ -46,5 +46,3 @@ export type NotebookResponse = NotebookAck | NotebookConflict
 
 /** 与服务端 §4.5 同口径（客户端切分 48 KiB；body 上限是服务端自读的防线）。 */
 export const MAX_TEXT_BYTES = 48 * 1024
-export const MAX_PROBE_BYTES = 8 * 1024
-export const MAX_BODY_BYTES = 512 * 1024

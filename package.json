@@ -31,7 +31,7 @@
     "lint": "bun lint --no-script --max-warnings=0",
     "format": "bun fmt",
     "dashboard": "cd dashboard && bun run start",
-    "sampler": "bun sampler/sampler-agent.ts --port 8443",
+    "sampler": "bun sampler/sampler-agent.ts --port 8443 --dev-code",
     "check": "bun check -i --no-script && bun fmt --check && bun tools/check-decisions.ts && bun tools/check-agents-budget.ts && bun tools/run-root-tests.ts",
     "budget:check": "bun tools/check-agents-budget.ts",
     "freeze:check": "bash tools/probe-det-baseline.sh --golden",

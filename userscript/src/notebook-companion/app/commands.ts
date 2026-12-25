@@ -39,6 +39,14 @@ async function resolveTarget(
   return { ok: false, reason: `找不到目标 cell（uuid=${uuid || '∅'} index=${index ?? '∅'}）` }
 }
 
+/** 有没有 code cell 在执行（含排队）——favicon 的 🔥 与帧上报共用同一判据。 */
+export function cellsExecuting(adapter: FrameAdapter): boolean {
+  for (const cell of adapter.cells()) {
+    if (cell.kind === 'code' && adapter.cellExecuting(cell)) return true
+  }
+  return false
+}
+
 export interface CommandDeps {
   loop: ShipLoop
   adapter: FrameAdapter
