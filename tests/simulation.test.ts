@@ -190,7 +190,7 @@ describe('Enemy spawn does not deadlock or overlap (bug regression)', () => {
     const sim = new Simulation(world, input)
 
     let overlapSeen = false
-    let spawnDeadlockTicks = 0
+    const spawnDeadlockTicks = 0
     let maxSpawnDeadlock = 0
     // Track per-tank stuck runs at a spawn point (alive, not spawning, not frozen).
     const stuckAtSpawn = new Map<number, { x: number; y: number; n: number }>()
@@ -242,7 +242,7 @@ describe('Enemy spawn does not deadlock or overlap (bug regression)', () => {
       for (const rec of stuckAtSpawn.values()) {
         if (rec.n > maxSpawnDeadlock) maxSpawnDeadlock = rec.n
       }
-      void spawnDeadlockTicks
+      Boolean(spawnDeadlockTicks)
     }
     return { overlapSeen, maxSpawnDeadlock }
   }
@@ -618,6 +618,7 @@ describe('Item drop rules (DECISIONS.md §30)', () => {
     // Park the score just below a 5000 boundary so this single rookie kill
     // (grants ~105 pts) crosses it exactly once.
     world.score = 4950
+    world.dropMilestoneScore = 4950
     const before = world.powerUps.length
     world.addBullet({
       id: genId(),

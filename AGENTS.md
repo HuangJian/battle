@@ -40,6 +40,7 @@ plan 与 MANIFEST 冲突 ⇒ MANIFEST 赢，先记进 DECISIONS 再动手。`doc
 
 ## 3. Repository Map
 
+- **两个 AI**：**Rule AI** = `src/ai/rule/`（规则目标层 `auto-goal.ts` + 执行器 `controller.ts`，见 `docs/rule-ai.md`）· **God AI** = `src/ai/god/`；两者并列、互不 import。
 - **分层**：`src/game/` 仿真（`World` 唯一写者）· `src/presentation/` 只读渲染/UI · `src/config/` 数据行 · `tests/` 镜像关注点
   （目录树与支撑层 → details §3）。
 - **canvas 只画战场**（416×416，DPR 走 offscreen）；HUD/菜单/浮层是 HTML/CSS，不得搬回 canvas。**坦克精灵朝上**（渲染按方向旋转）；`genId()` 是实体 ID 唯一来源。
@@ -71,17 +72,18 @@ plan 与 MANIFEST 冲突 ⇒ MANIFEST 赢，先记进 DECISIONS 再动手。`doc
 - **提交走消息文件** `git commit -F tmp/<ascii-file>`，提交后核对（recipe → details §5.7）。
 - **未跟踪的 `*.md` 不得 `git add`**（禁 `add -A`/`add .`；→ details §5.8）。
 - **长任务不 sleep 等待**：后台跑 + 干别的活（等法 → details §5.13）。
+- **TS 脚本一律在仓库根目录执行**：`bun tools/**/*.ts`、`bun run <script>` 都从根目录跑（→ details §5.1）。
 
 ### Language & tooling
 
-- TS `strict`（编译器是评审：禁 `any` / `@ts-ignore` 消音）· Bun 一把梭 · Vite `es2020` · 只用 oxlint + bun fmt。
+- TS `strict`（编译器是评审：禁 `any` / `@ts-ignore` 消音）· Bun 一把梭 · Vite `es2020` · 只用 bun lint + bun fmt（Bun 1.5 内置，替代 oxlint）。
 - **nn python / pytest 一律 `bash tools/githook/nn-py-safe.sh …`；严禁裸 `python -m pytest`**（→ details §5.18）。
 
 ### Commands (canonical)
 
 ```
 bun run check   # green 的定义（→ details §5.2/§9）
-bun run build   # oxlint + typecheck + vite build（组成 → details §5.2）
+bun run build   # bun lint + typecheck + vite build（组成 → details §5.2）
 bun run test    # 只跑改动相关，只打失败
 bun run freeze:check  # det 签名 vs golden；红 ⇒ 新纪元三件套（§6.3b）
 bun run dashboard     # 控制台 :8900（子项目门禁命令 → details §5.2/§9）
@@ -99,15 +101,21 @@ bun run dashboard     # 控制台 :8900（子项目门禁命令 → details §5.
 
 - **6.1 识别**：plan 没定的设计点 / 两种合理实现没挑 / plan 与 MANIFEST 冲突 / 未定的可调值。
 - **6.2 推导优先级**：MANIFEST → DECISIONS 先例 → 现有代码一致性 → FC 原作性 → plan 的理由。
-- **6.3 只记过三问的**（有被否决备选 · 未来会重犯 · 不能就近表达）；其余由注释 / 测试断言 / commit 承担（模板 → details §6.3）。
+- **6.3 只记过三问的**（有被否决备选 · 未来会重犯 · 不能就近表达）；其余由注释 / 测试断言 / commit 承担（模板 → details §6.3）。**Rule AI 例外**：行为决策一律不进 DECISIONS.md —— 可测的落 `tests/nn/`，口径/禁令/验收基线/否决清单进 `docs/rule-ai-decisions.md`。
 - **6.3b God-AI 行为改动 = 新纪元三件套**：新 DECISIONS 条目 + 60-seed 三难度基线（eval-suite v7，`hard` 为主）+ golden 更新；`hard` 上调参，≥60 seed 才下结论。
 - **6.4 Execute**：按决策实现；中途发现错了补一条带日期的说明再继续，绝不静默偏离。
 - **6.5 只有这四类才问人**：MANIFEST 禁的 One-Author 破例 · 新运行时依赖/构建工具 · plan 没想过的公开手感变化 · 删改既无测试覆盖又无审计文档的系统；其余自己定并执行。
+- **6.6 A/B 为负 = 诊断起点，不是结论**（Rule AI 对齐调优）：数字一降就回退 = 浅尝辄止。负臂必须答三问：
+  ① 哪些局翻输（`tmp/diff-full.ts`）② 第一处分叉在哪拍（`--trace-game` 比 `R`/`H`）③ 机制是什么。
+  定位到机制就**修机制重测**；只有「机制已定位、修完仍为负」才算否决，且否决要写机制不只写数字。
+- **6.7 对齐人类 = 先读人类同拍在做什么**：位置/朝向/开火/击杀并排看，把人类的**位置深度**与
+  **动作节奏**抄成窄判据门，不猜。详见 `docs/rule-ai.md` §「人类对齐调优工作法」。
 
 ## 7. Bug-Fix Workflow — Reproduce With a Test Before You Fix
 
 **没写失败测试就不算修好**：① `tests/` 里写最小确定性失败用例（固定 seed、无 `Math.random()`/墙钟；codec 用独立重实现），并在未改动代码上确认红 →
 ② 只做让它转绿的最小改动（顺手重构另开任务）→ ③ 新用例绿且 `bun run check` 绿。
+- **录像问题先验回放**：调 Rule AI 前先跑 `verify-replay`；DESYNC ⇒ 先修回放，勿调 AI（→ details §7.4）。
 
 ## 8. Testing Conventions
 

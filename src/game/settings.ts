@@ -1,6 +1,7 @@
 import { sanitizeVolume, DEFAULT_VOLUME } from '../audio/AudioManager'
 import { DEFAULT_KEYS, isModifierCode, parseBinding } from './Input'
 import { DEFAULT_THEME } from '../config/theme'
+import { isQualityMode } from '../config/quality'
 import type { GameSettings, KeyBindings } from '../types'
 
 export const SETTINGS_KEY = 'bc_settings'
@@ -16,7 +17,7 @@ export function loadSettings(): GameSettings {
     difficulty: 'classic',
     theme: DEFAULT_THEME,
     screenScale: 1,
-    performanceMode: false,
+    quality: 'balanced',
     keys: { ...DEFAULT_KEYS },
   }
 
@@ -33,6 +34,17 @@ export function loadSettings(): GameSettings {
       // / out of range) must never reach the Web Audio gain — it would throw
       // inside AudioManager.init() and mute the whole session.
       merged.volume = sanitizeVolume(merged.volume)
+      // 画质档位迁移：旧存档只有布尔 performanceMode（true=性能 / false=均衡），
+      // 新字段缺失或非法时按旧值兜底，绝不把坏值交给渲染层。注意必须读原始
+      // saved 值 —— defaults 已经填了合法的 'balanced'，读 merged 会让迁移失效。
+      const savedQuality = (saved as { quality?: unknown }).quality
+      if (!isQualityMode(savedQuality)) {
+        merged.quality =
+          (saved as { performanceMode?: unknown }).performanceMode === true
+            ? 'performance'
+            : 'balanced'
+      }
+      delete (merged as { performanceMode?: unknown }).performanceMode
       return merged
     }
   } catch {

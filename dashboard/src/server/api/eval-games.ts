@@ -69,7 +69,7 @@ export function buildEvalGamesView(course = '', iter?: number): EvalGamesView {
   if (!course) return emptyEvalGamesView(course)
   const trajDir = tmpCourseDir(course)
   if (!existsSync(path.join(trajDir, 'eval_log.jsonl'))) return emptyEvalGamesView(course)
-  let data: EvalGamesData | null = null
+  let data: EvalGamesData | null
   try {
     data = readEvalGames(trajDir, iter)
   } catch {

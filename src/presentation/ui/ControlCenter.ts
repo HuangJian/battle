@@ -1,5 +1,8 @@
 import type { World } from '../../game/World'
+import type { QualityMode } from '../../types'
 import { THEME_DEFINITIONS } from '../../config/theme'
+import { localizedStageName } from '../../config/stages'
+import { QUALITY_MODES } from '../../config/quality'
 import { i18n, t, localizeRoot } from '../../i18n'
 import { probeGameHref } from '../../probe/query'
 
@@ -9,8 +12,8 @@ import { probeGameHref } from '../../probe/query'
 // The left sidebar is the unified access point for meta-game modules:
 //
 //   Control Center
-//   ├── Gameplay           (theme · key bindings · lie-back win · run info)
-//   ├── Display            (language · fullscreen · performance mode)
+//   ├── Gameplay           (key bindings · wingman · autopilot · run info)
+//   ├── Display            (language · theme · quality · fullscreen)
 //   ├── Snapshot Manager   (manual save · snapshot browser · counts)
 //   ├── Replays            (open local replay · replay browser · counts)
 //   └── Developer          (debug overlay)
@@ -46,8 +49,10 @@ export interface ControlCenterCallbacks {
   onTogglePerf: () => void
   /** Toggle fullscreen mode (Alt+F). */
   onToggleFullscreen: () => void
-  /** Toggle Performance Mode (DPR cap + render-FPS cap). */
-  onTogglePerformance: () => void
+  /** Switch quality tier: 高清 / 均衡 / 性能. */
+  onSelectQuality: (mode: QualityMode) => void
+  /** Current quality tier (drives the selector highlight). */
+  getQuality: () => QualityMode
   /** Toggle Lie-Back-Win-Mode (coop with God AI). */
   onToggleCoop: () => void
   /** Cycle 督战 (supervise) mode: OFF → 单玩家 (x1) → 双玩家 (x2) → OFF. */
@@ -81,15 +86,19 @@ export class ControlCenter {
   private perfState: HTMLElement | null = null
   private fullscreenBtn: HTMLButtonElement | null = null
   private fullscreenState: HTMLElement | null = null
-  private perfModeBtn: HTMLButtonElement | null = null
-  private perfModeState: HTMLElement | null = null
+  /** 画质下拉（高清 / 均衡 / 性能），与主题下拉共用控件样式。 */
+  private qualityBtnEl: HTMLButtonElement | null = null
+  private qualityNameEl: HTMLElement | null = null
+  private qualityDropdownEl: HTMLElement | null = null
+  private qualityOptionEls: HTMLElement[] = []
+  private qualityDropdownOpen = false
   private coopBtn: HTMLButtonElement | null = null
   private coopState: HTMLElement | null = null
   private spectateBtn: HTMLButtonElement | null = null
   private spectateState: HTMLElement | null = null
   private langNameEl: HTMLElement | null = null
 
-  // Theme switcher (GAMEPLAY) — button label + dropdown
+  // DISPLAY selectors — theme & quality share the same button+dropdown style
   private themeBtnEl: HTMLButtonElement | null = null
   private themeNameEl: HTMLElement | null = null
   private themeDropdownEl: HTMLElement | null = null
@@ -98,11 +107,14 @@ export class ControlCenter {
   /** key → display name, for the live label. */
   private themeNames = new Map<string, string>()
   private lastThemeName = ''
+  /** Active theme key — lets the button label follow a language switch. */
+  private lastThemeKey = ''
 
   // Cached last-written values (avoid per-frame DOM churn)
   private lastCounts = ''
   private lastReplayCounts = ''
   private lastGameplay = ''
+  private lastQuality: QualityMode | '' = ''
 
   constructor() {
     this.el = document.createElement('aside')
@@ -115,22 +127,15 @@ export class ControlCenter {
       <div class="cc-body" data-cc="body">
         <section class="cc-section">
           <h3 class="cc-section-title" data-i18n="cc.section.gameplay">GAMEPLAY</h3>
-          <div class="cc-theme-wrap">
-            <button class="cc-btn" data-cc="theme" type="button" aria-pressed="false" title="Switch theme (Alt+T) — click to pick" data-i18n-attr="title:cc.titleTheme">
-              <span class="cc-theme-label"><span data-i18n="cc.theme">Theme</span>: <span data-cc="theme-name">—</span></span>
-              <kbd>Alt+T</kbd>
-            </button>
-            <div class="cc-theme-dropdown" data-cc="theme-dropdown" hidden></div>
-          </div>
           <button class="cc-btn" data-cc="controls" type="button">
             <span data-i18n="cc.keyBindings">Key Bindings</span><span class="cc-btn-arrow">›</span>
           </button>
-          <button class="cc-btn" data-cc="coop" type="button" aria-pressed="false" title="Toggle Lie-Back-Win-Mode (God AI co-op)" data-i18n-attr="title:cc.titleCoop">
-            <span data-i18n="cc.lieBackWin">Lie-Back Win</span>
+          <button class="cc-btn" data-cc="coop" type="button" aria-pressed="false" title="Toggle Wingman Mode (Rule AI as Player 2)" data-i18n-attr="title:cc.titleCoop">
+            <span data-i18n="cc.lieBackWin">Wingman</span>
             <span class="cc-perf-meta"><span class="cc-perf-state" data-cc="coop-state">OFF</span></span>
           </button>
-          <button class="cc-btn" data-cc="spectate" type="button" aria-pressed="false" title="Toggle Supervise Mode (God AI as Player 1)" data-i18n-attr="title:cc.titleSpectate">
-            <span data-i18n="cc.spectate">Supervise</span>
+          <button class="cc-btn" data-cc="spectate" type="button" aria-pressed="false" title="Cycle Autopilot (Rule AI as Player 1)" data-i18n-attr="title:cc.titleSpectate">
+            <span data-i18n="cc.spectate">Autopilot</span>
             <span class="cc-perf-meta"><span class="cc-perf-state" data-cc="spectate-state">OFF</span></span>
           </button>
           <div class="cc-info" data-cc="gameplay">—</div>
@@ -138,15 +143,25 @@ export class ControlCenter {
         <section class="cc-section">
           <h3 class="cc-section-title" data-i18n="cc.section.display">DISPLAY</h3>
           <button class="cc-btn" data-cc="language" type="button" title="Switch language" data-i18n-attr="title:cc.titleLanguage">
-            <span class="cc-theme-label"><span data-i18n="cc.language">Language</span>: <span data-cc="lang-name">—</span></span>
+            <span class="cc-select-label"><span class="cc-select-value"><span data-i18n="cc.language">Language</span>: <span data-cc="lang-name">—</span></span></span>
           </button>
+          <div class="cc-select" data-cc-select="theme">
+            <button class="cc-btn cc-select-btn" data-cc="theme" type="button" aria-haspopup="listbox" aria-expanded="false" title="Switch theme (Alt+T) — click to pick" data-i18n-attr="title:cc.titleTheme">
+              <span class="cc-select-label"><span class="cc-select-value"><span data-i18n="cc.theme">Theme</span>: <span data-cc="theme-name">—</span></span></span>
+              <kbd>Alt+T</kbd>
+            </button>
+            <div class="cc-select-dropdown" data-cc="theme-dropdown" hidden></div>
+          </div>
+          <div class="cc-select" data-cc-select="quality">
+            <button class="cc-btn cc-select-btn" data-cc="quality" type="button" aria-haspopup="listbox" aria-expanded="false" title="Switch quality: HD (Retina) / Balanced / Performance" data-i18n-attr="title:cc.titleQuality">
+              <span class="cc-select-label"><span class="cc-select-value"><span data-i18n="cc.quality">Quality</span>: <span data-cc="quality-name">—</span></span></span>
+              <span class="cc-select-caret">▾</span>
+            </button>
+            <div class="cc-select-dropdown" data-cc="quality-dropdown" hidden></div>
+          </div>
           <button class="cc-btn" data-cc="fullscreen" type="button" aria-pressed="false" title="Toggle fullscreen mode (Alt+F)" data-i18n-attr="title:cc.titleFullscreen">
             <span data-i18n="cc.fullscreen">Fullscreen</span>
             <span class="cc-perf-meta"><span class="cc-perf-state" data-cc="fullscreen-state">OFF</span><kbd>Alt+F</kbd></span>
-          </button>
-          <button class="cc-btn" data-cc="perfmode" type="button" aria-pressed="false" title="Toggle Performance Mode (DPR cap + render FPS cap)" data-i18n-attr="title:cc.titlePerfMode">
-            <span data-i18n="cc.perfMode">Performance Mode</span>
-            <span class="cc-perf-meta"><span class="cc-perf-state" data-cc="perfmode-state">OFF</span></span>
           </button>
         </section>
         <section class="cc-section">
@@ -217,7 +232,6 @@ export class ControlCenter {
     wire('[data-cc="perf"]', () => this.callbacks?.onTogglePerf())
     wire('[data-cc="probe"]', () => this.callbacks?.onOpenProbeLauncher?.())
     wire('[data-cc="fullscreen"]', () => this.callbacks?.onToggleFullscreen())
-    wire('[data-cc="perfmode"]', () => this.callbacks?.onTogglePerformance())
     wire('[data-cc="coop"]', () => this.callbacks?.onToggleCoop())
     wire('[data-cc="spectate"]', () => this.callbacks?.onCycleSpectate())
 
@@ -225,27 +239,28 @@ export class ControlCenter {
     this.perfState = this.el.querySelector('[data-cc="perf-state"]')
     this.fullscreenBtn = this.el.querySelector('[data-cc="fullscreen"]') as HTMLButtonElement
     this.fullscreenState = this.el.querySelector('[data-cc="fullscreen-state"]')
-    this.perfModeBtn = this.el.querySelector('[data-cc="perfmode"]') as HTMLButtonElement
-    this.perfModeState = this.el.querySelector('[data-cc="perfmode-state"]')
     this.coopBtn = this.el.querySelector('[data-cc="coop"]') as HTMLButtonElement
     this.coopState = this.el.querySelector('[data-cc="coop-state"]')
     this.spectateBtn = this.el.querySelector('[data-cc="spectate"]') as HTMLButtonElement
     this.spectateState = this.el.querySelector('[data-cc="spectate-state"]')
 
-    // Theme switcher — build the dropdown list and wire the button.
+    // DISPLAY selectors — theme & quality share the same dropdown control.
     this.themeBtnEl = this.el.querySelector('[data-cc="theme"]') as HTMLButtonElement
     this.themeNameEl = this.el.querySelector('[data-cc="theme-name"]')
     this.themeDropdownEl = this.el.querySelector('[data-cc="theme-dropdown"]')
     for (const def of THEME_DEFINITIONS) {
       this.themeNames.set(def.key, def.name)
       const opt = document.createElement('div')
-      opt.className = 'cc-theme-option'
+      opt.className = 'cc-select-option'
       opt.dataset.themeKey = def.key
-      opt.innerHTML = `<span class="cc-theme-swatch" style="background:${def.colors.accentPrimary}"></span><span class="cc-theme-name">${t(`theme.${def.key}`)}</span>`
+      opt.setAttribute('role', 'option')
+      // Two-tone swatch (accent + field colour) — Modern Retro's amber and
+      // Dusk's amber accents are nearly identical on their own.
+      opt.innerHTML = `<span class="cc-select-swatch" style="background:linear-gradient(135deg, ${def.colors.accentPrimary} 50%, ${def.colors.bg} 50%)"></span><span class="cc-select-option-name" data-i18n="theme.${def.key}">${t(`theme.${def.key}`)}</span>`
       opt.addEventListener('click', (e) => {
         e.stopPropagation()
         this.callbacks?.onSelectTheme(def.key)
-        this.closeThemeDropdown()
+        this.closeSelectDropdown('theme')
       })
       this.themeDropdownEl?.appendChild(opt)
       this.themeOptionEls.push(opt)
@@ -253,22 +268,48 @@ export class ControlCenter {
     this.themeBtnEl?.addEventListener('click', () => {
       this.themeBtnEl?.blur()
       // Pause the game/replay on open (no-op if already paused / in menu).
-      if (!this.themeDropdownOpen) {
-        this.callbacks?.onThemePause()
-      }
-      this.toggleThemeDropdown()
+      if (!this.themeDropdownOpen) this.callbacks?.onThemePause()
+      this.toggleSelectDropdown('theme')
     })
-    // Close the dropdown when clicking anywhere outside the theme control.
+
+    this.qualityBtnEl = this.el.querySelector('[data-cc="quality"]') as HTMLButtonElement
+    this.qualityNameEl = this.el.querySelector('[data-cc="quality-name"]')
+    this.qualityDropdownEl = this.el.querySelector('[data-cc="quality-dropdown"]')
+    for (const mode of QUALITY_MODES) {
+      const opt = document.createElement('div')
+      opt.className = 'cc-select-option'
+      opt.dataset.qualityMode = mode
+      opt.setAttribute('role', 'option')
+      opt.innerHTML = `<span class="cc-select-option-name" data-i18n="cc.quality.${mode}">${t(`cc.quality.${mode}`)}</span>`
+      opt.addEventListener('click', (e) => {
+        e.stopPropagation()
+        this.callbacks?.onSelectQuality(mode)
+        this.closeSelectDropdown('quality')
+      })
+      this.qualityDropdownEl?.appendChild(opt)
+      this.qualityOptionEls.push(opt)
+    }
+    this.qualityBtnEl?.addEventListener('click', () => {
+      this.qualityBtnEl?.blur()
+      this.toggleSelectDropdown('quality')
+    })
+
+    // Close any open selector when clicking anywhere outside it.
     document.addEventListener('click', (e) => {
-      if (!this.themeDropdownOpen) return
-      const t = e.target as Node
-      if (this.themeBtnEl?.contains(t) || this.themeDropdownEl?.contains(t)) return
-      this.closeThemeDropdown()
+      if (!this.themeDropdownOpen && !this.qualityDropdownOpen) return
+      const target = e.target as Node
+      const inTheme = this.themeBtnEl?.contains(target) || this.themeDropdownEl?.contains(target)
+      const inQuality =
+        this.qualityBtnEl?.contains(target) || this.qualityDropdownEl?.contains(target)
+      if (!inTheme && !inQuality) this.closeAllDropdowns()
     })
 
     // Language switch — keep the DISPLAY button label in sync with the active
     // locale, including changes made elsewhere (menu LANGUAGE row / hotkey).
-    i18n.subscribe(() => this.updateLangName())
+    i18n.subscribe(() => {
+      this.updateLangName()
+      this.refreshSelectorNames()
+    })
     this.updateLangName()
 
     const collapseBtn = this.el.querySelector('[data-cc="collapse"]') as HTMLButtonElement
@@ -291,6 +332,23 @@ export class ControlCenter {
   /** Reflect the active locale name on the DISPLAY language button. */
   private updateLangName(): void {
     if (this.langNameEl) this.langNameEl.textContent = i18n.name(i18n.locale)
+  }
+
+  /**
+   * Re-render the selector BUTTON labels after a language switch. The option
+   * rows carry data-i18n and are covered by UIManager.refreshText; these two
+   * live labels do not, so they follow the locale explicitly.
+   */
+  private refreshSelectorNames(): void {
+    if (this.themeNameEl && this.lastThemeKey) {
+      const name = t(`theme.${this.lastThemeKey}`)
+      this.themeNameEl.textContent = name || this.lastThemeKey
+      this.lastThemeName = this.themeNameEl.textContent
+    }
+    const quality = this.callbacks?.getQuality()
+    if (this.qualityNameEl && quality) {
+      this.qualityNameEl.textContent = t(`cc.quality.${quality}`)
+    }
   }
 
   /**
@@ -326,9 +384,16 @@ export class ControlCenter {
     this.setToggleState(this.fullscreenBtn, this.fullscreenState, on ? 'ON' : 'OFF', on)
   }
 
-  /** Reflect Performance Mode state in the DISPLAY panel button. */
-  setPerfModeState(on: boolean): void {
-    this.setToggleState(this.perfModeBtn, this.perfModeState, on ? 'ON' : 'OFF', on)
+  /** Reflect the active quality tier (高清 / 均衡 / 性能) in the dropdown. */
+  setQualityState(mode: QualityMode): void {
+    for (const opt of this.qualityOptionEls) {
+      const on = opt.dataset.qualityMode === mode
+      opt.classList.toggle('selected', on)
+      opt.setAttribute('aria-selected', String(on))
+    }
+    const name = t(`cc.quality.${mode}`)
+    if (this.qualityNameEl) this.qualityNameEl.textContent = name
+    this.lastQuality = mode
   }
 
   /** Reflect coop (Lie-Back-Win) state in the GAMEPLAY panel button. */
@@ -382,21 +447,47 @@ export class ControlCenter {
     box.hidden = true
   }
 
-  /** Toggle the theme dropdown open/closed (and the button's aria state). */
-  private toggleThemeDropdown(): void {
-    this.themeDropdownOpen = !this.themeDropdownOpen
-    this.themeDropdownEl?.classList.toggle('open', this.themeDropdownOpen)
-    this.themeDropdownEl?.toggleAttribute('hidden', !this.themeDropdownOpen)
-    this.themeBtnEl?.setAttribute('aria-pressed', String(this.themeDropdownOpen))
+  /**
+   * Toggle a DISPLAY dropdown open/closed (and the button's aria state).
+   * Opening one closes the other, so at most one list is ever on screen.
+   */
+  private toggleSelectDropdown(kind: 'theme' | 'quality'): void {
+    if (kind === 'theme') {
+      const open = !this.themeDropdownOpen
+      this.themeDropdownOpen = open
+      this.themeDropdownEl?.classList.toggle('open', open)
+      this.themeDropdownEl?.toggleAttribute('hidden', !open)
+      this.themeBtnEl?.setAttribute('aria-expanded', String(open))
+      if (open) this.closeSelectDropdown('quality')
+    } else {
+      const open = !this.qualityDropdownOpen
+      this.qualityDropdownOpen = open
+      this.qualityDropdownEl?.classList.toggle('open', open)
+      this.qualityDropdownEl?.toggleAttribute('hidden', !open)
+      this.qualityBtnEl?.setAttribute('aria-expanded', String(open))
+      if (open) this.closeSelectDropdown('theme')
+    }
   }
 
-  /** Close the theme dropdown (e.g. after a selection or an outside click). */
-  private closeThemeDropdown(): void {
-    if (!this.themeDropdownOpen) return
-    this.themeDropdownOpen = false
-    this.themeDropdownEl?.classList.remove('open')
-    this.themeDropdownEl?.setAttribute('hidden', '')
-    this.themeBtnEl?.setAttribute('aria-pressed', 'false')
+  /** Close one dropdown (after a selection or an outside click). */
+  private closeSelectDropdown(kind: 'theme' | 'quality'): void {
+    if (kind === 'theme' && this.themeDropdownOpen) {
+      this.themeDropdownOpen = false
+      this.themeDropdownEl?.classList.remove('open')
+      this.themeDropdownEl?.setAttribute('hidden', '')
+      this.themeBtnEl?.setAttribute('aria-expanded', 'false')
+    }
+    if (kind === 'quality' && this.qualityDropdownOpen) {
+      this.qualityDropdownOpen = false
+      this.qualityDropdownEl?.classList.remove('open')
+      this.qualityDropdownEl?.setAttribute('hidden', '')
+      this.qualityBtnEl?.setAttribute('aria-expanded', 'false')
+    }
+  }
+
+  private closeAllDropdowns(): void {
+    this.closeSelectDropdown('theme')
+    this.closeSelectDropdown('quality')
   }
 
   /**
@@ -404,7 +495,7 @@ export class ControlCenter {
    * Also auto-pauses the game when any CC button is clicked during play,
    * and disables the Save button when not in a gameplay state.
    */
-  update(world: World): void {
+  update(world: World, stageIndexOverride?: number): void {
     if (!this.callbacks) return
 
     // Enable / disable the save button based on game state.
@@ -437,11 +528,12 @@ export class ControlCenter {
 
     const diffName = t(`difficulty.${world.difficultyKey}`) || world.difficulty.name
     const inRun = world.state !== 'menu' && world.state !== 'victory'
+    const stageIndex = stageIndexOverride ?? world.stageIndex
     const gameplayText = inRun
       ? t('cc.gameplay.inRun', {
           difficulty: diffName,
-          n: String(world.stageIndex + 1).padStart(2, '0'),
-          name: world.currentStageName,
+          n: String(stageIndex + 1).padStart(2, '0'),
+          name: localizedStageName(stageIndex),
         })
       : t('cc.gameplay.menu', {
           difficulty: diffName,
@@ -452,7 +544,15 @@ export class ControlCenter {
       this.gameplayInfo.textContent = gameplayText
     }
 
+    // Quality tier selector highlight — follows the live setting (changed from
+    // this panel, the boot restore, or anywhere else).
+    const quality = this.callbacks.getQuality()
+    if (quality !== this.lastQuality) {
+      this.setQualityState(quality)
+    }
+
     // Theme switcher label + dropdown highlight — only when the theme changes.
+    this.lastThemeKey = world.themeKey
     const themeName =
       t(`theme.${world.themeKey}`) || this.themeNames.get(world.themeKey) || world.themeKey
     if (themeName !== this.lastThemeName) {

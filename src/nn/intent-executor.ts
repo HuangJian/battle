@@ -49,7 +49,7 @@ function argmaxWithMargin(logits: Float32Array, masked: ReadonlySet<string>): nu
     }
   }
   // 返回 (bestV - secondV) 边际由调用方算；这里返回 index。
-  void secondV
+  Boolean(secondV)
   return best
 }
 

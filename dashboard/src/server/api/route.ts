@@ -61,6 +61,7 @@ import { isEpochMultChoice, isSamplingFmt } from '../../stack/specs'
 import { hubCancelJob } from '../../stack/hub-admin'
 import { ALL_COMPONENTS } from './component-meta'
 import { loadConfigSafe } from './config'
+import { setTempJobArchived } from './temp-jobs'
 import { actionCtx } from './courses'
 import { REPLAY_EXPORT_BUSY_KEY, REPLAY_EXPORT_MAX_GAMES, replayExportPaths } from './eval-games'
 
@@ -270,6 +271,26 @@ async function dispatchAction(action: string, body: PostBody): Promise<Response 
           ),
         )
       }
+      case 'temp-job-archive': {
+        // 归档/恢复临时任务：**只写展示标记**（总览 pill 隐藏），不删记录、日志、产物。
+        // 不要和作废混：作废改 hub 队列事实，归档只改「操作员还看不看这一行」。
+        const jobId = bodyStr(body, 'jobId')
+        const badJob = jobIdError(jobId)
+        if (badJob) return errResp(badJob, 400)
+        const archived = body.archived !== false
+        try {
+          setTempJobArchived(jobId, archived)
+        } catch (e) {
+          const message = e instanceof Error ? e.message : String(e)
+          return errResp(message, message.includes('不存在') ? 404 : 400)
+        }
+        return okResp({
+          ok: true,
+          message: archived
+            ? `[${jobId}] 已归档（仅从总览隐藏；记录/日志/产物保留，可在临时任务面板恢复）`
+            : `[${jobId}] 已恢复（重新显示在总览）`,
+        })
+      }
       case 'smoke': {
         const key = bodyStr(body, 'component') as Component
         if (!ALL_COMPONENTS.includes(key)) return errResp(`未知组件: ${key}`, 400)
@@ -420,7 +441,10 @@ async function dispatchAction(action: string, body: PostBody): Promise<Response 
         else {
           hours = Number(rawHours)
           if (!Number.isFinite(hours) || hours <= 0) {
-            return errResp(`untilHours 需为正数或 null（不限时）: ${String(rawHours)}`, 400)
+            return errResp(
+              `untilHours 需为正数或 null（不限时）: ${String(rawHours as string)}`,
+              400,
+            )
           }
         }
         // halt 恒不带 until（过期语义只对 notify 有意义）；notify + 不限时 ⇒ null。
@@ -469,7 +493,7 @@ async function dispatchAction(action: string, body: PostBody): Promise<Response 
       case 'setNodeConcurrency': {
         const id = bodyStr(body, 'id')
         const n = Number(body.concurrency)
-        if (!Number.isFinite(n)) return errResp(`并发数非法: ${body.concurrency}`, 400)
+        if (!Number.isFinite(n)) return errResp(`并发数非法: ${body.concurrency as string}`, 400)
         return okResp(await setNodeConcurrency(id, Math.round(n)))
       }
       // ---- 「全部升级」：在线采样节点统一 pull + restart（id 由前端按 ping 筛，后端再校验配置）----
@@ -734,7 +758,7 @@ async function dispatchAction(action: string, body: PostBody): Promise<Response 
           typeof v === 'number' ? `${(v / 1_000_000).toFixed(1)} MB` : '—'
         const failed = Array.isArray(parsed.verify_failed) ? parsed.verify_failed.length : 0
         const detail = [
-          `形态 ${String(parsed.form ?? '?')} · 保留 ${String(parsed.kept ?? 0)} 件 · 删除 ${String(parsed.deleted ?? 0)} 件`,
+          `形态 ${String((parsed.form ?? '?') as string)} · 保留 ${String((parsed.kept ?? 0) as string)} 件 · 删除 ${String((parsed.deleted ?? 0) as string)} 件`,
           `保留 ${mb(parsed.bytes_kept_raw)} → ${mb(parsed.bytes_kept_stored)}（已存）· 释放 ${mb(parsed.bytes_freed)}`,
           ...(failed > 0 ? [`⚠ 校验失败 ${failed} 件 ⇒ 源目录未动`] : []),
         ]

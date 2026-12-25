@@ -36,7 +36,7 @@ This is an architectural decision, recorded here so future changes know which si
 | Build / dev server | **Vite** (target `es2020`) | Fast HMR for the loop-on-`:8956` dev experience; `vite build` ships the bundle. |
 | Rendering | **Canvas 2D** (playfield only) | HUD/menu/overlays are HTML/CSS; the canvas stays a 416×416 battle surface. |
 | Styling | **CSS Custom Properties** | Themes are injected as variables at runtime; UI reacts without a re-render of the game. |
-| Lint / format | **oxlint + `bun fmt`** | `bun fmt` ships with Bun; formatting options live in `bunfig.toml` `[fmt]`. Deliberately *not* ESLint/Prettier/oxfmt — one fewer dependency. |
+| Lint / format | **`bun lint` + `bun fmt`** | Both ship with Bun ≥ 1.5; formatting options live in `bunfig.toml` `[fmt]`. Deliberately *not* ESLint/Prettier/oxfmt/oxlint — zero lint/format dependencies. |
 | Sprites | **Hand-authored SVG → pre-rasterized bitmap cache** | Zero binary assets in the repo; theme color is applied at draw time, not baked. |
 | Audio | **Web Audio API synthesis** | Zero audio files; 8-bit-style effects generated per event. |
 | Persistence | **localStorage + IndexedDB** | localStorage holds settings (volume/difficulty/theme/keys/scale) and high score; snapshots and replays go to IndexedDB (large binary-ish blobs, quota headroom). No server. |

@@ -122,7 +122,8 @@ export interface ShipInput extends ShipDeps {
  * 返回本拍报告（面板/测试共用）。
  */
 export async function shipOnce(input: ShipInput): Promise<ShipReport> {
-  const { state, cells, send, now } = input
+  const { state, cells, now } = input
+  const send: ShipDeps['send'] = (chunk) => input.send(chunk)
   const budget = input.budgetBytes ?? 1024 * 1024
   const maxChunk = input.maxChunkBytes ?? MAX_TEXT_BYTES
   const backlog = input.backlogDropBytes ?? 8 * 1024 * 1024

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- lint suppression: V8 profiler JSON is dynamic */
 /**
  * profile-and-analyze.ts — Profiling + analysis harness for God-AI tuning.
  *

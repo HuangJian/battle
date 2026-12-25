@@ -54,6 +54,9 @@ export interface SpawnEntry {
   spawnIndex: number
 }
 
+/** Super power-ups that live in a per-player inventory (DECISIONS.md §31). */
+export type SuperItemKind = 'guard' | 'frenzy' | 'sacrifice' | 'rewind'
+
 /**
  * World — the complete runtime game state.
  * No hidden state outside this object.
@@ -65,7 +68,7 @@ export class World {
 
   // Entities
   player: Tank | null
-  player2: Tank | null = null // Lie-Back-Win-Mode: God AI controlled second player
+  player2: Tank | null = null // Lie-Back-Win-Mode: Rule AI controlled second player
   tanks: Tank[] // enemy tanks
   allies: Tank[] // 天降神兵 allied guard tanks (third faction, DECISIONS.md §31 Phase 2)
   bullets: Bullet[]
@@ -113,14 +116,42 @@ export class World {
   // Game state
   state: GameState
   score: number
-  score2: number // Lie-Back-Win-Mode: God AI score (Q1: separate scoring)
+  score2: number // Lie-Back-Win-Mode: Rule AI score (Q1: separate scoring)
+  /**
+   * Parallel P1 score read ONLY by the `dropOnScoreMilestone` drop rule.
+   * Mirrors every point that historically landed in `score` — including
+   * bomb / mine area-effect points that are hidden from the visible pool —
+   * so the drop economy (and deterministic trajectories) stay frozen.
+   */
+  dropMilestoneScore: number
   lives: number
-  lives2: number // Lie-Back-Win-Mode: God AI lives
+  lives2: number // Lie-Back-Win-Mode: Rule AI lives
   playerLevel: number
-  playerLevel2: number // Lie-Back-Win-Mode: God AI star level
+  playerLevel2: number // Lie-Back-Win-Mode: Rule AI star level
   highScore: number
   /** Enemies destroyed by the player this run (snapshot metadata). */
   killCount: number
+  /**
+   * Per-player stage kill counts (P1 / P2). Reset on every stage load and
+   * compared at stage clear: the higher count earns the duel bonus
+   * (`STAGE_KILL_DUEL_BONUS`) in its own score pool. Snapshot-safe.
+   */
+  killCountP1: number
+  killCountP2: number
+  /**
+   * Stage-clear duel bonus waiting for its medal animation before landing in
+   * the winner's pool. Set at stage clear, consumed by `settleDuelBonus()`
+   * when the HUD medal finishes. Snapshot-safe.
+   */
+  pendingDuelBonus: { winner: 1 | 2; amount: number } | null
+
+  /**
+   * Kinds of the enemies each player killed THIS stage, in kill order.
+   * Drives the per-panel icon strip; bomb / mine kills are excluded.
+   * Snapshot-safe.
+   */
+  stageKillsP1: TankKind[]
+  stageKillsP2: TankKind[]
   /** Total gameplay time this run (ms) — advanced only while playing. */
   playTimeMs: number
 
@@ -163,8 +194,24 @@ export class World {
   // (previewStage clears it).
   events: EventBus = new EventBus()
 
-  // Reusable buffer for allTanks getter — avoids allocating a new array each call
-  private _allTanksBuf: Tank[] = []
+  // Cached allTanks view keyed by an entity-version counter + array identity/lengths/last ids.
+  // 正式写入口（push / removeDeadEntities）递增 _entityVersion；测试直接改写同长度数组时
+  // 由长度与末元素 id 兜底检测，避免假命中。
+  _entityVersion = 0
+  private _allTanksView: {
+    cache: Tank[]
+    player: Tank | null
+    player2: Tank | null
+    tanks: Tank[]
+    allies: Tank[]
+    version: number
+    tanksLen: number
+    alliesLen: number
+    tankHead: Tank | null
+    tankTail: Tank | null
+    allyHead: Tank | null
+    allyTail: Tank | null
+  } | null = null
 
   /**
    * (perf §67) Dirty flag for `removeDeadEntities`. Set to true whenever any
@@ -205,6 +252,18 @@ export class World {
    */
   bulletSeq: number
 
+  // --- 开火口径诊断（2026-12-10）：只在引擎内部计数，不进快照 ---
+  /** 玩家想过开火的拍数（`tryFire` 被调用）。 */
+  fireAttempts = 0
+  /** 其中被冷却挡掉的。 */
+  fireBlockedCooldown = 0
+  /** 其中因为「本拍换向被拒」被取消的（玩家专属）。 */
+  fireBlockedTurn = 0
+  /** 其中被弹数上限挡掉的。 */
+  fireBlockedCap = 0
+  /** 真正打出子弹的。 */
+  fireDone = 0
+
   /**
    * Per-World monotonic birth-order counter. Incremented in createTank for
    * every enemy tank; the value is stamped onto `aiState.spawnSeq`. Command
@@ -242,11 +301,11 @@ export class World {
   baseMaxHp: number
 
   // --- Lie-Back-Win-Mode: cooperative mode state ---
-  /** Whether cooperative mode is active (God AI as P2). */
+  /** Whether cooperative mode is active (Rule AI as P2). */
   coop: boolean
-  /** 督战 (supervise) mode: God AI fights as PLAYER1, no human input at all. */
+  /** 督战 (supervise) mode: Rule AI fights as PLAYER1, no human input at all. */
   spectate: boolean
-  /** 督战双玩家模式: both P1 and P2 controlled by God AI, no human input. */
+  /** 督战双玩家模式: both P1 and P2 controlled by Rule AI, no human input. */
   spectateDual: boolean
   /** P2 spawn point in sub-block coords (经典位 col 16, row 24). */
   player2SpawnPoint: { col: number; row: number }
@@ -296,6 +355,15 @@ export class World {
   empTimer: number
   /** Rewind stock: number of 时光宝盒 items in inventory. */
   rewindStock: number
+  /**
+   * P2's OWN super-item inventory (Lie-Back-Win / dual supervise). The four
+   * `*Stock` fields above are P1's. Each player uses their own first; a
+   * partner holding MORE than 3 may share one unit with an empty partner.
+   */
+  guardStock2: number
+  frenzyStock2: number
+  sacrificeStock2: number
+  rewindStock2: number
   /** Signal flag: set by Simulation.activateRewind, consumed by Game.ts to
    *  trigger RecoveryController.beginManualRewind(). Cleared by Game.ts.
    *  Lives on the World (no hidden state outside it — AGENTS §2.2). */
@@ -326,11 +394,17 @@ export class World {
     this.state = 'menu'
     this.score = 0
     this.score2 = 0
+    this.dropMilestoneScore = 0
     this.lives = START_LIVES
     this.lives2 = 0
     this.playerLevel = 0
     this.playerLevel2 = 0
     this.killCount = 0
+    this.killCountP1 = 0
+    this.killCountP2 = 0
+    this.stageKillsP1 = []
+    this.stageKillsP2 = []
+    this.pendingDuelBonus = null
     this.playTimeMs = 0
     this.highScore = this.loadHighScore()
     this.freezeTimer = 0
@@ -374,6 +448,11 @@ export class World {
     this.fenceRevertAll = false
     this.empTimer = 0
     this.rewindStock = 0
+    // P2's own super inventory starts empty too.
+    this.guardStock2 = 0
+    this.frenzyStock2 = 0
+    this.sacrificeStock2 = 0
+    this.rewindStock2 = 0
     this.rewindPending = false
     this.mines = []
   }
@@ -422,13 +501,15 @@ export class World {
     // 督战 (supervise) mode: clean up spectate state too.
     this.spectate = false
     this.spectateDual = false
+    // 后台演示（attract）让位：真实游戏 / 菜单流程接管前台。
+    this.ui.attract = false
   }
 
   /**
    * Roll a fresh seed and restart the RNG stream from it. The UI's run-start
-   * paths (menu NEW GAME, recovery Restart Without Loading) call this before
-   * `startGame()` so every run gets its own random stream instead of
-   * inheriting the page-load seed for the whole session.
+   * paths (menu NEW GAME) call this before `startGame()` so every run gets
+   * its own random stream instead of inheriting the page-load seed for the
+   * whole session.
    *
    * Deliberately NOT part of `startGame()`: headless harnesses seed
    * `world.rng` themselves before `startGame` and must stay reproducible.
@@ -449,16 +530,18 @@ export class World {
     this.theme = THEMES[themeKey] ?? THEMES[DEFAULT_THEME]
     this.score = 0
     this.score2 = 0
+    this.dropMilestoneScore = 0
     this.lives = this.difficulty.startLives
     this.lives2 = 0
     this.playerLevel = this.difficulty.playerStartLevel
-    // Symmetry with playerLevel: P2 (God AI / 督战双玩家) must start at the SAME
+    // Symmetry with playerLevel: P2 (Rule AI / 督战双玩家) must start at the SAME
     // star level as P1, otherwise it spawns with no star aura while P1 shows
     // playerStartLevel stars. Mid-game enable paths (Simulation coop /
     // spectateDual toggles) already set playerLevel2 = playerStartLevel before
     // spawning P2, so this just makes the initial run-start consistent with them.
     this.playerLevel2 = this.difficulty.playerStartLevel
     this.killCount = 0
+    // Per-stage duel counters are reset in loadStageData (called below).
     this.playTimeMs = 0
     this.coop = false
     this.spectate = false
@@ -470,6 +553,11 @@ export class World {
     this.guardStock = 0
     this.frenzyStock = 0
     this.sacrificeStock = 0
+    // P2's own inventory too.
+    this.guardStock2 = 0
+    this.frenzyStock2 = 0
+    this.sacrificeStock2 = 0
+    this.rewindStock2 = 0
     this.loadStage(startStage)
   }
 
@@ -507,6 +595,14 @@ export class World {
 
     this.stageIndex = index
     this.enemiesSpawned = 0
+    // Edge guard: if a snapshot restore landed mid-animation, the pending
+    // bonus' medal is gone — pay it out now instead of dropping it.
+    this.settleDuelBonus()
+    // Per-stage duel counters: fresh comparison for the new stage.
+    this.killCountP1 = 0
+    this.killCountP2 = 0
+    this.stageKillsP1 = []
+    this.stageKillsP2 = []
     // Gap A (plan/God-AI-Curriculum §3): respect per-stage enemy count.
     this.enemiesTotal = stage.enemyCount ?? ENEMIES_PER_STAGE
     this.enemiesRemaining = this.enemiesTotal
@@ -640,7 +736,7 @@ export class World {
   }
 
   /**
-   * Spawn player2 (God AI tank) at the P2 spawn point.
+   * Spawn player2 (Rule AI tank) at the P2 spawn point.
    * Lie-Back-Win-Mode §3.8: symmetric to spawnPlayer.
    */
   spawnPlayer2(): void {
@@ -694,8 +790,82 @@ export class World {
    * this delegate keeps the historical `world.createTank(...)` call sites
    * (Simulation systems, tests, tools) stable.
    *
-   * @param playerSlot Which player tank is being created (1 = P1, 2 = P2/God AI).
+   * @param playerSlot Which player tank is being created (1 = P1, 2 = P2/Rule AI).
    */
+  // ---- Per-player super-item inventory (DECISIONS.md §31) ----
+
+  /** A player's OWN stock of a super item (`player2=false` → P1). */
+  superStock(kind: SuperItemKind, player2 = false): number {
+    if (kind === 'guard') return player2 ? this.guardStock2 : this.guardStock
+    if (kind === 'frenzy') return player2 ? this.frenzyStock2 : this.frenzyStock
+    if (kind === 'sacrifice') return player2 ? this.sacrificeStock2 : this.sacrificeStock
+    return player2 ? this.rewindStock2 : this.rewindStock
+  }
+
+  /** Adjust a player's stock by `delta` (pickup = +1, use = -1). */
+  addSuperStock(kind: SuperItemKind, player2: boolean, delta: number): void {
+    if (kind === 'guard') {
+      if (player2) this.guardStock2 += delta
+      else this.guardStock += delta
+    } else if (kind === 'frenzy') {
+      if (player2) this.frenzyStock2 += delta
+      else this.frenzyStock += delta
+    } else if (kind === 'sacrifice') {
+      if (player2) this.sacrificeStock2 += delta
+      else this.sacrificeStock += delta
+    } else {
+      if (player2) this.rewindStock2 += delta
+      else this.rewindStock += delta
+    }
+  }
+
+  /** Overwrite a player's stock (sacrifice consumes its whole pool). */
+  setSuperStock(kind: SuperItemKind, player2: boolean, value: number): void {
+    this.addSuperStock(kind, player2, value - this.superStock(kind, player2))
+  }
+
+  /**
+   * Consume one super item for `player2`: their OWN stock first. When they
+   * have none, a partner holding MORE THAN 3 shares exactly one unit (the
+   * partner keeps at least 3), so an empty player can still use the item.
+   * Returns whether a unit was consumed.
+   */
+  consumeSuperItem(kind: SuperItemKind, player2 = false): boolean {
+    if (this.superStock(kind, player2) > 0) {
+      this.addSuperStock(kind, player2, -1)
+      return true
+    }
+    if (this.superStock(kind, !player2) > 3) {
+      this.addSuperStock(kind, !player2, -1)
+      return true
+    }
+    return false
+  }
+
+  /** Credit P1's visible pool AND the drop-milestone mirror. */
+  addPlayerScore(points: number): void {
+    this.score += points
+    this.dropMilestoneScore += points
+  }
+
+  /** Credit the hidden drop-milestone mirror (area-effect kills etc.). */
+  addMilestoneScore(points: number): void {
+    this.dropMilestoneScore += points
+  }
+
+  /**
+   * Land a pending duel bonus into the winner's pool. Called by the host once
+   * the HUD medal animation has finished, so the score visibly counts up at
+   * that moment rather than before it.
+   */
+  settleDuelBonus(): void {
+    const p = this.pendingDuelBonus
+    if (!p) return
+    this.pendingDuelBonus = null
+    if (p.winner === 1) this.addPlayerScore(p.amount)
+    else this.score2 += p.amount
+  }
+
   createTank(kind: TankKind, x: number, y: number, dir: Direction, playerSlot = 1): Tank {
     return createTank(this, kind, x, y, dir, playerSlot)
   }
@@ -752,15 +922,17 @@ export class World {
     // relative order, truncate the tail.
     let w: number
     const tanks = this.tanks
+    const tanksBefore = tanks.length
     w = 0
-    for (let r = 0; r < tanks.length; r++) {
+    for (let r = 0; r < tanksBefore; r++) {
       if (tanks[r].alive) tanks[w++] = tanks[r]
     }
     tanks.length = w
 
     const allies = this.allies
+    const alliesBefore = allies.length
     w = 0
-    for (let r = 0; r < allies.length; r++) {
+    for (let r = 0; r < alliesBefore; r++) {
       if (allies[r].alive) allies[w++] = allies[r]
     }
     allies.length = w
@@ -792,23 +964,67 @@ export class World {
       if (popups[r].timer > 0) popups[w++] = popups[r]
     }
     popups.length = w
+
+    // allTanks 派生缓存只关心 tank/allies 组成变化：爆炸/弹丸/道具清理不 bump。
+    if (tanks.length !== tanksBefore || allies.length !== alliesBefore) this._entityVersion++
   }
 
   // ---- Queries ----
 
   get allTanks(): Tank[] {
-    // Reuse buffer — avoids creating a new array every call (called ~10×/tick).
     // Order: player, player2, allied guards, then enemy tanks.
-    const buf = this._allTanksBuf
-    let i = 0
-    if (this.player) buf[i++] = this.player
-    if (this.player2) buf[i++] = this.player2
+    const p = this.player
+    const p2 = this.player2
     const allies = this.allies
-    for (let a = 0; a < allies.length; a++) buf[i++] = allies[a]
     const tanks = this.tanks
-    for (let t = 0; t < tanks.length; t++) buf[i++] = tanks[t]
-    buf.length = i
+    const tanksLen = tanks.length
+    const alliesLen = allies.length
+    const tankHead = tanksLen > 0 ? tanks[0]! : null
+    const tankTail = tanksLen > 0 ? tanks[tanksLen - 1]! : null
+    const allyHead = alliesLen > 0 ? allies[0]! : null
+    const allyTail = alliesLen > 0 ? allies[alliesLen - 1]! : null
+    const view = this._allTanksView
+    if (
+      view !== null &&
+      view.player === p &&
+      view.player2 === p2 &&
+      view.tanks === tanks &&
+      view.allies === allies &&
+      view.version === this._entityVersion &&
+      view.tanksLen === tanksLen &&
+      view.alliesLen === alliesLen &&
+      view.tankHead === tankHead &&
+      view.tankTail === tankTail &&
+      view.allyHead === allyHead &&
+      view.allyTail === allyTail
+    ) {
+      return view.cache
+    }
+    const buf: Tank[] = []
+    if (p) buf.push(p)
+    if (p2) buf.push(p2)
+    for (let a = 0; a < alliesLen; a++) buf.push(allies[a]!)
+    for (let t = 0; t < tanksLen; t++) buf.push(tanks[t]!)
+    this._allTanksView = {
+      cache: buf,
+      player: p,
+      player2: p2,
+      tanks,
+      allies,
+      version: this._entityVersion,
+      tanksLen,
+      alliesLen,
+      tankHead,
+      tankTail,
+      allyHead,
+      allyTail,
+    }
     return buf
+  }
+
+  /** 快照回档后实体对象被重建（可能复用 id），必须丢弃 allTanks 派生缓存。 */
+  invalidateAllTanksView(): void {
+    this._allTanksView = null
   }
 
   get enemyCount(): number {

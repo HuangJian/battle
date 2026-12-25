@@ -46,7 +46,7 @@ function setupWorld(params: Partial<typeof DEFAULT_GOD_AI_PARAMS> = {}): {
   const sim = new Simulation(world, new Input())
   world.startGame('hard', 'modern', 0)
   clearArena(world)
-  void sim
+  Boolean(sim)
   world.enemiesRemaining = 20 // canHunt false → normal nearest-enemy cascade
   // Park the player in the upper half: rows < 18 keep the base-threat box off,
   // and both enemies sit > 12 cells from the base (no race-threat either).

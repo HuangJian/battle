@@ -102,7 +102,7 @@ const integrationIt = CAN_ENUMERATE ? it : it.skip
 async function portFree(port: number): Promise<boolean> {
   try {
     const srv = Bun.serve({ port, hostname: '127.0.0.1', fetch: () => new Response('ok') })
-    srv.stop(true)
+    void srv.stop(true)
     return true
   } catch {
     return false

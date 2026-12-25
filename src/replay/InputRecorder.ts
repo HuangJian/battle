@@ -1,4 +1,5 @@
 import { type InputLike } from '../game/Input'
+import type { Direction } from '../constants'
 import type { World } from '../game/World'
 import type { WorldSnapshot } from '../snapshot/types'
 import { cloneWorld } from '../snapshot/WorldSerializer'
@@ -35,6 +36,31 @@ export interface RecorderResult {
    * Written into the .replay file as the desync-locator chain.
    */
   tickHashes: string[]
+}
+
+/**
+ * Inputs that can expose the value they emitted this tick **without** recomputing it.
+ * `GoalController.getMoveDirection()/isFiring()` lazily refresh a stale decision; calling them
+ * from a passive recorder re-runs the decision at the wrong time on ticks where Simulation
+ * did not read input (dead / respawn ticks) and silently changes the trajectory
+ * (2026-12-17: g3 replay-export arm diverged from the eval panel at k=1054, panel win vs replay
+ * base-destroyed). Recorder must be read-only.
+ */
+interface PeekableInput extends InputLike {
+  peekMoveDirection?: () => Direction | null
+  peekFiring?: () => boolean
+}
+
+function readDir(input: InputLike): Direction | null {
+  const p = input as PeekableInput
+  return typeof p.peekMoveDirection === 'function'
+    ? p.peekMoveDirection()
+    : input.getMoveDirection()
+}
+
+function readFiring(input: InputLike): boolean {
+  const p = input as PeekableInput
+  return typeof p.peekFiring === 'function' ? p.peekFiring() : input.isFiring()
 }
 
 export class InputRecorder {
@@ -81,8 +107,8 @@ export class InputRecorder {
     // Record player1 input. hold/fireBeforeTurn are v3-only and optional:
     // human/God-AI inputs leave them undefined -> false (legacy semantics).
     this.frames.push({
-      direction: input.getMoveDirection(),
-      firing: input.isFiring(),
+      direction: readDir(input),
+      firing: readFiring(input),
       guard: input.wasItemPressed('guard'),
       frenzy: input.wasItemPressed('frenzy'),
       hold: input.isHolding?.() ?? false,
@@ -92,8 +118,8 @@ export class InputRecorder {
     // Record player2 (God AI) input when coop is active
     if (input2) {
       this.frames2.push({
-        direction: input2.getMoveDirection(),
-        firing: input2.isFiring(),
+        direction: readDir(input2),
+        firing: readFiring(input2),
         guard: input2.wasItemPressed('guard'),
         frenzy: input2.wasItemPressed('frenzy'),
         hold: input2.isHolding?.() ?? false,

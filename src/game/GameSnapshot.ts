@@ -48,7 +48,8 @@ export class SnapshotController {
       onOpenLocalReplay: () => this.g.openLocalReplay(),
       onTogglePerf: () => ui.togglePerfOverlay(),
       onToggleFullscreen: () => this.g.presentation.toggleFullscreen(),
-      onTogglePerformance: () => this.g.setPerformanceMode(!this.g.settings.performanceMode),
+      onSelectQuality: (mode) => this.g.setQualityMode(mode),
+      getQuality: () => this.g.settings.quality,
       onToggleCoop: () => this.g.requestCoopToggle(),
       onCycleSpectate: () => this.g.cycleSpectate(),
       // DEVELOPER → Probe Launcher (human-opening-probe.plan). The Control
@@ -143,18 +144,7 @@ export class SnapshotController {
   /** Handle keyboard navigation in the recovery menu. */
   handleRecoveryInput(): void {
     const w = this.g.world
-    if (!this.g.recovery.isMenuPhase()) return
-    // The Snapshot Browser overlays the recovery menu when opened via
-    // "Choose a Snapshot…" — it owns all input until closed.
-    if (this.g.presentation.ui.snapshotBrowser.isOpen()) return
-    // The Replay Browser can be opened over the recovery menu from the
-    // Control Center — it owns all key input while open, so don't let arrow
-    // keys move the recovery cursor underneath it.
-    if (this.g.presentation.ui.replayBrowser.isOpen()) return
-    // The Key Bindings panel can also be opened over the recovery menu from
-    // the Control Center — don't let arrow keys move the recovery cursor
-    // underneath it.
-    if (this.g.presentation.ui.isControlsOpen()) return
+    if (!this.canOperateRecoveryMenu()) return
 
     // Navigate up/down
     if (this.g.input.isUpPressed()) {
@@ -168,30 +158,62 @@ export class SnapshotController {
     }
 
     // Confirm selection
-    if (this.g.input.isConfirmPressed()) {
-      const option = RECOVERY_OPTIONS[w.ui.recoveryCursor]
-      const result = this.g.recovery.select(option, w)
-      switch (result.kind) {
-        case 'transition':
-          this.g.audio.playRecoveryStart()
-          break
-        case 'browse':
-          this.g.presentation.ui.snapshotBrowser.open()
-          this.g.audio.playMenuSelect()
-          break
-        case 'continue':
-          this.g.audio.playMenuSelect()
-          break
-        case 'none':
-          // Option unavailable — soft "denied" beep
-          this.g.audio.playMenuSelect()
-          break
-      }
-    }
+    if (this.g.input.isConfirmPressed()) this.confirmRecovery()
 
     // Allow abandoning recovery and returning to menu
     if (this.g.input.isResetPressed()) {
       this.g.resetToMenu()
+    }
+  }
+
+  /**
+   * Mouse click on a recovery menu row — same path as Enter on that row: move
+   * the cursor there and confirm. Ignored while a modal overlay owns input.
+   */
+  selectRecoveryOption(index: number): void {
+    const w = this.g.world
+    if (!this.canOperateRecoveryMenu()) return
+    if (index < 0 || index >= RECOVERY_OPTION_COUNT) return
+    w.ui.recoveryCursor = index
+    this.confirmRecovery()
+  }
+
+  /**
+   * The recovery menu receives input only in its menu phase, and only when no
+   * overlay owns the screen. The Snapshot Browser (opened via "Choose a
+   * Snapshot…"), the Replay Browser and the Key Bindings panel can all sit on
+   * top of it and take all input until closed.
+   */
+  private canOperateRecoveryMenu(): boolean {
+    if (!this.g.recovery.isMenuPhase()) return false
+    return !(
+      this.g.presentation.ui.snapshotBrowser.isOpen() ||
+      this.g.presentation.ui.replayBrowser.isOpen() ||
+      this.g.presentation.ui.isControlsOpen()
+    )
+  }
+
+  /** Confirm the currently highlighted recovery option (Enter / row click). */
+  private confirmRecovery(): void {
+    const w = this.g.world
+    const option = RECOVERY_OPTIONS[w.ui.recoveryCursor]
+    const result = this.g.recovery.select(option, w)
+    switch (result.kind) {
+      case 'transition':
+        this.g.audio.playRecoveryStart()
+        break
+      case 'browse':
+        this.g.presentation.ui.snapshotBrowser.open()
+        this.g.audio.playMenuSelect()
+        break
+      case 'menu':
+        // 东山再起：回开始菜单，由玩家自己再开一局（不自动开局）。
+        this.g.resetToMenu()
+        break
+      case 'none':
+        // Option unavailable — soft "denied" beep
+        this.g.audio.playMenuSelect()
+        break
     }
   }
 }

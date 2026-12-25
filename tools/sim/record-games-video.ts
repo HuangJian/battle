@@ -26,7 +26,7 @@ import { STAGES } from '../../src/config/stages'
 import { isArenaId, resolveArenaStage } from '../../src/nn/arena-ladder'
 import { START_LIVES, FIELD } from '../../src/constants'
 import type { Direction } from '../../src/constants'
-import { dodgeL0 } from '../../src/nn/dodge-l0'
+import { dodgeL0 } from '../../src/ai/rule/dodge-l0'
 import { ObsEncoder, computeMasks } from '../../src/nn/obs-encoder'
 import { buildModelFromText } from '../../src/nn/infer'
 import { decodeMove, encodeMove } from '../../src/nn/action-space'
@@ -168,7 +168,7 @@ function recordOne(
     particles: ParticleSystem
     effects: EffectsSystem
     renderer: GameRenderer
-    canvas: any
+    canvas: { toBuffer: (t: string) => Buffer }
   },
   framesDir: string,
   /** x2 事件 rung（plan/new-era-stop.plan.md §6 R2）：默认 false = 均匀 K 旧行为。 */
@@ -187,7 +187,7 @@ function recordOne(
   const model = buildModelFromText(weightsText) as unknown as RolloutModel
   const scripted = new ScriptedInput()
   const ai = scripted as unknown as InputLike
-  const sim = new Simulation(world, ai as any)
+  const sim = new Simulation(world, ai as InputLike)
   world.loadStageData(stage, loadIndex)
   ai.reset()
 
@@ -310,7 +310,15 @@ async function main(): Promise<void> {
   const particles = new ParticleSystem()
   const effects = new EffectsSystem()
   const target = createRenderTarget(FIELD, dpr, false)
-  const renderer = new GameRenderer(target.fakeCanvas, camera, anim, particles, effects, dpr, lib)
+  const renderer = new GameRenderer(
+    target.fakeCanvas as HTMLCanvasElement,
+    camera,
+    anim,
+    particles,
+    effects,
+    dpr,
+    lib,
+  )
   renderer.setSpriteCache(cache)
   const snaps = { camera, anim, particles, effects, renderer, canvas: target.realCanvas }
 

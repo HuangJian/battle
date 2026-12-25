@@ -73,7 +73,7 @@ describe('readReplayManifest', () => {
 
   it('failReason 缺失/非字符串/空串 ⇒ undefined，其余字段照常解析（降级「看日志尾」）', () => {
     for (const bad of [undefined, 7, '', {}]) {
-      const p = writeManifest(`bad-${String(bad)}.json`, {
+      const p = writeManifest(`bad-${String(bad as string)}.json`, {
         ok: false,
         iter: 1,
         errors: [{ stage: 0, seed: 0, error: 'x' }],

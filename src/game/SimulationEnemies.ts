@@ -5,13 +5,12 @@
 // and cross-system calls go through the shared SimulationSystems
 // registry wired once in Simulation's constructor.
 // ================================================================
-import { CELL, TANK, GRID, DIR_VECTORS, Direction, SEED_HASH } from '../constants'
+import { CELL, TANK, GRID, DIR_VECTORS, Direction } from '../constants'
 import { SACRIFICE_BASE_RADIUS_CELLS } from '../config/powerups'
 import { recordEnemyKill, destroyBrickAoE } from './KillPipeline'
 import { aabb } from '../utils/helpers'
-import { RNG } from '../utils/RNG'
-import { GodAIInput } from '../ai/GodAIInput'
-import { GUARD_GOD_AI_PARAMS } from '../ai/god/params'
+import { RuleAIInput } from '../ai/RuleAIInput'
+import type { GodGuardBrain } from './Input'
 import { scanAhead } from '../ai/perception'
 import type { Tank, TankKind } from '../types'
 import type { SimulationSystems } from './systems'
@@ -31,15 +30,21 @@ const EXTRA_ENEMY_KINDS: TankKind[] = ['basic', 'fast', 'power']
 const DECOY_ENGAGE_CELLS = 4
 
 /**
- * §159 避让: perpendicular candidate pairs for the yield step, indexed by
- * whether the player's lane is vertical (0) or horizontal (1). Hoisted to
- * module scope — updateGuardYield runs per tick per yielding guard and must
- * not allocate (AGENTS §14.1).
+ * §159 避让: perpendicular candidate pairs for the God-driven guard yield step,
+ * indexed by whether the player's lane is vertical (0) or horizontal (1).
+ * Hoisted to module scope — updateGuardYield runs per tick per yielding guard and
+ * must not allocate (AGENTS §14.1). 仅 God AI 守卫使用（Rule AI 守卫由执行器
+ * allyBlockingStep / 重叠处理负责让路）。
  */
 const YIELD_PERPS: Direction[][] = [
   ['left', 'right'], // player moving up/down → step sideways
   ['up', 'down'], // player moving left/right → step vertically
 ]
+
+/** God 守卫大脑判别（结构型，避免本模块运行时引入 GodAIInput —— 客户端不装载它）。 */
+function isGodGuardBrain(brain: RuleAIInput | GodGuardBrain): brain is GodGuardBrain {
+  return (brain as GodGuardBrain).guardControl === 'god'
+}
 
 /**
  * the allied guard system (天降神兵, §31 Phase 2),
@@ -64,7 +69,6 @@ export class EnemiesSystem {
    */
   activateGuard(p: Tank): void {
     const w = this.d.world
-    if (w.guardStock <= 0) return
 
     let activeGuards = 0
     for (const a of w.allies) {
@@ -72,7 +76,7 @@ export class EnemiesSystem {
     }
     const extraCount = activeGuards === 0 ? 1 : 2
 
-    w.guardStock--
+    // Stock consumption (own pool, then partner share) happens in the caller.
     this.spawnGuard(p)
     for (let i = 0; i < extraCount; i++) this.spawnAccompanyingEnemy(p)
   }
@@ -112,6 +116,7 @@ export class EnemiesSystem {
     // 2-minute lifespan (absolute frame).
     tank.guardExpireFrame = w.frame + GUARD_LIFESPAN_FRAMES
     w.allies.push(tank)
+    w._entityVersion++
   }
 
   /**
@@ -192,6 +197,7 @@ export class EnemiesSystem {
     // Note: does NOT increment enemiesSpawned / enemiesRemaining — deliberately
     // outside the per-stage progression (§31 Phase 2).
     w.tanks.push(tank)
+    w._entityVersion++
   }
 
   /** Pick the first clear enemy spawn point (rotation starts at spawnPointIndex). */
@@ -216,40 +222,24 @@ export class EnemiesSystem {
   }
 
   /**
-   * Allied guard AI (天降神兵, §31 Phase 2). Each guard is driven by a full
-   * God AI brain (GodAIInput) — the same decision pipeline as the God AI
-   * player — so it dodges enemy bullets, intercepts base-bound fire (T8),
-   * holds a defense position (§137) and stop-and-aim engages (T2a) like an
-   * optimal player, while its ally-faction bullets only ever strike enemies
-   * (3-way friendly fire, §31).
+   * Allied guard AI (天降神兵, §31 Phase 2). 守卫大脑跟随**本局玩家的控制器**
+   * （2026-12-23 用户口径：「God AI 局，召唤守卫使用 God AI 控制；Rule AI 局，
+   * 召唤守卫使用 Rule AI 控制。缺省使用 Rule AI。避免两者修改互相打架。」）：
    *
-   * On top of the God AI sits the §159 避让 (yield) override: while the guard
-   * occupies the cell directly in front of a MOVING player, it must get out
-   * of the way before anything else —
-   *   1. prefer stepping perpendicular (优先垂直让开);
-   *   2. if no perpendicular cell is open, unconditionally turn to the
-   *      player's direction and advance (无条件转为与 player 同方向并前进 —
-   *      the corridor-escort case);
-   *   3. keep yielding until it no longer blocks the lane, then resume
-   *      autonomous play (一直避让到不堵车才能自主行动);
-   *   4. while yielding, keep firing to suppress enemies — a REAL enemy on
-   *      the SWEEP axis (the perpendicular step the guard is moving along)
-   *      first, else the player's forward lane (§160 避让中扫射压制 enemy-
-   *      first / §159 避让过程保持向前方开火压制), both gated by the brain's
-   *      scanAhead + shouldFireInDir so the guard never shoots the base
-   *      ring or unpierceable steel (T6/T11/§121).
+   * - 玩家输入带 `guardControl === 'god'`（GodAIInput）⇒ 每个守卫一个 God AI
+   *   大脑（`GUARD_GOD_AI_PARAMS`、私有 RNG、`isGuardAI=true`），并叠加
+   *   §159/§160 避让覆盖 —— 与 God AI 冻结签名（det-golden）逐字节一致。
+   * - 否则（Rule AI 局 / 人类局 / 未知输入，缺省）⇒ 每个守卫一个 `RuleAIInput`
+   *   大脑（目标层每 12 拍重算、执行器 canonical 槽序；守家 DEFEND/HUNT、
+   *   远距站定狙击 SHOOT、躲弹绕行、`allyBlockingStep` 避开己方坦克）。
    *
-   * Determinism: each brain owns a private RNG and the guard profile zeros
-   * the imperfection gates (aimError / suboptimalPathProb), so every
-   * rng.next() result is constant — the guard's decisions are pure functions
-   * of World state, byte-identical across the original run and replay
-   * playback (see GUARD_GOD_AI_PARAMS). Brains are keyed by guard id and
-   * resolve the CURRENT tank object by id, so restoreWorld (which replaces
-   * guard objects but preserves ids) keeps the same brain alive. Note: a
-   * mid-run REWIND restores the World but not the brain's history-dependent
-   * counters (_campTicks etc.) — the same accepted semantics as the player
-   * GodAIInput (also never reset on restore); the zeroed gates guarantee a
-   * rewind can never introduce RNG-seed divergence.
+   * ally-faction bullets only ever strike enemies（3-way friendly fire, §31）。
+   *
+   * Determinism: Rule AI 零 RNG；God 守卫大脑的私有 RNG 种子由 world.frame 与
+   * 守卫 id 决定，且 `GUARD_GOD_AI_PARAMS` 把 aimError / suboptimalPathProb
+   * 归零（每次 rng.next() 恒定）⇒ 两类大脑都是 World 状态的纯函数，逐帧可复现。
+   * brains 按守卫 id 存，并 resolve 当前坦克对象，因此 restoreWorld（替换守卫
+   * 对象但保留 id）后同一个大脑继续生效。
    */
   updateGuards(): void {
     const w = this.d.world
@@ -298,27 +288,30 @@ export class EnemiesSystem {
       }
 
       // Decoys (诱饵) are stationary lures: they never move and never fire,
-      // and they must not block anyone's path (不卡位置). Skip the God AI
-      // drive entirely — just keep them drawn/aimed-up and let the lifespan
-      // timer retire them. Enemy fire is drawn to them via updateDecoyEngagement.
+      // and they must not block anyone's path (不卡位置). Skip the AI drive
+      // entirely — just keep them drawn/aimed-up and let the lifespan timer
+      // retire them. Enemy fire is drawn to them via updateDecoyEngagement.
       if (g.isDecoy) {
         g.moving = false
         g.dir = 'up'
         continue
       }
 
-      // Get-or-create this guard's God AI brain.
+      // Get-or-create this guard's brain (God AI 局 → God；否则 Rule)。
       const brain = this.guardAIFor(g)
 
-      // §159 避让: while blocking a moving player's forward cell, yield.
-      const fwd = this.guardYieldForward(g)
-      if (fwd !== null) {
-        this.updateGuardYield(g, brain, fwd, allTanks)
-        brain.endFrame()
-        continue
+      // §159 避让只属于 God 守卫：堵住移动玩家的正面格时先让开（Rule 守卫
+      // 交给执行器 allyBlockingStep / 重叠处理）。
+      if (isGodGuardBrain(brain)) {
+        const fwd = this.guardYieldForward(g)
+        if (fwd !== null) {
+          this.updateGuardYield(g, brain, fwd, allTanks)
+          brain.endFrame()
+          continue
+        }
       }
 
-      // Autonomous God AI drive (same contract as updatePlayerTank).
+      // Autonomous drive (same contract as updatePlayerTank).
       const dir = brain.getMoveDirection()
       if (dir !== null) {
         g.dir = dir
@@ -331,25 +324,32 @@ export class EnemiesSystem {
     }
   }
 
-  /**
-   * §159: per-guard God AI brains, keyed by guard tank id. Pruned in
-   * updateGuards when the guard dies/expires (a stale brain is harmless —
-   * its controlledTank resolves null and thinkImpl idles — but pruning keeps
-   * memory bounded).
-   */
-  guardAIById = new Map<number, GodAIInput>()
+  /** Per-guard brains, keyed by guard tank id. Pruned in updateGuards when the
+   *  guard dies/expires (a stale brain is harmless — its controlledTank resolves
+   *  null and the executor idles — but pruning keeps memory bounded). */
+  guardAIById = new Map<number, RuleAIInput | GodGuardBrain>()
 
-  /** Get (or create) the God AI brain for one guard. */
-  private guardAIFor(g: Tank): GodAIInput {
-    let brain = this.guardAIById.get(g.id)
-    if (brain) return brain
+  /** 本局玩家是否 God AI 驾驶（守卫大脑跟随它；缺省/Rule/人类 ⇒ Rule AI）。 */
+  private guardsUseGodAI(): boolean {
+    const input = this.d.getPlayerInput()
+    return input.guardControl === 'god' && typeof input.createGuardBrain === 'function'
+  }
+
+  /** Get (or create) this guard's brain — God AI in God games, else Rule AI. */
+  private guardAIFor(g: Tank): RuleAIInput | GodGuardBrain {
+    const existing = this.guardAIById.get(g.id)
+    if (existing) return existing
+    const brain = this.guardsUseGodAI()
+      ? this.d.getPlayerInput().createGuardBrain!(g)
+      : this.newRuleGuardBrain(g)
+    this.guardAIById.set(g.id, brain)
+    return brain
+  }
+
+  /** Rule AI 守卫大脑：目标层每 12 拍重算，零 RNG。 */
+  private newRuleGuardBrain(g: Tank): RuleAIInput {
     const id = g.id
-    // The seed is inert while GUARD_GOD_AI_PARAMS keeps aimError and
-    // suboptimalPathProb at 0 (every rng.next() result is constant) — it
-    // only matters if someone re-enables imperfection later. Drawn from
-    // world.frame so different guards get different (harmless) sequences.
-    const rng = new RNG(((this.d.world.frame * SEED_HASH) >>> 0) ^ (id * SEED_HASH))
-    brain = new GodAIInput(this.d.world, GUARD_GOD_AI_PARAMS, rng, (w) => {
+    const brain = new RuleAIInput(this.d.world, undefined, (w) => {
       // Resolve the CURRENT tank by id so snapshot restore (which replaces
       // the guard object but preserves its id) keeps the same brain alive.
       const all = w.allies
@@ -358,14 +358,7 @@ export class EnemiesSystem {
       }
       return null
     })
-    brain.isGuardAI = true // §187: guard A* treats player as obstacle
     brain.reset()
-    // Re-zero the imperfection gates AFTER stage adaptation — §58 would
-    // otherwise re-enable suboptimalPathProb (0.05) on brick-dense stages,
-    // reintroducing RNG-seed dependence (see GUARD_GOD_AI_PARAMS).
-    brain.params.aimError = 0
-    brain.params.suboptimalPathProb = 0
-    this.guardAIById.set(id, brain)
     return brain
   }
 
@@ -373,9 +366,7 @@ export class EnemiesSystem {
    * §159 避让 trigger: the direction the guard must yield toward — the
    * facing direction of a player whose forward cell the guard blocks — or
    * null when no player is jammed (full autonomy). Only a MOVING player
-   * counts: a parked player creates no traffic jam, and requiring movement
-   * stops the guard from dancing around a stationary player (e.g. a God AI
-   * tank camping behind it in T2a).
+   * counts: a parked player creates no traffic jam.
    */
   private guardYieldForward(g: Tank): Direction | null {
     const w = this.d.world
@@ -400,27 +391,15 @@ export class EnemiesSystem {
 
   /**
    * §159 避让: unconditional yield. Step perpendicular first — the side with
-   * more free lane wins the tie (so the guard clears the lane instead of
-   * pocketing against a wall); when neither perpendicular is open, turn to
+   * more free lane wins the tie; when neither perpendicular is open, turn to
    * the player's direction and advance (escort).
    *
-   * §160 避让中扫射压制 — fire control, enemy-first: the SWEEP axis (the
-   * perpendicular step the guard is actually moving along) fires only when a
-   * REAL enemy is on it — the barrel then matches the movement direction (no
-   * more shooting up the lane at nothing while the body slides), and shots
-   * from successive slide positions sweep a band across the corridor the
-   * guard is crossing. A mere WALL on the flank must never outrank a live
-   * enemy in the player's lane (the fire direction would 偏离目标), so when
-   * the sweep axis has no enemy, the player's forward lane keeps the
-   * original §159 gate (enemy OR wall: 避让过程保持向前方开火压制).
-   * scanAhead(moveDir) is memoized per tick; the paired shouldFireInDir
-   * reuses that scan and layers on the T6/T11/§121 safety gates (baseWall /
-   * unpierceable steel). The engine's cooldown model caps fire rate — at
-   * most one shot per tick. Note: the sim's turn cooldown may defer the
-   * first perpendicular turn (~160 ms) — the guard then stands and
-   * sweeps-fires in place until the turn is accepted.
+   * §160 避让中扫射压制 — fire control, enemy-first: the sweep axis fires only
+   * when a REAL enemy is on it; otherwise the player's forward lane keeps the
+   * original §159 gate. scanAhead(moveDir) is memoized per tick;
+   * shouldFireInDir reuses that scan and layers on the T6/T11/§121 safety gates.
    */
-  private updateGuardYield(g: Tank, brain: GodAIInput, fwd: Direction, allTanks: Tank[]): void {
+  private updateGuardYield(g: Tank, brain: GodGuardBrain, fwd: Direction, allTanks: Tank[]): void {
     const vertical = fwd === 'up' || fwd === 'down'
     const perps = YIELD_PERPS[vertical ? 0 : 1]
     let moveDir: Direction | null = null
@@ -436,11 +415,6 @@ export class EnemiesSystem {
     }
     if (moveDir === null) moveDir = fwd // 无条件转为与 player 同方向并前进
 
-    // §160 避让中扫射压制 (enemy-first): the sweep axis wins ONLY when it
-    // has a real enemy (scanAhead memoized; shouldFireInDir adds the safety
-    // gates on top of the enemy flag). Otherwise the player's forward lane
-    // keeps the original §159 gate. tryFire spawns the bullet along tank.dir,
-    // so the barrel is set to the firing axis before the call.
     const gcx = g.x + g.w / 2
     const gcy = g.y + g.h / 2
     if (
@@ -510,9 +484,14 @@ export class EnemiesSystem {
    */
   triggerSacrificeAoE(player: Tank): void {
     const w = this.d.world
-    if (w.sacrificeStock <= 0) return
-
-    const radiusCells = SACRIFICE_BASE_RADIUS_CELLS + (w.sacrificeStock - 1)
+    const isP2 = player === w.player2
+    let stock = w.superStock('sacrifice', isP2)
+    if (stock <= 0) {
+      // Own pool empty: borrow one shared unit from the partner (>3 rule).
+      if (!w.consumeSuperItem('sacrifice', isP2)) return
+      stock = 1
+    }
+    const radiusCells = SACRIFICE_BASE_RADIUS_CELLS + (stock - 1)
     const radiusPx = radiusCells * CELL
     const cx = player.x + player.w / 2
     const cy = player.y + player.h / 2
@@ -527,7 +506,8 @@ export class EnemiesSystem {
         t.alive = false
         w._needsCleanup = true
         this.d.effects.createExplosion(t.x + t.w / 2, t.y + t.h / 2, 'big')
-        recordEnemyKill(w, t)
+        // Route the blast's kills to the sacrificing player's own pool.
+        recordEnemyKill(w, t, { toScore2: player === w.player2 })
         w.pushEvent({ type: 'tank_destroyed', tank: t, by: 'player' })
       }
     }
@@ -536,7 +516,7 @@ export class EnemiesSystem {
     destroyBrickAoE(w, cx, cy, radiusPx)
 
     this.d.effects.createExplosion(cx, cy, 'big')
-    w.sacrificeStock = 0
+    w.setSuperStock('sacrifice', isP2, 0)
   }
 
   // ================================================================
@@ -557,6 +537,17 @@ export class EnemiesSystem {
     // decoy — turns to face it and fires whenever the shot is clear. Runs
     // after the tactical AI so it can override the aim for close decoys.
     this.updateDecoyEngagement()
+    // Stamp 「这一拍炮口朝东/西」 after every aim source has run, so the Rule-AI
+    // c5 rule (`bottomRowLaneThreat`) can treat a bottom-row enemy that pointed
+    // along the row recently as a base threat. Called here, before movement;
+    // `updateGuards` may aim again, but the 100-frame window absorbs that.
+    const tanks = this.d.world.tanks
+    const frame = this.d.world.frame
+    for (let i = 0; i < tanks.length; i++) {
+      const t = tanks[i]!
+      if (t.alive && t.dir === 'left') t.lastHorizFrame = frame
+      else if (t.alive && t.dir === 'right') t.lastHorizFrame = frame
+    }
   }
 
   /**

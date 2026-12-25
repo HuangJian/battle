@@ -97,7 +97,7 @@ describe('intent vocab — M0a 静态契约', () => {
         }
         if (r.suppressDodge) expect(r.layer).toBe('window')
       }
-      void intent
+      Boolean(intent)
     }
   })
 

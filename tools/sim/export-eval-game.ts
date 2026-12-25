@@ -1,3 +1,4 @@
+import type { StageData } from '../../src/types'
 /**
  * export-eval-game.ts — 干净评估：固定语料贪心单局 runner（RL checkpoint 实力评分）。
  *
@@ -32,6 +33,9 @@
  *       --stage 7 --seed 860001 --difficulty hard --max-ticks 12000 \
  *       --wver <sha> [--node-label self] --out <gameDir>
  *       [--replay <dir>]   # 可选：整局输入录制成 <dir>/<canonical>.replay（评估语义零变化）
+ *
+ * Policy（--policy）：nn / nn-goal / god / goal[-god] / intent-exec / hier-option[-residual]
+ *   / option-low / intent-oracle / **rule**（Rule AI 目标层 + 执行器，无权重，面板同口径）。
  */
 import { World } from '../../src/game/World'
 import { Simulation } from '../../src/game/Simulation'
@@ -58,6 +62,7 @@ import {
 } from '../../src/nn/obs-encoder'
 import { buildModelFromText } from '../../src/nn/infer'
 import { consumesTargetMode, evalSpecFingerprint } from './eval-spec'
+import { courseStagesOf, parseCourseJsonc } from './eval-course-ckpt'
 import {
   brickAheadWithin,
   brickBlocksAdvance,
@@ -81,13 +86,19 @@ import { computePlayer2SpawnCol } from '../../src/utils/helpers'
 import {
   BASE_INTRUDER_CELLS,
   corridorCells,
-  countBaseIntruders,
   nearestPickupCenter,
 } from '../../src/nn/danger-metrics'
 import { featuresEngine } from '../../src/nn/conv/conv'
 import { GoalExecutor } from '../../src/nn/goal-executor'
 import { GodAIInput, DEFAULT_GOD_AI_PARAMS } from '../../src/ai/GodAIInput'
+import { GoalController } from '../../src/ai/rule/controller'
+import { GoalFeed } from '../../src/ai/rule/exec/goal-feed'
+import type { AutoGoalOptions } from '../../src/ai/rule/contracts/options'
+import { DEFAULT_GOAL_OPTIONS } from '../../src/ai/rule/contracts/options'
+import type { GoalTokenLike } from '../../src/ai/rule/types'
+import { PANEL_EVERY, PANEL_EXECUTOR_OPTIONS, PANEL_GOAL_OPTIONS } from '../../src/ai/rule/panel'
 import type { InputLike } from '../../src/game/Input'
+import type { GameEvent } from '../../src/types'
 import { IntentExecutor } from '../../src/nn/intent-executor'
 import { IntentOracleProbe } from '../../src/nn/intent-oracle-probe'
 import { INTENT_IDS, type IntentId } from '../../src/ai/intent/vocab'
@@ -110,11 +121,11 @@ import {
   enclWeightTick,
   hotLaneOpenFromTank,
   hotLaneTick,
-  nearSqWeightTick,
   enemyBulletLaneWeightTick,
   exposureExempt,
   inThreatLane,
   windowKind,
+  nearSqWeightTick,
   nearestEnemyDistPx,
   nearestPickupDist,
   playerHpRatio,
@@ -155,7 +166,8 @@ import { writeFileSync, mkdirSync, readFileSync } from 'fs'
 import { scoreRun, V7_SCORE_CONFIG, type DimensionKey } from '../eval/godai-score'
 
 import type { RunTelemetry, SimOutcome } from './simulation-runner'
-import type { TankKind } from '../../src/types'
+import type { Tank, TankKind } from '../../src/types'
+import type { GodGuardBrain } from '../../src/game/Input'
 
 // ---- Phase 0 逐敌种画像 census（2026-09-15，plan/x3-power-followup T3）----
 //
@@ -211,7 +223,24 @@ class OpeningOverride implements InputLike {
      * 只接管移动 ⇒ 拆墙期间仍在打敌人，代价应显著下降。
      */
     private readonly moveOnly = false,
-  ) {}
+  ) {
+    this.guardControl = (base as { guardControl?: 'rule' | 'god' }).guardControl
+  }
+
+  /**
+   * 守卫驾驶透传（2026-12-23）：远程 god 局里基座是 GodAIInput，但被本包装包住；
+   * 若不透传 `guardControl/createGuardBrain`，SimulationEnemies 会退回 Rule AI 守卫，
+   * 与本地 `runSimulation`（直接拿 GodAIInput）不再对账。
+   */
+  readonly guardControl: 'rule' | 'god' | undefined
+
+  createGuardBrain(tank: Tank): GodGuardBrain {
+    const b = this.base as { createGuardBrain?: (t: Tank) => GodGuardBrain }
+    if (!b.createGuardBrain)
+      throw new Error('OpeningOverride.createGuardBrain: base input has no factory')
+    // 经 base 调用以保留 `this`（GodAIInput 方法体引用 this.world）。
+    return b.createGuardBrain(tank)
+  }
 
   getMoveDirection(): Direction | null {
     const b = this.base.getMoveDirection()
@@ -220,6 +249,28 @@ class OpeningOverride implements InputLike {
 
   isFiring(): boolean {
     const b = this.base.isFiring()
+    if (this.moveOnly) return b
+    return this.active() ? this.scripted.isFiring() : b
+  }
+
+  /**
+   * 只读窥视（InputRecorder 用）：不得触发基座 GoalController 的惰性 refresh。
+   * 缺了下面两个方法时，录制器会回退到 getMoveDirection()/isFiring()，在
+   * Simulation 没读输入的拍（死亡/出生保护）提前刷新决策态，改变后续轨迹
+   * （S34 seed 43895740：带 --replay 得 clear@6501，真实规则局 gameover@6241）。
+   */
+  peekMoveDirection(): Direction | null {
+    const p = this.base as { peekMoveDirection?: () => Direction | null }
+    const b =
+      typeof p.peekMoveDirection === 'function'
+        ? p.peekMoveDirection()
+        : this.base.getMoveDirection()
+    return this.active() ? this.scripted.getMoveDirection() : b
+  }
+
+  peekFiring(): boolean {
+    const p = this.base as { peekFiring?: () => boolean }
+    const b = typeof p.peekFiring === 'function' ? p.peekFiring() : this.base.isFiring()
     if (this.moveOnly) return b
     return this.active() ? this.scripted.isFiring() : b
   }
@@ -369,6 +420,8 @@ let openingReport: OpeningReport | null = null
  * 只读：不改行为（`STUCK_TRACE` 未开时零分配、零 I/O）。
  */
 const STUCK_TRACE_ON = process.env.STUCK_TRACE === '1'
+/** 调试打印（env 只读一次：进程启动后不再变化，与 STUCK_TRACE 同纪律）。 */
+const EVAL_DEBUG = process.env.EVAL_DEBUG
 /**
  * 转向纪律（2026-12-03，§212）：不请求必然被冷却回退的转向（换成沿旧轴前进）。
  * env 开关只用于本机 A/B；胜出后才进 CLI/训练链（与 `--opening-*` 的落地顺序一致）。
@@ -537,6 +590,36 @@ export function isStopTick(ai: InputLike): boolean {
  */
 export function isFireTick(ai: InputLike): boolean {
   return ai.isFiring()
+}
+
+// ============================================================
+// Rule AI（--policy rule）：整局目标层 + 执行器
+// ============================================================
+
+/**
+ * Rule AI 目标重算周期（拍）。与整局面板 `auto-goal-game.ts` 的缺省 `--every 12` 同口径。
+ */
+export const RULE_EVERY = PANEL_EVERY
+
+/**
+ * 面板缺省的 Rule AI 执行器配置。静态部分收敛在 `src/ai/rule/panel.ts`
+ * （游戏模式与评估共用一份，避免「评测强、游戏弱」）；这里只负责构造。
+ */
+export function buildRuleController(world: World): GoalController {
+  return new GoalController(world, { ...PANEL_EXECUTOR_OPTIONS })
+}
+
+/**
+ * 面板缺省的目标层参数（`src/ai/rule/panel.ts`；与整局面板 parseArgs 缺省一致）。
+ */
+const RULE_GOAL_OPTIONS: AutoGoalOptions = { ...PANEL_GOAL_OPTIONS }
+let ruleGoalOverride: Partial<AutoGoalOptions> | null = null
+/** A/B 工具覆盖目标层参数（worker 每批任务显式 set/reset；缺省 null = PANEL_GOAL_OPTIONS 原值）。 */
+export function setRuleGoalOverride(o: Partial<AutoGoalOptions> | null): void {
+  ruleGoalOverride = o
+}
+export function ruleGoalOptions(): AutoGoalOptions {
+  return ruleGoalOverride ? { ...DEFAULT_GOAL_OPTIONS, ...ruleGoalOverride } : RULE_GOAL_OPTIONS
 }
 
 /** 掩码 argmax：并列取最小索引（确定性）；全掩码时与 sampleCat 同退化为末位。 */
@@ -1356,9 +1439,223 @@ export function makeForceIntent(
   }
 }
 
+/** Rule AI 逐拍诊断采样（仅显式传 `ruleTrace` 时产生；正常评估不分配/不改变轨迹）。 */
+export interface RuleTraceSample {
+  tick: number
+  frame: number
+  state: string
+  inputLive: boolean
+  player: {
+    col: number
+    row: number
+    x: number
+    y: number
+    dir: Direction
+    hp: number
+    maxHp: number
+    alive: boolean
+    spawnTimer: number
+    shieldTimer: number
+    moving: boolean
+    lives: number
+    prevMoveDir?: Direction
+    lastTurnMs?: number
+    vx?: number
+    vy?: number
+    actionDir?: Direction | null
+    actionFire?: boolean
+  } | null
+  baseHp: number
+  baseAlive: boolean
+  lives: number
+  kills: number
+  enemies: Array<{
+    id: number
+    kind: string
+    col: number
+    row: number
+    x: number
+    y: number
+    dir: Direction
+    hp: number
+    spawnTimer: number
+    fireTimer?: number
+    aiLevel?: string
+    lastFire?: number
+    nextFireInterval?: number
+  }>
+  powerUps: Array<{ id: number; type: string; col: number; row: number }>
+  move: Direction | null
+  moveSrc: string
+  fire: boolean
+  fallback: boolean
+  plannerSig: string
+  goals: string
+  goalIdx: number
+  activeGoal: string | null
+  goalCell: { col: number; row: number } | null
+  pathLen: number
+  strategy: string
+  events: string[]
+  /** 逐拍在飞弹快照（仅诊断：命中归因/弹道复现用；正常评估不分配）。 */
+  bullets: Array<{
+    id: number
+    ownerId: number
+    isPlayer: boolean
+    x: number
+    y: number
+    dir: Direction
+    speed: number
+  }>
+  /** 本拍新开火的弹（事件流快照，含真实炮口出生点）。 */
+  firedBullets: Array<{
+    id: number
+    ownerId: number
+    ownerKind: string
+    isPlayer: boolean
+    x: number
+    y: number
+    dir: Direction
+    speed: number
+  }>
+  /** 本拍玩家被命中事件（含子弹/射手归因）。 */
+  hitEvents: Array<{
+    kind: 'player_hit' | 'player_damage'
+    damage: number
+    bulletId: number
+    bulletOwnerId: number
+  }>
+  /** 本拍 survival 仲裁快照（仅 trace 诊断：endFrame 前抓取）。 */
+  surv?: {
+    draftDir: Direction | null
+    draftMoveSrc: string
+    path0: Direction | null
+    props: Array<{ s: string; trig: boolean; d: Direction | null; r: number }>
+    stance: boolean
+    defend: boolean
+    landing: boolean
+    fire: boolean
+    opfire: boolean
+    turnFire: boolean
+    carve: boolean
+    muzzleCd: number
+    heldDir: Direction | null
+    heldTicks: number
+    stanceFace: number
+    safeHold: number
+  } | null
+}
+
+function ruleTraceGoalBrief(g: GoalTokenLike): string {
+  const cell = g.cell !== undefined ? `${g.cell % GRID},${Math.floor(g.cell / GRID)}` : '-'
+  const id = g.trackId !== undefined ? `id${g.trackId}` : cell
+  return `t${g.type}:${id}:p${g.priority ?? 0}${g.defend ? ':D' : ''}${g.stanceHop ? ':hop' : ''}`
+}
+
+function ruleTraceEvent(e: GameEvent): string {
+  switch (e.type) {
+    case 'tank_destroyed':
+      return `tank_destroyed:${e.tank.isPlayer ? 'player' : e.tank.kind}#${e.tank.id}:by=${e.by}`
+    case 'bullet_fired':
+      return `bullet_fired:${e.bullet.isPlayer ? 'P' : 'E'}#${e.bullet.ownerId}`
+    case 'powerup_collected':
+      return `powerup_collected:${e.powerUp}`
+    case 'base_destroyed':
+      return `base_destroyed:${e.by}`
+    case 'stage_clear':
+      return `stage_clear:${e.stage}`
+    case 'player_hit':
+      return 'player_hit'
+    case 'player_damage':
+      return `player_damage:${e.damage}`
+    case 'enemy_hit':
+      return `enemy_hit:${e.targetKind}#${e.targetId}:dmg=${e.damage}`
+    case 'terrain_destroyed':
+      return `terrain_destroyed:${e.col},${e.row}:by=${e.by}`
+    case 'bullet_cancelled':
+      return `bullet_cancelled:${e.aId}/${e.bId}`
+    default:
+      return e.type
+  }
+}
+
+/** 单局 Rule AI 逐拍 trace 入口：固定 policy='rule'，除 trace 钩子外与 worker 缺省口径一致。 */
+export function runRuleTraceOne(opts: {
+  stage: StageData
+  seed: number
+  difficulty: string
+  maxTicks: number
+  lives: number
+  level: number
+  ruleTrace: (sample: RuleTraceSample) => void
+  onController?: (ctl: GoalController, world: World) => void
+  onFeed?: (feed: GoalFeed, world: World) => void
+  ruleGoalOverride?: Partial<AutoGoalOptions>
+}): EvalResult {
+  const prevOverride = ruleGoalOverride
+  if (opts.ruleGoalOverride !== undefined) ruleGoalOverride = opts.ruleGoalOverride
+  try {
+    return runEvalOne(
+      0,
+      opts.stage,
+      opts.seed,
+      opts.difficulty,
+      opts.maxTicks,
+      '',
+      'rule',
+      '',
+      '',
+      0,
+      0,
+      opts.lives,
+      opts.level,
+      '',
+      null,
+      false,
+      DEFAULT_DECISION_K,
+      false,
+      true,
+      0,
+      2,
+      4,
+      'nearest',
+      false,
+      '',
+      'residual',
+      0.5,
+      '',
+      0,
+      false,
+      false,
+      0,
+      false,
+      '',
+      false,
+      null,
+      null,
+      false,
+      0,
+      null,
+      false,
+      0,
+      null,
+      0,
+      0,
+      0,
+      0,
+      -1,
+      opts.ruleTrace,
+      opts.onController ?? null,
+      opts.onFeed ?? null,
+    )
+  } finally {
+    ruleGoalOverride = prevOverride
+  }
+}
+
 export function runEvalOne(
   stageIdx: number,
-  stage: any,
+  stage: StageData,
   seed: number,
   difficulty: string,
   maxTicks: number,
@@ -1495,6 +1792,11 @@ export function runEvalOne(
    * `1/2` = 显式模式。扫描旋钮 `FZ_ETA` / `FZ_RAY` 只在 `> 0` 时生效。
    */
   freezePlan = -1,
+  /** Rule AI 逐拍 trace 钩子（缺省 null = 零额外工作，旧调用逐字节不变）。 */
+  ruleTrace: ((sample: RuleTraceSample) => void) | null = null,
+  /** 仅诊断：ruleCtl 构造后回调（用于包装实例方法抓 tick 内决策快照），不影响轨迹。 */
+  onController: ((ctl: GoalController, world: World) => void) | null = null,
+  onFeed: ((feed: GoalFeed, world: World) => void) | null = null,
 ): EvalResult {
   const world = new World()
   world.rng.reseed(seed)
@@ -1538,6 +1840,8 @@ export function runEvalOne(
   // RNG 派生与 simulation-runner.runSimulation 逐字节一致（seed ^ 0x9e3779b9），
   // 远程局与本地局结果可对账。
   const isGod = policy === 'god'
+  // Rule AI（2026-12-12）：目标层 inferGoals + 执行器 GoalController，整局面板同口径。
+  const isRule = policy === 'rule'
   // goal 层测试（goal-nn-action 1a）：frozen StudentNet + 外部目标硬掩码。
   const isGoalMasked = policy === 'nn-goal'
   const model =
@@ -1558,6 +1862,8 @@ export function runEvalOne(
     | GodAIInput
     | IntentOracleProbe
     | null = null
+  /** Rule AI 执行器（仅 policy='rule' 非 null）；目标层注入在循环里按 RULE_EVERY 拍做。 */
+  let ruleCtl: GoalController | null = null
   // 承诺粒度覆盖：0/缺省 ⇒ undefined ⇒ 执行器默认（30），旧调用逐字节不变。
   const replanEvery = replanTicks > 0 ? replanTicks : undefined
   // God 参数覆盖（只装非默认项；空对象 ⇒ 不传 godParams ⇒ 旧路径逐字节不变）。
@@ -1664,6 +1970,9 @@ export function runEvalOne(
       noFilter: oracleNoFilter,
       fixedIntent: oracleFixedIntent ? (oracleFixedIntent as IntentId) : undefined,
     })
+  } else if (isRule) {
+    ruleCtl = buildRuleController(world)
+    if (onController !== null) onController(ruleCtl, world)
   }
   // goal 层测试：nn-goal 的转向器（外部目标源 = GOAL_SOURCE env，缺省 'god'）。
   // GOAL_BIAS > 0 ⇒ 1b-posthoc 软偏置（logits += β·align），否则 1a 硬掩码。
@@ -1686,7 +1995,7 @@ export function runEvalOne(
   // opening 接管态提前声明：ai 需要按运行期状态决定用谁的动作（wrapper 闭包读它们）。
   let openingCtrl: OpeningController | null = null
   let openingDone = false
-  const baseAi = (exec ?? scripted) as InputLike
+  const baseAi = (ruleCtl ?? exec ?? scripted) as InputLike
   // 方案 A 的「卡住」判据：玩家连续零位移拍数（上一拍结束时的值，wrapper 在 tick 前读）。
   // 名字避开已有的 `stuckStreak`（那个按「格」变化判，语义不同）。
   let openingStuckStreak = 0
@@ -1701,7 +2010,7 @@ export function runEvalOne(
     },
     openingMoveOnly,
   )
-  const sim = new Simulation(world, ai as any)
+  const sim = new Simulation(world, ai as InputLike)
   // 调用方已对 arena 传 loadIndex=0（killScore 缩放不进 arena，见 main 解析处）
   world.loadStageData(stage, stageIdx)
   // v4.0：reset 当前输入（GodAIInput 的关卡自适应在 reset() 里做——此前固定
@@ -1784,7 +2093,7 @@ export function runEvalOne(
   const encoder = new ObsEncoder()
 
   const tel: Telemetry = {
-    enemyTotal: (stage as any)?.enemyCount ?? ENEMIES_PER_STAGE,
+    enemyTotal: (stage as { enemyCount?: number })?.enemyCount ?? ENEMIES_PER_STAGE,
     startLives,
     playerDeaths: 0,
     playerShots: 0,
@@ -1875,6 +2184,7 @@ export function runEvalOne(
   const ringCy = (BASE_POS.row + 1) * CELL
   const seenPuIds = new Set<number>()
   let prevLivePuIds = new Set<number>()
+  let puLiveScratch = new Set<number>()
   /** metrics v9：bulletId → **开火时刻** shooter 中心格键（与 export-rl-rollout 同式；
    *  理由见 hit-geometry.ts::fireOriginCellKey —— 命中侧不能用弹的当前坐标反推开火点）。 */
   const fireOriginByBullet = new Map<number, number>()
@@ -1893,9 +2203,13 @@ export function runEvalOne(
   // stuck 检出状态（与 export-rl-rollout 同式；上报取 max streak）。
   let stuckStreak = 0
   let stuckMax = 0
-  let prevCell = { col: -1, row: -1 }
+  let prevCol = -1
+  let prevRow = -1
 
   let t = 0
+  // Rule AI 目标注入器（仅 policy='rule' 使用）：维护 prev/lastDefendFrame/lastShotFrame/lastHitFrame
+  // 与 consumeReplan，与游戏内玩家代驾 `RuleAIInput` 同一份状态契约。
+  const ruleFeed = ruleCtl !== null ? new GoalFeed() : null
   let outcome: SimOutcome = 'max_ticks'
   let lossDetail: 'base_destroyed' | 'lives_exhausted' | undefined
   // 新纪元死刑通道（plan §2 #9/P1-2 方案 a）：决策动作直方图 + 物理 idle 计数 + stop 段长。
@@ -2075,9 +2389,9 @@ export function runEvalOne(
         // 这条会随内核优化变得更值钱：浪费占比 ≈ 9 × 编码µs / featuresµs。
         encoder.encode(world)
         model!.forward(encoder.obs, encoder.scalars, encoder.extra)
-        if (t === 0 && process.env.EVAL_DEBUG) {
+        if (t === 0 && EVAL_DEBUG) {
           console.error(
-            `[dbg] weightsSha=${new Bun.CryptoHasher('sha256').update(weightsText).digest('hex').slice(0, 12)} move=[${Array.from(model!.moveLogits).map((x) => x.toFixed(2))}] fire=[${Array.from(model!.fireLogits).map((x) => x.toFixed(2))}]`,
+            `[dbg] weightsSha=${new Bun.CryptoHasher('sha256').update(weightsText).digest('hex').slice(0, 12)} move=[${Array.from(model!.moveLogits).map((x) => x.toFixed(2)) as unknown as string}] fire=[${Array.from(model!.fireLogits).map((x) => x.toFixed(2)) as unknown as string}]`,
           )
         }
         // v6：掩码 9 宽（move4/fire3/hold2）；legacy 7 宽（move5/fire2）。
@@ -2386,6 +2700,13 @@ export function runEvalOne(
       }
     }
 
+    // Rule AI：目标层按 RULE_EVERY 拍（或执行器 consumeReplan 请求）重算并注入执行器，
+    // 回传 prev/时序帧号；签名不变不重注入；基地兜底激活时不抢方向盘。在 sim.tick() 之前做。
+    if (ruleCtl !== null && ruleFeed !== null) {
+      ruleFeed.step(world, ruleCtl, RULE_EVERY, ruleGoalOptions())
+    }
+    if (ruleFeed !== null && onFeed !== null) onFeed(ruleFeed, world)
+
     sim.tick()
     // 方案 A：维护「连续零位移」拍数（与 idleTicks 同判据：活着且 !moving）。
     {
@@ -2574,6 +2895,70 @@ export function runEvalOne(
     // metrics v10 `stopTicks`（列 54）：口径已抽到 `isStopTick`（v6 走 hold 位、
     // legacy 走 `move === null`）⇒ 这里不再内联一份，避免两处口径分叉。
     const stopOutThisTick = inputLive ? isStopTick(ai) : false
+    // Rule AI 逐拍 trace：在 endFrame 清决策态前抓本拍输入/目标/策略快照。
+    let ruleTraceInput: RuleTraceSample | null = null
+    if (ruleTrace !== null && ruleCtl !== null) {
+      const gc = ruleCtl.goalCell
+      const ag = ruleCtl.activeGoal
+      ruleTraceInput = {
+        tick: t,
+        frame: world.frame,
+        state: world.state,
+        inputLive,
+        player: null,
+        baseHp: 0,
+        baseAlive: false,
+        lives: 0,
+        kills: 0,
+        enemies: [],
+        powerUps: [],
+        move: inputLive ? ruleCtl.moveDir : null,
+        moveSrc: inputLive ? ruleCtl.moveSrc : '',
+        fire: fireOutThisTick,
+        fallback: ruleCtl.baseFallbackActive,
+        plannerSig: ruleFeed
+          ? ruleFeed.lastGoals
+              .map((g) => `${g.type}:${g.trackId ?? g.cell ?? '?'}:${g.priority ?? 0}`)
+              .join('|')
+          : '',
+        goals: ruleCtl.goals.map(ruleTraceGoalBrief).join('|'),
+        goalIdx: ruleCtl.goalIdx,
+        activeGoal: ag ? ruleTraceGoalBrief(ag) : null,
+        goalCell: gc ? { col: gc.col, row: gc.row } : null,
+        pathLen: ruleCtl.path.length,
+        strategy: ruleCtl.stanceSelector.state.lastStrategy,
+        events: [],
+        bullets: [],
+        firedBullets: [],
+        hitEvents: [],
+        surv: null,
+      }
+      const sc = ruleCtl.survivalCtx
+      const st = ruleCtl.survivalState
+      ruleTraceInput.surv = {
+        draftDir: ruleCtl.draftDir,
+        draftMoveSrc: ruleCtl.draftMoveSrc,
+        path0: ruleCtl.path[0] ?? null,
+        props: ruleCtl.survivalProposals.map((p) => ({
+          s: p.source,
+          trig: p.triggered,
+          d: p.dir,
+          r: p.reasonCode ?? 0,
+        })),
+        stance: sc.standingAtGoal,
+        defend: sc.defendPeriod === true,
+        landing: sc.landingDuel === true,
+        fire: sc.firing,
+        opfire: sc.opfireFired,
+        turnFire: sc.turnFireDir !== null,
+        carve: sc.carveCell !== null,
+        muzzleCd: sc.state.muzzleEvadeAt - world.frame,
+        heldDir: st.heldDir,
+        heldTicks: st.heldTicks,
+        stanceFace: ruleCtl.stanceFace,
+        safeHold: ruleCtl.safeEntryHoldRun,
+      }
+    }
     // 录制须在 endFrame 前（endFrame 会清掉本 tick 的决策态）——与 runner 同采样点。
     if (recorder) recorder.recordFrame(ai, null)
     ai.endFrame()
@@ -2588,30 +2973,30 @@ export function runEvalOne(
     else if (winKind === 'respawnShield' || winKind === 'starShieldGrace')
       tel.deathDerivedShieldTicks++
 
-    // ---- metrics v17：环内入侵 tick（与 rollout `baseIntruderTicks` 同一实现）----
-    if (countBaseIntruders(world) > 0) tel.baseIntruderTicks++
-
-    // ---- Phase 0 逐敌种 census（T3）----
+    // ---- Phase 0 逐敌种 census（T3）+ metrics v17 环内入侵 tick ----
     // 位于 consumeEvents **之前**、sim.tick() 之后：`removeDeadEntities` 已在 tick 末
     // 把本 tick 阵亡的敌车摘掉，所以世界里的敌车都是活的；只跳过出生保护中的
     // （`spawnTimer>0` = 未接战，与 `World.enemyCount` 同口径）。id→kind 表覆盖
     // 所有见过的坦克，使 `byId` 能归因到「早已阵亡的凶手」。
+    // `baseIntruderTicks` 与 `countBaseIntruders` 同口径，在此同一遍扫描里计数（省一次 allTanks 遍历）。
     {
       const tanks = world.tanks
       const kindById = tel.kindById
       const exposure = tel.exposureByKind
       const ring = tel.ringEnterTick
+      let intruders = 0
       for (let i = 0; i < tanks.length; i++) {
         const tk = tanks[i]
         if (!kindById.has(tk.id)) kindById.set(tk.id, tk.kind)
         if (tk.spawnTimer > 0) continue
-        const ki = enemyKindIndex(tk.kind)
-        if (ki >= 0) exposure[ki]++
-        if (ki < 0) continue
         // 环内拦截：中心到基地中心的 Chebyshev 格距（进/出各记一次，离开算 escaped）。
         const dx = Math.abs(tk.x + TANK / 2 - ringCx)
         const dy = Math.abs(tk.y + TANK / 2 - ringCy)
-        const inRing = Math.max(dx, dy) / CELL <= INTRUDER_RING_CELLS
+        const inRing = Math.max(dx, dy) <= INTRUDER_RING_CELLS * CELL
+        if (inRing) intruders++
+        const ki = enemyKindIndex(tk.kind)
+        if (ki >= 0) exposure[ki]++
+        if (ki < 0) continue
         const enterTick = ring.get(tk.id)
         if (inRing && enterTick === undefined) {
           ring.set(tk.id, t - 1) // 与 `tank_destroyed` 的 `t - 1` 同口径
@@ -2621,12 +3006,46 @@ export function runEvalOne(
           tel.ringEscaped++
         }
       }
+      if (intruders > 0) tel.baseIntruderTicks++
     }
 
     // ---- telemetry（语义对齐 simulation-runner / export-rl-rollout）----
     let collectedThisTick = 0
     let hitThisTick = false
-    for (const e of world.consumeEvents()) {
+    const ruleTraceEvents: string[] | null = ruleTraceInput ? [] : null
+    const evs = world.consumeEvents()
+    for (let ei = 0; ei < evs.length; ei++) {
+      const e = evs[ei]!
+      if (ruleTraceEvents) ruleTraceEvents.push(ruleTraceEvent(e))
+      if (ruleTraceInput) {
+        if (e.type === 'bullet_fired') {
+          const b = e.bullet
+          ruleTraceInput.firedBullets.push({
+            id: b.id,
+            ownerId: b.ownerId,
+            ownerKind: b.ownerKind,
+            isPlayer: b.isPlayer,
+            x: b.x,
+            y: b.y,
+            dir: b.dir,
+            speed: b.speed,
+          })
+        } else if (e.type === 'player_hit') {
+          ruleTraceInput.hitEvents.push({
+            kind: 'player_hit',
+            damage: 0,
+            bulletId: e.bulletId ?? -1,
+            bulletOwnerId: e.bulletOwnerId ?? -1,
+          })
+        } else if (e.type === 'player_damage') {
+          ruleTraceInput.hitEvents.push({
+            kind: 'player_damage',
+            damage: e.damage,
+            bulletId: e.bulletId ?? -1,
+            bulletOwnerId: e.bulletOwnerId ?? -1,
+          })
+        }
+      }
       if (e.type === 'tank_destroyed') {
         if (e.by === 'player' && tel.firstKillTick === undefined) tel.firstKillTick = t - 1
         // 命中归因探针：玩家击杀的敌车 id（与 `k:'h'` 配对，算「几发一杀」）。
@@ -2684,7 +3103,7 @@ export function runEvalOne(
         if ((e as { bulletId?: number }).bulletId !== undefined)
           settleHurtShot((e as { bulletId?: number }).bulletId as number)
       } else if (e.type === 'bullet_fired') {
-        const eb = (e as any).bullet as Bullet
+        const eb = (e as unknown as Record<string, unknown>).bullet as Bullet
         if (eb.isPlayer) {
           tel.playerShots++
           // metrics v9：登记开火时刻 shooter 格（命中侧以 bulletId 反查）。
@@ -2780,8 +3199,8 @@ export function runEvalOne(
       } else if (e.type === 'powerup_collected') {
         collectedThisTick++
         tel.powerUpsCollected++
-        if ((e as any).powerUp === 'star') tel.starsCollected++
-        const put = (e as any).powerUp
+        if ((e as unknown as Record<string, unknown>).powerUp === 'star') tel.starsCollected++
+        const put = (e as unknown as Record<string, unknown>).powerUp
         if (put === 'bomb') tel.puGotBomb++
         else if (put === 'tank') tel.puGotTank++
         else if (put === 'freeze') tel.puGotFreeze++
@@ -2801,7 +3220,8 @@ export function runEvalOne(
     }
     // power-up census（seen-ids + same-tick pickup 对账，镜像 runner）
     {
-      const live = new Set<number>()
+      const live = puLiveScratch
+      live.clear()
       for (const pu of world.powerUps) {
         live.add(pu.id)
         if (!seenPuIds.has(pu.id)) {
@@ -2833,24 +3253,112 @@ export function runEvalOne(
           if (best <= 96) probe.puNearTicks++
         }
       }
+      puLiveScratch = prevLivePuIds
       prevLivePuIds = live
+    }
+    // Rule AI 逐拍 trace 发射点：本拍 sim/事件已结算，决策快照来自 endFrame 前。
+    if (ruleTrace !== null && ruleCtl !== null && ruleTraceInput !== null) {
+      const pl = world.player
+      const pCell = pl
+        ? {
+            col: Math.floor((pl.x + pl.w / 2) / CELL),
+            row: Math.floor((pl.y + pl.h / 2) / CELL),
+          }
+        : null
+      ruleTraceInput.player = pl
+        ? {
+            col: pCell!.col,
+            row: pCell!.row,
+            x: pl.x,
+            y: pl.y,
+            dir: pl.dir,
+            hp: pl.hp,
+            maxHp: pl.maxHp,
+            alive: pl.alive,
+            spawnTimer: pl.spawnTimer,
+            shieldTimer: pl.shieldTimer ?? 0,
+            moving: pl.moving,
+            lives: world.lives,
+            prevMoveDir: pl.prevMoveDir,
+            lastTurnMs: pl.lastTurnMs ?? 0,
+            vx: pl.vx,
+            vy: pl.vy,
+            actionDir: pl.lastActionDir ?? null,
+            actionFire: (pl.lastActionFire ?? 0) > 0,
+          }
+        : null
+      ruleTraceInput.frame = world.frame
+      ruleTraceInput.baseHp = world.baseHp
+      ruleTraceInput.baseAlive = !world.tileMap.isBaseDestroyed()
+      ruleTraceInput.lives = world.lives
+      ruleTraceInput.kills = world.killCount
+      const enemies: RuleTraceSample['enemies'] = []
+      for (let i = 0; i < world.tanks.length; i++) {
+        const tk = world.tanks[i]!
+        if (!tk.alive || tk.allegiance !== 'enemy') continue
+        enemies.push({
+          id: tk.id,
+          kind: tk.kind,
+          col: Math.floor((tk.x + tk.w / 2) / CELL),
+          row: Math.floor((tk.y + tk.h / 2) / CELL),
+          x: tk.x,
+          y: tk.y,
+          dir: tk.dir,
+          hp: tk.hp,
+          spawnTimer: tk.spawnTimer,
+          fireTimer: tk.aiState?.fireTimer ?? -1,
+          aiLevel: tk.aiState?.level ?? '',
+          lastFire: tk.lastFire ?? -1,
+          nextFireInterval: tk.nextFireInterval ?? -1,
+        })
+      }
+      ruleTraceInput.enemies = enemies
+      const pus: RuleTraceSample['powerUps'] = []
+      for (let i = 0; i < world.powerUps.length; i++) {
+        const pu = world.powerUps[i]!
+        if (!pu.alive) continue
+        pus.push({
+          id: pu.id,
+          type: pu.type,
+          col: Math.floor((pu.x + pu.w / 2) / CELL),
+          row: Math.floor((pu.y + pu.h / 2) / CELL),
+        })
+      }
+      ruleTraceInput.powerUps = pus
+      ruleTraceInput.events = ruleTraceEvents ?? []
+      const bl: RuleTraceSample['bullets'] = []
+      for (let i = 0; i < world.bullets.length; i++) {
+        const b = world.bullets[i]!
+        if (!b.alive) continue
+        bl.push({
+          id: b.id,
+          ownerId: b.ownerId,
+          isPlayer: b.isPlayer,
+          x: b.x,
+          y: b.y,
+          dir: b.dir,
+          speed: b.speed,
+        })
+      }
+      ruleTraceInput.bullets = bl
+      ruleTrace(ruleTraceInput)
     }
     // 停滞检出（与 export-rl-rollout 同式；上报取整局 max streak）。
     // metrics v9：「本 tick 位移≠0」= 中心格变化（`stuck-detect` 同口径）。
-    let movedThisTick = false
+    let movedThisTick
     {
       const pcx = Math.floor(((world.player?.x ?? 0) + 16) / CELL)
       const pcy = Math.floor(((world.player?.y ?? 0) + 16) / CELL)
-      movedThisTick =
-        (world.player?.alive ?? false) && (pcx !== prevCell.col || pcy !== prevCell.row)
-      if (world.player?.alive && pcx === prevCell.col && pcy === prevCell.row && !hitThisTick) {
+      movedThisTick = (world.player?.alive ?? false) && (pcx !== prevCol || pcy !== prevRow)
+      if (world.player?.alive && pcx === prevCol && pcy === prevRow && !hitThisTick) {
         stuckStreak++
         if (stuckStreak > stuckMax) stuckMax = stuckStreak
         if (probeOn) probe.stuckTicksCum++ // v13：真累计（顶层 stuckTicks 仍是 max）
       } else {
         stuckStreak = 0
       }
-      prevCell = { col: pcx, row: pcy }
+      prevCol = pcx
+      prevRow = pcy
     }
     // 危险暴露累加（metrics v8/v9）：与 stuck 检出同刻（本 tick 终态）；玩家阵亡期间不计。
     if (world.player?.alive) {
@@ -2985,7 +3493,7 @@ export function runEvalOne(
       cellsVisited: tel.cellsVisited.size,
       deaths: [],
     } satisfies Omit<RunTelemetry, 'deaths'> & { deaths: never[] },
-  } as any
+  } as unknown as Parameters<typeof scoreRun>[0]
   const scored = scoreRun(scorable, V7_SCORE_CONFIG)
 
   const dims: Record<string, { value: number | null; raw: number }> = {}
@@ -3293,6 +3801,11 @@ export function main(argv: string[]): void {
   let packPath = ''
   // M1d：课程自定义关 stageJson（13×13 瓦格，decodeStageGrid 解码）+ lives/level 覆盖。
   let stageJson = ''
+  // --course <name>：从课程文件按 0-based 关序取 stage JSON 并解码，loadIndex 归零
+  // ——与 eval-course-ckpt-worker 的满池口径逐字节一致（world.stageIndex=0，
+  // 而不是把 --stage 当真实关序传给 STAGES[stageIdx] 让 stageIndex 进 killScore 的
+  // levelFactor → 分数里程碑掉落分叉）。报告单局导出命令用它复现满池局。
+  let courseName = ''
   let livesOverride = ''
   let playerLevelOverride = ''
   // x2 事件 rung（plan/new-era-stop.plan.md §6 R2）：显式开启才加 threat-ONSET；
@@ -3489,6 +4002,7 @@ export function main(argv: string[]): void {
     else if (argv[i] === '--pack') packPath = argv[++i]
     // M1d：课程自定义关 stageJson + lives/level 覆盖（与 export-rl-rollout 同规）
     else if (argv[i] === '--stage-json') stageJson = argv[++i]
+    else if (argv[i] === '--course') courseName = argv[++i]
     else if (argv[i] === '--lives-override') livesOverride = argv[++i]
     else if (argv[i] === '--player-level') playerLevelOverride = argv[++i]
     else if (argv[i] === '--replay') replayDir = argv[++i]
@@ -3528,6 +4042,8 @@ export function main(argv: string[]): void {
     // E1 天花板探针（2026-12-03 接回统一入口）：oracle 选意图 + 白名单委派执行，
     // 无 NN 权重。此前只能走已删除的 m1-eval ⇒ §P′-1 之后无法复测。
     'intent-oracle',
+    // Rule AI（2026-12-12）：规则目标层 + 执行器，整局面板同口径；无 NN 权重。
+    'rule',
   ] as const
   if (!(KNOWN_EVAL_POLICIES as readonly string[]).includes(policy)) {
     console.error(
@@ -3554,8 +4070,51 @@ export function main(argv: string[]): void {
   // arena 编号命名空间（goal-nn 卡 A1/A2）：si >= 1000 经 ARENA_LADDER 解析，
   // 门禁贪心评估（S 级通关率）在 arena 上进行。stageIndex 传 0（同
   // export-rl-rollout 的修复——1.05^index 缩放经里程碑掉落反哺玩法）。
+  // --course <name>：从课程文件按 0-based 关序取 stage JSON，令后续 `custom` 分支
+  // 以 loadIndex=0 / world.stageIndex=0 跑，与 eval-course-ckpt-worker 满池口径等价。
+  // 与 --stage-json 互斥（两者都走自定义关解码，同时给会响亮拒）。
+  let courseLives: number | null = null
+  let courseLevel: number | null = null
+  let json = stageJson
+  if (courseName) {
+    if (stageJson) {
+      console.error('[export-eval-game] --course 与 --stage-json 不得同时给')
+      process.exit(2)
+    }
+    const coursePath =
+      courseName.endsWith('.jsonc') || courseName.endsWith('.json')
+        ? courseName
+        : `nn-training/levels/${courseName}.jsonc`
+    const course = parseCourseJsonc(readFileSync(coursePath, 'utf8')) as {
+      stages?: unknown[]
+      level?: string
+      player?: { lives?: number; level?: number }
+    }
+    const stages = courseStagesOf(course as never) ?? []
+    const s = stages[stageIdx]
+    if (!s) {
+      console.error(`[export-eval-game] --course ${courseName} 无 0-based 关序 ${stageIdx}`)
+      process.exit(2)
+    }
+    json = JSON.stringify(s)
+    // 课程 player 覆盖（仅当命令行未显式给 --lives-override / --player-level）
+    const lvPath = course.level
+      ? course.level.endsWith('.jsonc') || course.level.endsWith('.json')
+        ? course.level
+        : `nn-training/levels/${course.level}.jsonc`
+      : ''
+    const lv = lvPath
+      ? (parseCourseJsonc(readFileSync(lvPath, 'utf8')) as {
+          player?: { lives?: number; level?: number }
+        })
+      : null
+    const player = course.player ?? lv?.player
+    if (player?.lives !== undefined) courseLives = player.lives
+    if (player?.level !== undefined) courseLevel = player.level
+  }
   // M1d 守卫①：--stage-json 先解码（短路 arena/真实关解析）；守卫②：自定义关 index 0。
-  const custom = stageJson ? decodeStageGrid(stageJson, stageIdx, seed) : null
+  // --course 用 2000+stageIdx 作为 stageId，与满池 worker 一致（stage.id 不进 gameplay）。
+  const custom = json ? decodeStageGrid(json, courseName ? 2000 + stageIdx : stageIdx, seed) : null
   const stage = custom ?? (isArenaId(stageIdx) ? resolveArenaStage(stageIdx)! : STAGES[stageIdx])
   const loadIndex = custom ? 0 : isArenaId(stageIdx) ? 0 : stageIdx
   mkdirSync(outDir, { recursive: true })
@@ -3652,8 +4211,8 @@ export function main(argv: string[]): void {
     goalWeightsText,
     promiseTicks,
     isArenaId(stageIdx) ? stageIdx : 0,
-    livesOverride ? parseInt(livesOverride, 10) : null,
-    playerLevelOverride ? parseInt(playerLevelOverride, 10) : null,
+    livesOverride ? parseInt(livesOverride, 10) : courseLives,
+    playerLevelOverride ? parseInt(playerLevelOverride, 10) : courseLevel,
     replayDir,
     stageIdx,
     decisionEvents,

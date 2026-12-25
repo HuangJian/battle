@@ -71,14 +71,13 @@ async function reference(stageIdx: number, seed: number, m: number) {
   world.loadStageData(STAGES[stageIdx], 0)
   input.reset()
   let tick = 0
-  let overrides = 0
   while (tick < 36000) {
     sim.tick()
     input.endFrame()
     tick++
     if (world.state === 'stageclear' || world.state === 'gameover') break
   }
-  overrides = input._pursuitTailOverrides
+  const overrides = input._pursuitTailOverrides
   return {
     outcome: world.state,
     ticks: tick,

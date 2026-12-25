@@ -55,23 +55,30 @@ export class PlayerSystem {
       return
     }
 
+    // Movement
+    if (!input) return // no input source (God AI tank without input2)
+    // 先取方向/开火（GoalController 惰性 refresh 在此落定），再读道具键：道具键与方向必须出自
+    // **同一拍同一次 refresh**。旧顺序先 wasItemPressed 后 getMoveDirection ⇒ 道具键读到的是
+    // 上一拍 refresh 留下的值，而录制器 tick 后 peek 的是本拍值 ⇒ 回放把守卫/狂暴提前一拍
+    // 触发，世界从道具按下那拍起偏离（g62：guard 帧 1403，回放 tickHash 在 1400–1500 窗口失配）。
+    const dir = input.getMoveDirection()
+    const firing = input.isFiring()
+
     // --- Active super-item release (F5 天降神兵 / F6 狂暴宣泄) ---
-    // Super items are human-only (God AI wasItemPressed returns false).
-    if (input && input.wasItemPressed('guard') && w.guardStock > 0) {
+    // Super items are human-only (God AI wasItemPressed returns false). Each
+    // player uses their OWN stock first; an empty player may draw one shared
+    // unit from a partner holding more than 3 (World.consumeSuperItem).
+    const actingAsP2 = p === w.player2
+    if (input.wasItemPressed('guard') && w.consumeSuperItem('guard', actingAsP2)) {
       this.d.enemies.activateGuard(p)
     }
-    if (input && input.wasItemPressed('frenzy') && w.frenzyStock > 0) {
+    if (input.wasItemPressed('frenzy') && w.consumeSuperItem('frenzy', actingAsP2)) {
       this.activateFrenzy(p)
     }
     // Rewind (时光宝盒): triggered by F7
-    if (input && input.wasItemPressed('rewind') && w.rewindStock > 0) {
+    if (input.wasItemPressed('rewind') && w.consumeSuperItem('rewind', actingAsP2)) {
       this.activateRewind(p)
     }
-
-    // Movement
-    if (!input) return // no input source (God AI tank without input2)
-    const dir = input.getMoveDirection()
-    const firing = input.isFiring()
 
     if (input.usesHoldFire3?.() === true) {
       // v3 action contract (NN only): hold = turn without advancing;
@@ -204,10 +211,9 @@ export class PlayerSystem {
     w.pushEvent({ type: 'bullet_fired', bullet })
   }
 
-  /** Activate a 狂暴宣泄 barrage (consume one from inventory). */
+  /** Activate a 狂暴宣泄 barrage (stock consumed by the caller). */
   activateFrenzy(p: Tank): void {
     const w = this.d.world
-    w.frenzyStock--
     const interval = Math.max(1, p.nextFireInterval / 5)
     p.frenzyInterval = interval
     p.frenzyShotsLeft = FRENZY_SHOTS
@@ -223,11 +229,10 @@ export class PlayerSystem {
    */
   private activateRewind(_p: Tank): void {
     const w = this.d.world
-    if (w.rewindStock <= 0) return
     if (w.state !== 'playing') return
+    // Stock consumption (own pool, then partner share) happens in the caller.
     // Signal Game.ts to trigger RecoveryController.beginManualRewind()
     // (actual rewind logic is in Game.ts, not Simulation — AGENTS §2.1)
-    w.rewindStock--
     w.rewindPending = true
   }
 
@@ -270,6 +275,7 @@ export class PlayerSystem {
     // Lifespan expiry (absolute frame)
     tank.guardExpireFrame = w.frame + DECOY_LIFESPAN_FRAMES
     w.allies.push(tank)
+    w._entityVersion++
   }
 
   /**
@@ -417,7 +423,9 @@ export class PlayerSystem {
             tank.alive = false
             w._needsCleanup = true
             this.d.effects.createExplosion(tank.x + tank.w / 2, tank.y + tank.h / 2, 'big')
-            recordEnemyKill(w, tank)
+            // Mine kills: stage accounting yes, but no score and no player
+            // duel credit (area effect, not a shot kill).
+            recordEnemyKill(w, tank, { countsForDuel: false, awardScore: false })
             w.pushEvent({ type: 'tank_destroyed', tank, by: 'player' })
           }
         }

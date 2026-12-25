@@ -36,7 +36,7 @@ export type SimOutcome = 'stage_clear' | 'base_destroyed' | 'lives_exhausted' | 
  * 对 `world.state === 'gameover'` 的摆动判定（`isBaseDestroyed() ? 'base' : 'died'`）一一对应。
  * 未知值一律落 `'timeout'`（`ReplayType` 只有四态，不能抛）。
  */
-export function replayTypeFromOutcome(outcome: SimOutcome | string): ReplayType {
+export function replayTypeFromOutcome(outcome: string): ReplayType {
   if (outcome === 'stage_clear') return 'clear'
   if (outcome === 'base_destroyed') return 'base'
   if (outcome === 'lives_exhausted') return 'died'
@@ -88,9 +88,9 @@ export interface ReplayMetadata {
   playTimeMs: number
   /** Lie-Back-Win-Mode: whether this replay used cooperative mode. */
   coop?: boolean
-  /** 督战 (supervise) mode: whether God AI played as player1 (no human input). */
+  /** 督战 (supervise) mode: whether Rule AI played as player1 (no human input). */
   spectate?: boolean
-  /** 督战双玩家: whether both P1 and P2 were controlled by God AI. */
+  /** 督战双玩家: whether both P1 and P2 were controlled by Rule AI. */
   spectateDual?: boolean
 }
 
@@ -118,7 +118,7 @@ export interface Replay {
   /** Packed input frames (Uint8Array), prefixed with schema version byte. */
   frames: Uint8Array
 
-  /** Lie-Back-Win-Mode: packed God AI input frames (v2 only). Null for v1 replays. */
+  /** Lie-Back-Win-Mode: packed Rule AI input frames (v2 only). Null for v1 replays. */
   frames2: Uint8Array | null
 
   /** Number of ticks in the recording. */

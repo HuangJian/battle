@@ -8,7 +8,9 @@
 import { DIFFICULTY_KEYS } from '../config/difficulty'
 import { THEME_KEYS } from '../config/theme'
 import { STAGES } from '../config/stages'
-import { LOW_POWER_STATES, PERF_MODE_RENDER_FPS } from '../constants'
+import { LOW_POWER_STATES } from '../constants'
+import { QUALITY_SPECS } from '../config/quality'
+import type { QualityMode } from '../types'
 import { i18n, t, AVAILABLE_LOCALES } from '../i18n'
 import type { Locale } from '../i18n/types'
 import { menuRowCount, menuRowIndex, type MenuRowKey } from './UIState'
@@ -355,6 +357,8 @@ export class MenuController {
   /** Mouse: start button — same as the keyboard confirm (Enter/Space). */
   menuStart(): void {
     if (this.g.world.state !== 'menu') return
+    // 用户开局：后台演示彻底让位（含空闲计时器），真实对局接管前台。
+    this.g.attract.stopForRealGame()
     this.g.audio.init()
     this.g.audio.resume()
     this.g.audio.playMenuSelect()
@@ -363,6 +367,9 @@ export class MenuController {
     // Fresh run ⇒ fresh random stream. Without this the whole page session
     // inherits the seed rolled once in the World constructor.
     this.g.world.rerollSeed()
+    // 用用户自己的前置配置（督战 / 躺赢）独立初始化；startGame 清即时标志后
+    // 由 pending 在第一拍恢复，与菜单手动开启同机制。
+    this.g.attract.initUserGame()
     this.g.world.startGame(
       this.g.world.difficultyKey,
       this.g.world.themeKey,
@@ -380,6 +387,7 @@ export class MenuController {
   /** Mouse / default-confirm: resume from the last manual snapshot. */
   menuResume(): void {
     if (this.g.world.state !== 'menu' || !this.g.resumeSnapshot) return
+    this.g.attract.stopForRealGame()
     this.g.audio.init()
     this.g.audio.resume()
     this.g.audio.playMenuSelect()
@@ -404,18 +412,20 @@ export class MenuController {
    * changes so the canvas always reflects the active selection.
    */
   /**
-   * Toggle Performance Mode (persisted). When ON: render DPR is capped at 1
-   * (the browser upscales with `image-rendering: pixelated`, which both slashes
-   * GPU fill-rate ~4× on Retina and looks more retro) and the render FPS is
-   * capped at PERF_MODE_RENDER_FPS. When OFF: full DPR (capped at 2) + uncapped
-   * 60 FPS. The simulation timestep is untouched — only the paint path changes.
+   * 切换画质档（高清 / 均衡 / 性能，persisted）。三档只改绘制路径：
+   *  - 高清：DPR 拉到设备物理比（上限 3）+ 不封顶帧率；
+   *  - 均衡：DPR 上限 2 + 不封顶帧率（原「非性能模式」）；
+   *  - 性能：DPR 锁 1 + pixelated 放大 + 渲染帧率封顶 PERF_MODE_RENDER_FPS，
+   *    并跳过纯装饰渲染。
+   * 模拟步长不受影响。
    */
-  setPerformanceMode(on: boolean): void {
-    if (this.g.settings.performanceMode === on) return
-    this.g.settings.performanceMode = on
-    this.g.renderFpsCap = on ? PERF_MODE_RENDER_FPS : 0
-    this.g.presentation.applyPerformanceMode(on)
-    this.g.presentation.ui.controlCenter.setPerfModeState(on)
+  setQualityMode(mode: QualityMode): void {
+    if (this.g.settings.quality === mode) return
+    this.g.settings.quality = mode
+    const spec = QUALITY_SPECS[mode]
+    this.g.renderFpsCap = spec.renderFpsCap
+    this.g.presentation.applyQualityMode(mode)
+    this.g.presentation.ui.controlCenter.setQualityState(mode)
     this.g.presentation.markNeedsRender()
     this.g.saveSettings()
     this.g.audio.init()
@@ -423,14 +433,23 @@ export class MenuController {
     this.g.audio.playMenuSelect()
     // Confirm the switch in-game (menu / pause) so the player sees the result
     // without an overlay covering the battle field.
-    this.g.presentation.ui.notify(
-      this.g.settings.performanceMode ? t('toast.perfModeOn') : t('toast.perfModeOff'),
-      'info',
-    )
+    const toastKey =
+      mode === 'hd'
+        ? 'toast.qualityHd'
+        : mode === 'balanced'
+          ? 'toast.qualityBalanced'
+          : 'toast.qualityPerformance'
+    this.g.presentation.ui.notify(t(toastKey), 'info')
   }
 
   applyMenuPreview(): void {
     const w = this.g.world
+    // 后台演示期间调整菜单设置只对下一局演示生效：previewStage 会重建地形并
+    // 清空实体，绝不能拿来「刷新画面」而毁掉正在跑的那一局。
+    if (this.g.attract.isActive) {
+      this.g.presentation.markNeedsRender()
+      return
+    }
     if (this.g.resumeSnapshot && w.ui.menuCursor === 0) {
       w.previewSnapshot(this.g.resumeSnapshot.world)
     } else {

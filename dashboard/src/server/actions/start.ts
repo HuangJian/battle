@@ -338,7 +338,10 @@ export async function startComponent(
     }
   } catch (e) {
     if (e instanceof ActionError) throw e
-    return done(false, `${COMPONENT_LABELS[key]} 启动失败: ${e instanceof Error ? e.message : e}`)
+    return done(
+      false,
+      `${COMPONENT_LABELS[key]} 启动失败: ${e instanceof Error ? e.message : (e as string)}`,
+    )
   } finally {
     release(bk)
   }

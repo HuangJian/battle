@@ -16,7 +16,7 @@ import { Empty } from '../../components/Empty'
 import { Pill } from '../../components/Pill'
 import { SectionHeader } from '../../components/SectionHeader'
 import type { TempJobRow, TempJobsView } from '../../view'
-import { TEMP_PANEL_TONE, TEMP_PILL_STATE_TEXT } from './temp-job-pill'
+import { TEMP_PANEL_TONE, TEMP_PILL_STATE_TEXT, tempPillArchivable } from './temp-job-pill'
 
 function fmtSubmitted(ts: number | null): string {
   if (!ts) return '—'
@@ -34,6 +34,7 @@ export function TempJobsPanel({
   const [error, setError] = useState<string | null>(null)
   const [busyJid, setBusyJid] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [showArchived, setShowArchived] = useState(false)
 
   const load = useCallback(async (): Promise<void> => {
     try {
@@ -65,15 +66,35 @@ export function TempJobsPanel({
     [load],
   )
 
+  const setArchived = useCallback(
+    async (jid: string, archived: boolean): Promise<void> => {
+      setBusyJid(jid)
+      setNotice(null)
+      try {
+        const r = await postAction('temp-job-archive', { jobId: jid, archived })
+        setNotice(`[${jid}] ${r.ok ? '✓ ' : '✗ '}${r.message}`)
+      } catch (e) {
+        setNotice(`[${jid}] ✗ ${e instanceof Error ? e.message : String(e)}`)
+      } finally {
+        setBusyJid(null)
+        await load()
+      }
+    },
+    [load],
+  )
+
   const cols: Col<TempJobRow>[] = [
     {
       key: 'state',
       label: '状态',
       sortValue: (r) => r.state,
       cell: (r) => (
-        <Pill tone={TEMP_PANEL_TONE[r.state]} title={`hub 状态映射：${r.state}`}>
-          {TEMP_PILL_STATE_TEXT[r.state]}
-        </Pill>
+        <span className="tc-tpj-state">
+          <Pill tone={TEMP_PANEL_TONE[r.state]} title={`hub 状态映射：${r.state}`}>
+            {TEMP_PILL_STATE_TEXT[r.state]}
+          </Pill>
+          {r.archived ? <span className="tc-muted">已归档</span> : null}
+        </span>
       ),
     },
     {
@@ -117,26 +138,50 @@ export function TempJobsPanel({
     {
       key: 'actions',
       label: '操作',
-      cell: (r) => (
-        <button
-          type="button"
-          className="tc-btn tc-btn--sm"
-          disabled={readOnly || busyJid === r.jid}
-          title={readOnly ? '只读模式：不能作废任务' : '请求 hub 作废（在飞的不撤）'}
-          onClick={() => void cancel(r.jid)}
-        >
-          {busyJid === r.jid ? '取消中…' : '取消'}
-        </button>
-      ),
+      cell: (r) =>
+        r.archived ? (
+          <button
+            type="button"
+            className="tc-btn tc-btn--sm"
+            disabled={readOnly || busyJid === r.jid}
+            title={readOnly ? '只读模式：不能恢复任务' : '恢复：重新显示在总览 pill 行'}
+            onClick={() => void setArchived(r.jid, false)}
+          >
+            {busyJid === r.jid ? '恢复中…' : '恢复'}
+          </button>
+        ) : tempPillArchivable(r.state) ? (
+          <button
+            type="button"
+            className="tc-btn tc-btn--sm"
+            disabled={readOnly || busyJid === r.jid}
+            title={readOnly ? '只读模式：不能归档任务' : '归档：从总览隐藏（不删数据）'}
+            onClick={() => void setArchived(r.jid, true)}
+          >
+            {busyJid === r.jid ? '归档中…' : '归档'}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="tc-btn tc-btn--sm"
+            disabled={readOnly || busyJid === r.jid}
+            title={readOnly ? '只读模式：不能作废任务' : '请求 hub 作废（在飞的不撤）'}
+            onClick={() => void cancel(r.jid)}
+          >
+            {busyJid === r.jid ? '取消中…' : '取消'}
+          </button>
+        ),
     },
   ]
 
+  const allRows = view?.rows ?? []
+  const archivedCount = allRows.filter((r) => r.archived).length
+  const rows = showArchived ? allRows : allRows.filter((r) => !r.archived)
   return (
     <section className="tc-wreg">
       <SectionHeader
         title="临时任务"
-        count={view ? view.rows.length : undefined}
-        hint="一次性脚本 job（kind=script）：CLI 提交、云机跑一次、产物归档 tmp/temp-jobs/<jid>/（plan/temp-training-jobs §4.6）"
+        count={view ? rows.length : undefined}
+        hint="一次性脚本 job（kind=script）：CLI 提交、云机跑一次、产物归档 tmp/temp-jobs/<jid>/（plan/temp-training-jobs §4.6；归档只影响总览显示，不删数据）"
         note={
           view
             ? view.hubReachable
@@ -158,16 +203,34 @@ export function TempJobsPanel({
           ) : null}
           <DataTable<TempJobRow>
             columns={cols}
-            rows={view.rows}
+            rows={rows}
             rowKey={(r) => r.jid}
             searchKeys={['script', 'argv', 'jid']}
             columnsMenu={false}
-            emptyText="还没有临时任务：提交走 CLI（启动器 --remote 或 python -m remote.temp_submit）"
+            emptyText={
+              archivedCount > 0 && !showArchived
+                ? '没有未归档的临时任务——用上方「显示已归档」查看'
+                : '还没有临时任务：提交走 CLI（启动器 --remote 或 python -m remote.temp_submit）'
+            }
             ariaLabel="临时任务列表"
             toolbarBeforeTop={
-              <button type="button" className="tc-btn tc-btn--sm" onClick={() => void load()}>
-                刷新
-              </button>
+              <>
+                <button type="button" className="tc-btn tc-btn--sm" onClick={() => void load()}>
+                  刷新
+                </button>
+                {archivedCount > 0 ? (
+                  <button
+                    type="button"
+                    className="tc-btn tc-btn--sm"
+                    aria-pressed={showArchived}
+                    onClick={() => setShowArchived((v) => !v)}
+                  >
+                    {showArchived
+                      ? `隐藏已归档 (${archivedCount})`
+                      : `显示已归档 (${archivedCount})`}
+                  </button>
+                ) : null}
+              </>
             }
           />
         </>

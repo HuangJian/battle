@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- lint suppression: minimal replay snapshot fixture */
 import { describe, it, expect } from 'bun:test'
 import {
   serializeReplayFile,
@@ -90,7 +91,7 @@ describe('Replay file format round-trip', () => {
     expect(result).toHaveProperty('replay')
     if ('error' in result) throw new Error(`Parse failed: ${result.error}`)
 
-    const { replay, envelope } = result as { replay: any; envelope: any }
+    const { replay, envelope } = result
     // Envelope fields
     expect(envelope.format).toBe('bc-replay')
     expect(envelope.formatVersion).toBe(1)
@@ -152,10 +153,10 @@ describe('Replay file format round-trip', () => {
     const result = parseReplayFile(text)
     expect(result).toHaveProperty('replay')
     if ('error' in result) throw new Error(`Parse failed: ${result.error}`)
-    expect((result as any).envelope.source).toBe('browser')
-    expect((result as any).envelope.sim).toBeUndefined()
+    expect((result as Extract<typeof result, { replay: unknown }>).envelope.source).toBe('browser')
+    expect((result as Extract<typeof result, { replay: unknown }>).envelope.sim).toBeUndefined()
     // Browser-source seed still round-trips via the replay envelope
-    expect((result as any).replay.seed).toBe(12345)
+    expect((result as Extract<typeof result, { replay: unknown }>).replay.seed).toBe(12345)
   })
 
   it('reconciles initialSnapshot.stageIndex with metadata.stage (S33 bug)', () => {
@@ -195,7 +196,7 @@ describe('Replay file format round-trip', () => {
 
     const result = parseReplayFile(text)
     if ('error' in result) throw new Error(`Parse failed: ${result.error}`)
-    const { replay } = result as { replay: any }
+    const { replay } = result
 
     // The snapshot's stale stageIndex must be corrected to match metadata.
     expect(replay.initialSnapshot.stageIndex).toBe(32)
@@ -240,7 +241,7 @@ describe('Replay file format round-trip', () => {
 
     const result = parseReplayFile(text)
     if ('error' in result) throw new Error(`Parse failed: ${result.error}`)
-    const { replay } = result as { replay: any }
+    const { replay } = result
 
     // metadata still carries the curriculum id for browsing/filters…
     expect(replay.metadata.stage).toBe(2000)
@@ -254,6 +255,53 @@ describe('Replay file format round-trip', () => {
     const milestones = Math.floor(oneKill / SCORE_DROP_INTERVAL)
     expect(levelFactor(stageIndex)).toBeLessThan(100)
     expect(milestones).toBeLessThan(100)
+  })
+
+  it('does not rewrite stageIndex of a hash-chained replay (course export playback parity)', () => {
+    // Regression: --course exports run with loadIndex 0 (scoring caliber) and
+    // metadata.stage = the real course stage. Rewriting initialSnapshot to
+    // metadata.stage changes killScore/milestone drops and the RNG stream, so
+    // playback desyncs at the next tick-hash checkpoint. Hashes are the
+    // recording's determinism contract: the snapshot must stay untouched.
+    const snapshot = makeMinimalSnapshot() // stageIndex: 0
+    const frames = packFrames(SAMPLE_FRAMES)
+    const text = serializeReplayFile({
+      source: 'sim',
+      seed: 43895740,
+      sim: {
+        seed: 43895740,
+        difficulty: 'hard',
+        stageIndex: 33,
+        stageName: 'Battlement',
+        outcome: 'stage_clear',
+        status: 'clear',
+        maxTicks: 36000,
+      },
+      initialSnapshot: snapshot,
+      frames,
+      totalTicks: 3,
+      metadata: {
+        stage: 33,
+        stageName: 'Battlement',
+        difficulty: 'hard',
+        lives: 2,
+        playerLevel: 1,
+        score: 5400,
+        killCount: 20,
+        enemiesTotal: 20,
+        playTimeMs: 160,
+      },
+      tickHashes: ['deadbeef'],
+      hashInterval: 100,
+    })
+
+    const result = parseReplayFile(text)
+    if ('error' in result) throw new Error(`Parse failed: ${result.error}`)
+    const { replay } = result
+
+    expect(replay.metadata.stage).toBe(33)
+    expect(replay.initialSnapshot.stageIndex).toBe(0)
+    expect(replay.tickHashes).toEqual(['deadbeef'])
   })
 })
 
@@ -293,7 +341,7 @@ describe('Replay file parse errors', () => {
       JSON.stringify({ format: 'wrong', formatVersion: 1, frameSchemaVersion: 1 }),
     )
     expect(r).toHaveProperty('error')
-    expect((r as any).error).toMatch(/Unknown format/)
+    expect((r as Extract<typeof r, { error: string }>).error).toMatch(/Unknown format/)
   })
 
   it('rejects bad formatVersion', () => {
@@ -301,7 +349,7 @@ describe('Replay file parse errors', () => {
       JSON.stringify({ format: 'bc-replay', formatVersion: 99, frameSchemaVersion: 1 }),
     )
     expect(r).toHaveProperty('error')
-    expect((r as any).error).toMatch(/format version/)
+    expect((r as Extract<typeof r, { error: string }>).error).toMatch(/format version/)
   })
 
   it('rejects bad frameSchemaVersion', () => {
@@ -309,7 +357,7 @@ describe('Replay file parse errors', () => {
       JSON.stringify({ format: 'bc-replay', formatVersion: 1, frameSchemaVersion: 99 }),
     )
     expect(r).toHaveProperty('error')
-    expect((r as any).error).toMatch(/frame schema version/)
+    expect((r as Extract<typeof r, { error: string }>).error).toMatch(/frame schema version/)
   })
 
   it('rejects missing replay section', () => {
@@ -321,7 +369,7 @@ describe('Replay file parse errors', () => {
       }),
     )
     expect(r).toHaveProperty('error')
-    expect((r as any).error).toMatch(/Missing replay/)
+    expect((r as Extract<typeof r, { error: string }>).error).toMatch(/Missing replay/)
   })
 
   it('rejects missing initialSnapshot', () => {
@@ -334,7 +382,7 @@ describe('Replay file parse errors', () => {
       }),
     )
     expect(r).toHaveProperty('error')
-    expect((r as any).error).toMatch(/initialSnapshot/)
+    expect((r as Extract<typeof r, { error: string }>).error).toMatch(/initialSnapshot/)
   })
 
   it('handles garbage base64 gracefully (either error or decode)', () => {

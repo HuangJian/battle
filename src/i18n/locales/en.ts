@@ -31,19 +31,24 @@ export const en: Catalog = {
   'menu.start.hint': 'Enter ↵',
   'menu.controls': 'CONTROLS',
   'menu.controls.hint': 'Enter ↵',
-  'menu.nav.select': '↑ ↓ Select',
-  'menu.nav.change': '← → Change',
+  'menu.nav.select': 'Select',
+  'menu.nav.change': 'Change',
+  // Label only — the score value lives in a separate <span> (data-menu="hiscore").
+  'menu.hiscoreLabel': 'High Score:',
   'menu.hiscore': 'High Score: {score}',
 
   // ---- HUD labels ----
   'hud.score': 'SCORE',
+  'hud.player1': '1UP',
+  'hud.player2': '2UP',
+  'hud.stageKills': 'STAGE KILLS',
   'hud.hi': 'HI',
   'hud.star': 'STAR',
   'hud.stage': 'STAGE',
   'hud.lives': 'LIVES',
   'hud.enemy': 'ENEMY',
-  'hud.god': 'GOD ALLY',
-  'hud.spectate': 'SPECTATE',
+  'hud.god': 'RULE AI',
+  'hud.spectate': 'AUTOPILOT',
   'hud.speed': 'SPEED',
   'hud.replayMode': 'REPLAY MODE',
   'hud.guard': 'Guardian',
@@ -53,13 +58,13 @@ export const en: Catalog = {
 
   // ---- Pause ----
   'pause.title': 'PAUSED',
-  'pause.hint': 'Press P to resume',
-  'hud.pauseHint': 'P Resume',
+  'pause.hint.action': 'Resume',
+  'hud.resume': 'Resume',
   'hud.takeover': '🎮 Take Over',
 
   // ---- Game over ----
   'gameover.title': 'GAME OVER',
-  'gameover.hint': 'Press Alt+R or Enter to return to menu',
+  'gameover.hint.action': 'Return to menu',
 
   // ---- Stage clear ----
   'stageclear.title': 'STAGE CLEAR',
@@ -67,21 +72,26 @@ export const en: Catalog = {
 
   // ---- Victory ----
   'victory.title': 'VICTORY!',
-  'victory.hint': 'Press Alt+R or Enter to play again',
+  'victory.score': '1P',
+  'victory.score2': '2P',
+  'victory.hint.action': 'Play again',
+
+  // Shared connective for key-cap hint rows ("Alt+R or Enter").
+  'hint.or': 'or',
 
   // ---- Recovery (mission failed) ----
-  'recovery.title': 'MISSION FAILED',
-  'recovery.subtitle': 'Rewind time and try again',
-  'recovery.option.continue.label': 'Continue',
-  'recovery.option.continue.desc': 'Accept defeat — classic game over',
-  'recovery.option.loadLatest.label': 'Load Latest Snapshot',
-  'recovery.option.loadLatest.desc': 'Return to the most recent safe moment',
-  'recovery.option.replay.label': 'Replay This Stage',
-  'recovery.option.replay.desc': 'Load the stage-start snapshot',
-  'recovery.option.restart.label': 'Restart Without Loading',
-  'recovery.option.choose.label': 'Choose a Snapshot…',
-  'recovery.option.choose.desc': 'Open the Snapshot Browser',
-  'recovery.controls': '↑ ↓ Select    Enter Confirm    Alt+R Menu',
+  'recovery.title': 'SO CLOSE!',
+  'recovery.option.loadLatest.label': 'Turn Back Time',
+  'recovery.option.loadLatest.desc': 'Jump back to your latest save',
+  'recovery.option.replay.label': 'Retry This Stage',
+  'recovery.option.replay.desc': 'Load the save from the start of this stage',
+  'recovery.option.choose.label': 'Load a Save…',
+  'recovery.option.choose.desc': 'Browse your saves',
+  'recovery.option.restart.label': 'Start Over',
+  'recovery.option.restart.desc': 'Accept the loss and go again',
+  'recovery.controls.select': 'Select',
+  'recovery.controls.confirm': 'Confirm',
+  'recovery.controls.menu': 'Menu',
   'recovery.countdown': 'READY',
 
   // ---- Controls / key bindings panel ----
@@ -114,9 +124,9 @@ export const en: Catalog = {
   'difficulty.chaos': 'Chaos',
 
   // ---- Theme display names (override config `name`) ----
-  'theme.classic': 'Classic',
-  'theme.neon': 'Neon',
   'theme.modern': 'Modern Retro',
+  'theme.glacial': 'Glacial',
+  'theme.dusk': 'Dusk',
 
   // ---- Toast notifications ----
   'toast.perfCopied': 'Performance report copied',
@@ -124,11 +134,11 @@ export const en: Catalog = {
   'toast.languageSet': 'Language set to {name}',
 
   // ---- Toast: co-op / snapshots / replays (Game.ts) ----
-  'toast.coopOff': 'Co-op: OFF',
-  'toast.coopOn': 'Co-op: ON — God Player activated!',
-  'toast.spectateOff': 'Supervise: OFF',
-  'toast.spectateOn': 'Supervise: single ON — God AI fights as Player 1!',
-  'toast.spectateDualOn': 'Supervise: DUAL ON — God AI drives both Player 1 and Player 2!',
+  'toast.coopOff': 'Wingman: OFF',
+  'toast.coopOn': 'Wingman: ON — Rule AI fights as Player 2!',
+  'toast.spectateOff': 'Autopilot: OFF',
+  'toast.spectateOn': 'Autopilot: ON — Rule AI fights as Player 1!',
+  'toast.spectateDualOn': 'Autopilot: DUAL ON — Rule AI drives both Player 1 and Player 2!',
   'toast.takeoverSuccess': 'Takeover successful — you control Player 1!',
   'toast.battleSpeed': 'Battle speed: ×{speed}',
   'toast.keyBindingsPaused': 'Key bindings are available when the game is paused',
@@ -138,6 +148,7 @@ export const en: Catalog = {
   'toast.replayEscExit': 'REPLAY — Esc exit',
   'toast.replayFinished': 'Replay finished',
   'toast.replayDeleted': 'Replay deleted',
+  'toast.replayDeletedMany': '{n} replays deleted',
   'toast.favoritesFull': 'Favorites are full — unfavorite some replays first',
   'toast.noReplayExport': 'No replay to export',
   'toast.replayImported': 'Imported: Stage {stage} — {name}',
@@ -147,8 +158,9 @@ export const en: Catalog = {
   'toast.replayParseError': 'Failed to parse replay: {error}',
   'toast.replayDropInvalid': 'Drop a .replay file to play it',
   'toast.snapshotSaved': 'Snapshot saved — Stage {stage} · {name}',
-  'toast.perfModeOn': 'Performance Mode: ON',
-  'toast.perfModeOff': 'Performance Mode: OFF (Quality)',
+  'toast.qualityHd': 'Quality: HD (Retina)',
+  'toast.qualityBalanced': 'Quality: Balanced',
+  'toast.qualityPerformance': 'Quality: Performance',
   'toast.snapshotFull': 'Manual slots full ({n}/{n}) — delete old snapshots in the Browser',
 
   // ---- Snapshot Browser ----
@@ -196,8 +208,8 @@ export const en: Catalog = {
   'browser.replay.info.star': 'Player level',
   'browser.replay.info.lives': 'Lives left',
   'browser.replay.info.duration': 'Duration',
-  'browser.replay.info.coop': 'Co-op (God AI)',
-  'browser.replay.info.spectate': 'Supervise (God AI as Player 1)',
+  'browser.replay.info.coop': 'Wingman (Rule AI)',
+  'browser.replay.info.spectate': 'Autopilot (Rule AI as Player 1)',
   'browser.replay.info.fav': 'Favorited',
   'browser.replay.filter.all': 'ALL',
   'browser.replay.filter.clear': 'CLEAR',
@@ -205,8 +217,16 @@ export const en: Catalog = {
   'browser.replay.filter.died': 'DIED',
   'browser.replay.filter.timeout': 'TIMEOUT',
   'browser.replay.filter.favorite': 'FAV ★',
+  'browser.replay.filter.stage': 'Filter by stage',
+  'browser.replay.filter.stageAll': 'ALL STAGES',
+  'browser.replay.stageOption': 'Stage {n} · {name}',
   'browser.replay.emptyFiltered': 'No {label} replays — pick another filter.',
   'browser.replay.emptyNoMatch': 'No replays match this filter.',
+  'browser.replay.selectAll': 'Select All',
+  'browser.replay.clearSelection': 'Clear Selection',
+  'browser.replay.deleteSelected': 'Delete Selected ({n})',
+  'browser.replay.confirmBulk': 'Delete {n} replays?',
+  'browser.replay.selectOne': 'Select this replay',
 
   // ---- Replay Controller (in-playback video controls) ----
   'replay.ctrl.replayAgain': '↻ REPLAY',
@@ -230,11 +250,14 @@ export const en: Catalog = {
   'cc.replayBrowser': 'Replay Browser',
   'cc.openLocalReplay': 'Open Local Replay',
   'cc.keyBindings': 'Key Bindings',
-  'cc.lieBackWin': 'Lie-Back Win',
-  'cc.spectate': 'Supervise',
+  'cc.lieBackWin': 'Wingman',
+  'cc.spectate': 'Autopilot',
   'cc.theme': 'Theme',
   'cc.fullscreen': 'Fullscreen',
-  'cc.perfMode': 'Performance Mode',
+  'cc.quality': 'Quality',
+  'cc.quality.hd': 'HD',
+  'cc.quality.balanced': 'Balanced',
+  'cc.quality.performance': 'Performance',
   'cc.debugOverlay': 'Debug Overlay',
   'cc.noSnapshots': 'No snapshots',
   'cc.noReplays': 'No replays',
@@ -248,10 +271,10 @@ export const en: Catalog = {
   'cc.titleCollapse': 'Collapse',
   'cc.titleLanguage': 'Switch language',
   'cc.titleTheme': 'Switch theme (Alt+T) — click to pick',
-  'cc.titleCoop': 'Toggle Lie-Back-Win-Mode (God AI co-op)',
-  'cc.titleSpectate': 'Cycle Supervise Mode: OFF / single (x1) / dual (x2)',
+  'cc.titleCoop': 'Toggle Wingman Mode (Rule AI as Player 2)',
+  'cc.titleSpectate': 'Cycle Autopilot: OFF / single (x1) / dual (x2)',
   'cc.titleFullscreen': 'Toggle fullscreen mode (Alt+F)',
-  'cc.titlePerfMode': 'Toggle Performance Mode (DPR cap + render FPS cap)',
+  'cc.titleQuality': 'Switch quality: HD (Retina) / Balanced / Performance',
   'cc.titleDebug': 'Toggle the Performance Observatory debug HUD',
   'perf.copyReport': 'Copy report',
 

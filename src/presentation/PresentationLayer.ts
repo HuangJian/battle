@@ -14,15 +14,25 @@ import {
   makeRingEmitter,
 } from '../config/effects-config'
 import { FIELD, TANK } from '../constants'
+import { QUALITY_SPECS, resolveRenderDpr } from '../config/quality'
+import type { QualityMode } from '../types'
 import { THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT, THUMBNAIL_QUALITY } from '../snapshot/config'
 import { Camera } from './Camera'
 import { AnimationSystem } from './AnimationSystem'
 import { ParticleSystem } from './ParticleSystem'
 import { EffectsSystem } from './EffectsSystem'
 import { GameRenderer } from './renderer/GameRenderer'
-import { spriteLibrary } from './renderer/SpriteLibrary'
+import { spriteLibrary, SpriteLibrary } from './renderer/SpriteLibrary'
 import { SpriteCache } from './renderer/SpriteCache'
 import { UIManager } from './ui/UIManager'
+import { DEFAULT_THEME, THEME_DEFINITIONS } from '../config/theme'
+import { themedSpriteLibrary, getCachedThemedSpriteLibrary } from '../assets/sprites/theming'
+
+/**
+ * Empty sprite library: every lookup misses, so SpriteArtist's procedural
+ * path draws tanks/terrain. Shared singleton — it carries no per-theme state.
+ */
+const PROCEDURAL_SPRITE_LIBRARY = new SpriteLibrary()
 
 /**
  * PresentationLayer — the main presentation orchestrator.
@@ -38,9 +48,26 @@ export class PresentationLayer {
   renderer: GameRenderer
   ui: UIManager
   spriteCache: SpriteCache
+  /** Active sprite set: stock Modern Retro SVGs or a theme-recoloured bake. */
+  private spriteLib: SpriteLibrary = spriteLibrary
+  /** Theme key whose sprite set is active (or currently baking). */
+  private activeSpriteTheme = ''
+  /** False while a themed library bakes → procedural fallback until ready. */
+  private themedSpritesReady = true
+  /**
+   * 异步表现工作的完成回调（当前只有主题精灵烘焙）。0-loop 的静态屏
+   * （menu/paused/gameover/victory）没有 rAF 驱动去消费 `_needRender`，
+   * 所以烘焙完成除了 markNeedsRender 还必须让 Game 立刻补绘一次，否则
+   * 画布会一直停在切换瞬间的程序化兜底。由 LoopController.start 接线。
+   */
+  onSpritesReady: (() => void) | null = null
   private dpr: number
   /** Root element (#app) — stored for fullscreen API calls. */
   private root: HTMLElement
+  /** 当前画质档（换档/重算渲染分辨率时需要）。 */
+  private quality: QualityMode
+  /** 最近一次布局得到的画布 CSS 边长（px）。渲染分辨率按此推导。 */
+  private _lastSideCss = 0
 
   /** Throttle window-resize → canvas resize via one rAF per burst. */
   private _resizeRaf = 0
@@ -58,8 +85,9 @@ export class PresentationLayer {
   private _lastRecoveryCursor = -1
   private _lastRecoveryCountdown = -1
 
-  constructor(root: HTMLElement, performanceMode = false) {
+  constructor(root: HTMLElement, quality: QualityMode = 'balanced') {
     this.root = root
+    this.quality = quality
     this.camera = new Camera()
     this.animations = new AnimationSystem()
     this.particles = new ParticleSystem()
@@ -68,9 +96,12 @@ export class PresentationLayer {
     // Create UI first — it creates the canvas
     this.ui = new UIManager(root)
 
-    // DPR cap: Performance Mode pins the render scale at 1 (the browser
-    // upscales with `image-rendering: pixelated`); otherwise cap at 2×.
-    this.dpr = performanceMode ? 1 : Math.min(window.devicePixelRatio || 1, 2)
+    // DPR by quality tier: 性能档锁 1（浏览器用 pixelated 放大）；均衡/高清按
+    // 「设备物理比 × CSS 显示倍率」收敛到档位上限。此处还不知道画布 CSS 尺寸，
+    // 先按逻辑尺寸取值，紧接着的 resizeCanvas() 会按真实显示尺寸再同步一次。
+    const spec = QUALITY_SPECS[quality]
+    this.dpr = resolveRenderDpr(quality, window.devicePixelRatio || 1)
+    this.ui.canvas.style.imageRendering = spec.pixelated ? 'pixelated' : 'auto'
 
     this.spriteCache = new SpriteCache(this.dpr)
 
@@ -83,8 +114,8 @@ export class PresentationLayer {
       this.dpr,
       spriteLibrary,
     )
-    // Sync initial low-quality state with the initial performance mode.
-    this.renderer.lowQuality = performanceMode
+    // Sync initial low-quality state with the initial quality tier.
+    this.renderer.lowQuality = spec.lowQuality
 
     // Size the canvas to fill the viewport (largest possible square) and
     // keep it responsive to window resizes. Pure presentation — never
@@ -100,30 +131,63 @@ export class PresentationLayer {
   }
 
   /**
-   * Apply Performance Mode at runtime. When ON: cap render DPR at 1 and let the
-   * browser upscale the canvas with `image-rendering: pixelated` (nearest
-   * neighbor — looks more retro AND cuts GPU fill-rate ~4× on Retina). When OFF:
-   * restore DPR (capped at 2×). Rebuilds the sprite cache + renderer backing
-   * store at the new resolution and forces a repaint. Safe to call any time; if
-   * the target DPR is unchanged it only flips the CSS upscale flag.
+   * Apply a quality tier at runtime (高清 / 均衡 / 性能). Each tier maps to a
+   * DPR cap, optional pixelated upscale, and (for 性能) decorative-render skip +
+   * render-FPS cap. Rebuilds the sprite cache + renderer backing store when the
+   * target DPR actually changes and forces a repaint. Safe to call any time.
    */
-  applyPerformanceMode(on: boolean): void {
-    const newDpr = on ? 1 : Math.min(window.devicePixelRatio || 1, 2)
-    this.ui.canvas.style.imageRendering = on ? 'pixelated' : 'auto'
-    if (newDpr !== this.dpr) {
-      this.spriteCache = new SpriteCache(newDpr)
-      this.spriteCache.build(spriteLibrary)
-      this.renderer.artist.setSpriteCache(this.spriteCache)
-      this.renderer.setDpr(newDpr)
-      this.dpr = newDpr
+  applyQualityMode(mode: QualityMode): void {
+    this.quality = mode
+    const spec = QUALITY_SPECS[mode]
+    this.ui.canvas.style.imageRendering = spec.pixelated ? 'pixelated' : 'auto'
+    const target = this.resolveTargetDpr()
+    if (Math.abs(target - this.dpr) >= 1 / 16) {
+      this.applyRenderDpr(target)
     }
     // Low-quality mode: skip decorative rendering (vignette blit, tank shadows).
     // On software rasterizers (old machines without GPU), the vignette alone is
     // the single most expensive operation (~1.4ms/frame on Skia, estimated
-    // 7–14ms on a 20-year-old machine). Gated behind Performance Mode so normal
+    // 7–14ms on a 20-year-old machine). Gated behind the 性能 tier so normal
     // play is unaffected.
-    this.renderer.lowQuality = on
+    this.renderer.lowQuality = spec.lowQuality
     this.markNeedsRender()
+  }
+
+  /**
+   * 按当前画质档 + 画布实际 CSS 显示尺寸推导目标渲染 DPR（见
+   * resolveRenderDpr）。向上取整到 1/8 网格：既保证 backing ≥ 显示物理像素
+   * （只降采样、不上采样），又避免窗口拖拽过程中逐帧重建缓存。
+   */
+  private resolveTargetDpr(): number {
+    const raw = resolveRenderDpr(
+      this.quality,
+      window.devicePixelRatio || 1,
+      this._lastSideCss > 0 ? this._lastSideCss / FIELD : 1,
+    )
+    return Math.ceil(raw * 8) / 8
+  }
+
+  /**
+   * 重建渲染分辨率：主画布 backing、地形/森林/暗角缓存、精灵位图缓存全部按
+   * 新 DPR 重光栅化。库尚未就绪时不预建（等 initSpriteCache 以同一 DPR 构建），
+   * 避免空库把 SpriteCache 标记为 built 导致后续 sprite 全部缺失。
+   */
+  private applyRenderDpr(dpr: number): void {
+    this.dpr = dpr
+    this.renderer.setDpr(dpr)
+    this.spriteCache = new SpriteCache(dpr)
+    if (this.spriteLib.ready) this.spriteCache.build(this.spriteLib)
+    this.renderer.artist.setSpriteCache(this.spriteCache)
+    this.markNeedsRender()
+  }
+
+  /** 布局变化后同步渲染分辨率（resizeCanvas 末尾调用）。 */
+  private syncRenderScale(): void {
+    if (this._lastSideCss <= 0) return
+    const target = this.resolveTargetDpr()
+    if (Math.abs(target - this.dpr) >= 1 / 16) {
+      this.applyRenderDpr(target)
+    }
   }
 
   /** Handle window resize/orientationchange, throttled to one rAF per burst. */
@@ -211,13 +275,17 @@ export class PresentationLayer {
       }
     }
 
+    // Player side panels flank the canvas but are absolutely positioned, so
+    // they never consume layout width: the playfield stays centered and its
+    // size is identical whether a panel is visible or not.
+
     const hud = this.ui.hudBarEl
     const footer = this.ui.footerEl
 
     // Two passes: setting HUD/footer widths can change their heights (e.g. the
     // footer wraps to two lines on narrow screens), which feeds back into the
     // available height. Apply widths once, re-measure, recompute. Converges.
-    let side = 1
+    let side = 0
     for (let pass = 0; pass < 2; pass++) {
       const hudH = hud.offsetHeight
       const footerH = footer.offsetHeight
@@ -226,20 +294,110 @@ export class PresentationLayer {
       const availH = Math.max(0, window.innerHeight - PAD_Y * 2 - hudH - footerH)
       side = Math.max(1, Math.floor(Math.min(availW, availH)))
 
-      // HUD/footer match the canvas' framed width (canvas + 1px game-container
-      // border on each side), never the whole window.
+      // HUD/footer match the framed canvas only (side panels hang outside).
       const frameW = side + 2
       hud.style.width = frameW + 'px'
       footer.style.width = frameW + 'px'
+      // Expose the canvas' exact display width so fixed overlays can align
+      // with the playfield (e.g. the replay transport bar).
+      this.root.style.setProperty('--canvas-w', `${side}px`)
       canvas.style.width = side + 'px'
       canvas.style.height = side + 'px'
     }
+
+    // 画布 CSS 尺寸已定：同步渲染分辨率，使 backing 覆盖实际显示物理像素
+    // （否则整张位图被浏览器放大 → 4K 下边缘发虚）。1/8 网格 + 阈值避免拖拽
+    // 窗口时逐帧重建缓存。
+    this._lastSideCss = side
+    this.syncRenderScale()
+
+    // Vertical space from the canvas' bottom edge to the viewport bottom.
+    // The replay transport bar fills exactly this strip, so its top sits flush
+    // under the canvas (no gap) while never covering a playfield row.
+    const barSpace = Math.max(
+      0,
+      Math.round(window.innerHeight - canvas.getBoundingClientRect().bottom),
+    )
+    this.root.style.setProperty('--replay-bar-space', `${barSpace}px`)
   }
 
   /** Build the sprite cache after the sprite library has loaded. */
   initSpriteCache(lib: typeof spriteLibrary): void {
+    this.spriteLib = lib
     this.spriteCache.build(lib)
     this.renderer.setSpriteCache(this.spriteCache)
+  }
+
+  /**
+   * Match the artist's sprite set to `themeKey`:
+   *  - `modern` (DEFAULT_THEME): stock SVG library.
+   *  - a theme declaring a `sprite` palette: bake/cache a recoloured library,
+   *    then swap it in. Until that resolves, `skipSvg` stays true so tanks and
+   *    terrain use the procedural path rather than half-loaded art.
+   *  - any other key (e.g. a removed legacy theme persisted in settings):
+   *    procedural fallback.
+   */
+  private syncThemeSprites(themeKey: string): void {
+    if (themeKey === this.activeSpriteTheme) return
+    this.activeSpriteTheme = themeKey
+
+    const def = THEME_DEFINITIONS.find((d) => d.key === themeKey)
+    if (!def || !def.sprite) {
+      // Stock theme (no palette) or unknown key. Only Modern Retro maps to the
+      // stock sprites; an unknown key must not borrow another theme's art.
+      this.useSpriteLibrary(themeKey === DEFAULT_THEME ? spriteLibrary : this.proceduralLib())
+      this.themedSpritesReady = themeKey === DEFAULT_THEME
+      return
+    }
+
+    // 预热命中：boot（LoopController.start）已把当前主题烘焙好，首帧直接用
+    // 最终 SVG，不闪一帧程序化兜底。
+    const cached = getCachedThemedSpriteLibrary(themeKey)
+    if (cached) {
+      this.useSpriteLibrary(cached)
+      this.themedSpritesReady = true
+      return
+    }
+
+    this.themedSpritesReady = false
+    themedSpriteLibrary(def.sprite, themeKey)
+      .then((lib) => {
+        // A newer switch superseded this bake — discard it.
+        if (this.activeSpriteTheme !== themeKey) return
+        this.useSpriteLibrary(lib)
+        this.themedSpritesReady = true
+        this.markNeedsRender()
+        // 烘焙是异步的：可能在 0-loop 静态屏（暂停/菜单/结算）完成，那时没有
+        // rAF 驱动消费上面的待绘标记 —— 不主动补绘的话，画布会一直停在切换
+        // 瞬间的程序化兜底（即「暂停切主题后元素渲染很丑」）。
+        this.onSpritesReady?.()
+      })
+      .catch(() => {
+        // Bake failed → stay on the procedural fallback for this theme.
+      })
+  }
+
+  /**
+   * Placeholder library for themes without their own art: `ready` with no
+   * images, so every `lib.get()` misses and SpriteArtist's procedural path
+   * draws instead. Shared singleton — it holds no per-theme state.
+   */
+  private proceduralLib(): SpriteLibrary {
+    return PROCEDURAL_SPRITE_LIBRARY
+  }
+
+  /** Swap the active sprite library and rebuild the cache from it at current DPR. */
+  private useSpriteLibrary(lib: SpriteLibrary): void {
+    if (lib === this.spriteLib) return
+    this.spriteLib = lib
+    this.renderer.setSpriteLibrary(lib)
+    this.spriteCache.clear()
+    if (lib.ready) this.spriteCache.build(lib)
+    this.renderer.setSpriteCache(this.spriteCache)
+    // Fresh cache has no water/bullet bitmaps; rebuild them for the active
+    // theme rather than letting bullets fall back to the stock SVG asset.
+    this.renderer.invalidateThemeBitmaps()
+    this.markNeedsRender()
   }
 
   /** Process game events for visual effects */
@@ -260,6 +418,9 @@ export class PresentationLayer {
           break
         case 'stage_clear':
           this.effects.triggerFlash('#ffffff', 0.4)
+          break
+        case 'duel_bonus':
+          this.ui.showDuelBonus(event.winner, event.amount)
           break
         case 'player_hit':
           this.camera.shakeScreen(10)
@@ -383,6 +544,10 @@ export class PresentationLayer {
     // Apply theme to UI — only when the theme key changes (avoids 16 CSS var writes/frame)
     this.ui.applyThemeIfChanged(world.theme, world.themeKey)
 
+    // Swap in the matching sprite set (stock / theme-recoloured / procedural).
+    this.syncThemeSprites(world.themeKey)
+    this.renderer.artist.skipSvg = !this.themedSpritesReady
+
     // Render game world
     this.renderer.render(world, tanks)
   }
@@ -392,8 +557,8 @@ export class PresentationLayer {
    * repaint can be skipped (on-demand) without freezing the HUD. Cheap and
    * internally guarded against redundant DOM writes.
    */
-  updateUI(world: World): void {
-    this.ui.update(world)
+  updateUI(world: World, stageIndexOverride?: number): void {
+    this.ui.update(world, stageIndexOverride)
   }
 
   /**

@@ -156,7 +156,7 @@ export function parseTrainingEvent(line: string): TrainingLogEvent | null {
     const pick = (keys: string[]): string | null => {
       for (const k of keys) {
         const v = r[k]
-        if (v !== undefined && v !== null && typeof v !== 'object') return String(v)
+        if (v !== undefined && v !== null && typeof v !== 'object') return String(v as string)
       }
       return null
     }

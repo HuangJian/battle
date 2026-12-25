@@ -214,8 +214,8 @@ function runOneDetailed(
     // 事件采集
     for (const e of world.consumeEvents()) {
       if (e.type === 'tank_destroyed') {
-        if ((e as any).tank?.isPlayer) pushEvent('death')
-        else if ((e as any).by === 'player') pushEvent('kill')
+        if (e.tank?.isPlayer) pushEvent('death')
+        else if (e.by === 'player') pushEvent('kill')
         else pushEvent('kill') // 学生-教师均视为交战结果（保守）
       }
     }
@@ -275,7 +275,7 @@ function runOneDetailed(
     }
     recs[idx].silent = !consequent
   }
-  void tObj
+  Boolean(tObj)
   return { recs, ticks: t, outcome }
 }
 

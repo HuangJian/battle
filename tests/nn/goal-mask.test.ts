@@ -96,14 +96,14 @@ describe('pickHeuristicGoal', () => {
 
   it('血量健康 → 追最近存活敌', () => {
     const w = makeWorld()
-    ;(w as any).tanks = [enemyAt(12, 10), enemyAt(22, 22)]
+    ;(w as unknown as Record<string, unknown>).tanks = [enemyAt(12, 10), enemyAt(22, 22)]
     const g = pickHeuristicGoal(w)
     expect(g).toEqual({ col: 12, row: 10 })
   })
 
   it('场清 → 回基地上方', () => {
     const w = makeWorld()
-    ;(w as any).tanks = []
+    ;(w as unknown as Record<string, unknown>).tanks = []
     const g = pickHeuristicGoal(w)
     expect(g.col).toBe(BASE_POS.col)
   })
@@ -112,7 +112,7 @@ describe('pickHeuristicGoal', () => {
 describe('GoalSteering 承诺', () => {
   it('承诺期内保持同一目标（god 源无 God 时回退启发式）', () => {
     const w = makeWorld()
-    ;(w as any).tanks = [enemyAt(20, 10)]
+    ;(w as unknown as Record<string, unknown>).tanks = [enemyAt(20, 10)]
     const s = new GoalSteering('heuristic', null, 240)
     const m0 = s.maskForTick(w, 0)
     expect(s.currentGoal).toEqual({ col: 20, row: 10 })

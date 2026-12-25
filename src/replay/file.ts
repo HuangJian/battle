@@ -365,8 +365,15 @@ function buildReplay(
  * loadStageData(..., 0) on purpose — writing them into stageIndex makes
  * killScore scale as 1.05^2000 and `dropOnScoreMilestone` push ~1e40
  * power-up drops on the first kill (tab OOM). Same class of bug as
- * tools/sim/export-rl-rollout.ts. */
+ * tools/sim/export-rl-rollout.ts.
+ *
+ * Hash-chained replays are never rewritten: tickHashes pin the exact post-tick
+ * world, and changing initialSnapshot.stageIndex changes killScore / milestone
+ * drops / RNG (course exports deliberately run with loadIndex 0 while
+ * metadata.stage carries the real course stage) ⇒ playback desyncs at the next
+ * checkpoint. The HUD reads metadata.stage during playback instead. */
 function reconcileSnapshotStage(built: Replay): void {
+  if (built.tickHashes && built.tickHashes.length > 0) return
   const stage = built.metadata.stage
   if (!STAGES[stage]) return
   if (built.initialSnapshot && built.initialSnapshot.stageIndex !== stage) {

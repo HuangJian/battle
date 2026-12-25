@@ -69,7 +69,7 @@ export async function sentinelStamp(files: string[]): Promise<string> {
   for (const rel of files) {
     try {
       const st = await Bun.file(path.join(REPO_ROOT, rel)).stat()
-      parts.push(st ? `${rel}:${st.mtime}:${st.size}` : `${rel}:-`)
+      parts.push(st ? `${rel}:${st.mtime as unknown as string}:${st.size}` : `${rel}:-`)
     } catch {
       parts.push(`${rel}:-`)
     }

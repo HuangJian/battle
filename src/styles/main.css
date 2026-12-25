@@ -96,9 +96,21 @@ body {
   align-items: center;
   justify-content: space-between;
   width: 100%;
+  /* Fixed height (border-box): the pause chip / Take Over / badges toggle
+     into view during play, so an auto height would resize the bar — and with
+     it the whole stage frame — exactly when the player pauses. Everything
+     that can appear fits in this box (tallest: enemy icons 30px; content
+     box here = 44 - 12 padding - 1 border = 31px). Slim vertical padding
+     keeps the bar (and thus the canvas reservation) as short as possible. */
+  height: 44px;
+  /* Single-line contract: HUD content never wraps. Wrapping would widen
+     the bar / burn vertical space, so every label and value is nowrap and
+     the few long bits (stage name) ellipsize instead. */
+  white-space: nowrap;
+  overflow: hidden;
   /* No max-width: the HUD must span the canvas width so it stays aligned
      with the playfield edges as the canvas scales to fill the window. */
-  padding: 8px 16px;
+  padding: 6px 16px;
   background: var(--theme-panel-bg);
   border: 1px solid var(--theme-panel-border);
   border-bottom: none;
@@ -123,6 +135,353 @@ body {
   display: flex;
   align-items: center;
   gap: 16px;
+  /* Left/right groups may shrink on very narrow bars (the stage name in the
+     center is protected by .hud-center { flex-shrink: 0 }). */
+  min-width: 0;
+}
+
+/* Every HUD text stays on one line. */
+.hud-item,
+.hud-label,
+.hud-value,
+.hud-stage-head,
+.hud-replay-difficulty,
+.hud-buffs,
+.buff-chip,
+.buff-time {
+  white-space: nowrap;
+}
+
+/* The stage name sizes itself to its (localized) text: no max-width cap,
+   no ellipsis, no wrap. The center group refuses to shrink so the full
+   name is always visible instead of being clipped. */
+.hud-center {
+  flex-shrink: 0;
+}
+
+/* HUD items are single-line rows too: label and value share one baseline
+   (the side panels keep their stacked label-over-value layout). */
+.hud-bar .hud-item {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 5px;
+}
+
+/* HUD typography mirrors the PlayerHud contract: labels shrink to tiny,
+   lightly-weighted tracked caps in the muted tone, while values grow into
+   large extra-bold numerals in the primary tone — the eye lands on the data
+   (score / stage / enemy count) before the words around it. */
+.hud-bar .hud-label {
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 1.8px;
+}
+.hud-bar .hud-value {
+  font-size: 18px;
+  font-weight: 800;
+}
+
+/* STAGE keeps its number + localized name on the same line. */
+.hud-bar .hud-stage {
+  gap: 6px;
+}
+
+/* Stage name carries the same weight as the number next to it — both are
+   run data, so it gets the value typography (large / extra-bold / primary)
+   instead of the footnote styling it had before. */
+.hud-bar .hud-stage-name {
+  margin-top: 0;
+  max-width: none;
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--theme-text-primary);
+}
+
+/* ================================================================
+   Player side panels — flank the playfield (P1 left / P2 right).
+   Player-specific stats live here; global run info stays in the HUD.
+   Panels keep their layout while hidden (visibility, not display) so the
+   canvas size never jumps between menu and gameplay.
+
+   Visual contract: every panel is a top-aligned stack of stat rows with the
+   row contents CENTERED horizontally. Labels are tiny tracked-out caps,
+   values are large mono numerals — clearly different roles — with generous
+   gaps between rows so the panels read as calm sidebars instead of a dense
+   strip. Both panels share the same row order (title → SCORE → LIVES → STAR →
+   shield slot) so 1UP and 2UP align symmetrically.
+   ================================================================ */
+/* The stage frame wraps the HUD bar + canvas row in one shrink-wrapped box.
+   Panels hang off its outer edges (absolutely positioned), so their presence
+   never shifts the canvas or its size. Anchoring them HERE (instead of the
+   canvas row with a measured `--hud-h` offset) keeps their tops flush with
+   the HUD's top edge through any bar-height change (pause chip, speed badge). */
+.stage-frame {
+  position: relative;
+}
+
+.play-row {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+}
+
+.hud-side {
+  position: absolute;
+  /* top:0 = the stage frame's top edge = the HUD bar's top edge; bottom:0 =
+     the canvas' bottom edge. Structural alignment — no JS measurement. */
+  top: 0;
+  bottom: 0;
+  flex: 0 0 124px;
+  width: 124px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 12px 12px 14px;
+  overflow: hidden;
+  background: var(--theme-panel-bg);
+  border: 1px solid var(--theme-panel-border);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--transition),
+    visibility var(--transition);
+}
+
+.hud-side.visible {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* P2 panel is removed from layout entirely when no partner exists. */
+.hud-side[hidden] {
+  display: none;
+}
+
+/* Seams share the game-container border: drop the inner edge, round only
+   the outer bottom corner so the row reads as one frame. */
+.hud-side-left {
+  right: 100%;
+  border-right: none;
+  border-radius: 0 0 0 var(--radius);
+}
+
+.hud-side-right {
+  left: 100%;
+  border-left: none;
+  border-radius: 0 0 var(--radius) 0;
+}
+
+/* Panel header — hairline separates it from the stat rows below. */
+.hud-side-title {
+  align-self: stretch;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--theme-panel-border);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 3px;
+  color: var(--theme-accent-primary);
+  text-align: center;
+}
+
+.hud-side .hud-item {
+  align-items: center;
+  gap: 2px;
+}
+
+/* Label vs value: small muted caps over big bright numerals. */
+.hud-side .hud-label {
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 1.6px;
+  color: var(--theme-text-muted);
+}
+
+.hud-side .hud-value {
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.05;
+}
+
+/* P2 values keep the old God-gold tone (the `.is-empty` rule below wins
+   while no P2 is active). */
+.hud-side-right .hud-value {
+  color: #f0c040;
+}
+
+/* Inventory count = one item SVG icon + `×N`. */
+.hud-side-count {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.hud-side-icons {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+
+.hud-side-icon {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+  flex: none;
+}
+
+/* Player buffs (shield / boat / frenzy) sit BELOW the inventory as the last
+   block, so appearing/disappearing never shifts the stats above; a hairline
+   separates them from the inventory and a small min-height keeps the panel's
+   bottom edge from jumping on the first tick. */
+.hud-side-buffs {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 22px;
+  padding-top: 11px;
+  border-top: 1px solid var(--theme-panel-border);
+}
+
+.buff-icon-img {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+  flex: none;
+  filter: drop-shadow(0 0 3px color-mix(in srgb, currentColor 60%, transparent));
+}
+
+.buff-boat {
+  color: #3d9bf5;
+}
+
+.buff-frenzy {
+  color: var(--theme-accent-secondary);
+}
+
+/* Stage kill strip — pinned to the panel's very bottom with its label. */
+.hud-side-kills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+.hud-side-kills-label {
+  width: 100%;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  color: var(--theme-text-muted);
+  text-align: center;
+}
+
+.hud-side-kill-icon {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+
+.hud-side-kills-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 10px;
+  width: 100%;
+}
+
+.hud-kill-entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.hud-kill-entry.is-empty {
+  opacity: 0.35;
+}
+
+.hud-kill-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--theme-text-secondary);
+}
+
+/* Stage-clear duel bonus: medal flies from the playfield to the winner's
+   SCORE row — a body-level fixed element driven by WAAPI (PlayerHud). */
+.hud-duel-medal {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 16px;
+  pointer-events: none;
+  /* Near-solid plate so it never blends with the field/labels behind it. */
+  background: color-mix(in srgb, var(--theme-accent-primary) 26%, var(--theme-panel-bg));
+  border: 2px solid var(--theme-accent-primary);
+  border-radius: 12px;
+  box-shadow:
+    0 0 22px color-mix(in srgb, var(--theme-accent-primary) 55%, transparent),
+    inset 0 0 10px color-mix(in srgb, var(--theme-accent-primary) 30%, transparent);
+  will-change: transform, opacity;
+}
+
+.hud-medal-badge {
+  font-size: 28px;
+  line-height: 1;
+  color: var(--theme-accent-primary);
+  text-shadow: 0 0 10px color-mix(in srgb, var(--theme-accent-primary) 80%, transparent);
+}
+
+.hud-medal-amount {
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  color: var(--theme-text-primary);
+}
+
+/* Super inventory sits below its own hairline, same row rhythm as above. */
+.hud-side-supers {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 9px;
+  width: 100%;
+  padding-top: 11px;
+  border-top: 1px solid var(--theme-panel-border);
+}
+
+.hud-side-supers[hidden] {
+  display: none;
+}
+
+.hud-side-supers .hud-label {
+  font-size: 8px;
+  letter-spacing: 1.2px;
+}
+
+.hud-side-supers .hud-value {
+  font-size: 17px;
+}
+
+/* Inactive P2 (no co-op / dual supervise): muted placeholder values. */
+.hud-side.is-empty .hud-value,
+.hud-side.is-empty .hud-label {
+  color: var(--theme-text-muted);
 }
 
 .hud-item {
@@ -155,9 +514,38 @@ body {
   line-height: 1;
 }
 
-.hud-hi {
+/* HI is context, not the headline — smaller and quieter than the live run
+   values (score / stage / enemy count) that use .hud-bar .hud-value. */
+.hud-bar .hud-hi {
   color: var(--theme-text-secondary);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+/* Unspawned-enemy preview (ENEMY): the next three spawns in order, sized
+   like the PlayerHud item icons; any remainder beyond three shows as `+N`. */
+.hud-enemy-icons {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.hud-bar .hud-enemy {
+  align-items: center;
+}
+
+.hud-enemy-icon {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+}
+
+.hud-enemy-more {
+  font-family: var(--font-mono);
   font-size: 13px;
+  font-weight: 800;
+  color: var(--theme-text-primary);
+  margin-left: 2px;
 }
 
 /* STAGE HUD: "STAGE 01" on one line, localized name on its own line below. */
@@ -177,9 +565,7 @@ body {
   color: var(--theme-text-muted);
   line-height: 1;
   margin-top: 1px;
-  max-width: 110px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  width: max-content;
   white-space: nowrap;
 }
 
@@ -250,10 +636,31 @@ body {
   }
 }
 
-/* 督战 (supervise) badge — gold, pulsing like the replay badge but distinct. */
+/* 督战 (supervise) badge — high-visibility gold pill: pulsing dot, tinted
+   border/glow and bold tracked caps, so the spectator state (God AI is
+   fighting) reads instantly across the room. */
+.hud-bar .hud-spectate {
+  align-items: center;
+  gap: 5px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #f0c040 16%, transparent);
+  border: 1px solid #f0c040;
+  box-shadow: 0 0 10px color-mix(in srgb, #f0c040 30%, transparent);
+}
 .hud-spectate .hud-label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 2px;
   color: #f0c040;
-  text-shadow: 0 0 10px rgba(240, 192, 64, 0.6);
+  text-shadow: 0 0 8px rgba(240, 192, 64, 0.7);
+}
+.hud-spectate-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f0c040;
+  box-shadow: 0 0 6px #f0c040;
   animation: replay-pulse 1.5s ease-in-out infinite;
 }
 
@@ -267,13 +674,15 @@ body {
 
 /* Pause indicator — sits in the HUD's STAGE area (hud-center) so pausing never
    covers the battle field. Hidden unless the HUD bar has the .paused class. */
+/* Pause chip is one compact row: dot + PAUSED + Resume keychip. Take Over is
+   a separate accent button outside the pill (see .hud-takeover-btn). */
 .hud-pause {
   display: none;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  gap: 1px;
+  gap: 6px;
   margin-left: 4px;
-  padding: 3px 12px;
+  padding: 2px 10px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--theme-accent-primary) 16%, transparent);
   border: 1px solid var(--theme-accent-primary);
@@ -287,31 +696,78 @@ body {
   align-items: center;
   gap: 5px;
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
-  letter-spacing: 2px;
+  letter-spacing: 1.5px;
   color: var(--theme-accent-primary);
 }
 .hud-pause-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--theme-accent-primary);
   box-shadow: 0 0 6px var(--theme-accent-primary);
 }
-.hud-pause-hint {
-  font-size: 9px;
-  letter-spacing: 0.5px;
-  white-space: nowrap;
-  color: var(--theme-text-muted);
-}
-.hud-takeover-btn {
-  margin-top: 3px;
-  padding: 3px 10px;
+/* "P Resume" — a real clickable control whose P is drawn as a keycap, so
+   mouse users can resume and keyboard users see the shortcut. */
+.hud-resume-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px 1px 3px;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.5px;
+  white-space: nowrap;
+  color: var(--theme-text-primary);
+  background: var(--theme-button-bg);
+  border: 1px solid var(--theme-panel-border);
+  border-radius: 6px;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+.hud-resume-btn:hover {
+  background: var(--theme-button-hover);
+  border-color: var(--theme-accent-primary);
+}
+.hud-resume-btn:focus-visible {
+  outline: 2px solid var(--theme-accent-primary);
+  outline-offset: 1px;
+}
+
+/* Shared keycap look (resume button + footer shortcuts). */
+.hud-resume-btn kbd,
+.footer kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--theme-text-primary);
+  background: var(--theme-button-hover);
+  border: 1px solid var(--theme-panel-border);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+}
+/* Compact keycap inside the slimmed pause pill (footer keycaps stay as-is). */
+.hud-resume-btn kbd {
+  padding: 0 5px;
+  font-size: 9px;
+  border-bottom-width: 1px;
+}
+/* Take Over — a standalone accent button in the HUD center, placed right of
+   the pause pill (not inside it). */
+.hud-takeover-btn {
+  padding: 3px 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  white-space: nowrap;
   color: var(--theme-text-primary);
   background: color-mix(in srgb, var(--theme-accent-secondary) 30%, transparent);
   border: 1px solid var(--theme-accent-secondary);
@@ -363,13 +819,17 @@ body {
   min-width: 8px;
   text-align: center;
 }
-/* Shield → warm gold accent; Freeze → cool blue. currentColor drives the
-   border / background tint / glow so each chip is self-consistent. */
+/* Shield → warm gold accent; Freeze → cool blue; EMP → soft violet.
+   currentColor drives the border / background tint / glow so each chip is
+   self-consistent. */
 .buff-shield {
   color: var(--theme-accent-primary);
 }
 .buff-freeze {
   color: #3d9bf5;
+}
+.buff-emp {
+  color: #b07ce8;
 }
 
 @keyframes buff-pop {
@@ -413,6 +873,34 @@ body {
      focus after a stage transition / browser overlay. Hide the focus ring —
      this is a game surface, not a form control. */
   outline: none;
+}
+
+/* Live FPS readout — HTML overlay pinned to the canvas' top-right corner.
+   The canvas itself stays playfield-only (AGENTS §3); this is HUD chrome. */
+.fps-badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 4;
+  padding: 2px 7px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: #6fdc8c;
+  background: rgba(8, 10, 14, 0.62);
+  border: 1px solid rgba(111, 220, 140, 0.35);
+  border-radius: 5px;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  transition: opacity var(--transition);
+}
+
+.fps-badge.visible {
+  opacity: 1;
 }
 
 /* ================================================================
@@ -493,14 +981,24 @@ body {
 }
 
 /* Override text colours for dark overlay readability — applies only when
-   the body has class "theme-modern" (set by UIManager on theme change).
-   Modern Retro's text tokens are tuned for the cream canvas; on the
-   semi-transparent dark overlay they become unreadable. Classic and Neon
-   already have light-on-dark tokens and don't need these overrides. */
+   the body has a theme-* class (set by UIManager on theme change). These
+   themes' text tokens are tuned for a LIGHT field (cream / pale ice); on the
+   menu's dark translucent overlay they wash out, so the menu swaps in
+   light-on-dark tokens. Dusk already ships light tokens and needs nothing. */
 body.theme-modern .ui-menu {
   --theme-text-primary: #f8f4ec;
   --theme-text-secondary: #e8dcc8;
   --theme-text-muted: #e0d0b0;
+}
+
+/* Glacial: brighter cyan accent (teal-on-teal selected chips were 2:1) and a
+   stronger scrim, so both muted labels and accent text clear AA on the menu. */
+body.theme-glacial .ui-menu {
+  --theme-text-primary: #f2fbff;
+  --theme-text-secondary: #dceefb;
+  --theme-text-muted: #c2e3f2;
+  --theme-accent-primary: #8fe8ff;
+  background: rgba(8, 24, 36, 0.78);
 }
 
 .menu-panel {
@@ -521,6 +1019,11 @@ body.theme-modern .ui-menu {
 }
 
 .menu-title {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(10px, 3vw, 22px);
   font-family: var(--font-mono);
   font-size: clamp(28px, 5vw, 42px);
   font-weight: 900;
@@ -528,6 +1031,173 @@ body.theme-modern .ui-menu {
   color: var(--theme-accent-primary);
   text-shadow: 0 0 20px var(--theme-accent-primary);
   animation: title-glow 3s ease-in-out infinite;
+}
+
+/* P1/P2 tank icons flanking the title — rotated to face inward. */
+.menu-title-tank {
+  width: clamp(26px, 4.5vw, 40px);
+  height: auto;
+  filter: drop-shadow(0 0 6px var(--theme-accent-primary));
+}
+
+.menu-title-tank-p1 {
+  transform: rotate(90deg);
+}
+
+.menu-title-tank-p2 {
+  transform: rotate(-90deg);
+}
+
+/* ---- Title duel: P1/P2 trade shells, fireworks over the title ----
+   Purely decorative; driven by the `.dueling` class toggled from
+   MenuScreen (background demo idle / paused only). */
+.title-duel {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.duel-shell {
+  position: absolute;
+  top: 50%;
+  width: 9px;
+  height: 5px;
+  border-radius: 3px;
+  opacity: 0;
+  transform: translateY(-50%);
+}
+
+.duel-shell-p1 {
+  left: 8%;
+  background: var(--theme-accent-primary);
+  box-shadow: 0 0 6px var(--theme-accent-primary);
+}
+
+.duel-shell-p2 {
+  left: 84%;
+  background: var(--theme-accent-secondary);
+  box-shadow: 0 0 6px var(--theme-accent-secondary);
+}
+
+/* Firework bursts are generated per volley by MenuScreen: random count,
+   position, ring-layer count and spark fan. Each child carries its own
+   `--d` (delay), `--ang` / `--dist` (spark direction and reach). */
+.duel-burst {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+/* 2–3 expanding shock rings, staggered by `--d`. */
+.duel-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 30px;
+  height: 30px;
+  margin: -15px 0 0 -15px;
+  border: 2px solid var(--theme-accent-primary);
+  border-radius: 50%;
+  opacity: 0;
+  animation: duel-ring 0.65s ease-out var(--d, 0ms) forwards;
+}
+
+.duel-burst i {
+  position: absolute;
+  left: -3px;
+  top: -3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  opacity: 0;
+  animation: duel-spark 0.8s cubic-bezier(0.16, 0.8, 0.3, 1) var(--d, 0ms) forwards;
+}
+
+.menu-title.dueling .duel-shell-p1 {
+  animation: duel-shell-left 0.5s linear 0.1s forwards;
+}
+.menu-title.dueling .duel-shell-p2 {
+  animation: duel-shell-right 0.5s linear 0.1s forwards;
+}
+.menu-title.dueling .menu-title-tank {
+  animation: duel-tank-flash 0.5s ease-out 0.1s;
+}
+
+/* Shells fade out BEFORE the exact midpoint so no streak lingers at the
+   cancellation point; the first firework covers the meeting instant. */
+@keyframes duel-shell-left {
+  0% {
+    left: 8%;
+    opacity: 0;
+    transform: translateY(-50%) scale(0.7);
+  }
+  12% {
+    opacity: 1;
+    transform: translateY(-50%) scale(1);
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    left: calc(50% - 8px);
+    opacity: 0;
+    transform: translateY(-50%) scale(0.3);
+  }
+}
+
+@keyframes duel-shell-right {
+  0% {
+    left: 84%;
+    opacity: 0;
+    transform: translateY(-50%) scale(0.7);
+  }
+  12% {
+    opacity: 1;
+    transform: translateY(-50%) scale(1);
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    left: calc(50% + 8px);
+    opacity: 0;
+    transform: translateY(-50%) scale(0.3);
+  }
+}
+
+@keyframes duel-ring {
+  0% {
+    transform: scale(0.25);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(var(--ring-scale, 2));
+    opacity: 0;
+  }
+}
+
+@keyframes duel-spark {
+  0% {
+    transform: rotate(var(--ang)) translateY(0) scale(1);
+    opacity: 1;
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    transform: rotate(var(--ang)) translateY(calc(-1 * var(--dist))) scale(0.15);
+    opacity: 0;
+  }
+}
+
+@keyframes duel-tank-flash {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 6px var(--theme-accent-primary));
+  }
+  30% {
+    filter: brightness(1.8) drop-shadow(0 0 14px var(--theme-accent-primary));
+  }
 }
 
 @keyframes title-glow {
@@ -853,10 +1523,17 @@ body.theme-modern .ui-menu {
 .menu-controls {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 16px;
   justify-content: center;
   font-size: 10px;
   color: var(--theme-text-muted);
+}
+
+/* One hint group = key caps + label, e.g. "↑↓ 选择". */
+.menu-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .menu-controls kbd {
@@ -933,6 +1610,47 @@ body.theme-modern .ui-menu {
   color: var(--theme-text-primary);
 }
 
+/* Key-cap hint rows: shortcut hints rendered as keyboard keys that are also
+   clickable (pause resume / end-screen confirm), mouse equivalent of the key. */
+.ui-hint-keys {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ui-hint-keys .key-btn {
+  appearance: none;
+  padding: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  /* flex（而非 line-height:0）承载键帽高度——line-height 会继承进 kbd，
+     把键帽文字压成一条 4px 的扁条。 */
+  display: inline-flex;
+  align-items: center;
+}
+.ui-hint-keys .key-btn kbd {
+  transition:
+    background 0.15s,
+    transform 0.15s;
+}
+.ui-hint-keys .key-btn:hover kbd,
+.ui-hint-keys .key-btn:focus-visible kbd {
+  background: var(--theme-button-active);
+}
+.ui-hint-keys .key-btn:active kbd {
+  transform: translateY(1px);
+}
+.ui-hint-keys .key-btn:focus-visible {
+  outline: 2px solid var(--theme-accent-primary);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.key-sep {
+  color: var(--theme-text-muted);
+}
+
 .ui-stage-name {
   font-size: 13px;
   color: var(--theme-text-secondary);
@@ -943,6 +1661,12 @@ body.theme-modern .ui-menu {
   font-size: 16px;
   color: var(--theme-text-primary);
   font-family: var(--font-mono);
+}
+
+/* Optional second-player score on the victory panel. */
+.ui-score-extra {
+  font-size: 13px;
+  color: var(--theme-text-secondary);
 }
 
 .ui-score-display span {
@@ -1026,12 +1750,6 @@ body.theme-modern .ui-menu {
   }
 }
 
-.recovery-subtitle {
-  font-size: 12px;
-  color: var(--theme-text-secondary);
-  letter-spacing: 1px;
-}
-
 .recovery-options {
   display: flex;
   flex-direction: column;
@@ -1051,6 +1769,10 @@ body.theme-modern .ui-menu {
   cursor: pointer;
   transition: all var(--transition);
   opacity: 0.6;
+}
+
+.recovery-option:hover:not(.disabled) {
+  opacity: 0.9;
 }
 
 .recovery-option.selected {
@@ -1096,11 +1818,18 @@ body.theme-modern .ui-menu {
 .recovery-controls {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 16px;
   justify-content: center;
   font-size: 10px;
   color: var(--theme-text-muted);
   margin-top: 8px;
+}
+
+/* One hint group = key caps + label, e.g. "↑↓ 选择". */
+.recovery-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .recovery-controls kbd {
@@ -1285,12 +2014,16 @@ body.theme-modern .ui-menu {
    ================================================================ */
 .footer {
   width: 100%;
-  /* Span the canvas width (the wrapper is sized to the canvas). Allow the
-     hint line to wrap on very narrow screens instead of overflowing. */
+  /* Span the canvas width (the wrapper is sized to the canvas). The hint
+     groups are centred as one row and may wrap on very narrow screens. */
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 5px 8px;
   font-size: 11px;
   line-height: 1.4;
   color: var(--theme-text-muted);
-  text-align: center;
   padding: 8px;
   font-family: var(--font-sans);
   opacity: 0;
@@ -1307,7 +2040,18 @@ body.theme-modern .ui-menu {
   pointer-events: auto;
 }
 
-.footer span {
+/* One hint = key caps + label, vertically middle-aligned. */
+.footer-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.footer-sep {
+  color: var(--theme-text-muted);
+}
+
+.footer-hint > span {
   color: var(--theme-accent-primary);
   font-weight: 600;
 }
@@ -1324,12 +2068,84 @@ body.theme-modern .ui-menu {
     font-size: 13px;
   }
 
+  /* Bar values keep the hierarchy, one step down from the 18px desktop size. */
+  .hud-bar .hud-value {
+    font-size: 15px;
+  }
+
+  /* Stage name mirrors the stage number's reduced size on narrow screens. */
+  .hud-bar .hud-stage-name {
+    font-size: 15px;
+  }
+
   .hud-label {
     font-size: 8px;
   }
 
   .hud-group {
     gap: 10px;
+  }
+
+  .hud-enemy-icon {
+    width: 20px;
+    height: 20px;
+  }
+
+  .hud-side-kill-icon {
+    width: 14px;
+    height: 14px;
+  }
+
+  /* Keep both side panels usable on narrow windows instead of starving the
+     playfield: shrink the panels, not the canvas further. */
+  .hud-side {
+    flex-basis: 94px;
+    width: 94px;
+    padding: 10px 8px 12px;
+    gap: 8px;
+  }
+
+  .hud-side-title {
+    font-size: 10px;
+    letter-spacing: 2px;
+    padding-bottom: 5px;
+  }
+
+  .hud-side .hud-value {
+    font-size: 16px;
+  }
+
+  .hud-side .hud-label {
+    font-size: 8px;
+    letter-spacing: 1px;
+  }
+
+  .hud-side-buffs {
+    gap: 5px;
+    min-height: 20px;
+  }
+
+  .hud-side-icons {
+    gap: 2px;
+  }
+
+  .hud-side-icon {
+    width: 20px;
+    height: 20px;
+  }
+
+  .buff-icon-img {
+    width: 20px;
+    height: 20px;
+  }
+
+  .hud-side-supers {
+    gap: 7px;
+    padding-top: 8px;
+  }
+
+  .hud-side-supers .hud-value {
+    font-size: 14px;
   }
 
   .menu-panel {
@@ -1351,6 +2167,14 @@ body.theme-modern .ui-menu {
   }
 }
 
+/* Narrow windows: the panel is shorter than the full inventory list; keep the
+   core P1 stats and drop the super-item rows rather than overflow/clip. */
+@media (max-width: 640px) {
+  .hud-side-supers {
+    display: none;
+  }
+}
+
 @media (max-height: 600px) {
   .game-canvas {
     height: min(60vh, 400px);
@@ -1363,7 +2187,7 @@ body.theme-modern .ui-menu {
 }
 
 /* ================================================================
-   Recovery — disabled options (5-option menu, plan §11)
+   Recovery — disabled options (4-option menu, plan §11)
    ================================================================ */
 .recovery-option.disabled {
   opacity: 0.35;
@@ -1393,14 +2217,28 @@ body.theme-modern .ui-menu {
   z-index: 30; /* above pause / recovery screens */
 }
 
-/* Replay type badges (victory green / defeat red). */
-.snap-type-victory {
+/* Replay result badges — the four terminal states must read apart at a
+   glance. Each takes its theme color as text + border over a tinted fill
+   (color-mix keeps every theme legible, unlike fixed black-on-green). */
+.ui-replays .snap-type-clear {
   color: var(--theme-success);
   border-color: var(--theme-success);
+  background: color-mix(in srgb, var(--theme-success) 22%, transparent);
 }
-.snap-type-defeat {
+.ui-replays .snap-type-base {
+  color: var(--theme-accent-secondary);
+  border-color: var(--theme-accent-secondary);
+  background: color-mix(in srgb, var(--theme-accent-secondary) 24%, transparent);
+}
+.ui-replays .snap-type-died {
   color: var(--theme-danger);
   border-color: var(--theme-danger);
+  background: color-mix(in srgb, var(--theme-danger) 22%, transparent);
+}
+.ui-replays .snap-type-timeout {
+  color: var(--theme-text-muted);
+  border-color: var(--theme-text-muted);
+  background: color-mix(in srgb, var(--theme-text-muted) 20%, transparent);
 }
 
 /* Favorite toggle button in the Replay Browser. */
@@ -1521,6 +2359,41 @@ body.theme-modern .ui-menu {
   border-color: var(--theme-accent-primary);
 }
 
+/* Replay outcome tints — every terminal status reads apart at a glance
+   (CLEAR green / BASE DOWN orange / DIED red / TIMEOUT neutral gray).
+   Scoped to .ui-replays so the Snapshot Browser shares the .snap-entry
+   chrome without inheriting these colors. These outrank :hover above,
+   so the status tint survives hovering; :hover still recolors the border.
+   The inset 3px stripe marks the outcome on the card edge as well. */
+.ui-replays .snap-entry[data-type='clear'] {
+  background: color-mix(in srgb, var(--theme-success) 16%, var(--theme-button-bg));
+  box-shadow: inset 3px 0 0 var(--theme-success);
+}
+
+.ui-replays .snap-entry[data-type='base'] {
+  background: color-mix(in srgb, var(--theme-accent-secondary) 18%, var(--theme-button-bg));
+  box-shadow: inset 3px 0 0 var(--theme-accent-secondary);
+}
+
+.ui-replays .snap-entry[data-type='died'] {
+  background: color-mix(in srgb, var(--theme-danger) 16%, var(--theme-button-bg));
+  box-shadow: inset 3px 0 0 var(--theme-danger);
+}
+
+.ui-replays .snap-entry[data-type='timeout'] {
+  background: color-mix(in srgb, var(--theme-text-muted) 18%, var(--theme-button-bg));
+  box-shadow: inset 3px 0 0 var(--theme-text-muted);
+}
+
+/* Bulk-selection highlight (checkbox ticked) — later in source order than
+   the outcome tints at equal specificity, so a selected card always shows
+   the accent fill regardless of its terminal status. */
+.ui-replays .snap-entry.snap-selected {
+  background: color-mix(in srgb, var(--theme-accent-primary) 24%, var(--theme-button-bg));
+  border-color: var(--theme-accent-primary);
+  box-shadow: 0 0 0 1px var(--theme-accent-primary);
+}
+
 /* Thumbnail — stored 256×256 square preview (matches the 416×416 playfield
    aspect ratio, never stretched). Shown inline; no separate hover preview. */
 .snap-thumb {
@@ -1590,6 +2463,40 @@ body.theme-modern .ui-menu {
   background: var(--theme-accent-primary);
   border-color: var(--theme-accent-primary);
   font-weight: 800;
+}
+
+/* Stage dropdown (Replay Browser) — same chrome as the filter tabs, but a
+   native select so an arbitrary number of stages stays one compact
+   control. Options follow the theme panel colors so the popup is legible
+   in both dark and light themes. */
+.snap-stage-filter {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: var(--theme-text-secondary);
+  padding: 5px 8px;
+  background: var(--theme-button-bg);
+  border: 1px solid var(--theme-panel-border);
+  border-radius: 6px;
+  cursor: pointer;
+  max-width: 190px;
+  transition: all var(--transition);
+}
+
+.snap-stage-filter:hover {
+  color: var(--theme-text-primary);
+  border-color: var(--theme-accent-primary);
+}
+
+.snap-stage-filter:focus {
+  outline: none;
+  border-color: var(--theme-accent-primary);
+}
+
+.snap-stage-filter option {
+  color: var(--theme-text-primary);
+  background: var(--theme-panel-bg);
 }
 
 .snap-info {
@@ -1683,6 +2590,25 @@ body.theme-modern .ui-menu {
 .snap-delete-arm {
   color: var(--theme-danger);
   border-color: var(--theme-danger);
+}
+
+/* Multi-select checkbox (Replay Browser) — overlaid on the thumbnail so
+   the bulk bar can delete a whole set of recordings. */
+.snap-check {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--theme-accent-primary);
+}
+
+.snap-delete-selected:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 /* ================================================================
@@ -1804,8 +2730,10 @@ body.theme-modern .ui-menu {
   background: var(--theme-button-bg);
 }
 
+/* Selected = solid theme accent with dark ink (contrast-safe for every
+   theme accent, and shared by toggles and dropdown options). */
 .cc-btn.selected {
-  color: var(--theme-text-primary);
+  color: #0a0c10;
   background: var(--theme-accent-primary);
   border-color: var(--theme-accent-primary);
 }
@@ -1829,6 +2757,103 @@ body.theme-modern .ui-menu {
 .cc-btn-arrow {
   color: var(--theme-text-muted);
   font-size: 13px;
+}
+
+/* DISPLAY → 下拉选择器（主题 / 画质共用同一套控件与选中风格） */
+.cc-select {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Label text takes the remaining width and truncates instead of wrapping,
+   so long values like "Theme: Modern Retro" never break the button row. */
+.cc-select-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.cc-select-value {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cc-select-caret {
+  margin-left: auto;
+  color: var(--theme-text-muted);
+  font-size: 10px;
+}
+
+.cc-select-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  background: var(--theme-panel-bg);
+  border: 1px solid var(--theme-accent-primary);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px var(--theme-panel-shadow);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.cc-select-dropdown[hidden] {
+  display: none;
+}
+
+.cc-select-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--theme-text-secondary);
+  background: var(--theme-button-bg);
+  border: 1px solid var(--theme-panel-border);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+
+.cc-select-option:hover {
+  color: var(--theme-text-primary);
+  background: var(--theme-button-hover);
+  border-color: var(--theme-accent-primary);
+}
+
+/* Selected state is one shared language with the toggle buttons:
+   solid accent fill + dark ink (contrast-safe for every theme accent). */
+.cc-select-option.selected {
+  color: #0a0c10;
+  background: var(--theme-accent-primary);
+  border-color: var(--theme-accent-primary);
+}
+
+.cc-select-option.selected .cc-select-option-name {
+  color: inherit;
+}
+
+.cc-select-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  flex: 0 0 auto;
 }
 
 /* Folder-open icon for the Open Local Replay button (replaces the › arrow). */
@@ -1874,82 +2899,6 @@ body.theme-modern .ui-menu {
   line-height: 1.5;
   color: var(--theme-text-muted);
   padding: 2px 2px 0;
-}
-
-/* GAMEPLAY — Theme switcher button + dropdown (Alt+T) */
-.cc-theme-wrap {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.cc-theme-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.cc-theme-dropdown {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  z-index: 30;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 6px;
-  background: var(--theme-panel-bg);
-  border: 1px solid var(--theme-accent-primary);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px var(--theme-panel-shadow);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-}
-
-.cc-theme-dropdown[hidden] {
-  display: none;
-}
-
-.cc-theme-option {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  font-family: var(--font-sans);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--theme-text-secondary);
-  background: var(--theme-button-bg);
-  border: 1px solid var(--theme-panel-border);
-  border-radius: 6px;
-  cursor: pointer;
-  transition: all var(--transition);
-}
-
-.cc-theme-option:hover {
-  color: var(--theme-text-primary);
-  background: var(--theme-button-hover);
-  border-color: var(--theme-accent-primary);
-}
-
-.cc-theme-option.selected {
-  color: var(--theme-text-primary);
-  background: var(--theme-accent-primary);
-  border-color: var(--theme-accent-primary);
-}
-
-.cc-theme-option.selected .cc-theme-name {
-  color: #0a0c10;
-}
-
-.cc-theme-swatch {
-  width: 12px;
-  height: 12px;
-  border-radius: 3px;
-  border: 1px solid rgba(0, 0, 0, 0.25);
-  flex: 0 0 auto;
 }
 
 /* Hide the sidebar on narrow screens — the playfield comes first */
@@ -2178,7 +3127,7 @@ body.theme-modern .ui-menu {
   color: #fff;
 }
 
-/* Compact the 5-option recovery menu so it fits the playfield */
+/* Compact the 4-option recovery menu so it fits the playfield */
 .recovery-options .recovery-option {
   padding: 8px 14px;
 }

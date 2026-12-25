@@ -2,9 +2,13 @@ import type { InputLike } from '../game/Input'
 import type { Simulation } from '../game/Simulation'
 import type { World } from '../game/World'
 import { TICK_MS } from '../constants'
-import { restoreWorld } from '../snapshot/WorldSerializer'
+import { restoreWorld, cloneWorld } from '../snapshot/WorldSerializer'
+import type { WorldSnapshot } from '../snapshot/types'
 import type { Replay } from './types'
 import { ReplayInput } from './ReplayInput'
+import type { PlaybackSpeed } from './playbackSpeed'
+
+export type { PlaybackSpeed } from './playbackSpeed'
 
 // ================================================================
 // PlaybackController — replay playback lifecycle
@@ -17,7 +21,6 @@ import { ReplayInput } from './ReplayInput'
 // ================================================================
 
 /** Speed multiplier options. */
-export type PlaybackSpeed = 1 | 1.5 | 2 | 4
 
 /**
  * Max sim ticks per render frame. Must cover the fastest speed at 60 FPS
@@ -28,6 +31,15 @@ const MAX_STEPS_PER_FRAME = 8
 
 /** Capture a keyframe every N simulation ticks. */
 const KEYFRAME_INTERVAL = 60 // 1 second at 60fps
+
+/**
+ * Record a world snapshot every N ticks while playback runs. Backward
+ * frame-stepping restores the nearest snapshot at or before the target and
+ * fast-forwards from there, so rewind stays O(2s) instead of replaying the
+ * entire recording from frame 0. Bounded to keep memory flat on long runs.
+ */
+const CHECKPOINT_INTERVAL = 120 // 2 seconds at 60fps
+const MAX_CHECKPOINTS = 1200 // ~40 minutes at 60fps
 
 export type PlaybackPhase = 'playing' | 'paused' | 'ended'
 
@@ -42,6 +54,9 @@ export class PlaybackController {
   /** Pre-computed thumbnail keyframes: frame → ImageData. */
   private _keyframes: Map<number, ImageData> = new Map()
   private _keyframeInterval = KEYFRAME_INTERVAL
+
+  /** Recent canonical world snapshots (frame → state) for cheap rewind. */
+  private _checkpoints: Array<{ frame: number; snap: WorldSnapshot }> = []
 
   constructor(replay: Replay) {
     this._replay = replay
@@ -65,6 +80,8 @@ export class PlaybackController {
     world.state = 'playing'
     this.phase = 'playing'
     this.accumulator = 0
+    // Frame-0 rewind anchor: everything is reachable from the first snapshot.
+    this._checkpoints = [{ frame: 0, snap: cloneWorld(world) }]
   }
 
   /**
@@ -201,6 +218,7 @@ export class PlaybackController {
       this.input.advance() // one frame per tick
       this.accumulator -= TICK_MS
       steps++
+      this._recordCheckpoint(this.simulation.world)
     }
     // Anti-spiral clamp: dt is capped at 100 ms upstream, but ×4 speed can
     // deposit up to 400 ms per frame while the step cap only drains
@@ -222,37 +240,98 @@ export class PlaybackController {
   }
 
   /**
+   * Record a rewind checkpoint when the cursor sits on an interval boundary.
+   * Snapshots are taken only along the canonical replay timeline (update and
+   * the catch-up loops below), so any of them restores to the exact frame it
+   * was captured at.
+   */
+  private _recordCheckpoint(world: World): void {
+    const frame = this.input?.frame ?? 0
+    if (frame % CHECKPOINT_INTERVAL !== 0) return
+    this._checkpoints.push({ frame, snap: cloneWorld(world) })
+    // Bound memory: drop the oldest checkpoints first. Frame-0 is re-pushed
+    // by start(), so there is always at least one restore anchor.
+    if (this._checkpoints.length > MAX_CHECKPOINTS) this._checkpoints.shift()
+  }
+
+  /** Nearest checkpoint at or before `frame`, or null when none qualifies. */
+  private _checkpointAtOrBefore(frame: number): { frame: number; snap: WorldSnapshot } | null {
+    for (let i = this._checkpoints.length - 1; i >= 0; i--) {
+      const cp = this._checkpoints[i]
+      if (cp.frame <= frame) return cp
+    }
+    return null
+  }
+
+  /**
+   * Restore the world to an exact frame index. Uses the nearest checkpoint at
+   * or before the target and fast-forwards from there (one advance() + event
+   * drain per tick, same contract as update/seekTo).
+   */
+  private _restoreToFrame(world: World, simulation: Simulation, targetFrame: number): void {
+    const cp = this._checkpointAtOrBefore(targetFrame)
+    restoreWorld(world, cp ? cp.snap : this._replay.initialSnapshot)
+    this.input = new ReplayInput(this._replay.frames)
+    this.input.seekTo(cp ? cp.frame : 0)
+    simulation.input = this.input
+    // Lie-Back-Win-Mode: wire replay input2 for coop replays.
+    simulation.input2 = this.input.input2 ?? null
+    for (let i = cp ? cp.frame : 0; i < targetFrame; i++) {
+      simulation.tick()
+      this.input.advance()
+      // DECISIONS #78: drain events every catch-up tick (no audio burst).
+      world.consumeEvents()
+      this._recordCheckpoint(world)
+    }
+  }
+
+  /**
    * Seek to a specific progress (0..1). Restores the world from the initial
    * snapshot, then fast-forwards to the target frame. Pauses after seek.
    */
   seekTo(world: World, simulation: Simulation, progress: number): void {
     if (!this.input) return
     const targetFrame = Math.floor(progress * this.input.totalFrames)
-    // Restore world from initial snapshot
-    restoreWorld(world, this._replay.initialSnapshot)
-    // Re-create ReplayInput from frames and replay up to the target frame.
-    this.input = new ReplayInput(this._replay.frames)
-    simulation.input = this.input
-    // Lie-Back-Win-Mode: wire replay input2 for coop replays.
-    simulation.input2 = this.input.input2 ?? null
-    // Fast-forward: replay frames 0..targetFrame-1 so the world lands exactly
-    // at the target frame, then resume. advance() MUST be called once per tick
-    // (mirroring update()); without it every tick re-consumes the same frame and
-    // the timeline desyncs — the "drag the seek bar → replay breaks" bug.
-    for (let i = 0; i < targetFrame; i++) {
-      simulation.tick()
-      this.input.advance()
-      // DECISIONS #78: the catch-up loop MUST drain (and discard) world events
-      // every tick. Otherwise the sound effects generated across all
-      // `targetFrame` ticks pile up in world.events and detonate at once when
-      // the next render frame runs world.consumeEvents() -> a harsh burst of the
-      // whole stage's audio on "drag the seek bar". (The render loop normally
-      // drains one frame's worth per frame; during fast-forward nobody does, so
-      // we drain here instead and stay silent.)
-      world.consumeEvents()
-    }
+    this._restoreToFrame(world, simulation, targetFrame)
     // Pause after seek
     this.phase = 'paused'
+    this.accumulator = 0
+  }
+
+  /**
+   * Step the paused playback cursor by `ticks` (negative = backwards).
+   * Used by the replay transport's ← / → frame-stepping.
+   *
+   * Forward steps advance in place; backward steps restore the initial
+   * snapshot and fast-forward to the target frame — the same contract as
+   * seekTo(), including one `advance()` per tick and a per-tick event drain
+   * so no audio backlog accumulates. Ends paused (or `ended` when the last
+   * frame is reached, matching update()).
+   */
+  stepTicks(world: World, simulation: Simulation, ticks: number): void {
+    if (!this.input || this.phase !== 'paused' || ticks === 0) return
+    const totalFrames = this.input.totalFrames
+    // Use the exact cursor, not `progress * total` — the latter can land a
+    // hair below an integer (cursor/total is not exact in floating point),
+    // which would make a ±15 step silently become ±14.
+    const currentFrame = this.input.frame
+    const targetFrame = Math.max(0, Math.min(totalFrames, currentFrame + ticks))
+    if (targetFrame === currentFrame) return
+
+    if (targetFrame > currentFrame) {
+      for (let i = currentFrame; i < targetFrame; i++) {
+        simulation.tick()
+        this.input.advance()
+        world.consumeEvents()
+        this._recordCheckpoint(world)
+      }
+      if (this.input.isFinished) {
+        this.phase = 'ended'
+      }
+    } else {
+      // Rewind: restore the nearest checkpoint and fast-forward to the target.
+      this._restoreToFrame(world, simulation, targetFrame)
+    }
     this.accumulator = 0
   }
 
@@ -262,10 +341,10 @@ export class PlaybackController {
    *
    * The caller passes BOTH live inputs because only it knows the current
    * wiring: in Lie-Back-Win-Mode the human input is decorated by AutoFireInput
-   * and player 2 is driven by GodAIInput. Defaulting `realInput2` to null and
+   * and player 2 is driven by RuleAIInput. Defaulting `realInput2` to null and
    * telling the caller to "re-wire if coop is active" was a trap — no caller
    * ever did, so exiting a replay mid-coop silently dropped both the auto-fire
-   * decoration and the God AI (DECISIONS #76).
+   * decoration and the AI partner (DECISIONS #76).
    *
    * @param realInput  The live player-1 input, already decorated if applicable.
    * @param realInput2 The live player-2 input, or null when coop is off.
@@ -300,6 +379,11 @@ export class PlaybackController {
   /** Progress through the replay (0..1). */
   get progress(): number {
     return this.input?.progress ?? 1
+  }
+
+  /** Exact playback cursor (tick index) for frame-accurate UI readouts. */
+  get frame(): number {
+    return this.input?.frame ?? 0
   }
 
   /** Whether all frames have been consumed. */

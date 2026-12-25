@@ -17,7 +17,8 @@ import { resolveProfile, profileToStats } from '../config/combat'
 import { hasStarPerk } from '../config/rules'
 import { rollSpeedJitter } from '../config/speed'
 import { INTELLIGENCE_LEVELS, STRATEGIC_INTERVAL_MS, COMMANDER_INTERVAL_MS } from '../ai/config'
-import { genId, type World } from './World'
+import { genId } from './ids'
+import type { World } from './World'
 
 /**
  * Build a tank entity.

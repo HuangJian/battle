@@ -1,6 +1,12 @@
-import type { ThemeColors } from '../../types'
+import type { ThemeColors, TankKind } from '../../types'
 import type { Direction } from '../../constants'
+import { BULLET_VISUAL_SCALE } from '../../constants'
 import { TANK_KEY_MAP, ITEM_KEY_MAP } from './SpriteKeyMaps'
+
+// Re-exported so existing consumers (`SpriteArtist` index → slices) keep their
+// import path; the value lives in the leaf constants module to avoid the
+// renderer module cycle.
+export { BULLET_VISUAL_SCALE }
 import type { SpriteLibrary } from './SpriteLibrary'
 import type { SpriteCache } from './SpriteCache'
 import { TerrainSpriteSlice } from './SpriteArtistTerrain'
@@ -89,6 +95,57 @@ export function paintPowerUpGlow(
   ctx.arc(cx, cy, glowR, 0, Math.PI * 2)
   ctx.fill()
   ctx.fillStyle = prevFill
+}
+
+/**
+ * Paint the theme-coloured bullet at (cx, cy) with visual diameter `size`.
+ *
+ * Single source for BOTH consumers — SpriteCache.rebuildBullet bakes this into
+ * one bitmap per theme, and EffectSpriteSlice.drawBullet's no-cache fallback
+ * calls it directly — so cached and uncached frames stay pixel-identical.
+ * Outside → in: glow halo (`bulletGlow`), dark rim for contrast on bright
+ * fields, theme body (`bullet`), white-hot core — every layer a clean
+ * concentric circle.
+ */
+export function paintBullet(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  theme: ThemeColors,
+): void {
+  const r = size / 2
+  ctx.save()
+  // Soft halo in the theme glow colour.
+  ctx.fillStyle = theme.bulletGlow
+  ctx.globalAlpha = 0.22
+  ctx.beginPath()
+  ctx.arc(cx, cy, r, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.globalAlpha = 0.4
+  ctx.beginPath()
+  ctx.arc(cx, cy, r * 0.7, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.globalAlpha = 1
+  // Dark rim keeps the shell readable when the body sits on a bright field.
+  // Rim/body radii differ enough (~0.1r) that the ring stays a complete
+  // circle even after downscaling to display resolution.
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.4)'
+  ctx.beginPath()
+  ctx.arc(cx, cy, r * 0.6, 0, Math.PI * 2)
+  ctx.fill()
+  // Theme body.
+  ctx.fillStyle = theme.bullet
+  ctx.beginPath()
+  ctx.arc(cx, cy, r * 0.5, 0, Math.PI * 2)
+  ctx.fill()
+  // White-hot core: one clean concentric circle. No offset specular — at this
+  // size two overlapping circles read as a deformed blob ("不是完整的圆").
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.95)'
+  ctx.beginPath()
+  ctx.arc(cx, cy, r * 0.26, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.restore()
 }
 
 /**
@@ -388,10 +445,10 @@ export class SpriteArtistCore {
   spriteCache: SpriteCache | null = null
   /**
    * When true, skip all SVG sprite rendering and fall through to the
-   * theme-aware procedural drawing path. Set per-theme: Classic and Neon
-   * themes have different palette priorities than the SVGs (which are
-   * tuned for Modern Retro), so their tanks/terrain must use the procedural
-   * fallback that reads from `this.theme`.
+   * theme-aware procedural drawing path. Set per-theme: any non-modern key
+   * has different palette priorities than the SVGs (which are tuned for
+   * Modern Retro), so its tanks/terrain use the procedural fallback that
+   * reads from `this.theme`.
    */
   skipSvg = false
 
@@ -589,8 +646,8 @@ export class SpriteArtistCore {
     this.tankSpriteSlice.drawInsignia(x, y, size, level, isCommander)
   }
   // ---- Effects (bodies: spriteEffectSlice) ----
-  drawBullet(x: number, y: number, size: number, dir: Direction): void {
-    this.spriteEffectSlice.drawBullet(x, y, size, dir)
+  drawBullet(x: number, y: number, size: number, dir: Direction, ownerKind?: TankKind): void {
+    this.spriteEffectSlice.drawBullet(x, y, size, dir, ownerKind)
   }
   drawMine(x: number, y: number, size: number, armed: boolean, frame: number): void {
     this.spriteEffectSlice.drawMine(x, y, size, armed, frame)

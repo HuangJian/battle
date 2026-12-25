@@ -56,7 +56,10 @@ export async function postAction(
     if (Array.isArray(data.detail) && data.detail.length > 0) {
       message += `\n${(data.detail as string[]).join('\n')}`
     }
-    if (r.status === 409 && (!data.message || String(data.message).includes('动作进行中'))) {
+    if (
+      r.status === 409 &&
+      (!data.message || String(data.message as string).includes('动作进行中'))
+    ) {
       message = '该组件正在执行另一动作（启动/停止/冒烟/重启），请稍候再试'
     }
     return {

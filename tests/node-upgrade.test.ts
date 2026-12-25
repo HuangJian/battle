@@ -6,7 +6,7 @@
  * 因此这里的断言聚焦「发给 Python 的 spec 长什么样」与「memo 往返」。
  */
 import { describe, expect, it } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import path from 'path'
 import {
@@ -282,14 +282,19 @@ describe('真子进程（dry-run：不发 POST，只验证链路与探测可达�
   it.skipIf(!hasVenv)(
     '经 nn-py-safe.sh 调 tools/dist_upgrade_cli.py 扫描模式：不存在的节点 → unreachable/stale',
     () => {
-      const dir = mkdtempSync(path.join(tmpdir(), 'upg-cfg-'))
+      // 配置放仓库内 tmp/ 并传**相对路径**：WSL 下 venv 是 Windows Python，读不到 /tmp
+      // （会映射到当前盘根）；子进程 cwd = repoRoot，相对路径两端都可达。
+      const tmpRoot = path.join(REPO, 'tmp')
+      mkdirSync(tmpRoot, { recursive: true })
+      const dir = mkdtempSync(path.join(tmpRoot, 'upg-cfg-'))
       try {
-        const cfgPath = path.join(dir, 'rl-config.json')
+        const cfgAbs = path.join(dir, 'rl-config.json')
         writeFileSync(
-          cfgPath,
+          cfgAbs,
           JSON.stringify({ nodes: [{ id: 'fake-remote', url: 'http://127.0.0.1:1' }] }),
           'utf-8',
         )
+        const cfgPath = path.relative(REPO, cfgAbs)
         const r = requestNodeUpgrades(
           { repoRoot: REPO, expectedHash: EXP, branch: 'goal-nn', cfgPath, dryRun: true },
           { noMemo: true, env: {} },

@@ -205,7 +205,7 @@ async function main(): Promise<void> {
       ` = ${tasks.length} runs (${pool.size} workers, maxTicks=${maxTicks})` +
       (Object.keys(paramOverrides).length
         ? `, --set ${Object.entries(paramOverrides)
-            .map(([k, v]) => `${k}=${v}`)
+            .map(([k, v]) => `${k}=${v as string}`)
             .join(',')}`
         : '') +
       (fromJson ? `, kinds=${kinds.join(',')}${selfkillOnly ? ', selfkill' : ''}` : '') +

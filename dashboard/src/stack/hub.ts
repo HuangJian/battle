@@ -616,8 +616,8 @@ export async function stepCloudflared(cfg: RlConfig, noTunnel = false): Promise<
     )
     throw new Error('cloudflared edge 未注册')
   }
-  const pingOk = await httpOk(`${url}/ping`, cfg.rl.remote_token, 8000)
-  if (pingOk) ok(`cloudflared tunnel 已就绪: ${url}`)
+  const pingOk = await httpOk(`${url as string}/ping`, cfg.rl.remote_token, 8000)
+  if (pingOk) ok(`cloudflared tunnel 已就绪: ${url as string}`)
   else
     warn(
       '隧道 edge 在线，但 hub 出网探测未通过（hub→CF 劣化）——Kaggle 入站路径不受影响，继续（预演阶段实测连通性）',
@@ -643,8 +643,10 @@ export async function stepNodesCheck(cfg: RlConfig): Promise<void> {
         })
         if (resp.status === 200) {
           const body = (await resp.json()) as Record<string, unknown>
-          const ch = String(body.codeHash ?? '').slice(0, 12)
-          ok(`${node.id} 在线: codeHash=${ch}... cpus=${body.cpus} agent=${body.agentVersion}`)
+          const ch = String((body.codeHash ?? '') as string).slice(0, 12)
+          ok(
+            `${node.id} 在线: codeHash=${ch}... cpus=${body.cpus as string} agent=${body.agentVersion as unknown as string}`,
+          )
           return true
         } else if (resp.status === 401) {
           warn(`${node.id} 返回 401（authKey 可能不匹配）`)
@@ -713,7 +715,7 @@ export async function stepSmokeTest(
   } catch (e) {
     if (e instanceof Error && e.message === 'code.zip 不可下载') throw e
     fail('code.zip 下载失败——Kaggle 初始化会失败')
-    throw new Error('code.zip 下载失败')
+    throw new Error('code.zip 下载失败', { cause: e })
   }
 }
 

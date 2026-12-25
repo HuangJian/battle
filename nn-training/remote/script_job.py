@@ -40,6 +40,7 @@ import ast
 import base64
 import hashlib
 import io
+import json
 import os
 import signal
 import subprocess
@@ -59,6 +60,7 @@ from common.protocol import (
     SCRIPT_ARTIFACT_ZIP_MAX,
     validate_result,
 )
+from remote.artifacts import resolve_backup_root
 
 #: 产物收集的预检：允许的扩展名（小报告/日志/小图；权重等走网络盘手工下载）。
 ARTIFACT_EXTS: frozenset[str] = frozenset(
@@ -357,6 +359,85 @@ def _pack_artifact_zip(run_root: Path, arts: Sequence[tuple[str, str, int]], jid
     return base64.b64encode(zip_bytes).decode("ascii")
 
 
+def _start_log_push(
+    spec: ScriptJobSpec, log_path: Path, push_fn: Callable[[str], bool] | None
+) -> tuple[threading.Event, threading.Thread | None]:
+    """运行中日志尾回传线程（2026-12-07 口径：强制回传，不依赖 --follow）。
+
+    后台每 `log_push_sec` 读 log.txt 尾（200 行）推给 hub；失败静默、下一拍再传。
+    返回 (stop_event, thread)，调用方在进程结束后 set + join，并**最后再推一次**。
+    """
+    stop = threading.Event()
+    if push_fn is None:
+        return stop, None
+
+    def _push_loop() -> None:
+        while not stop.wait(max(0.2, float(spec.log_push_sec))):
+            try:
+                tail_now, _n, _t = _read_tail(log_path, LOG_TAIL_LINES)
+            except OSError:
+                continue
+            if tail_now:
+                try:
+                    push_fn(tail_now)
+                except _BEAT_ERRORS:
+                    pass
+
+    thread = threading.Thread(target=_push_loop, daemon=True, name="script-log-push")
+    thread.start()
+    return stop, thread
+
+
+@dataclass(frozen=True, slots=True)
+class ChildRun:
+    """跑一次子进程要的全部输入（>7 参红线：收成一个对象）。"""
+
+    cmd: Sequence[str]
+    code_dir: Path
+    env: dict
+    log_path: Path
+    started: float
+    timeout_sec: int
+    jid: str
+    spec: ScriptJobSpec
+    beat: Callable[[float], float]
+
+
+def _run_child(run: ChildRun) -> tuple[int, bool]:
+    """跑子进程直到退出/超时，返回 (exit_code, timed_out)。
+
+    每 0.5s 轮询一次；到期先续租（TTL 从 claim 起算，没有宽限期），超时则杀进程树。
+    日志**二进制**落盘（不涉 locale 假设，回传时再按 utf-8 读尾）。
+    """
+    with run.log_path.open("wb") as log_fh:
+        proc = subprocess.Popen(
+            run.cmd,
+            cwd=str(run.code_dir),
+            env=run.env,
+            stdout=log_fh,
+            stderr=subprocess.STDOUT,
+            start_new_session=(os.name != "nt"),
+            **POPEN_NO_WINDOW,
+        )
+        next_beat = 0.0  # ★第一次循环就续租
+        deadline = run.started + run.timeout_sec
+        while True:
+            rc = proc.poll()
+            if rc is not None:
+                return int(rc), False
+            now = time.time()
+            if now >= next_beat:
+                next_beat = run.beat(now)
+            if now >= deadline:
+                _say(run.spec, f"job {run.jid}: 超过 timeout_sec={run.timeout_sec}s——杀进程树")
+                _kill_tree(proc.pid)
+                try:
+                    return int(proc.wait(timeout=30)), True
+                except subprocess.TimeoutExpired:
+                    return -9, True
+            time.sleep(0.5)
+
+
 def run_script_job(spec: ScriptJobSpec) -> dict:
     """跑完一件 script 活，返回 hub 侧需要的 result dict（未 POST）。"""
     manifest = spec.manifest
@@ -408,57 +489,23 @@ def run_script_job(spec: ScriptJobSpec) -> dict:
     # 运行中日志尾回传（2026-12-07 用户口径：强制回传，不依赖 --follow）：
     # 后台线程每 `log_push_sec` 读 log.txt 尾（200 行）经注入端口推给 hub；失败静默，
     # 下一拍再传。进程结束后停线程并**最后再推一次**（含退出前的输出）。
-    push_stop = threading.Event()
-    push_thread: threading.Thread | None = None
     push_fn = spec.log_push
-    if push_fn is not None:
-
-        def _push_loop() -> None:
-            while not push_stop.wait(max(0.2, float(spec.log_push_sec))):
-                try:
-                    tail_now, _n, _t = _read_tail(log_path, LOG_TAIL_LINES)
-                except OSError:
-                    continue
-                if tail_now:
-                    try:
-                        push_fn(tail_now)
-                    except _BEAT_ERRORS:
-                        pass
-
-        push_thread = threading.Thread(target=_push_loop, daemon=True, name="script-log-push")
-        push_thread.start()
+    push_stop, push_thread = _start_log_push(spec, log_path, push_fn)
 
     # 日志以**二进制**落盘（不涉 locale/编码假设，回传时再按 utf-8 读尾）。
-    with log_path.open("wb") as log_fh:
-        proc = subprocess.Popen(
-            cmd,
-            cwd=str(code_dir),
+    exit_code, timeout = _run_child(
+        ChildRun(
+            cmd=cmd,
+            code_dir=code_dir,
             env=env,
-            stdout=log_fh,
-            stderr=subprocess.STDOUT,
-            start_new_session=(os.name != "nt"),
-            **POPEN_NO_WINDOW,
+            log_path=log_path,
+            started=started,
+            timeout_sec=timeout_sec,
+            jid=jid,
+            spec=spec,
+            beat=_beat,
         )
-        next_beat = 0.0  # ★第一次循环就续租：hub 的 TTL 从 claim 那一刻开始跑，没有宽限期
-        deadline = started + timeout_sec
-        while True:
-            rc = proc.poll()
-            if rc is not None:
-                exit_code = int(rc)
-                break
-            now = time.time()
-            if now >= next_beat:
-                next_beat = _beat(now)
-            if now >= deadline:
-                _say(spec, f"job {jid}: 超过 timeout_sec={timeout_sec}s——杀进程树")
-                _kill_tree(proc.pid)
-                try:
-                    exit_code = int(proc.wait(timeout=30))
-                except subprocess.TimeoutExpired:
-                    exit_code = -9
-                timeout = True
-                break
-            time.sleep(0.5)
+    )
     push_stop.set()
     if push_thread is not None:
         push_thread.join(timeout=2)
@@ -476,7 +523,7 @@ def run_script_job(spec: ScriptJobSpec) -> dict:
     )
 
     # ---- 产物收集（两段门：扩展名/单文件 ≤2MB → 压缩后 zip ≤8MB） ----
-    arts = _collect_artifacts(run_root, list(manifest.get("artifacts") or []), spec)
+    patterns, arts, backed = finalize_artifacts(run_root, manifest, jid, spec)
 
     result = {
         "kind": KIND_SCRIPT,
@@ -497,6 +544,8 @@ def run_script_job(spec: ScriptJobSpec) -> dict:
         "inputs_cache_hit": inputs_cache_hit,
         "beats": beats,
         "beat_fails": beat_fails,
+        # 备份落点（相对持久盘根）；空 = 这台机器没有可用持久盘或备份失败（不影响结算）。
+        "backup_dir": backed,
     }
     result["artifacts_zip_b64"] = _pack_artifact_zip(run_root, arts, jid)
 
@@ -508,9 +557,122 @@ def run_script_job(spec: ScriptJobSpec) -> dict:
     return result
 
 
-def _collect_artifacts(run_root: Path, patterns: Sequence[str], spec: ScriptJobSpec) -> list[tuple[str, str, int]]:
-    """按 glob 收集产物：扩展名白名单 + 单文件 ≤2MB 预检；命中即索引（相对 run_root）。"""
+def finalize_artifacts(
+    run_root: Path,
+    manifest: dict,
+    jid: str,
+    spec: ScriptJobSpec,
+) -> tuple[list[str], list[tuple[str, str, int]], str]:
+    """产物三段：收集 → 闸（全空即协议错误）→ 持久盘备份。返回 (patterns, arts, backup_dir)。"""
+    patterns = [str(x) for x in (manifest.get("artifacts") or []) if str(x or "").strip()]
+    arts, missing = collect_artifacts(run_root, patterns, spec)
+    # 2026-12-08 事故：清单写裸文件名 `report.json`，脚本实际写到 `tmp/<run>/report.json`
+    # ⇒ glob 一个都没命中，job 却以 exit=0「成功」结算。从此全空 = 协议错误（响亮失败）。
+    require_artifacts(jid, patterns, arts, run_root, manifest)
+    for pat in missing:
+        _say(spec, f"job {jid}: 产物模式 {pat} 没命中（其余已收集 {len(arts)} 个，不致命）")
+    return patterns, arts, backup_artifacts(run_root, arts, jid, spec)
+
+
+def require_artifacts(
+    jid: str,
+    patterns: Sequence[str],
+    arts: Sequence[tuple[str, str, int]],
+    run_root: Path,
+    manifest: dict,
+) -> None:
+    """声明了产物却一个都没收到 ⇒ 协议错误（2026-12-08 事故的闸）。
+
+    事故形态：清单写 `report.json`，脚本写 `tmp/<run>/report.json`，glob 空手却以 exit=0
+    结算，6 个训练结果只回传了日志尾巴。这里把它变成响亮失败，让重发立刻可见。
+    """
+    if patterns and not arts:
+        raise ProtocolError(
+            f"job {jid}: 声明了 {len(patterns)} 个产物但**一个都没命中**：{list(patterns)}。"
+            f"产物路径必须相对 run_root（= {run_root}）；脚本把文件写进 --out 子目录时，"
+            f"清单也要带那个子目录（例：tmp/p3-low-x/report.json，而不是 report.json）。"
+            + _out_hint(manifest)
+        )
+
+
+def _out_hint(manifest: dict) -> str:
+    """从 argv 里猜 `--out`，给报错加一条「你其实是写到这里」的提示。"""
+    argv = [str(a) for a in (manifest.get("argv") or [])]
+    if "--out" in argv:
+        i = argv.index("--out")
+        if i + 1 < len(argv):
+            return f" 本次 --out={argv[i + 1]}，清单里应写成 {argv[i + 1]}/<文件名>。"
+    return ""
+
+
+def backup_root_for(spec: ScriptJobSpec) -> Path | None:
+    """解析持久盘根；落在工作目录同一棵树下（= 没备份价值）时返回 None。"""
+    root = resolve_backup_root(None, run_id=spec.jid, work_dir=spec.job_dir.parent)
+    if not root:
+        return None
+    try:
+        r = Path(root).expanduser().resolve()
+        wd = Path(spec.job_dir.parent).expanduser().resolve()
+    except OSError:
+        return None
+    if r == wd or str(r).startswith(str(wd) + os.sep):
+        return None  # 同盘 = 假备份
+    return r
+
+
+def backup_artifacts(
+    run_root: Path,
+    arts: Sequence[tuple[str, str, int]],
+    jid: str,
+    spec: ScriptJobSpec,
+) -> str:
+    """把产物复制到持久盘（Colab Drive / Kaggle working / BATTLE_BACKUP_DIR），返回落点。
+
+    设计口径：**best-effort，永不抛**。备份是兜底，不是产物契约的一部分；失败只告警，
+    因为真正的产物通道仍是内存回传。目录布局：`<backup_root>/<jid>/<rel>` + `backup.json`。
+    """
+    if not arts:
+        return ""
+    root = backup_root_for(spec)
+    if root is None:
+        return ""
+    dest_root = root / jid
+    try:
+        dest_root.mkdir(parents=True, exist_ok=True)
+        copied = 0
+        for rel, _sha, _size in arts:
+            src = run_root / rel
+            dst = dest_root / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(src.read_bytes())
+            copied += 1
+        (dest_root / "backup.json").write_text(
+            json.dumps(
+                {
+                    "job_id": jid,
+                    "files": [{"path": rel, "sha256": sha} for rel, sha, _s in arts],
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        _say(spec, f"job {jid}: 产物已备份到持久盘 {dest_root}（{copied} 个文件）")
+        return str(dest_root)
+    except (OSError, ValueError) as exc:  # 备份失败绝不阻断结算
+        _say(spec, f"job {jid}: 持久盘备份失败（不影响结算）：{exc!r}")
+        return ""
+
+
+def collect_artifacts(
+    run_root: Path, patterns: Sequence[str], spec: ScriptJobSpec
+) -> tuple[list[tuple[str, str, int]], list[str]]:
+    """按 glob 收集产物：扩展名白名单 + 单文件 ≤2MB 预检；命中即索引（相对 run_root）。
+
+    返回 `(arts, missing)`；`missing` 是**一个都没命中**的模式清单。调用方据此决定：
+    全空 ⇒ `ProtocolError`（不许静默成功）；部分缺 ⇒ 只记警告。
+    """
     seen: dict[str, bytes] = {}
+    missing: list[str] = []
     for pat in patterns:
         p = str(pat or "")
         if not p:
@@ -535,10 +697,12 @@ def _collect_artifacts(run_root: Path, patterns: Sequence[str], spec: ScriptJobS
             if len(seen) >= ARTIFACT_MAX_FILES:
                 _say(spec, f"job {spec.jid}: 产物数达上限 {ARTIFACT_MAX_FILES}——停止收集")
                 break
+        if not matches:
+            missing.append(p)
     out: list[tuple[str, str, int]] = []
     for rel, data in sorted(seen.items()):
         out.append((rel, hashlib.sha256(data).hexdigest(), len(data)))
-    return out
+    return out, missing
 
 
 #: 注入别名（与 `_run_bc_job` 同形：宿主只认这个名字，patch 打在它上面）。

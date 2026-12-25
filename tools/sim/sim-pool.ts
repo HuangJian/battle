@@ -22,7 +22,7 @@ const WORKER_URL = new URL('./sim-worker.ts', import.meta.url).href
 
 export class SimWorkerPool extends WorkerPool<SimTask, SimTaskResult> {
   constructor(size: number = defaultWorkerCount()) {
-    super(WORKER_URL, size, 'sim-worker')
+    super(() => new Worker(WORKER_URL), size, 'sim-worker')
   }
 }
 
@@ -175,7 +175,7 @@ export class AdaptiveSimWorkerPool {
     this.failed = true
     if (this.sampler) clearInterval(this.sampler)
     this.terminateAll()
-    this.rejectFn?.(err instanceof Error ? err : new Error(String(err)))
+    this.rejectFn?.(err instanceof Error ? err : new Error(String(err as unknown as string)))
   }
 
   private terminateWorker(w: Worker): void {

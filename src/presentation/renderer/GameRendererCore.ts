@@ -66,10 +66,10 @@ export class GameRendererCore {
   /** Count of drawImage/fill/strokeRect calls in the most recent frame. */
   debugDrawCalls = 0
   private _countDraws = false
-  private _origDrawImage: ((...a: any[]) => void) | null = null
-  private _origFillRect: ((...a: any[]) => void) | null = null
-  private _origFill: ((...a: any[]) => void) | null = null
-  private _origStrokeRect: ((...a: any[]) => void) | null = null
+  private _origDrawImage: CanvasRenderingContext2D['drawImage'] | null = null
+  private _origFillRect: CanvasRenderingContext2D['fillRect'] | null = null
+  private _origFill: CanvasRenderingContext2D['fill'] | null = null
+  private _origStrokeRect: CanvasRenderingContext2D['strokeRect'] | null = null
 
   // ---- Terrain cache (static: brick/steel/ice/base, NO water, NO grid) ----
   terrainCache: CanvasImageSource
@@ -235,17 +235,36 @@ export class GameRendererCore {
     this.bulletSpriteDirty = true
   }
 
-  setTheme(theme: ThemeColors, themeKey?: string): void {
+  setTheme(theme: ThemeColors, _themeKey?: string): void {
     if (theme === this.artist.theme) return
     this.artist.setTheme(theme)
-    // SVG sprites are tuned for the Modern Retro palette. Classic and Neon
-    // themes have different colour priorities (e.g. NES-authentic grays vs.
-    // the SVG's red enemy_basic), so their tanks/terrain must use the
-    // theme-aware procedural fallback in SpriteArtist instead.
-    this.artist.skipSvg = themeKey !== undefined && themeKey !== 'modern'
+    // Which sprite set is drawn (stock Modern Retro SVGs vs a theme-recoloured
+    // library vs the procedural fallback) is owned by PresentationLayer via
+    // `artist.skipSvg`; it knows when a themed library has finished baking.
     this.terrainCacheDirty = true
     this.cachedBgGradient = null
     this.vignetteDirty = true
+    this.waterSpriteDirty = true
+    this.bulletSpriteDirty = true
+  }
+
+  /**
+   * Swap the sprite library the artist draws from. Used when a theme with its
+   * own {@link SpritePalette} replaces the stock sprites.
+   */
+  setSpriteLibrary(lib: SpriteLibrary): void {
+    this.artist.setLibrary(lib)
+    this.terrainCacheDirty = true
+  }
+
+  /**
+   * Force the per-theme bitmaps (water, bullet) to rebuild on the next render.
+   * Required after swapping SpriteCache instances: a fresh cache has no baked
+   * water/bullet yet, and the dirty flags may already be false from earlier in
+   * the same frame — without this the bullet would fall back to the stale
+   * stock SVG asset instead of the theme-colored bitmap.
+   */
+  invalidateThemeBitmaps(): void {
     this.waterSpriteDirty = true
     this.bulletSpriteDirty = true
   }
@@ -268,25 +287,25 @@ export class GameRendererCore {
    */
   setDrawCallCounting(on: boolean): void {
     if (on === this._countDraws) return
-    const ctx = this.ctx as unknown as Record<string, any>
+    const ctx = this.ctx as unknown as Record<string, unknown>
     if (on) {
-      this._origDrawImage = (this.ctx.drawImage as any).bind(this.ctx)
-      this._origFillRect = (this.ctx.fillRect as any).bind(this.ctx)
-      this._origFill = (this.ctx.fill as any).bind(this.ctx)
-      this._origStrokeRect = (this.ctx.strokeRect as any).bind(this.ctx)
-      ctx.drawImage = (...a: any[]) => {
+      this._origDrawImage = this.ctx.drawImage.bind(this.ctx)
+      this._origFillRect = this.ctx.fillRect.bind(this.ctx)
+      this._origFill = this.ctx.fill.bind(this.ctx)
+      this._origStrokeRect = this.ctx.strokeRect.bind(this.ctx)
+      ctx.drawImage = (...a: Parameters<CanvasRenderingContext2D['drawImage']>) => {
         this.debugDrawCalls++
         this._origDrawImage!(...a)
       }
-      ctx.fillRect = (...a: any[]) => {
+      ctx.fillRect = (...a: Parameters<CanvasRenderingContext2D['fillRect']>) => {
         this.debugDrawCalls++
         this._origFillRect!(...a)
       }
-      ctx.fill = (...a: any[]) => {
+      ctx.fill = (...a: Parameters<CanvasRenderingContext2D['fill']>) => {
         this.debugDrawCalls++
         this._origFill!(...a)
       }
-      ctx.strokeRect = (...a: any[]) => {
+      ctx.strokeRect = (...a: Parameters<CanvasRenderingContext2D['strokeRect']>) => {
         this.debugDrawCalls++
         this._origStrokeRect!(...a)
       }
@@ -312,7 +331,7 @@ export class GameRendererCore {
    * omitted (tests, tools, direct callers) the getter is used — identical result.
    */
   render(world: World, tanks?: Tank[]): void {
-    // Pass theme key so skipSvg is set correctly for Classic/Neon themes.
+    // Pass theme key so skipSvg is set correctly for non-modern themes.
     this.setTheme(world.theme, world.themeKey)
     // Sync low-quality flag to artist (cheap boolean write; gates shadow skip).
     this.artist.lowQuality = this.lowQuality

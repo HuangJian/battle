@@ -111,7 +111,6 @@
 
 ---
 
-
 ### 基石决策 §1–§10（全文 → docs/decisions.details.md Part A）
 
 | 编号 | 一句话 | 交叉引用 |
@@ -196,7 +195,6 @@ Full history in `docs/god-ai-tuning.progress.md`. Key milestones:
 
 ---
 
-
 ## 71. §48-Revisit: Steel-Only Evasion Occlusion, Terrain-Gated (SHIPPED) —— 全文 → docs/god-ai-tuning.progress.md
 
 ## 72. §49-Revisit: 炮口相向对枪抵消 Parameterized + Re-Validated (SHIPPED, default unchanged) —— 全文 → docs/god-ai-tuning.progress.md
@@ -232,26 +230,34 @@ Full history in `docs/god-ai-tuning.progress.md`. Key milestones:
 ## 81. 移除 godai-stage-overrides.ts 机制 — 禁止按关卡名特殊化（防过拟合） —— 全文 → docs/god-ai-tuning.progress.md
 
 ## 83. §83: dodgeDirection 回退分支不再沿炮弹飞行方向逃跑 — 受困走廊时回头对枪抵消 (SHIPPED) —— 全文 → docs/god-ai-tuning.progress.md
+- **决定**：受困走廊回退分支排除炮弹飞行方向、优选取向炮弹以对枪抵消；35×60 过关率 byte-identical
 
 ## 84. BONUS TIME: God AI Collects the Remaining Power-ups in the Pickup Window (SHIPPED) —— 全文 → docs/god-ai-tuning.progress.md
+- **决定**：清场后 BONUS 窗口内全图可达道具都成拾取目标（无限距离），移动中随手开火
 
 ## 85. §84-Revisit: BONUS TIME Pickup Is Reachability-Aware — Never Chase an Unreachable Item (SHIPPED) —— 全文 → docs/god-ai-tuning.progress.md
+- **决定**：窗口内跳过不可达道具；全不可达则不注入目标，避免追不到的卡死
 
 ## 86. Snapshot Must Preserve the Bonus Pickup Window — Mid-Window Restore Never Re-Opens BONUS TIME (SHIPPED) —— 全文 → docs/god-ai-tuning.progress.md
+- **决定**：快照携带 pickupWindowEntered/Timer，窗口中恢复不得重开 BONUS TIME
 
 ## 87. Replay Needs No Pickup-Window Changes — It Inherits §86 via the Shared Serializer (VERIFIED + GUARDED) —— 全文 → docs/god-ai-tuning.progress.md
+- **决定**：回放不需要单独改，靠共享 serializer 自动继承 §86
 
 ## 88. §88: Aggressive branch stall detection — freeze window no longer wasted firing at nothing (SHIPPED) —— 全文 → docs/god-ai-tuning.progress.md
 
 ## 89. §89: Close-range enemy exposure check — don't flee from point-blank enemies (SHIPPED) —— 全文 → docs/god-ai-tuning.progress.md
 
 ## 90. Dodge Direction Persistence + Threat Hysteresis (Bug Fix) —— 全文 → docs/god-ai-tuning.progress.md
+- **决定**：同威胁跨拍保持闪避方向 + 对齐阈值 TANK+2；后被 M0.5 整体退役（默认不存在）
+—— 全文 → docs/rule-ai-decisions.md §90
 
 ## 90b. §90 A/B Test Results — Oscillation Counter-Fire Shipped (Negative Results Recorded) —— 全文 → docs/god-ai-tuning.progress.md
 
 ## 91. Turn Cooldown (§90c) — Simulation-Layer Oscillation Prevention —— 全文 → docs/god-ai-tuning.progress.md
 
 ## 92. §87: Urgent Power-Up Pickup Priority — Close + Safe-Path Pickups Outrank Defense/Kill (SHIPPED) —— 全文 → docs/god-ai-tuning.progress.md
+- **决定**：近距且路径安全的道具优先于防守/击杀（炸弹/冰冻/护栏 8 格、星/加命/护盾 4 格、船 2 格三档，外加路线危险=0、近敌 5 格内
 
 ## 93. §88: 据守咽喉要地 (Chokepoint Holding) — Rule-1/2/3/4 Base-Defense Strategy (CANDIDATE, A/B-Tuned) _(superseded by §94 — SHIPPED default ON)_ —— 全文 → docs/god-ai-tuning.progress.md
 
@@ -262,8 +268,10 @@ Full history in `docs/god-ai-tuning.progress.md`. Key milestones:
 ## 96. M0 基线测量 + M0.5 僵尸参数退役（SHIPPED，2026-08-03） —— 全文 → docs/god-ai-tuning.progress.md
 
 ## 97. §M3 Dodge 质量：dodge 分支近距离对枪抵消（SHIPPED 后回退） _(superseded by §98)_ —— 全文 → docs/god-ai-tuning.progress.md
+- **决定**：近距对枪抵消首轮 SHIPPED 后回退，缺省 OFF
 
 ## 98. §M3 Dodge 对枪抵消：回退 OFF + Gate 确定性根因修复（2026-08-03） —— 全文 → docs/god-ai-tuning.progress.md
+- **决定**：对枪抵消回退 OFF，并修 Gate 确定性根因
 
 ## 99. M1 决策链评分制外壳：落地 + Parity 三重验证通过（2026-08-03） —— 全文 → docs/god-ai-tuning.progress.md
 
@@ -285,7 +293,7 @@ Full history in `docs/god-ai-tuning.progress.md`. Key milestones:
 
 ## 108. M10 dodgeHorizon 门控变体（时间余量 + 距离）：chaos 确凿阴性，不发布（2026-08-03） —— 全文 → docs/god-ai-tuning.progress.md
 
-## 109. M11 星经济下一档：playerStartLevel 1→2（SHIPPED 后用户否决） _(superseded by §110: 用户否决，回退 1★，2026-08-03)_ —— 全文 → docs/god-ai-tuning.progress.md
+## 109. M11 星经济下一档：playerStartLevel 1→2（SHIPPED 后用户否决） _(superseded by §110: 用户否决，回退 1★，2026-08-03)_ —— 全文 → docs/god-ai-tuning.progress.md _(superseded by §110)_
 
 ## 110. 用户否决 §109：hard/chaos 起始二星回退为一星（2026-08-03） —— 全文 → docs/god-ai-tuning.progress.md
 
@@ -328,6 +336,7 @@ Full history in `docs/god-ai-tuning.progress.md`. Key milestones:
 ## 128. 性能基线标准场景改为 classic/hard/chaos 各 1/3（SHIPPED，2026-08-05） —— 全文 → docs/perf-optimization.progress.md
 
 ## 129. pickup 可达性 A*：dig-only + 跨 tick 纯 memo（SHIPPED，2026-08-05） —— 全文 → docs/perf-optimization.progress.md
+- **决定**：拾取可达性 A* 把砖当可挖（dig-only）+ 跨 tick 纯 memo
 
 ## 130. 全难度命数统一为 3 + GOD AI 基线重测（SHIPPED，2026-08-05） —— 全文 → docs/god-ai-tuning.progress.md
 
@@ -366,6 +375,7 @@ Full history in `docs/god-ai-tuning.progress.md`. Key milestones:
 ## 147. S8 三杠杆 B/C/A 逐一 A/B —— B SHIPPED（§146 已记），C/A 诚实阴性（§146 C 范围限制 + A 全局崩盘） —— 全文 → docs/god-ai-tuning.progress.md
 
 ## 148. fieldRetreatPickupGate 扩展到 MID/LOW —— 实测证伪后回退（HIGH-only 定稿，§147 范围锁定） —— 全文 → docs/god-ai-tuning.progress.md
+- **决定**：扩展实测证伪回退，门控 HIGH-only 定稿
 
 ## 149. defensePosStandable 全面启用（minDist 解除）全关验证 —— 边际 ≈ 0，不发货（收窄版 §146 保持最优） —— 全文 → docs/god-ai-tuning.progress.md
 
@@ -380,10 +390,12 @@ Full history in `docs/god-ai-tuning.progress.md`. Key milestones:
 ## 155. bulletLaneWait W1 全局发货（§154 最终版，用户决策：忽略 chaos） —— 全文 → docs/god-ai-tuning.progress.md
 
 ## 156. Freeze-Window Power-Up Pickup（冰冻期道具拾取，无限距离） —— 全文 → docs/god-ai-tuning.progress.md
+- **决定**：冰冻期无限距离拾取（freezePickupRange=999），移动随手开火
 
 ## 157. Base Clear-Shot Threat Detection（基地车道对齐远距离威胁检测） —— 全文 → docs/god-ai-tuning.progress.md
 
 ## 158. Non-Freeze Close-Range Power-Up Pickup（非冰冻期近距离道具拾取） —— 全文 → docs/god-ai-tuning.progress.md
+- **决定**：非冻结 2 格安全路径拾取，权重 540 低于防守拦截 550
 
 ## 159. 天降神兵守卫改用 GOD AI + §避让防堵车（用户需求 2026-08-06） —— 全文 → docs/god-ai-tuning.progress.md
 
@@ -392,8 +404,9 @@ Full history in `docs/god-ai-tuning.progress.md`. Key milestones:
 ## 161. §161 开路策略（carve path）——实现完整、hard 全 35 关与 Battlement 均实测净零 → 诚实阴性归档，旋钮默认 OFF（用户需求 2026-08-06，Stage 33 Battlement 过关思路） —— 全文 → docs/god-ai-tuning.progress.md
 
 ## 162. §162 nav 卡死破局（navBreakStuck carve-dig escape）——SHIPPED 默认 1，hard 全 35 关显著胜率提升 p=0.019（用户需求 2026-08-06，回放 hard-s34-base-l2-t69-seed2050197249 Problem 1：出生点被砖墙围堵，player 不开墙出击，0:00~0:20 在出生点附近振荡） —— 全文 → docs/god-ai-tuning.progress.md
+- **决定**：卡死计数超限后 carve-dig 破围，默认 1，hard 35 关 p=0.019
 
-## 163. §163 中路防守（midLaneDefense）——子弹触发版全 35 关与 Battlement 均实测净零 → 诚实阴性归档，旋钮默认 OFF（用户需求 2026-08-06，回放 Problem 2：基地列无钢铁防护，player 坐视敌人凿穿中路砖墙） —— 全文 → docs/god-ai-tuning.progress.md
+## 163. §163 中路防守（midLaneDefense）——子弹触发版全 35 关与 Battlement 均实测净零 → 诚实阴性归档，旋钮默认 OFF（用户需求 2026-08-06，回放 Problem 2：基地列无钢铁防护，player 坐视敌人凿穿中路砖墙） —— 全文 → docs/god-ai-tuning.progress.md _(superseded by §165)_
 
 ## 164. §164 中路列旁主动驻守（midLaneHold）——诚实阴性归档（用户需求 2026-08-06：让 §162 出袋后的玩家优先走中路走廊而非左侧，在列旁持枪对消） —— 全文 → docs/god-ai-tuning.progress.md
 
@@ -407,15 +420,17 @@ Full history in `docs/god-ai-tuning.progress.md`. Key milestones:
 
 ## 167. B4 超级道具战略激活（superItemMode）— SHIPPED guard-only → RETIRED by default（2026-08-07 → 修订 2026-08-25 M0） —— 全文 → docs/god-ai-tuning.progress.md §M0
 
-## 168. navStuck 计数器抖动重置 bug（navStuckZone）— 实验阴性，旋钮留档默认 0（2026-08-07） —— 全文 → docs/god-ai-tuning.progress.md
+## 168. navStuck 计数器抖动重置 bug（navStuckZone）— 实验阴性，旋钮留档默认 0（2026-08-07） —— 全文 → docs/god-ai-tuning.progress.md _(superseded by §185)_
 
 ## 169. 基地威胁信号闪烁（threatStickyTicks）— 立项（2026-08-07） —— 全文 → docs/god-ai-tuning.progress.md
 
 ## 170. 追击承诺（huntCommitTicks）— 立项（2026-08-07） —— 全文 → docs/god-ai-tuning.progress.md
+- **决定**：追击承诺 35×20 净 −38（z=−2.97）显著负，默认 0 封盘
 
 ## 171. 路径长度感知目标选择（pathTargetMode）— 立项（2026-08-07） —— 全文 → docs/god-ai-tuning.progress.md
 
 ## 172. bonus 敌人追猎权重（bonusHuntBias）— 立项（2026-08-07） —— 全文 → docs/god-ai-tuning.progress.md
+- **决定**：bias 4/6 剂量-反应单调为负，selectTarget 层五连阴性封盘
 
 ## 173. 基地损伤召回（baseDamageRecall）— 立项（2026-08-07） —— 全文 → docs/god-ai-tuning.progress.md
 
@@ -428,6 +443,8 @@ Full history in `docs/god-ai-tuning.progress.md`. Key milestones:
 ## 177. Dual Central Breach P2 导航落地 — directMove/patrol 实测回退，de-conflict 生效 —— 全文 → docs/god-ai-tuning.progress.md
 
 ## 178. Dual Central Breach autopsy (hard-s34 seed2) — carve 穿墙 + 中驻守 + sticky hold —— 全文 → docs/god-ai-tuning.progress.md
+- **决定**：carve 穿墙／中驻守／sticky hold 三缺陷取证
+—— 全文 → docs/rule-ai-decisions.md §178
 
 ## 179. Dual Central Breach autopsy (hard-s34 seed6) — P1 凿盾 + 危基不回防 + 冰冻浪费 —— 全文 → docs/god-ai-tuning.progress.md
 
@@ -442,6 +459,7 @@ Full history in `docs/god-ai-tuning.progress.md`. Key milestones:
 ## 183. GOD AI Idle Calibration — Analysis Complete —— 全文 → docs/god-ai-tuning.progress.md
 
 ## 184. Freeze Powerup — Allied Guard Freeze Bug + Pickup Stuck Bug —— 全文 → docs/god-ai-tuning.progress.md
+- **决定**：冰冻不再冻结友方守卫；守卫拾取卡死修复
 
 ## 185. navStuckZone=1 — Sub-Pixel Jitter Defeats Nav-Stuck Counter —— 全文 → docs/god-ai-tuning.progress.md
 
@@ -468,6 +486,8 @@ Full history in `docs/god-ai-tuning.progress.md`. Key milestones:
 ## 193-B. 卫位导航（baseLaneSentryStation）— 达标保留（默认 0 = OFF，待发货） —— 全文 → docs/god-ai-tuning.progress.md
 
 ## 193-E. 环破回防（ringFallback）— 阴性归档（S34 -2，hard 全关 -54） —— 全文 → docs/god-ai-tuning.progress.md
+- **决定**：ringFallback 环破回防阴性归档；结论并入 docs/god-ai-tuning.progress.md
+—— 全文 → docs/god-ai-tuning.progress.md §193-E
 
 ## 194. 像素卡死 directMove 兜底 (§190) —— 全文 → docs/god-ai-tuning.progress.md
 
@@ -482,6 +502,7 @@ Full history in `docs/god-ai-tuning.progress.md`. Key milestones:
 ## 199. S34 站桩取证 + 工具口径 bug（方向 3 证伪 + ab-param 修复）（2026-08-15） —— 全文 → docs/god-ai-tuning.progress.md
 
 ## 200. dodgeEscapeDepth 逃逸深度闪避证伪（方向 5 D1）（2026-08-15） —— 全文 → docs/god-ai-tuning.progress.md
+- **决定**：逃逸深度闪避全关 net −30（弃守为主），第七个逃跑类参数证伪，默认 0
 
 ## 201. 方向 6（clearSpeed 0.151 慢/拖沓）— 分析性证伪：无 AI 拖沓可修（2026-08-15） —— 全文 → docs/god-ai-tuning.progress.md
 
@@ -506,6 +527,7 @@ Full history in `docs/god-ai-tuning.progress.md`. Key milestones:
 ## 211. 覆盖点负翻转 per-seed 取证 — 蝴蝶效应根因，csb/cbr 过滤修复证伪（OFF 维持） —— 全文 → docs/god-ai-tuning.progress.md
 
 ## 212. M4 安全吃星 — 诊断先行，收益空间不足（不提高 pickup 权重） —— 全文 → docs/god-ai-tuning.progress.md
+- **决定**：「该捡没捡」样本仅 4–6/2100 局，不值得抬 pickup 权重；M4 调参值保留
 
 ## 213. Phase 5 CMA-ES — 启动决策与搜索空间重定义（§9.1 条件未满足，用户指示启动，按协议执行） —— 全文 → docs/god-ai-tuning.progress.md
 
@@ -528,6 +550,8 @@ Full history in `docs/god-ai-tuning.progress.md`. Key milestones:
 ## 222. CMA-ES 重启 — 全 stage 口径 (STATUS: 收口, 参数面无 ROI 确认) —— 全文 → docs/god-ai-tuning.progress.md
 
 ## 223. ③ dodge idle 取证收口 (STATUS: 完成, 候选方向待拍板) —— 全文 → docs/god-ai-tuning.progress.md
+- **决定**：dodge 分支 0% idle（idle 假说证伪）；t2a 末段 72% idle 留待
+—— 全文 → docs/rule-ai-decisions.md §223
 
 ## 224. 候选 A: dodgeCentroidMode 否决 (STATUS: 完成) —— 全文 → docs/god-ai-tuning.progress.md
 
@@ -686,7 +710,7 @@ Full history in `docs/god-ai-tuning.progress.md`. Key milestones:
 > 全文 → docs/nn.progress.intent.md §21–§23。
 
 ## 296. M6 仲裁修复 — reflex dodge 默认保留，仅 suppressDodge 显式压制（2026-08-27 凌晨）
-> **结论**：reflex dodge 默认保留，仅对标注 suppressDodge 的候选（RETURN_DEFENSE）显式压制；行为级仲裁测试 8 例。
+- **决定**：reflex dodge 默认保留，仅 suppressDodge 显式压制 RETURN_DEFENSE
 
 ## 297. M7① 天花板探针 — 白名单分类法 bug 修复，oracle 47%→73.4%、NN 44.6%→72.3%（2026-08-27 凌晨）
 > 全文 → docs/nn.progress.intent.md §24。
@@ -708,7 +732,7 @@ Full history in `docs/god-ai-tuning.progress.md`. Key milestones:
 ## 293. God AI 解冻 + 恢复超级道具策略（super-item 战略激活）(STATUS: 已实施, 2026-08-28)
 > 全文 → docs/god-ai-tuning.progress.md Part 0.1（2026-08-28 解冻纪元基线 / golden 重钉）
 
-## 302. 追尾导航（pursuit-tail / 并入目标车道后方）— 三轮归档：用户规格的等待后并道（am=3）净 +29 为全程序最佳，仍噪声带内，维持 OFF _(STATUS 已被 §304 取代：2026-08-29 用户拍板启用，见下两条)_(原 STATUS: 否决, 默认 0 = OFF, 2026-08-29)
+## 302. 追尾导航（pursuit-tail / 并入目标车道后方）— 三轮归档：用户规格的等待后并道（am=3）净 +29 为全程序最佳，仍噪声带内，维持 OFF _(STATUS 已被 §304 取代：2026-08-29 用户拍板启用，见下两条)_(原 STATUS: 否决, 默认 0 = OFF, 2026-08-29) _(superseded by §304)_
 > 全文 → docs/god-ai-tuning.progress.md §302（§1–6 一轮 modes 1–6；§7–8 二轮
 
 ## 303. 护卫出生卡墙 bug 修复 — baseSideSpawnCell 兜底不再落墙 + golden 重钉 b9a629e0（STATUS: 已实施, 2026-08-29）
@@ -724,7 +748,7 @@ Full history in `docs/god-ai-tuning.progress.md`. Key milestones:
 ## §296 大语料 rotate 战役（2026-08-30，用户指令）
 > **结论**：S1 微课（固定 12 局/it）过拟合退役，改 repo 标准 rotate 语料（350 局/it、(rotateSeed,it) 键控）；kill2 修复后 17 iters 即 97–100% 过门；封顶 --max-hours 8 / --iters 40。
 
-## §297 S1 过门后的战役修订包（2026-08-30，随 Phase-1 重启累积决策，一次归档）
+## §297 S1 过门后的战役修订包（2026-08-30，随 Phase-1 重启累积决策，一次归档） _(全文→plan/goal-nn-action.md)_
 
 ## §298 机时豁免 + 监控红线 + 两处预注册补齐（2026-08-30 夜）
 
@@ -1062,13 +1086,6 @@ Full history in `docs/god-ai-tuning.progress.md`. Key milestones:
 - **背景**：Kaggle 上跑 `battle.tailscale` / `tailscale.debug` 完整引导（apt 装 tailscale + userspace daemon + 登录 + 代理 env 注入）后，**同一 kernel 进程里 `import torch` 稳定无声杀死整会话**——无 traceback、probe 前置行（nvidia-smi/字符串）能打印、随后 kernel 死→ 会话被回收（peer lastSeen 冻结）。而逐步拆开复刻（apt 装 / daemon / `tailscale up` 登录 / 代理 env 各组合：S1/S2/S4/D1-D3）**全部存活**——唯一稳定死点 = 完整引导后 kernel 进程内 import torch，机理未定位（平台倾向），不阻塞修复。
 - **决定**：torch/CUDA 探测下沉子进程——`notebook_runtime._probe_cuda` 用 `sys.executable -c` 子进程探版本/卡数/卡名并回传 JSON；**kernel 本体永不 import torch**。子进程死 → 按无 CUDA 落 TPU/CPU，kernel 照常继续（"死也只死子进程"）。TPU 分支保持 find_spec + /dev 扫描（本就零 torch import）。与「内核绝不 import torch_xla」同一纪律延伸。**生效需重启 TrainingLoop**（code.zip 在 loop 启动时 `pack_code_zip` 一次性打包，notebook 引导从 hub `/code` 拉）。
 - **违反后果**：任何人把 torch 引用放回 notebook cell / notebook_runtime 的 kernel 进程（如内联 `import torch` 探测设备），在 Kaggle 完整引导后会复现"整会话无声回收"；设备探测一律走子进程。
-
-## §2026-09-11-c4dodge-course（2026-09-11，用户拍板：c4 残血/闪避后继腿，wChip 单变量 0.005→0.02）
-
-- **决定**：新建 `nn-training/curricula/c4-dodge.jsonc`（派生 c4-margin，单变量 = wChip
-  0.005→0.02，其余学习侧全锁；bc = c4-margin.it140；iters=160 + max_hours=10）。闪避目标 = ……
-
-—— 全文（背景 / 备选与否决 / 证据 / 后果）→ `docs/nn/experiments.md` §33「决策正文归档」· 锚 `### §2026-09-11-c4dodge-course`
 
 ## §2026-09-11-nntrain-cloud-halt-final（2026-09-11，用户五条语义：停机命令随任务同发、云机先试停机再干活、本地全不动、红灰双横幅）
 
@@ -1465,15 +1482,6 @@ Full history in `docs/god-ai-tuning.progress.md`. Key milestones:
 - **为什么需要第三个出口**：「三启同时启动 ⇒ 恰好一个成为实例」这类用例必须让 N 个进程抢**同一个**端口，用不了单进程版的 `spawn_bound_port()`；端口若被外人抢走，N 个全灭且输出带端口占用文案 —— 那不是被测行为不对，而是场景作废，应由**换端口重跑**消化，既不该报红、也不该把断言放宽。
 
 —— 全文（背景 / 备选与否决 / 证据 / 后果）→ `docs/nn/engineering.md` §20「决策正文归档」· 锚 `### §2026-09-19-goalnn-test-port-convergence`
-
-## §2026-09-18-pickup-shaping-metrics-v7（2026-09-18，课程 x5-approach 立项：plan/pickup-shaping.plan.md Phase 0/1 落地）
-
-- **背景**：x5（wPickup 3.0）结课判部分达成 —— pu 0.71→0.69 纹丝不动而 dmg 同种子 −39% ⇒ 拾取特异性不动；意愿半径 cliff（0–4 格拾取率 74%，5 格+ ≈5%）证明「朝道具走」行为维度不存在。本腿 = 唯一训练变量 `−wApproach×pickupDist`（势能法，不改最优策略），让该维度被塑形出来。
-- **metrics v7（shard 格式变更 ⇒ golden 重生成，语义变更声明）**：`METRICS_DIM` 39→41、`METRICS_VERSION` 6→7。新列：**idx40 `pickupDist`**（每决策步玩家到最近存活拾取中心格曼哈顿距离；无存活拾取/玩家阵亡 = 哨兵 −1，公式侧 `where(pickupDist<0,0,pickupDist)` 归零 —— 哨兵与 firstKillTick/clearTick 同构）+ **idx39 `puGotOther`**（顺手修 x5⑩「puGot* 全零输出 bug」）。
-- **puGotOther 与 x5⑭ 的关系（否决陷阱澄清）**：x5⑭ 把「分列 collected-by-kind」整个判成独立工程不开（doctrine：fence 除外无法低成本实现，接受残差）；本列是**更小**的修法 —— 只补一个**残差桶**（四桶外类型全进它），不做按类型定价（这些列不进任何公式，「不进训练变量」），只恢复输出侧守恒（`powerUpsCollected ≡ stars + 四桶 + puGotOther`，可测）。未否定 ⑭ —— 全分列仍不开。
-- **wApproach 剂量冻结 = 0.008（Phase 1，方法按 plan §3 预注册）**：it0 语料（it35-best/40 局/v7）Σwhere0(pickupDist) 均值 753.8、kill+win 均值 12.68 ⇒ 门②上限 0.0084 ⇒ 冻 0.008（留 ~5%）。边际算术 −1.57 dmg/格（趋近 dmg 成本非正 ⇒ 定价不被承伤约束）。telescoped 读数：d0 恒 0 ⇒ 趋近项每局净 ≤0（势能法原理，不改最优策略；来回刷分净零同源）。§5 趋近 hack 熔断（cellsVisited 暴涨而 kills 不升 / zero-kill-frac 翻倍）作护栏。
-- **作废声明**：v6 及更早 shard（traj/）**不可续跑**（列序已变，下游按 version 判别会响亮报错）；旧 `-best` 权重当 bc 可用；v6/v7 的 metric 数值**禁直接比较**（终点三选项限于 v7 内）。
-- **落地**：`tools/sim/export-rl-rollout.ts`（`nearestPickupDist`/`PICKUP_DIST_SENTINEL`/两新列/`puGotOther` 残差桶，idx40 热路径零分配）、`tools/sim/export-eval-game.ts`（puGotOther 同桶）、`nn-training/rl/reward_library.py`（METRICS 缀尾 + v7）、`reward_validation.py`（范围：puGotOther 0–30、pickupDist −1–50）、golden 重生成（64 cases）、`tests/pickup-dist-metric.test.ts`（codec 独立重实现 + 炸弹局/多拾取局/BONUS 窗口局等价用例 + determinism）、`nn-training/curricula/x5-approach.jsonc`（判据原文搬家，plan 文件退役归档）。回归：`bun run check` 绿 + nn pytest 396 用例绿。
 
 ## §2026-09-19-x20-dense-only（2026-09-19，20 敌 1 命总攻腿 x20-rebirth 立项：dense-only 第一例 + lives1 晋升 + 4 出场变体）
 
@@ -2079,19 +2087,9 @@ SystemExit（`--run-iters<0 需要课程声明 iters——没有终点就不叫�
 
 —— 全文（背景 / 备选与否决 / 证据 / 后果）→ `docs/nn/training-stack.md` §25「决策正文归档」· 锚 `### §2026-09-24-goalnn-train-mode-hot-switch`
 
-## §2026-09-24-goalnn-x20-metrics-v8（2026-09-24，plan/x20-dodge-avoidance.plan.md §2）
-
-给 metrics 向量永久追加危险暴露四列 `idx41–44`：`playerHpRatio`（hp/maxHp，clamp01，与 obs s19 同源）·
-`dangerTicks`（累计 hpRatio<0.4 的 tick）· `threatTicks`（累计「在敌方弹道/炮口线上」的 tick）· ……
-
-—— 全文（背景 / 备选与否决 / 证据 / 后果）→ `docs/nn/engineering.md` §20「决策正文归档」· 锚 `### §2026-09-24-goalnn-x20-metrics-v8`
-
 ## §2026-09-24-goalnn-halt-crash-vs-conservative（2026-09-24，plan/x20-dodge-avoidance.plan.md §4.1）
-
-x20 闪避系列的熔断分两类：① **崩溃类**（`mean < 6.19` / `timeout > 5%` / `kl` 连 3 轮 ≥ 0.075）走
-`gate-halt-mode=notify`（**只记录不自动停**）+ 人工盯盘；② **保守陷阱类**（`cellsVisited`/`move%`/`pass` ……
-
-—— 全文（背景 / 备选与否决 / 代价 / 回收条件）→ `docs/nn/engineering.md` §20「决策正文归档」· 锚 `### §2026-09-24-goalnn-halt-crash-vs-conservative`
+- **决定**：崩溃类熔断只 notify 不自动停；保守陷阱类另处置
+—— 全文 → docs/rule-ai-decisions.md §2026-09-24-goalnn-halt-crash-vs-conservative
 
 ## §2026-09-24-job-identity-collision（2026-09-24，plan/job-identity-collision.plan.md）
 
@@ -2542,18 +2540,12 @@ bump + 全量重转），且会让已训 value 头的输出量纲漂移（旧 ch
 —— 全文（背景 / 备选与否决 / 证据 / 后果）→ `docs/nn/engineering.md` §20「决策正文归档」· 锚 `### §2026-09-29-goalnn-publish-metrics-version-gate`
 
 ## §2026-09-29-h4-nolane-open（2026-09-29，h4 移动穿越税新实验；§63 豁免待用户）
-
-- **决定**：开 h4 平行双臂（h4-geo 去 explore／h4-nolane 加移动税，两臂公式只差一项）；
-  同 bc（h3-geo.it45，379114B，sha256 `3a5cba10…e8ac` 已验）＋同 `paired_rotate_seed=1790491796` ……
-
-—— 全文（背景 / 备选与否决 / 证据 / 后果）→ `docs/nn/experiments.md` §33「决策正文归档」· 锚 `### §2026-09-29-h4-nolane-open`
+- **决定**：开 h4 双臂（去 explore vs 加移动税），同 bc 同种子流
+—— 全文 → docs/nn/experiments.md §2026-09-29-h4-nolane-open
 
 ## §2026-09-30-h4-lane-wave1-verdict（2026-09-30，Wave 1 三臂判**无效**：控制臂自漂 ≥ 目标效应 + 功效不足；A2 的 ABORT 判**假阳性**）
-
-- **背景**：E0 判红「绕后奖」→ 机制归到穿越税（§2026-09-29-h4-nolane-open）→ F1 臂身份锁（训练 `ladder-c04`
-  （`count 4`/`max_ticks 3300`），评估 `ladder-c20-lives1`（`count 20`/`12900`）——两关 grid / enemy_spawns /……
-
-—— 全文（背景 / 备选与否决 / 证据 / 后果）→ `docs/nn/experiments.md` §33「决策正文归档」· 锚 `### §2026-09-30-h4-lane-wave1-verdict`
+- **决定**：Wave1 三臂判无效：控制臂自漂≥目标效应 + 功效不足；A2 ABORT 假阳性
+—— 全文 → docs/nn/experiments.md §2026-09-30-h4-lane-wave1-verdict
 
 ## §2026-09-30-goalnn-kickstart-burn-paired（2026-09-30，止损参照物改为同网格配对差；`auto` 缺省 = 对已配对课的行为变更）
 
@@ -2603,20 +2595,6 @@ metrics 向量尾部追加「差距四族」15 列（`idx54–68`）：输入级
   定立项时先跑 **E0 判决表**（预注册 K1/K2/K3/K4，plan §5）——探针 `tmp/dmgform-e0.ts`（不入库，reported 级），……
 
 —— 全文（背景 / 备选与否决 / 证据 / 后果）→ `docs/nn/experiments.md` §33「决策正文归档」· 锚 `### §2026-09-30-goalnn-damage-form-retired`
-
-## §2026-10-01-goalnn-exempt-bakein（2026-10-01，豁免机制改「导出器拌入计数列」（决定 A）；plan/aim-dodge-levers.plan.md v10 增补批次）
-
-- **背景**：v9 起豁免以「raw + 加法豁免列」对存在（`onLaneExemptTicks`、v10 `enclExempt1/2/3pTicks`）；一个豁免场景要为每个受影响族各加列（族×场景）。
-  用户 2026-10-01 指令：找不随场景加列的通用表达，并拍板方案 A。 ……
-
-—— 全文（背景 / 备选与否决 / 证据 / 后果）→ `docs/nn/engineering.md` §20「决策正文归档」· 锚 `### §2026-10-01-goalnn-exempt-bakein`
-
-## §2026-10-01-goalnn-aim-dodge-metrics（2026-10-01，aim-dodge 杠杆 8 列落地：idx66–73 / dim 74 / 事件扩展 / 回写机制；plan/aim-dodge-levers.plan.md §11）
-
-- **背景**：`docs/nn/experiments.md` §71 人类 vs NN 面板判出「射术 / 暴露管理」四族全程分不开，但 v9 无列可测；
-  用户 2026-10-01 定稿 aim-dodge 批次（开火结果族 / 火线承伤族 / 暴露杠杆族）并**裁决保留 `aimBricks`**（经典关复用）。……
-
-—— 全文（背景 / 备选与否决 / 证据 / 后果）→ `docs/nn/engineering.md` §20「决策正文归档」· 锚 `### §2026-10-01-goalnn-aim-dodge-metrics`
 
 ## §2026-09-29-goalnn-pytest-scan-cache（2026-09-29，最慢用例清算：全仓扫描「先廉价预筛、再 parse」+ 派生小结果才可缓存）
 
@@ -3424,13 +3402,6 @@ JUnit 逐用例（`--reporter=junit`）一看：几乎每个文件只有 1–3 �
   「本会话跑的到底是哪份代码」在控制台上**不可见**——而它正是这套冻结语义下最该被看见的一件事……
 
 —— 全文（背景 / 备选与否决 / 证据 / 后果）→ `docs/nn/remote-transport.md` §32「决策正文归档」· 锚 `### §2026-10-10-goalnn-cluster-code-snapshot-ui-hatch`
-
-## §2026-10-10-goalnn-v11-hotlane-unblock（2026-10-10，postHitLaneTicks 定价解禁：判据 1 分流通过）
-
-- **决定**：`postHitLaneTicks` 定价解禁，首用 `x24-stack5`（wHotLane=800，−3.6/局；
-  稀有行为单价大，中位局不交钱）。`nearSqSum` 解禁已在 §2026-10-10-goalnn-v11-criterion1-split。
-
-—— 全文（背景 / 备选与否决 / 证据 / 后果）→ `docs/nn/engineering.md` §20「决策正文归档」· 锚 `### §2026-10-10-goalnn-v11-hotlane-unblock`
 
 ## §2026-10-11-goalnn-aistudio-transfer-hardening（2026-10-11，用户 2026-10-09 报障 + 现场 log；plan/aistudio-transfer-hardening）
 
@@ -4315,13 +4286,6 @@ JUnit 逐用例（`--reporter=junit`）一看：几乎每个文件只有 1–3 �
 
 —— 全文（背景 / 备选与否决 / 证据 / 后果）→ `docs/decisions/details/goalnn.md` §2026-10-19-goalnn-a1-blocked-replay-v3
 
-## §2026-10-19-goalnn-nn-only-hold-fire3 — A1 改为 NN-only 输入能力位：God-AI 保留侧射，B′ 拿得到“开火时刻朝向权威”
-
-- **背景**：上一条 A1 被 God-AI score gate 拒绝，但 B′ 的 `fire=1/2` 与 `hold` 需要
-  “先打再转 / 先转再打”的确定性。全局改 `tryFire` 会连 God-AI 一起改，已证明不可接受。 ……
-
-—— 全文（背景 / 备选与否决 / 证据 / 后果）→ `docs/decisions/details/goalnn.md` §2026-10-19-goalnn-nn-only-hold-fire3
-
 ## §2026-10-19-goalnn-b1-v6-head-switch — B1 动作空间三头以 `hold_head` 权重键切换，默认仍 5/2（拒绝半迁移）
 
 - **背景**：B′ 的 B1 要把 `move(5)+fire(2)` 换成 `hold(2)+move(4)+fire(3)`。整条训练链
@@ -5092,20 +5056,6 @@ JUnit 逐用例（`--reporter=junit`）一看：几乎每个文件只有 1–3 �
 
 —— 全文（背景 / 备选与否决 / 证据 / 后果）→ `docs/decisions/details/goalnn.md` §2026-11-03-goalnn-root-gate-tmp
 
-## §2026-11-03-goalnn-pickup-path-dist（`pickupDist` 原地改 BFS 路径距离；版本 15→16）
-
-- **决定**：① **原地改** `nearestPickupDist`（列号/列名/行宽 90 全不变，不加新列）：4 邻接 BFS，
-  「格可走」= **2×2 车身能覆盖它**（`utils/grid-search.ts::isPassable`，与 A\* / 关卡生成器同一份 ……
-
-—— 全文（背景 / 备选与否决 / 证据 / 后果）→ `docs/decisions/details/goalnn.md` §2026-11-03-goalnn-pickup-path-dist
-
-## §2026-11-03-goalnn-pickup-bfs-dist（`pickupDist`(40) 改 BFS 路径距离：曼哈顿把墙后道具读成「就在隔壁」）
-
-- **口径**：metrics idx40 `pickupDist` 由「最近存活拾取中心格的曼哈顿距」改为**BFS 路径距离**
-  （玩家中心格 → 拾取中心格；格可走 = **2×2 车身能覆盖**，`utils/grid-search.ts::isPassable`： ……
-
-—— 全文（背景 / 备选与否决 / 证据 / 后果）→ `docs/decisions/details/goalnn.md` §2026-11-03-goalnn-pickup-bfs-dist
-
 ## §2026-11-04-goalnn-eval-gate-two-concurrent（eval 进程闸并发上限 1→2：三腿产能赤字，用户拍板；旧缺口留收官 drain）
 
 - **决定**：`worker/eval_gate.py::MAX_CONCURRENT = 2`（`EvalGate(max_concurrent=…)` 可注入）：
@@ -5364,13 +5314,6 @@ JUnit 逐用例（`--reporter=junit`）一看：几乎每个文件只有 1–3 �
 = **(12,23)**。实测 **35/35 关该格都是基地环砖**，`findPath` 在 **corridor 与 ……
 
 —— 全文（背景 / 备选与否决 / 证据 / 后果）→ `docs/decisions/details/godai.md` §2026-10-21-godai-a8-defense-cell
-
-## §2026-10-21-godai-a9-base-lane-seal — 远程来袭弹的提前判线 + 封线（SHIPPED，classic restore 0）
-
-**结论先行**：700 局审计说 90% 的失败是丢基地、致命弹来自半张图外的顺线点名（down 40% /
-left 32% / right 28%，丢基地时玩家 p50 距基地 9 格、6 格内平均 0.23 个敌人）。原有的 ……
-
-—— 全文（背景 / 备选与否决 / 证据 / 后果）→ `docs/decisions/details/godai.md` §2026-10-21-godai-a9-base-lane-seal
 
 ## §2026-10-21-godai-a9-next-directions — A9 之后的三条候选方向：全部核验完毕（2 负 1 无杠杆）
 
@@ -5752,24 +5695,6 @@ left 32% / right 28%，丢基地时玩家 p50 距基地 9 格、6 格内平均 0
 
 —— 全文（背景 / 备选与否决 / 证据 / 后果）→ `python.refactor.md` §「处理状态（2026-11-13）」
 
-## §2026-11-13-nn-python-audit-round4-trainspec-and-cli-table（训练核收 TrainSpec；92 个 CLI flag 收进数据表）
-
-- **决定**：`remote/train_core.py` 新增 frozen + kw_only `TrainSpec`（27 字段）；`run_training_core` 与
-  `_run_training_core_paddle` 签名都收成 `(base_url, token, spec)`，Paddle 双生读同一对象（忽略
-  `backend`）；`worker.run_job` 只构造一次 `spec = TrainSpec(...)`。`worker/cli.py::build_argparser`
-  的 92 个 `ap.add_argument(...)` 改成 `_flag_rows()` 返回的 `(flags, kwargs)` 元组表 + 一个装配循环
-  （650 → 171 行）。
-- **被否决**：继续用 `**kwargs`/dict 传 27 个字段（守卫失去逐名字段对账）；为 CLI 表另立模块
-  （表闭包读 `mode` / `_d` / `game_watch`，搬出去只会多传三个参数）；上调形状或文本断言基线
-  （断言合并后净增 0）。
-- **后果**：`test_train_core_split.py` 钉住「核形参 = (base_url, token, spec)」「`spec` 关键字集合 ==
-  `TrainSpec` 字段集合」「Paddle 双生同签名」；旧/新 parser 在 3 种 mode × rl_args 覆盖值下逐 action
-  与 `parse_args` 全等；`worker.py` LOC 贴线，构造收成 `spec = ...` + 单行调用后才回到 <1000。
-  全量 5995 passed / 3 skipped，ruff / mypy 绿。
-
-- **后续（同日）**：`_flag_rows` 从 `build_argparser` 内提升到模块级（`(mode, rl_args)`），
-  `build_argparser` 只剩 7 行装配；`game_watch` 保持函数内 import，调用面不变。
-
 ## §2026-11-13-nn-python-audit-round4-queue-workers（_run_queue 拆成 QueueState + 四段消费者）
 
 - **决定**：`_run_queue`（871 行）拆成 `_queue_plan`（79 行，续跑/复用/早退）、`_queue_setup`
@@ -5783,103 +5708,6 @@ left 32% / right 28%，丢基地时玩家 p50 距基地 9 格、6 格内平均 0
   的 monkeypatch 接缝不变。`test_dist_common_poll` 的 rollout 接线扫描面跟随到新家（按腿取并集 +
   409/标记断言）。`_settle` 与 `remote/result_upload.py` / `remote/upload_proc.py` 同名 ≥3 触发复用
   账本，改名 `_settle_attempt`。验证：ruff、mypy 913、全量 5995 收下（5992 passed / 3 skipped）。
-
-## §2026-11-13-nn-python-audit-round4-ppo-update（ppo_update 拆成 PPOContext + 七段函数）
-
-- **决定**：`worker/ppo/engine.py::ppo_update`（598 行 / 17 参）保留 17 参签名作为
-  `trainer/stream.py` backend 契约的薄适配器（~85 行），运行时状态收进 `PPOContext`，
-  阶段拆成 `_prepare`（profiler / tensored / XLA 诊断 / demo / ref cache / 续跑）、
-  `_train_step`（一次 minibatch 的 forward/loss/backward/step，177 行）、`_record_diag`、
-  `_maybe_heartbeat`、`_finish_epoch`、`_finish`、`_aggregate`。XLA `xla_mark_step` 边界、
-  诊断读数时机、`np.random.permutation` / demo 采样顺序、ref cache 每 chunk 一次、profiler
-  采样窗口与 `_step_walls` 记录条件都逐字搬移；`_Diag` / `_Demo` 只承载原局部变量。
-- **被否决**：抽 `PPOLoop` 类（只是把闭包换成 `self`，跨阶段共享的仍是同一批张量）；
-  `LossTerms` 注册表（kl / kickstart / demo / value_anchor 共享前向结果与 RNG，拆对象只会多传
-  上下文，且新增损失项仍需改 `_train_step`）；改 17 参公开签名及全部调用点（训练后端契约，
-  收益与风险不成比例）；上调形状/文本断言基线（本轮净增 0）。
-- **后果**：`ppo_update` 598 → ~85 行，`engine.py` 无新增 >200 行或 >8 参函数（最长
-  `_train_step` 177 行）；`_record_diag` 显式接收 `wall_s`，不再跨函数读 `_step_t0`。
-  `test_xla_step_diag.py` 的两条源码接线断言按新函数边界重锚（仍要求 mark 后立刻取时、
-  物化夹在转换与循环之间）。验证：ruff、mypy、全量 5992 passed / 3 skipped。
-
-## §2026-11-13-nn-python-audit-round4-iter-rollout（run_iter_rollout 拆成 _IterRun + 六段）
-
-- **决定**：`worker/iter_rollout.py::run_iter_rollout`（604 行 / 9 参）保留原签名，入口只做
-  `_IterRun` 构造与阶段调用；批级状态收进 `_IterRun`，阶段拆成 `_setup_run`（路径 / bun /
-  并发口径 / 日志）、`_setup_scratch`（轮级 scratch + 批镜像 + 产出根）、`_setup_pool`
-  （长驻池）、`_drive_games`（流式调度 + 带超时 wait + 机器级停滞重投）、`_run_games`
-  （pool 收尾 / 中断现场）、`_finish_run`（对账 / 聚合 / 返回）。`_samples_of` 改为
-  `(exec_jd, argv)` 的模块函数，`_clean_stuck` 独立承担卡局半截产出清理。
-- **被否决**：把整个函数改写成 `self` 类（`__init__` 会新增一个 9 参宽函数，且所有局部引用
-  都要重写）；把 `_drive_games` 再按「单次尝试 / 重投」拆开（每次重建 executor，并要额外搬运
-  `pending` / `settled_n` / `supply_open` 等跨尝试状态）；为凑 LOC 把 setup 搬去新模块
-  （拆分只是换家，且破坏本模块与 `worker.serve_pool` 的层内聚）。
-- **后果**：`run_iter_rollout` 604 → ~50 行；最长新函数 `_drive_games` 172 行；源 LOC 回到
-  1000 以下。`retry_cap` 原先是 `try` 前的纯局部量，拆分时必须进 `_IterRun`，否则
-  `NN_ROLLOUT_ROUND_RETRY_MAX` 的退出阀静默失效（`test_reap_stall_round_retry_is_unbounded_unless_operator_caps_it`
-  当场抓到）。`_setup_pool` 必须以 `rctx.pool` 为复用源（新建 `_IterRun.pool` 是 `None`）；
-  删掉这行会让补差批重建池，`test_round_ctx` 两例立刻红。流式调度、池生命周期、scratch 回退、
-  轮末逐位对账与日志顺序均未改。
-  验证：ruff、mypy、rollout 相关 187 例、全量 5992 passed / 3 skipped。
-
-## §2026-11-13-nn-python-audit-round4-eval-dispatch（EvalDispatcher.run 拆成 _EvalRun + 五段）
-
-- **决定**：`trainer/eval_dispatch.py::EvalDispatcher.run`（589 行）保留公开方法与恒 `False`
-  返回契约，`run` 只做 `_EvalRun` 构造与阶段调用；派生状态（语料/去重/复用/快照/阈值/节点
-  列表）收进 dataclass `_EvalRun`，阶段拆成 `_eval_prepare` / `_eval_register` /
-  `_eval_admit` / `_eval_start` / `_eval_close`。`_meta_ok` / `_record_failed_meta` 随
-  `EvalRound` 登记移进 `_eval_register`，`_on_weight_ready` 留在 `_eval_admit`；异常与
-  `finally` 的 unregister / release_owner 仍在 `run`。
-- **被否决**：把状态挂到 `self`（同一 dispatcher 实例会跨轮残留，且隐藏状态）；按节点拆
-  `_eval_admit`（ping 循环的顺序、日志与 `alive` 保序是判据的一部分）；把收工对账再拆成独立
-  文件（本模块已贴 LOC 预算，拆文件只是换家）；保留通用方法名 `_prepare/_register/_admit/
-  _start/_close`（同名散落账本 110→111）。
-- **后果**：`run` 589 → ~77 行；最长新方法 `_eval_admit` 193 行；方法名统一 `_eval_*`
-  前缀，复用账本回到 110。`EvalDispatcher.run` 的调用点、`ed.log` 的 monkeypatch 接缝、
-  节点门/权重 POST/收工 summary 顺序均未改。验证：ruff、mypy、eval 相关 272 例、全量
-  5992 passed / 3 skipped。
-
-## §2026-11-14-nn-python-audit-round4-train-core（run_training_core 与 Paddle 双生各拆成 _CoreRun + 五阶段）
-
-- **决定**：`remote/train_core.py` 的两条核都保留公开签名 `(base_url, token, spec)`，入口只做
-  `_CoreRun` 构造与阶段调用。torch 核拆成 `_torch_model` / `_torch_opt` / `_torch_ref` /
-  `_torch_ppo` / `_torch_artifacts`；Paddle 核拆成 `_paddle_model` / `_paddle_opt` /
-  `_paddle_ref` / `_paddle_ppo` / `_paddle_artifacts`。两条腿共用的框架无关状态与结果面
-  （`_CoreRun`、`_load_ppo_data`、`_core_result`、`_agg_block`）下沉到已有的
-  `remote/train_common.py`（L2）；`train_common` 不反向 import `train_core`，`_CoreRun.spec`
-  用 `Any` 切断类型环。Paddle 侧复用 `_load_demo_bank` 与 `_load_ppo_data`，不再复制 demo
-  装载与 shard 分块。
-- **被否决**：把 torch/paddle 阶段搬到新模块再抬 `train_core` 的层号（`worker` 等下游要连锁
-  抬层，只为 LOC 破坏拓扑秩）；把 Paddle 核留在 `run_training_core` 内做分支（第一段就
-  `import torch`，AI Studio 无 torch 镜像会直接死）；把 `_CoreRun` 拆成 torch/paddle 两份
-  dataclass（字段与生命周期几乎相同，只会制造第二份契约）；上调 LOC/形状/文本断言基线。
-- **后果**：`run_training_core`（原 torch 核）与 `_run_training_core_paddle`（387 行）→ 两个
-  入口各 24/30 行；最长新函数 `_torch_model` 126 行、`_torch_opt` 122 行；`train_core.py` 源 LOC
-  1098 → 929（预算 <1000），长/宽函数基线仍为 2/5。`paddle_env.apply` 仍在 `import numpy /
-  paddle` 之前，Paddle 的「Adam 无 step」记账仍只认引擎 `steps_out`，两条腿的结果字典与
-  wire 字段逐项未改。测试锚点从入口跟到阶段：设备 `_torch_model`、消毒 `_torch_opt`、四处
-  `job_body_error` 分别落在 `_torch_opt/_torch_ref/_load_demo_bank/_torch_ppo`，delta 七调用
-  扫 `_torch_artifacts` + `_paddle_artifacts`，`_wire_block` 唯一实现断言改读 `train_common`。
-  验证：ruff、ruff format、mypy、train_core 相关 84 例、全量 5992 passed / 3 skipped。
-
-## §2026-11-14-nn-python-audit-round4-action-space（动作空间收成 common/contracts 单一契约）
-
-- **决定**：新增 stdlib-only 的 `common/contracts.py`：`ActionSpace`（`LEGACY` / `V6`）与
-  `HeadLayout`（move/fire/hold 宽度 + 三个掩码切片）。PPO torch 核在 `_prepare` 用
-  `ActionSpace.from_batch` 对数据边界嗅一次，存进 `PPOContext.space/layout`；Paddle 核在
-  `tensored_chunks` 后同样定一次。ref 预计算用 `from_forward_arity` 校验模型头数，两条腿
-  的逐 chunk `a_hold` / `len(out)` 判据与手写 `:5 / 5:7 / :4 / 4:7 / 7:9` 切片全部改为读
-  契约。`common.schema` 仍是张量布局的唯一来源，contracts 只派生切片并在 import 时校验
-  7/9 宽度自洽。
-- **被否决**：把枚举塞进 `common/schema.py`（TS 共享 schema 不该承担 Python 运行时分支）；
-  继续用 `model.action_v6` 判 ref 头数（DataParallel 下属性代理不可靠，历史注释已记录）；
-  在 `common` 里加 `RlShard` TypedDict（L0 不得 import numpy，`np.ndarray` 会破坏
-  code.zip 的 stdlib-only 前提；shard 类型化留到 worker 侧再做）；保留引擎内的数字切片
-  （正是 P0-4 的静默错位源）。
-- **后果**：动作空间判据从数据侧 2 处 + 模型侧 1 处收敛到契约的 3 个入口；掩码切片不再由
-  每个引擎各自维护。legacy/v6 的头数、切片、demo move CE 与 wire 字段逐项未改；新增
-  `tests/common/test_action_space_contract.py` 钉住存在性判据、arity 严格性与切片覆盖。
-  验证：ruff、mypy 915 文件、PPO/契约相关 50 例。
 
 ## §2026-11-14-nn-python-audit-round4-print-gate（G3：生产包 print 只减不增）
 
@@ -5973,26 +5801,6 @@ left 32% / right 28%，丢基地时玩家 p50 距基地 9 格、6 格内平均 0
 - **后果**：新用例不能再靠读私有状态通过；`tests/remote/test_rollout_node.py`（43）与
   `tests/worker/test_rollout_volume.py`（46）这类大户仍是存量，迁移到 `seams` 公开查询时基线随之调小。
 
-## §2026-11-14-nn-python-audit-round4-distribution-state（P0-5：distribution 的进程级状态对象化）
-
-- **决定**：`common/distribution.py` 的三份模块级可变状态搬进两个显式对象 ——
-  `RequestRegistry`（锁 / 在飞响应集合 / 收工标记集合，配 `begin_abort` / `clear_abort` /
-  `is_aborted` / `track` / `untrack`）与 `RestartMemo`（跨代去重 memo，`seen` + `reset`）。
-  方法名刻意避开 `register` / `unregister` / `clear`：`tests/test_reuse_ledger.py` 的「同名 ≥3 模块」
-  账本会把新名字算成欠账（实测 `unregister` / `clear` 各把一格从 2 推到 3 ⇒ 账本 110 → 112）。
-  模块顶层只留 `_REQUESTS` / `_RESTARTS` 两个默认实例；公开函数签名与语义逐字不变。
-  `tests/test_python_shape_budget.py::L0_MUTABLE_ALLOWED` 删除 `common/distribution.py` 条目
-  （名册只剩 `common/platform_utils.py::_UNREAPED`）。新增 `tests/common/test_dist_state.py`
-  证明两个实例互不可见（这才是对象化的收益：测试要隔离就 new 一个，不必清模块私有集合）。
-- **被否决**：给每个公开函数加 `state=` 参数（`abort_active_requests` / `_request` /
-  `request_upgrade_guarded` 等十余个调用点全要穿参，收益是纯测试便利，代价是生产签名变长——
-  与 `LogRouter` / `JsonlLedger` / `WeightsLedger` 的既有先例相反）；把 `UPGRADE_BRANCH` 与
-  `set_upgrade_branch` 的 `global` 一起搬进对象（`UPGRADE_BRANCH` 是**文档点名的进程级锁存**，
-  多处 `docs/` 与 TS 注释按该名叙述，本轮只收容器；`global` 仍在 G2 的 `GLOBAL_BASELINE` 里单项计账）。
-- **后果**：`common/` 的模块级可变容器只剩 `platform_utils._UNREAPED` 一个；测试不再触碰
-  `distribution._ACTIVE` / `_ABORTED_TAGS` / `_RESTART_SEEN`（现为 `_REQUESTS` / `_RESTARTS` 的公开属性）。
-  状态仍是进程级（收工断连与跨代去重本来就是进程级语义），但**所有权**从此写在类上而不是模块词典里。
-
 ## §2026-11-14-nn-python-audit-round4-distribution-io-gate（G8：L0 出站副作用只减不增）
 
 - **决定**：新增 `nn-training/tests/test_distribution_io_budget.py`，AST 按**点分调用名**
@@ -6006,24 +5814,6 @@ left 32% / right 28%，丢基地时玩家 p50 距基地 9 格、6 格内平均 0
   `importlib` + `__file__` 定位，判据是整数计数而不是文本）。
 - **后果**：`common/distribution.py` 的 IO 面从此有账（4 处），B8 把线路搬去 `remote/` 时逐项归零、
   删键即可；此前「往 L0 加一处 urlopen」不受任何门禁阻拦。
-
-## §2026-11-14-nn-python-audit-round4-hub-boot-logging（P0-6 / B2 首批：hub 进程入口日志统一）
-
-- **决定**：`hub/boot.py` 的 26 处 `print(..., flush=True)` 全部改走 `common/logutil`
-  （`log_line` 的工厂 `tag_logger`）：`_log = tag_logger("hub-server", lambda: time)`、
-  `_PUSH_LOG` / `_OFFLINE_PUSH_LOG` 两个派发器 tag；消息里冗余的 `[hub-server] ` 前缀随之删掉
-  （tag 由 `log_line` 加）。`ensure_cluster_snapshot(log=…)` 那个 `lambda m: print(m, flush=True)`
-  直接改成 `log=_log`（快照模块产出的 `[code-snapshot] …` 现在也带上时间戳）。
-- **被否决**：只把 `time.strftime` 的字面量换成 `stamp()`（还有 21 处根本没有时间戳，混排不变，
-  门禁计数也不降）；保留 `[hub-server] ` 前缀让 `log_line` 再加一次 tag（`[ts] [hub-server] [hub-server] …`）；
-  顺手把 `hub/http_face.py` / `hub/admin.py` 一起迁（`http_face` 的 tag 是**按请求源 IP** 拼的
-  `[hub-server 127.0.0.1]`，`tests/hub/test_hub_auth_d9_order.py` 直接断言这段文本 ⇒ 那一批要按
-  「tag 里带变量」另设计，混在本次只会把两类语义搅在一起）。
-- **行为变更**（有意）：原来无时间戳的 21 行现在带 `[HH:MM:SS]`，原来手拼时间戳的 5 行格式
-  不变（`stamp()` 就是 `[HH:MM:SS]`）。读方全是 substring/regex（`tests/subproc_util`
-  的 `listening on .*?:(\d+)`、控制台日志 tail），tests/hub 590 例全绿。
-- **后果**：`tests/golden/print_baseline.json` 去掉 `hub/boot.py: 26` ⇒ 257 → 231 处、67 → 66 文件；
-  G3 自检改锚 `hub/store_offline.py`（原锚已归零）。
 
 ## §2026-11-14-nn-python-audit-round4-store-offline-logging（P0-6 / B2 第二批：离线段回传日志）
 
@@ -6053,384 +5843,9 @@ left 32% / right 28%，丢基地时玩家 p50 距基地 9 格、6 格内平均 0
 - **后果**：print 存量 219 → 211 处、65 → 64 文件；`hub/` 的日志时间戳实现只剩 `common/logutil` 一处
   （除 `http_face` 的按 IP 拼 tag 那条线）。
 
-## §2026-11-14-nn-python-audit-round4-hub-print-zero（P0-6 / B2 收口：`hub/` 整包日志单源）
-
-- **决定**：`hub/` 剩下的 25 处 `print` 全部收口，只留 **1** 处 —— `hub/tunnel_ab_probe.py` 的
-  `print(json.dumps(results))`：那是**一次性探针 CLI 的机器读交付物**，不是日志行，改走 `log_line`
-  会往 JSON 前面塞时间戳，等于破坏读方契约。
-  两种出口按「tag 是否带变量」分工：固定 tag 用 `_log = tag_logger("<tag>", lambda: time)`
-  （`hub-server` / `smoke` / `backfill` / `ab`）；tag 里带请求源的行（`hub-server <ip> src=… via=cf`）
-  直接调 `log_line(<tag>, msg)` —— 动态 tag 不包工厂，`logutil` 的 `[tag]` 位本来就够。
-- **行为变更（有意，逐条）**：`hub/queue_discover` / `queue_offline` / `queue_resume` / `queue_scope`
-  / `backfill_offline` / `tunnel_ab_probe` 里原本**没有时间戳**的行现在带 `[HH:MM:SS]`；
-  `hub/offline` / `queue_claims` / `schedule` / `task_pack` / `smoke_loopback` / `tunnel_ab_probe`
-  里手拼 `time.strftime` 的行格式**逐字节不变**（`stamp()` 就是 `[HH:MM:SS]`）。
-- **被否决**：给 `tag_logger` 加 `tag_fn=` 之类的动态 tag 参数（`log_line` 已经是那个 API，
-  再加一层只是名字不同）；把 JSON 那行也「顺手统一」（破坏机器读面）；只做「有手拼时间戳」
-  的那几处（7 处没时间戳的行会留在同一个文件里继续混排，门禁计数也不降）。
-- **连带改动**：`tests/hub/test_hub_queue_split.py` / `test_hub_routes_split.py` 的
-  `ALLOWED_IMPORTS` 为受影响混入登记 `common.logutil`（stdlib-only 的 L0 ⇒ 层号不变）；
-  `hub/tunnel_ab_probe.py` 原有的本地 `_log(msg)` 包装删除（否则与 tag logger 同名，mypy `no-redef`）。
-- **后果**：print 存量 211 → **179** 处、64 → 53 文件；`hub/` 的日志时间戳只剩 `common/logutil` 一处实现。
-
 ## §2026-11-14-nn-python-audit-round5-remote-log-defaults（P0-6 / B2：`remote/` 的 `log=` 默认回调单源）
-
-- **决定**：`remote/` 里 13 个文件、43 处「自己拼 `[HH:MM:SS] [tag] msg`」的日志出口全部改走
-  `common/logutil`。两种形态分别处理：
-  * `log=lambda msg: print(f"[{time.strftime('%H:%M:%S')}] [worker] {msg}", flush=True)` 这种**形参默认值**
-    → 模块级 `_log = tag_logger("<tag>", lambda: time)` + `log=_log`（默认值在 def 时求值，与原先每调用
-    新建 lambda 的时机差异不可观测：`tag_logger` 的 clock 是取值函数，不是绑定时刻）。
-  * `def _log(msg)` / `def _child_log(msg)` 这类包装 → body 换成 `log_line("<tag>", msg)`（不额外立工厂）。
-  tag 按模块语义固定：`worker` / `hub` / `worker-serve` / `push` / `bc` / `payload` / `upload` /
-  `offline-push`；`remote/worker.py` 需要两个（`worker` + `worker-supervisor`）。
-- **行为变更（有意）**：`payload` / `upload` / `offline-push` 三处原本**没有时间戳**，现在带 `[HH:MM:SS]`
-  （读方全是 substring 匹配，`tests/remote` 1881 例全绿）；其余 40 处输出**逐字节不变**（`stamp()` 就是
-  `[HH:MM:SS]`，`tests/remote/test_wire_report.py` 那套正则照常解析）。
-- **刻意不迁（写进基线、不是漏）**：
-  * `remote/worker_proc.py` 两个默认回调 —— 该模块是**纯 stdlib 的 L0**（`remote_dag` 秩 0），import
-    `common.*` 会当场破层号；
-  * `remote/deliver_zip.py` / `run_loop.py` / `offline_deliver.py` 的 `IMPORT_JSON_MARK` / 结果行 ——
-    机器读协议面，前面加时间戳等于改契约；`log=lambda m: print(m)` 这种**纯转发**（不加格式化）也保留，
-    因为那正是「父侧已定格式，子侧不许再包一层」的意思。
-- **连带改动**：三个 split 守卫的 `ALLOWED_IMPORTS`（`test_bc_job_split` / `test_hub_http_split` /
-  `test_job_lifecycle_split`）登记 `common.logutil`；G3 自检的「基线文件数 ≥ 50」活性下限降到 25
-  （那是扫描器坏没坏的判据，不是额度；文件数已从 63 掉到 44）。
-- **后果**：print 存量 179 → **138** 处、53 → 44 文件；`remote/` 88 → 47。手拼日志时间戳的出口
-  只剩 `remote/worker_proc.py`（L0 约束）与 `biz/` / `worker/` 的少量残留。
-
-## §2026-11-14-nn-python-audit-round6-log-router-visibility（日志层不许自己静默）
-
-- **决定**：`common/log.py::LogRouter` 里两处裸 `except Exception: pass` 改成「吞掉但喊一次」：
-  镜像写失败（`_mirror`）与课日志句柄关闭失败（`close_sink`）各按 `mirror:<课>` / `close:<课>`
-  去重喊一行 WARN。**异常类型不收紧**——日志路径的契约仍是「日志不得反向杀死训练」，收紧成
-  `(OSError, ValueError)` 会让一个 sink 的编程错误直接崩掉训练进程，代价远大于收益。
-- **为什么**：`pass` 让两种状态长得一模一样 —— 「这门课的日志文件正在丢行」和「这门课本来就没开
-  日志」。真实的现场是：控制台一切正常、课日志少了半天，只有事后比对才发现。丢信息的是**可观测性**，
-  不是功能。
-- **去重而非每行喊**：日志坏掉时每行一条 WARN 会把控制台刷成噪音，把真正的问题淹没；按「课 + 失败
-  种类」喊一次就够定位（重复出现说明没修）。
-- **出口**：WARN 走 `common/logutil.log_line("log", …)`（含 `[HH:MM:SS]`），不再直接 `print`；
-  `open_sink` 那条同族告警一并改走 `log_line` ⇒ `common/log.py` 的 print 由 3 降到 2（只剩
-  `log()` 与 `say()` 两个真正的出口）。
-- **顺带**：`worker/stream_collect.py` 的两处 `log=` 默认回调（`[stream]`）迁到
-  `common.logutil.tag_logger`。`worker/iter_rollout.py` 的 `[iter]` **刻意没迁**：该文件已 999/1000 行，
-  加一个 import + 一个模块级 `_log` 就撞 LOC 预算 —— 先拆再迁（§P0-2），不为了迁移而抬预算。
-
-## §2026-11-14-g9-silent-except-gate-and-loop-util-retirement（捕了不做，也是事故）
-
-- **决定 1（门禁 G9）**：新增 `tests/test_silent_except_budget.py` + `tests/golden/silent_except_baseline.json`，
-  按文件冻结「宽泛捕获 + 体内只有一个 `pass`」（`except Exception/BaseException/裸 except:`，64 处 / 38 文件）。
-  只拦增长 + 基线只许调小。**与 G4 分开**：G4 管「捕得宽」，G9 管「捕了不做」——`except Exception` 里
-  写一行 `log_line(...)` 是处理，写 `pass` 是假装没发生，两者的现场可观测性完全不同。
-- **决定 2（P1-11 死代码）**：删除 `worker/train/loop_util.py` 里随「本地 BC 连续训练入口」退役
-  （`plan/single-resident-trainer` §1.4，2026-10-17）而失效的全部循环工具：`_emit` / `_TrainTee` /
-  `heartbeat` / `auto_export_corpus` / `parse_val_loss_from_output`，以及只有它们用的 import 与常量
-  （321 → 109 行）。**保留** `acquire_lock` / `cleanup_lock` / `course_lock_path` / `course_key_from_path` /
-  `validate_course_name`（`trainer/` 与 `biz` 侧的课程锁仍全用它）与 `_pid_alive`（Windows 安全薄壳：
-  `tests/common/test_pid_probe_windows_safe.py` 按名枚举四份壳必须委托唯一实现）。
-- **为什么现在删**：文件头早就写着「去留归 S3 判」，而 S1 落地至今已一个月、`grep` 全仓零调用。
-  死代码的代价不只是行数：它自带 `subprocess` / `threading` / `shutil` 的 import 面（读者会以为还有
-  人跑子进程），还把 5 处 `except Exception: pass` 挂在生产面基线上，给 G4/G9 制造「本来就是这么多」
-  的错觉。
-- **代价与边界**：`docs/nn/remote-transport.md` / `engineering.md` 里关于 `loop_util` 心跳与 Tee 的
-  叙述是**事故与决策记录**，不改（记录写的是当时事实）；`common/pid_probe.py` 里「2026-09-17 隐患」的
-  引用同理。要考虑「现在还有没有这条路径」的人，应读 `python.refactor.md` 的状态表（已更新）。
-- **顺带**：G3 134 处 / 42 文件、G4 440 处 / 143 文件（删掉的 1 处 print、6 处宽捕获同步从基线移除）；
-  文本断言源码面基线 +7（新门禁用 AST 扫 `*.py`，整个文件的 assert 都落进口径 B —— 与 G3/G4/G5/G6
-  同一已知限边，已在 `tests/test_source_text_assert_budget.py` 的注释表里逐笔记账）。
-
-## §2026-11-14-job-control-notices-leave-a-trace（控制面失败：不致命 ≠ 不必说）
-
-- **决定**：`remote/job_lifecycle.py` 的五个控制面通知（`job_started` / `job_ready` / `abandon_job` /
-  `release_job` / `heartbeat`）与 `acquire_job` 的 `on_drop` 回调，从 `except Exception: pass` 改成
-  `except Exception as e:` + 一行 `_log(...)`。**失败仍然不抛**（租约过期是设计好的兜底，行为一字未改），
-  只是把「兜底正在被触发」说出来：行里带 job id、异常 repr、以及这条失败的**实际后果**。
-- **为什么不是一律喊 WARN**：这些路径的错误语义是「尽力而为」，把它们升级成致命会改行为；但静默的代价是
-  另一回事 —— `start` 没送到 ⇒ hub 侧 `computing_at` 不起算（掉队阈值晚起算）；`ready` 没送到 ⇒ 别的
-  worker 优先级不降（P0 小包的全部作用）；`release` 没送到 ⇒ 这份活干等 30min 才回池、别的 worker 领不走；
-  `heartbeat` 连续失败 ⇒ 租约走向过期，最坏是「活干完了 hub 派给了别人」。这些状态在控制台上此前**完全不可见**。
-- **频度**：心跳周期 60s（`common/protocol.HEARTBEAT_SEC`）⇒ 持续不可达时一条/分钟，可接受；其余四个是
-  每 job 至多一次的事件，不需要去重计数器（不给这条路径引入模块级状态）。
-- **判据（行为用例）**：`tests/remote/test_job_control_visibility.py` 逐条钉「调用不抛 + 恰好一行提到该 job
-  + 行里带得上异常类型」，文案用 `partition`/`startswith`/`endswith` 对账，不挂整句措辞。
-- **基线**：G9 静默面 64 → **58 处 / 37 文件**（`job_lifecycle` 的 6 条清零，条目已删）。
-
-## §2026-11-14-start-beacon-never-silently-misses（`computing_at` 打不上 = hub 会再派一份）
-
-- **决定**：打完上次的 `job_started` 之后，把**同一个打点**在别处的三份拷贝一并改成留痕：
-  `remote/train_core.py` 的 `_torch_ppo`（`on_ppo_start()`）与 `_paddle_ppo`
-  （`spec.on_ppo_start()`）、`remote/push_dispatch.py::_mark_started`（`self.hub.start_job`）。
-  **行为不变**（仍不抛）—— 只把「掉队阈值的时基没打上」说出来。
-- **为什么这三处必须一起改**：`computing_at` 是 `store_scheduling` 里 `computing_elsewhere_since`
-  的唯一时基。推模式下 GPU 机从不连 hub，`_mark_started` 是**唯一**会打这个点的地方；训练腿里
-  `on_ppo_start` 是 worker 侧的那一发。任何一处静默失败都等价于「hub 以为没人算」，下场是多开
-  一份备份 —— 而备份本身是合法策略，于是**现场唯一可见的症状是「备份数量莫名其妙变多」**，
-  归因链断在最需要的地方。
-- **判据**：`tests/remote/test_hub_push_dispatch.py::test_start_beacon_failure_is_logged`
-  （假 hub 抛 `OSError` ⇒ 恰好一行、`endswith`/`startswith` 对账，不挂整句措辞）。训练腿的两处
-  没有可调用的运行时入口（要真 torch / 真课程），由代码评审 + G9 基线兜（条目已删 ⇒ 退回静默即红）。
-- **基线**：G9 55 处 / 35 文件（本轮 `train_core` 2 处 + `push_dispatch` 1 处清零）。
-- **顺带**：`remote/job_round.py::_StartBeacon` 的注释原先写「`job_started` 本身是 `try/except pass`」，
-  已改成「自己不抛、失败打一行」—— 注释描述的行为变了就得跟着改，否则下一刀会按错的假设动手。
-
-## §2026-11-14-retire-dispatch-queue-reexport-surface（第二个 import 面砍掉，留一条并写明为什么）
-
-- **决定**：`trainer/dispatch_queue.py` 的公共 re-export 面从 7 条削到 1 条。删掉的六条
-  （`_record_agent_meta` · `pick_race_target` · `pick_tail_race` · `race_tier_ok` ·
-  `register_inflight` · `run_rollout`）与附带的 `bun_version` 薄包装，消费方一律 direct import
-  真家：`common.proc`（`bun_version` / `version_mm as mm`）· `worker.agent_meta`
-  （`record_agent_meta as _record_agent_meta`）· `trainer.queue_local`（`run_rollout` + 竞速四件套）。
-  历史名字留在**消费方**命名空间里（`batch_runner.bun_version`、`eval_dispatch.mm`），
-  `monkeypatch.setattr(mod, "bun_version", …)` 这类接缝一条没动。
-- **为什么 `bun_version` 包装可以删**：`common.proc.bun_version` 的缺省 `fallback` 本来就是 `"?"`，
-  包装只是把默认值再抄一遍；`fallback` / `require_zero` 的两种历史口径仍在 `common.proc` 里按原样保留。
-- **刻意留下的那一条**：`trainer/batch_plan.py` 用 `from trainer.dispatch_queue import mm`。它不是便利，
-  而是 `tests/test_layering.py`「trainer/ 只有编排」那条的**唯一依据** —— batch_plan 除了这条边只依赖
-  `common.*`。把它改成 `common.proc.version_mm` 会让门禁立刻红（且红得对：batch_plan 是纯逻辑，
-  住错了包）。**删它的前提**是先决定 batch_plan 的归属（搬 `biz/`，涉及 150+ 处引用与 5 个测试文件；
-  或留在 trainer/ 并显式豁免），不是顺手改一行。
-- **记录这次暴露的东西**：一个纯逻辑模块之所以能在编排包里待着，靠的是**re-export 面伪造出来的一条
-  依赖边**。这正是审计 §0.1「债务在边界不存在」的活样本；门禁本身没瞎，是它被一条转发养成了绿灯。
-- **G6 基线**：`noqa_f401` 25 → **19 处 / 11 文件**（`dispatch_queue` 7 → 1）；
-  `tests/common/test_common_layer.py` 的 `bun_version` 定义点从 3 处降到 2 处（私有断言基线 3 → 2）。
-- **顺带**：`tests/trainer/test_batch_{runner,plan}_split.py` 的顶层 import 闭集已登记变动
-  （`dispatch_queue` → `common.proc` + `worker.agent_meta`）。
-
-## §2026-11-14-batch-plan-belongs-to-biz（把「假装是编排」的纯逻辑送回 B 层）
-
-- **决定**：`trainer/batch_plan.py` → **`biz/batch_plan.py`**，`from trainer.dispatch_queue import mm`
-  改回 `from common.proc import version_mm as mm`。`trainer/dispatch_queue.py` 的最后一条 re-export
-  随之归零（G6 `noqa_f401` 18 处 / 10 文件）。
-- **为什么是 `biz/` 而不是留在 `trainer/` 加豁免**：它的输入就是游戏领域的东西 —— 课程关卡文件的
-  `stages[]`、`dashboard/src/evalboard/ladder.json`、语料目录；`biz/` 里已经住着 `course*` /
-  `ladder_ledger` / `corpus_fp` / `reward*` 同族。豁免是「让门禁学会闭眼」，搬家是「让门禁继续睁眼」，
-  而这正是审计 §0.1 说缺的那种改动。
-- **为什么不是 `worker/`**：`worker/` 的口径是「支持本地 torch 训练的全部代码」，它一行 torch 都不碰；
-  而且 `worker/` 的模块在 `tests/helpers/remote_dag.py` 有层号账本，搬进去要多登记一次「它为什么在
-  L2」，收益为零。
-- **代价与护栏**：`biz/` 那条「不得 import `remote|worker|hub|trainer`」现在直接盖住它（它只依赖
-  `common.*`，本来就该受这条管）；`TRAINER_ORCHESTRATION` 快照少一员 —— 那条门禁的「少一个也红」
-  正是本轮的第一推动力；消费方 8 个文件改 import 路径（`batch_eval` 的门面 `X as X` 保留，既有
-  `from trainer.batch_eval import plan_units` 调用点一行不改）。
-- **守卫留在原地的理由**：`tests/trainer/test_batch_plan_split.py` 不跟着搬 —— 它钉的两条边
-  （`batch_eval` 门面恒等、`batch_runner` 入边调用点）都在 `trainer/`，搬走会让「谁在消费它」读不出来。
-- **教训（写给下一次）**：三条门禁（G9、G6、G3）都栽在同一件事上 —— **自检锚点选了一个正要被治好的
-  文件**，于是「门禁被治好」被误判成「扫描入口坏了」。锚点要选**还没退役**的样本（G9 现锚
-  `common/log.py` + `worker/forensics.py`，G6 现锚 `remote/offline_boot.py`）。
-
-## §2026-11-14-pump-lines-splits-its-two-failures（行泵：EOF 的回声要静，自己的 bug 要响）
-
-- **决定**：`remote/child_proc.py::pump_lines` 拆成两条异常路径 —— **读流抛**（管道被子进程退出截断）
-  静默不变；**回调抛**逐行兜住（不再让整段 `except` 带走泵线程）、继续读、收尾报一行
-  「N 行被回调丢弃（第一次 <异常>）」。两个调用方（`upload_proc` / `payload_proc` 的 `_read_loop`）
-  把各自的 `self._log` 传进来；模块新增 `_log = tag_logger("child", lambda: time)` 作缺省。
-- **为什么值得改（不是洁癖）**：行泵是回传腿与下行腿**唯一**的输出读口，协议行（`@@upload@@` /
-  `@@pf@@`）就在同一条流上。旧写法下，回调里任何一处 bug（新字段解析、`KeyError`、记账分支）都会
-  让泵线程**静默停摆**：调用方既看不到后续日志、也收不到应答，只能干等到超时，而现场没有任何一行
-  说明「泵死了」。这类故障的形状是「腿卡住」，归因成本极高。
-- **行为变化的两处细节**：① 回调抛之后**继续读**（旧行为是彻底停）；② 收尾**一次性**报数（不逐行刷屏，
-  因为一个坏解析器会对每一行都抛）。坏行不进账 ⇒ 协议层看到的是「缺一行」，比「线程没了」可诊断得多。
-- **为什么读流那一侧仍然宽捕 + `pass`**：那条例外的成因（`ValueError: I/O operation on closed file` /
-  `OSError`）就是「子进程退了」的回声，真正的信号是 EOF 本身，调用方据此走降级 —— 这里留痕只会把
-  一次正常收线说成故障。两种异常的**成因**不同，所以口径也必须不同；这正是 G9 门禁（只数宽捕 + `pass`）
-  抓不到、但 `python.refactor.md` §P0-7 一直在说的那类「宽捕掩盖语义差异」。
-- **G4 抬格 1 笔**：回调边界只能宽捕（用户传入的解析代码抛什么类型这里不知道），记账写在
-  `tests/test_broad_except_budget.py` 文件头的表里：441 处 / 143 文件。G9 静默面不变（55 处 / 35 文件）：
-  同一函数里被留下的那条宽捕 + `pass` 是**对的**，不该为了好看而消失。
-- **判据**：`tests/remote/test_child_proc_pump.py` 两条 —— 回调对第 2/4 行抛时好行一条不丢、恰好一行
-  报数（`endswith` + `startswith` 对账）；读流截断时**零**日志（静默是对的，别把正常收线变成告警）。
-
-## §2026-11-14-warn-unused-ignores-and-pinned-platform（打开「无用 ignore」检查，并把平台钉死）
-
-- **决定**：mypy 配置 `warn_unused_ignores` 由 `false` 翻成 `true`，**同一笔**里加 `platform = "linux"`。
-  翻开关当场指出的 111 条无用 `# type: ignore`（54 个文件）一并删掉（含 3 条「整条删了会新红」的回修）。
-  G6 的 `type: ignore` 存量 271 处 / 98 文件 → **163 / 68**（`tests/golden/suppression_baseline.json`），
-  扫描健康度地板随之下调 200/80 → 150/60（是地板不是额度）。
-- **为什么值得改**：开着 `false` 时，`# type: ignore` 一落笔就再也不会被质疑 —— 它本来是「这里类型系统
-  管不到」的**证据**，过期之后却成了「这里类型系统管不到」的**假证**。实测 41% 的 ignore 已经什么都不压：
-  下一个人照着它跳过三行代码，改的人以为自己做了件安全的事。翻开关才有资格说「剩下 163 条都是承重的」。
-- **为什么必须成对钉平台**：`warn_unused_ignores` 判的是「按哪套 stubs 分析」。`os.sysconf` /
-  `os.fork` / `ctypes.windll` 在 Linux stubs 里不存在 ⇒ `[attr-defined]` 是**必需**；在 Windows stubs 里
-  存在 ⇒ 同一条注释被判**多余**。只翻开关 = 同一个仓库在两台机器上只能有一台绿（本仓开发机是 Windows，
-  门禁跑 Linux）。钉 `platform = "linux"` 让判定与门禁同源。
-- **被否决的备选**：① 维持 `false` 只做人工普查 —— 普查没有截止条件，就是不做；② 按平台写两套
-  `# type: ignore`（`sys.platform` 分支 + 各写一次）—— ignore 是行级的，两个平台的分支写在两行上，
-  各自只需一个码，但会把「跨平台」写进代码形状里，比钉配置贵得多。
-- **实操教训（写进 `python.refactor.md` §P1-4）**：多码 ignore（`[attr-defined, assignment]`）在 false
-  下是「无害的多余」，在 true 下被逼着二选一 —— 只留本平台真实触发的那个码；以及 mypy 报某条
-  ignore「unused」不等于**整条**可以删（`[import-not-found, import-untyped]` 里可能只有一半过期），
-  删完必须再跑一遍 mypy。
-
-## §2026-11-14-colab-unassign-must-say-when-it-fails（停机调用失败要留下「机器没停」）
-
-- **决定**：`remote/worker_proc._release_cloud_machine` 的 Colab 兼容路径拆成两段 —— **探测**
-  （`import google.colab.runtime` / `import IPython` + `get_ipython() is None`）仍静默；**调用**
-  `runtime.unassign()` 失败则留一行：异常 `repr` + 「机器未释放」+ 人能执行的动作（等 keepalive 读哨兵 /
-  手工断开宿主会话）。G9 该文件 2 → 1（55 → 54），G4 同笔 +1（442，记账在
-  `tests/test_broad_except_budget.py` 表头）。
-- **为什么（不是洁癖）**：旧写法把两件事罩在同一条宽捕 `pass` 下，而日志**先**打印
-  「检测到 Colab kernel 环境 → 直接调用 runtime.unassign()」。`unassign()` 抛了之后没有下文 ⇒ 读日志的人
-  得到的结论是「停机已经安排好了」，实例却还在计费 —— §386 的全部意义正是「worker 退出 ≠ 停机省钱」，
-  这条静默把该结论反过来写了一遍。
-- **为什么探测必须留静默**：非 Colab（Kaggle / CI / 本机）根本没有 `google.colab`；worker 跑在
-  supervisor 拉起的**子进程**里时 `get_ipython()` 永远是 `None`。这两件是**常态**，留痕等于每次停机都
-  喊一次狼来了，反而训练读者忽略真正的告警。
-- **判据**：`test_remote_hotswap.py` 两条 —— 失败路径必须恰有一次 `unassign` 调用 + 日志含 `unassign() 失败`
-  与异常文本（`503`）+ 给出动作；成功路径**不得**出现「失败」（留痕只跟失败走）。
-
-## §2026-11-14-eval-heartbeat-failures-are-visible（心跳写不进去要说一声）
-
-- **决定**：EvalBoard runner 心跳的三层都改成「失败仍不抛，但按 key 喊一次」——
-  ① `worker/eval_heartbeat.write_state` 的落盘 `OSError`（`warn_once(f"eval_heartbeat:{落点}", …)`）；
-  ② `trainer/loop_lifecycle._evalboard_idle` 开窗（key `eval_heartbeat:open`）；
-  ③ `trainer/loop_dispatch._evalboard_yield` 关窗（key `eval_heartbeat:close`）。
-  G9 54/35 → **52/33**（两个文件从基线消失）。
-- **为什么**：静默的后果不是「少写一个 JSON」。`dashboard/data/evalboard/runner_state.json` 是 console
-  判断「训练空闲 / 忙碌中已等 N 分钟」的**唯一**输入；写不进去 ⇒ 屏幕上永久停在旧值，而训练侧一切
-  正常。读者会去查训练、查 hub、查 GPU，唯一不会去查的是「那个文件根本没写」。这正是 G9 口径里
-  「失败即信息丢失」那一类，不是「该有替代路径」那一类。
-- **为什么必须去重**：开窗/关窗是**每轮**都写的，热路径逐次喊会把控制台刷成噪音；`LogRouter.warn_once`
-  按键只喊一次，落盘失败的 key 还带路径（不同课/不同落点各喊一次）。
-- **为什么保留「不抛」**：心跳是观测面，绝不能反过来打断训练主链 —— 这条契约不变，改的只是「留不留痕」。
-- **判据**：`tests/trainer/test_loop_heartbeat_visibility.py` 三条（正常路径记录到
-  `window_open=False` + 关窗时刻；两条失败路径各恰好一行、且认领/开窗照做）+ 
-  `test_eval_heartbeat.py::test_write_failure_is_reported_once_and_never_raises`（落点是文件 ⇒
-  mkdir 失败，两次写只喊一次，且不抛）。两条都**不读私有字段**（G5）：走延迟 import 的 DI seam 验入参。
-
-## §2026-11-14-deliver-forwarder-reuses-pump-lines（补传腿的转发线程不再自己写一遍行泵）
-
-- **决定**：`remote/deliver_proc.DelivererProcess._forward` 改为 `pump_lines(stream, on_line, log=self.log)`，
-  `on_line` 先判 `boot ok` 置 `_boot`、再 `self.log(msg)`（顺序与旧实现逐字一致）。同时补上
-  `pump_lines` 自己的一处漏：**报数那行也是往 stdout 写**，出口关了会抛，而它在 try 之外 ⇒
-  把整条行泵带走。现在 `except (OSError, ValueError)` 到此为止（与 `LogRouter.warn_once` 同一口径）。
-  G9 52/33 → **51/33**（`deliver_proc` 3 → 2），G4 442 → **441**（该文件 8 → 7）。
-- **为什么**：这段手写循环与 `pump_lines` 是同一件事的第二个实现，且复制的是**修之前**的那一版：
-  读流截断（EOF 的回声，该静）与回调自己抛（我们的 bug，该响）共罩一条 `pass`。后果具体：
-  `self.log` 最终往 stdout 写，父进程 stdout 被关/管道断掉时 `print` 抛 `ValueError` ⇒ 转发线程停摆，
-  而 `_boot` **只有这条线程会置位** ⇒ 子进程明明已经打了 `boot ok`，父侧仍然只看到
-  「等 `boot ok` 超时（5s）」并 sticky 降级到进程内线程模式。诊断成本极高：现场既没有那行 `boot ok`，
-  也没有任何一行说「转发线程死了」。
-- **为什么不各自修一遍**：行泵的口径（哪一侧静、哪一侧响、怎么报数）已经写进 `pump_lines` 的
-  docstring 与 `tests/remote/test_child_proc_pump.py`；第二份实现迟早再漂一次。搬过来 = 口径单源。
-- **判据**：`test_offline_deliver_proc.py::test_forward_keeps_watching_after_log_callback_raises`
-  （日志回调对每一行都抛，流里 `boot ok` 在第二行 ⇒ `_boot` 仍必须置位；旧实现在第一行就死了，先红后绿）
-  + `test_child_proc_pump.py::test_summary_log_that_itself_raises_does_not_escape`（喊话本身失败不逃出）。
-
-## §2026-11-15-ledger-values-compare-ledger-to-ledger（落账值对落账值，别拿相对容差碰原始 float）
-
-- **根因（2026-11-15，用户点名查的偶发红）**：`meta["best_smoothed_val_loss"]` 写的是
-  `round(best_smoothed, 4)`，而 `out["best_smoothed_val_loss"]` 是未舍入的原始 float；两条双生用例
-  （`test_bc_paddle` / `test_bc_epoch_resume`）用 `pytest.approx(原始值)` 对账 —— 默认容差是
-  **相对** 1e-6，在 25 量级只给 **2.6e-5** 余量，而 4dp 舍入的最大误差是 **5e-5**。于是「原始值的
-  尾巴是否恰好落在 4dp 网格外」决定这条断言红不红 —— 而 epoch 曲线逐进程不同（paddle 首次调用的
-  状态差异），所以它是**偶发**，不是环境问题。实测：12 个新进程各跑一次，旧写法 **3/12 红**
-  （现场值 `25.586440000000003 → 25.5864`），新写法 0/12。
-- **决定**：两边都取 4dp 再比 —— `meta[...] == round(out[...], 4)`。这是**精确相等**，不需要任何
-  容差，比原来的 `approx` 更严，也不再有触发条件。
-- **为什么不是「把容差放大到 abs=1e-4」**：那只是让边界更远（仍是拍一个够不够的数）；落账口径本来
-  就是 4dp，两边对齐后误差恒为 0 —— 对账的判据应该是「同一个量」，而不是「差不多」。
-- **另一侧同样修**：`meta["best_val_loss"] == round(out["best_val_loss"], 4)`（同一类量、同一类
-  舍入），`history[...]` 与原始 float 的对账继续用 `abs=1e-4`（那是数据面精度的既有约定）。
-- **判据**：`tests/worker/test_bc_epoch_resume.py::test_ledger_value_must_be_compared_at_ledger_precision`
-  —— 把现场值钉下来：`raw != round(raw, 4)`（前提）、`round(raw, 4) != approx(raw)`（这就是那个
-  flake）、`round(raw, 4) == round(raw, 4)`（新口径）。谁把对账改回 `approx(原始值)` 这条就红。
-- **附带发现**：`bc_core.select_best_epoch` 在「所有窗口都非有限」时返回 `0`（不是 `None`）——
-  `NaN < inf` 恒 False ⇒ `best_at` 留在初始值。本机 12+ 次训练没观察到 NaN（6 样本 shard 上
-  val_loss 会剧烈跳动但有限），所以**不是**这次 flake 的成因；已作为独立改动于同日修掉，见
-  §2026-11-15-nonfinite-window-is-not-a-candidate。
-
-## §2026-11-15-nonfinite-window-is-not-a-candidate（NaN 窗口不是候选，别让选取给出 epoch 0）
-
-- **决定**：`worker/train/bc_core.py` 新增 `is_improvement(candidate, best)`（有限且严格更小），
-  `select_best_epoch` 与两条训练循环（`bc.py` / `bc_paddle.py` 双生）都用它；`select_best_epoch`
-  在没有有限窗口时返回 **None**（= 「交最后一轮」），不再是 0。
-- **为什么**：`NaN < inf` 恒 False，于是旧实现里「所有完整窗口都含 NaN」会让 `best_at` 停在初值
-  **0** 并原样返回。0 不是合法 epoch（该函数 1-based），而调用方对 `None` 有一套既定语义
-  （「不足窗口轮次 ⇒ 交最后一轮」）。于是出现过这种分叉：训练循环那条 `if smoothed < best_smoothed`
-  同样不成立 ⇒ `best_state is None` ⇒ 走 fallback 交最后一轮（比如 6）；按 `history` 重算的
-  `select_best_epoch` 却给 0 ⇒ 交付 epoch 与账本对不上，且 `assert delivered >= SMOOTH_WINDOW`
-  直接红。
-- **为什么判据要单列一个函数**：选权重这条判据有两个消费者 —— 纯函数（可被测试/对账脚本按
-  history 重算）与训练循环（流式）。它们各写一遍比较，就会在 NaN / inf 这种边界上漂；
-  `is_improvement` 让「有没有改善」只有一个定义，双生两侧也只剩一个 import 差异。
-- **为什么不把 NaN 当成「很差」**：`float("inf")` 才是「很差」，NaN 是「这个数算不出来」——
-  把它排进候选顺序里等于给它编了一个名次；跳过才是诚实的（inf 也不该当选）。
-- **判据**：`tests/worker/test_bc_early_stop.py`
-  `test_select_best_epoch_skips_non_finite_windows`（前 5 个窗口吃 NaN、只有最后一个有限 ⇒ 选 10，
-  且**不是 0**；旧实现返回 0，先红后绿）与
-  `test_select_best_epoch_with_only_non_finite_windows_is_none`（全 NaN / 全 inf ⇒ None）。
-- **落盘面（同日补齐，见 §2026-11-15-non-finite-json-is-null）**：当时我写这里说「全 NaN 时 meta
-  会写出 `NaN`」——**这条判断是错的**：两条训练核都做了 `meta = sanitize_json(meta)`，`NaN` 早已落成
-  `null`。真正的洞是 **±Infinity**（旧 `sanitize_json` 只判 `isnan`），已修。
-
-## §2026-11-15-non-finite-json-is-null（weights.json 里不许有 NaN / Infinity 字面量）
-
-- **决定**：`worker/train/bc_core.sanitize_json` 由「NaN → None」扩成「**非有限**（NaN / +Inf /
-  -Inf）→ None」。两条训练核（`bc.py` / `bc_paddle.py`）本来就把整份 meta 过这个函数，所以
-  `best_val_loss` / `best_smoothed_val_loss` / `history.*` 一并变成标准 JSON 的 `null`。
-- **为什么**：`json.dump` 默认写出 `NaN` / `Infinity` / `-Infinity` 三个**非标准**字面量；TS 端
-  `JSON.parse` 遇到直接抛错 —— 失败形态是「文件打开就崩」，不是「数值不准」。`weights.json` 是
-  TS 运行时与 dashboard 都读的落盘面。
-- **先确认了「NaN 那条早就没有」**：`test_bc_epoch_resume.py::test_bc_train_writes_null_when_val_loss_is_not_finite`
-  用**真实切分**造 NaN 验证集（先 `make_loaders` 取 val 下标，只把那些行写成 NaN ⇒ 训练行梯度干净、
-  权重有限、文件照写），跑完后用 `json.loads(raw, parse_constant=...)` 拒绝非标准字面量：NaN 场景
-  在改动**之前**就是 `null`（`meta = sanitize_json(meta)` 的既有功劳），所以这半条是**补用例**、
-  不是补代码。
-- **为什么用 `parse_constant` 而不是 grep 文本**：权重是 base64，随便就会撞出 `"NaN"` 子串（第一版
-  断言就是这么假红的——它指着 base64 里的一段说「这里有个 NaN」）。判「标准 JSON」只能靠解析器。
-- **判据**：`tests/worker/test_bc_early_stop.py::test_sanitize_json_turns_every_non_finite_into_none`
-  （NaN/±inf 以及嵌套结构 → None；旧实现 inf 原样通过，先红后绿）+
-  上面那条端到端（NaN 验证集 → 文件里那两个字段是 `null`，且整份文件能被严格解析）。
-- **未动**：`out`（返回值，进程内）与归档文件名仍带原始 `nan`/`inf`（文件名形如 `..._valnan.json`）；
-  返回值不是落盘面，调用方（`trainer/bc_loop` / `remote/bc_job`）读 file 且对 `None` 有 `or 0.0`
-  兜底。文件名只是可读性瑕疵，没有消费者解析它。
-
-## §2026-11-15-json-writes-sanitize-nonfinite（非有限值在**写入口**收口，不在几十个调用点收）
-
-- **决定**：`sanitize_json`（非有限 float → `None`）从 `worker/train/bc_core.py` 提到
-  **`common/stats.py`**（与 `num_or_none` 同族：都是「观测字段的口径」），并在全仓两个 JSON
-  **写入口**上应用：`common/fs.atomic_write_json` 与 `JsonlLedger.append`。`bc_core` 留转发名
-  （`bc.py` / `bc_paddle.py` 的调用点一行不改）。
-- **为什么在写入口**：`json.dumps` 会把 NaN / ±Infinity 写成**非标准**字面量，TS 端 `JSON.parse`
-  直接抛错 —— 失败形态是「文件/账本打开就崩」。而 NaN/inf 在训练侧是**真实形状**（val_loss 发散、
-  gnorm 爆炸、A-eval 的 delta 算不出来）。逐个 `json.dump` 调用点加过滤是 O(调用点) 且新代码必漏；
-  两个 Chokepoint 是 O(1)，且新写者也自动继承。
-- **为什么不改 `num_or_none`**：它的语义是「数值化」，非有限值原样透传是**刻意的**
-  （`tests/common/test_stats.py::test_non_finite_is_still_a_number` 钉着），判定面（
-  `loop_guards_trip._is_nonfinite` → 熔断）要吃 NaN。落盘面与判定面口径不同，这正是本条的理由。
-- **代价（已知）**：行/文件的编码多走一次递归（metrics 行是小字典，实测全量 6060 用例无感）。
-  顺带把 tuple 变成 list（`json.dumps` 本来就输出 list，逐字节不变）。
-- **判据**：`tests/common/test_json_nonfinite.py` —— 两个写入口各一条（写 NaN/±inf 后**严格解析**
-  回来必须是 `null`；`parse_constant` 是 `json.loads` 对那三个字面量的唯一钩子，grep 文本会假红）、
-  一条口径单源（`bc_core.sanitize_json is common.stats.sanitize_json`）、两条纯函数边界。
-  前两条在改动前确认**红**（临时还原写入口跑的：2/7 failed）。
-- **未收口（另列）**：绕过这两个入口的直写仍在 —— `worker/data/weights_io.save_weights_json`
-  （调用方已自带 sanitize；且它对非有限**权重**是拒绝写出，语义不同）、`remote/deliver_wire.py`
-  的自定义编码（已自带 `math.isfinite` 过滤）、`remote/offline_boot.py` 的生成物拼接。它们各有
-  自己的口径，不属于「漏过滤」。
-
-## §2026-11-15-narrow-catch-is-the-third-disposition（窄捕是第三种处置，不是「留着 pass」）
-
-- **背景**：G9（宽捕 + 只 `pass`）在清理「控制面尽力而为」路径时的两种处置是 ①留痕 ②带理据留基线。
-  2026-11-15 第八批（`remote/lifecycle.py` 4 处 + `remote/colab_bc.py` 4 处）确认了**第三种**：捕获面
-  本来就只该是具体的 —— 遗言读数 `/proc`（OSError）/ NVML（RuntimeError）/ `statvfs`（OSError）、探测腿
-  `subprocess.run`（OSError / SubprocessError）。此时 `except (OSError, ValueError): pass` 不属「宽」
-  也不属「静默」：它让**本模块自己的 bug**（AttributeError / KeyError / 拼错的名字）照常抛出，这正是
-  门禁要的那半条命。判据从「语法形状」升级为「这次失败**能由哪种异常解释**」。
-- **代价（实测抓到）**：窄捕当场暴露了两个被宽捕掩盖的东西 ——
-  ① `tests/remote/test_lifecycle.py` 的 `LC.os` 假 `os` 少了 `stat`，`readings` 一直在**静默降级**
-  （磁盘项恒为空）而用例看不见；补 `stat=os.stat` 后读数恢复；
-  ② `_rss_gb` 的 `Path` 拆解、`shutil.disk_usage` 的各自失败面从此分得清。
-- **例外（不窄捕，改留痕）**：`remote/colab_bc.load_state` 读不了（现场只看到「进度莫名归零」，与
-  disk 满/半行 JSON 长得一样）与 `remote/lifecycle` 的 **SIGTERM 自投失败**（进程活着而 hub 当这台已
-  下线 = 重复计费）。这两处是「信息丢失」而不是「读不到」，宽的意义在于**异常族未知**，窄会漏掉真正的
-  成因；所以保留宽度、只加一行。第三方的 `mount_drive` 同样保留宽捕 + 日志（`drive.mount` 抛什么这里
-  不知道，且义务是「失败仍继续」）。
-- **读数**：G9 51/33 → **44/31**（扫描地板 50 → 40，算术 = 51−7）；G4 441/143 → **433/142**
-  （lifecycle 4→0、colab_bc 5→1；抬/降都记在 `tests/test_broad_except_budget.py` 表头）。
-- **判据**：`tests/remote/test_lifecycle.py` +3 条行为用例（缺 `/proc` 与读不到盘 ⇒ 读数仍成形且 `rss_gb`
-  为 None；NVML 抽风 ⇒ 只丢 `gpu`；自投失败 ⇒ 不抛 + 恰一行 + 上报仍先发）。文本形态断言 1500 → 1501
-  （理由记在 `tests/test_source_text_assert_budget.py` 的 `BASELINE_FORM` 上方）。
+- **决定**：`remote/` 13 文件 43 处日志出口单源到 `common/logutil`；payload/upload/offline-push 补时间戳
+—— 全文 → docs/nn/engineering.md §2026-11-14-nn-python-audit-round5-remote-log-defaults
 
 ## §2026-11-15-no-wall-clock-upper-bound-for-"does-not-block"
 
@@ -6446,98 +5861,6 @@ left 32% / right 28%，丢基地时玩家 p50 距基地 9 格、6 格内平均 0
   `done` 未置位），还原后绿。即判据**仍抓得住**原来的回归，只是不再因机器忙而红。
 - **口径**：`tests/test_no_sleep_as_sync.py` 的 `# timing-ok` 标注随之删除（该文件现在没有墙钟
   上界判据了），模块 docstring 里「墙钟判据只有一处上界」那句同步改写 —— 注释与判据不能各说各话。
-
-## §2026-11-15-wall-clock-contract-bounds-are-a-transition-marker
-
-- **决定**：`# timing-ok: 契约上界` 只允许**过渡**存在。阈值 ≤ 0.5s 且语义是「立即返回 / 不许阻塞」
-  的上界断言，一律改成与负载无关的判据；批量扫过一遍（8 处），并把这四种形状写进
-  `tests/test_no_sleep_as_sync.py` 文件头第三条规则。
-- **四种形状**（可复用）：
-  ① **事件门** —— 阻塞的那件事换成「进去置位 → 测试放行 → 打完置位」的桩，返回时桩仍在里面
-  = 没等它；② **调用计数** —— 「问一句就答」= 恰一次，轮询实现会 N 次；③ **炸弹** —— 把
-  `time.sleep` / 同步物化那条路换成 `pytest.fail`；④ **状态** —— `is_alive()` / `inflight_it()`
-  / `not finished` 这类事实。共同点：判据里没有「多久算快」。
-- **为什么**：`elapsed < N` 量的是「机器够不够快」，而契约说的是「调用方等没等」。2026-11-15
-  同一条 `elapsed < 0.25s` 在 16 路 fork 满载时量到 2.019s、单跑 0.08s —— 假红教人无视门禁，
-  比没有断言更糟。逐个替换后，真回归仍红：把 `report_error` / `CloudEvalRunner.submit` 的
-  后台腿临时改回同步，新用例都会红（10s liveness 兜底把它变成可读的失败，而不是挂死）。
-- **保留的三处 `契约上界`**：`test_rollout_scratch` ×2（阈值按被测自己的 `DRAIN_CEILING_SEC`
-  推导，实测 5× 余量）、`e2e/test_autonomous_round_flow_e2e`（桩每轮固定 0.07s，阈值 1s）。
-  审计过、不假红；新加的不走这条。
-
-## §2026-11-15-network-error-surface-is-a-named-tuple
-
-- **决定**：`remote/http.py` 导出 `NET_ERRORS`（`OSError` / `http.client.HTTPException` /
-  `WireSlowError` / `RetryableError` / 防御性 `RuntimeError`），`remote/job_lifecycle.py` 的十条
-  控制面通知改用它做窄捕（G4 11 → 1；剩下那处是 `on_drop` 回调边界，异常族由调用方决定）。
-- **为什么这不算放松**：宽捕把两类东西抹平了 —— 「连不上」（网络层，租约兜底是设计好的语义）与
-  「我们自己的 bug」（`AttributeError` 拼错字段 / `TypeError` 签名漂了 / `KeyError` 形状变了）。
-  后者的现场表现是「hub 不可达，本轮照跑」，于是真因永远进不了 hindsight。
-- **为什么 `RetryableError` 在内、`ProtocolError` 在外**：前者就是本仓对「瞬时网络失败」的分类
-  （5xx / 抖动 / 传输损坏），重试即可能修好；后者是 4xx/字段级**确定性拒绝**，调用方要能分辨它
-  去走「首写胜出 / 放弃」那条路 —— 吞掉它等于把确定性失败降级成网络抖动。
-- **判据**：`test_job_control_visibility.py::test_programmer_error_is_not_disguised_as_a_network_failure`
-  （五条通知逐条：`_request` 抛 `AttributeError` 必须穿出去）。实测把 `job_started` 改回
-  `except Exception` ⇒ 该参数化用例红，日志里写着「hub 不可达」，还原后绿。
-- **代价（已知）**：控制面通知里若有真正的编程错，worker 这一轮会崩而不是继续 —— 这是刻意的
-  （AGENTS §G4 的原始理由：宽捕顺带吞掉「真正的编码 bug」）。崩溃点带完整 traceback，而旧行为
-  只留一行「没送到」。
-
-## §2026-11-15-net-errors-tuple-lands-in-errors-leaf-composed-per-transport
-
-- **决定**：`NET_ERRORS` 的**基底**（`OSError` / `RetryableError` / 防御性 `RuntimeError`）落
-  `common/errors.py`，由 `common/protocol.py` 以 `NET_ERRORS as NET_ERRORS` 门面转发；传输层各自
-  追加自己会撞上的形状 —— `remote/http.py` 追加 `http.client.HTTPException` + `WireSlowError`，
-  `remote/hub_http.py` 追加 `http.client.HTTPException`（同批把薄壳 10 处 `except Exception` 全改窄，
-  G4 423 → 413、G9 44 → 42）。
-- **为什么不把 `HTTPException` 放进基底**：`common/errors.py` 的「**零 import** 叶子」是硬契约
-  （`test_protocol_split.py::test_errors_is_a_leaf_module`，两边都向下依赖它才不会成环）。给它加
-  `import http.client` 能把门禁改绿，但那是为省一行去拆一条结构不变式。`BadStatusLine` /
-  `IncompleteRead` 本来就是**传输**撞上的形状 ⇒ 该由传输壳点名。
-- **为什么经 `common.protocol` 门面**：`remote/hub_http.py` 的依赖闭集是刻意的（薄壳 = 「可注入的
-  单点」，导入期不攥住网络栈）。窄捕需要一条共享的错误面，就借已有的门面，而不是给薄壳开新依赖边
-  （`http.client` 一个 stdlib 名字例外，已在该测试的 `ALLOWED_IMPORTS` 旁记账）。
-- **判据**：`test_hub_http_split.py::test_probe_does_not_disguise_a_programmer_error_as_transient`
-  （`_request` 抛 `AttributeError` ⇒ `probe_job_result` 必须穿出去）。实测把那一处改回
-  `except Exception` ⇒ `DID NOT RAISE AttributeError` 红，还原后绿。
-- **代价（已知）**：同一条元组在两处组装，若将来新增成员要记得两处都追加。接受：两处各自负责的
-  层不同（`remote/http.py` 还有 `WireSlowError`），合并回基底就得先破叶子契约。
-
-## §2026-11-15-probe-return-values-are-conclusions-not-a-catch-all-boundary
-
-- **决定**：`common/distribution.py` 的探活 / 探测 / 取消出站点窄捕到 `NET_ERRORS`，探活类再并上
-  `ValueError`（`PING_ERRORS`）：`node_ping` / `push_node_ping` / `request_upgrade` / `cancel_task` /
-  `probe_weights_cached` / `weights_cached_on_node` / `_poll_result`。G4 413 → 404、G9 42 → 41。
-- **判据**：这些函数返回 `None` / `False` 不是「这里没什么可报」而是**结论**——「这台节点本轮不可用」，
-  下游据此把它排除出分发、份额落回本地。宽捕于是把「连不上」与「我们自己的 bug」变成同一个结论，
-  且后者不留痕（同族事故：`hub_http` 探针把 `AttributeError` 读成 `PROBE_TRANSIENT`，轮询环永远
-  「还没好」）。
-- **为什么探活类要多一个 `ValueError`**：`200` 但 body 不是 JSON（`JSONDecodeError` /
-  `UnicodeDecodeError` 都是 `ValueError`）确实属于「这台节点此刻不可用」，与连不上同档；而看字段的
-  错（`AttributeError` / `KeyError`）仍照抛 —— 多出来的那个成员只放过「读不出来」，不放过「形状变了」。
-- **留下的两处**（第三条边界，不是偷懒）：`abort_active_requests` 的 `_closer` 线程对**任意**
-  `HTTPResponse` 尽力 `close()`（异常族由对端实现决定，且它在 daemon 线程里，抛出去也没人接）；
-  `fetch_task` 对「非 `DistError` 的确定性失败」的兜底（解包错种类不定，且要保留真实 message，
-  注释里写着「不标 transient」）。
-- **判据落地**：`tests/common/test_dist_ping_errors.py`（垃圾回执 → `None`；`AttributeError` /
-  `KeyError` 穿出）与 `test_dist_common_poll.py::test_poll_result_lets_a_programmer_error_through`。
-  实测把对应处理器改回 `except Exception` ⇒ 前者 `DID NOT RAISE`、后者抛 `deadline exceeded`，还原绿。
-
-## §2026-11-15-notebook-cells-do-not-call-every-failure-an-unreachable-hub
-
-- **决定**：`remote/notebook_runtime.py` 的 7 处宽捕收窄（`NET_ERRORS` / `PROBE_ERRORS` /
-  `PackageNotFoundError` / `OSError`），并修掉 `_run_probe` 的 `except BaseException`（现在
-  `KeyboardInterrupt` 穿出去）。G4 404 → 397、G9 41 → 40。
-- **为什么**：这七处的旧文案是「FATAL: hub 不可达（X）——检查隧道 URL 是否过期」。它把**所有**失败
-  都说成网络问题 ⇒ 真因是本模块的 `AttributeError` / `KeyError` 时，最后一线索反而把人指向隧道
-  （一段言之凿凿的错方向，比带 traceback 的崩溃贵得多）。网络层才该说网络层。
-- **`_probe_cuda/_paddle` 的 Ctrl-C**：旧代码 `except BaseException` 把 `KeyboardInterrupt` 变成
-  「按未知处理」，而这两条探测最长 60s × 2 核 —— 按了 Ctrl-C 看着它继续跑，比崩掉更糟。
-  收窄成 `(OSError, subprocess.SubprocessError)`（起不来 / 超时）后两者语义分明。
-- **`md.version` 与 `chmod`**：前者只该吞 `PackageNotFoundError`（「版本未知」不许替本模块的 bug
-  说话）；后者只吞 `OSError`（Colab/Kaggle 的 FUSE 挂载点不一定支持 chmod，权限位是纵深防御）。
-- **判据**：`tests/remote/test_notebook_runtime.py` +4 —— 不可达仍 `-2`、程序员错穿出、探不起来回落
-  CPU、Ctrl-C 不被吞；逐条改回宽捕实测红（`DID NOT RAISE`）。
 
 ## §2026-11-15-degrading-a-probe-is-not-the-same-as-staying-silent
 
@@ -6579,95 +5902,6 @@ left 32% / right 28%，丢基地时玩家 p50 距基地 9 格、6 格内平均 0
 - **判据**：`tests/test_budget_floor.py`（4 条：比例、永不是恒等式、随基线下降、空基线为 0）
   + 实测把 `PROD_DIRS` 里的 `worker` 去掉（模拟「扫描面写错」）⇒ 两个门禁都红，还原后绿。
 
-## §2026-11-15-every-budget-gate-shares-one-derived-sanity-floor
-
-- **决定**：五条存量门禁的自检地板全部改用 `tests/helpers/budget`（基线九成）：
-  G4 宽捕、G9 静默、G5 私有断言（原 `>= 500`，基线 703）、G6 抑制符（原 `>= 150`，基线 163）、
-  文本断言（原 `(400, 200)`，基线 1501 / 1154）；G3 print 门禁此前**没有**条数地板（只有文件数与
-  锚点），现补一条。
-- **为什么不只是「少改几行」**：这些断言要回答的都是「扫描面还数得到东西吗」。写死绝对值时有两个
-  后果：① 每次合法清理基线都要回填一个无判据可依的数字（2026-11-15 一天里改了三回）；
-  ② 数字会随着清理一路走低，最后低到「扫描面只剩一半也过」。派生式同时修掉两条。
-- **细则**：`sanity_floor(table)` 给「{文件: 整数}」一张表的门禁；`sanity_floor_of(total)` 给按类别
-  分表（G6）或多个口径（文本断言）的门禁 —— 都是同一个比例，只有一份实现。
-  **文件数地板仍是绝对值**：拿「文件数」和它自己的九成比是恒等式，没有意义。
-- **一个顺手抓到的东西**：G6 原来那条地板比的是**基线跟自己**（恒真）⇒ 扫描面坏掉它也不会红；
-  现在比的是 `_scan()` 的结果。
-- **判据**：`tests/test_budget_floor.py` +1（两个入口同口径）；实测把 `worker` 从 G6 的扫描面排除
-  ⇒ 该门禁两条红；把 `worker` 从 G4 的 `PROD_DIRS` 去掉 ⇒ 两条红。还原后全绿。
-
-## §2026-11-15-visible-degradation-covers-the-wrapper-not-just-the-inner-call
-
-- **决定**：G9 第十四批收敛三处「先吞后说」——
-  ① `trainer/batch_runner._heartbeat`（批评估心跳）：`except Exception: pass` → `warn_once`
-  + 带成因；② `worker/loop_guards_sweep._rotate_cleanup` 的孤儿波次清理：
-  `except BaseException: pass` → `except Exception` + 一行 `skipped: <repr>`；
-  ③ `remote/hub_client.git_head`：先 `pass` 再抛固定文案 → `raise … from e`，退出码非 0 与
-  空输出各自具名。G9 35 → **32**。
-- **为什么 ①不是第六批的重复**：第六批修的是 `write_state` **内部**落盘失败（O(1) 那条也不抛）。
-  这一处包的是「写心跳」这件事的整块，包括 `from worker.eval_heartbeat import …` —— 打包/路径
-  问题会让整块变成静默，而它在 console 上的表现与「心跳根本没调」逐字相同。
-- **为什么 ②必须收窄而不只是加日志**：`BaseException` 把 **Ctrl-C** 一起吞掉，而批量 rmtree
-  是本轮最慢的动作之一 —— 按了中断却在下一轮接着跑，中断「看起来没生效」。这种形状在仓库里
-  已有先例（第十二批 `notebook_runtime._run_probe`）。
-- **为什么 ③算「信息丢失」而不算风格**：`git 没装 / cwd 没了 / 30s 超时 / 不是 git 仓库` 四种
-  成因的处置完全不同，压成一句「不在 git 工作区」等于把诊断成本全推给现场。
-- **判据**：三处各自改回旧行为 ⇒ 6 条新用例红（心跳 1 / 波次清理 2 / git_head 3）。全量
-  6096 passed / 2 skipped；mypy 933 文件。
-
-## §2026-11-15-uptime-signals-and-a-dead-git-head-twin
-
-- **决定**：G9 第十五批 —— ① `worker/terminal_stats.write_terminal_stats` 写盘失败改
-  `warn_once(WARN_KEY, …)`；② `worker/serve_pool.begin_round` 的 `w.kill()` 失败逐次留一行；
-  ③ **删掉** `remote/job_fs._git_head`（连同 `__all__` 条目与 `remote/worker.py` 的转发块）。
-  G9 32 → **29**，G4 398 → **397**。
-- **为什么 ③不是「同 ②一样加日志」**：它没有生产调用者 —— `remote/code_snapshot.py` 有自己的
-  `_git_head`（走 `run_capture` 防 Windows 闪窗，那条纪律见 details §20），job_fs 这份只是
-  `remote/worker.py` 转发名养着的死双生。给死代码加日志是给维护成本再加一层。
-- **为什么 ①要按 key 去重**：它每轮都会走到；坏了就是每轮都坏，逐轮喊会把日志刷成噪音。
-  ② 则在轮边界最多几次，逐次留痕更有用（能数出「这个轮死了几个 worker」）。
-- **顺带**：G9 门禁的绝对文件数下限（`>= 25`）删除。存量清到 22 个文件后，它就是又一处
-  「清理到哪手改到哪」的回填；扫描面活性已由派生根数地板（基线九成）覆盖。
-- **判据**：①② 还原成旧行为 ⇒ 2 条新用例红；③ 由既有 `test_moved_names_…` /
-  `test_worker_forwards_every_moved_name` 覆盖（名字从 `MOVED_NAMES` 移除后仍绿）。全量
-  6098 passed / 2 skipped；mypy 933 文件。
-
-## §2026-11-15-forwarded-names-must-stay-live
-
-- **决定**：新增门禁 `tests/test_worker_forward_names_are_live.py` —— `remote/worker.py` 里每个
-  `from remote.X import (name as name)` 转发名，在**除定义模块与它自己那行声明之外**的 `.py` 里
-  必须至少被提到一次；只活在转发声明里的名字 = 死别名，门禁判红（提示删掉，或加进 `ALLOWED`
-  并写理由 —— 今天 `ALLOWED` 为空）。
-- **为什么**：`remote/job_fs._git_head`（上一批）就是这样活了一年的 —— 全仓零调用，只因 worker
-  的转发名还在就没人删，直到有人差点给它加日志。一次人工 grep 能发现，但**没有东西阻止下一个**；
-  这条纪律与 G5/G9 同形：冻结不了就判据化。
-- **口径**：只认 `name as name`（改名转发不算）；`worker.py` 自己**算在扫描面里**（`PPO_BACKENDS`
-  喂 argparse、`YIELD_AFTER_SEC_DEFAULT` 喂让路判据都是活引用），但 `NAME as NAME,` 声明行会被
-  先剥掉 —— 否则每个名字都「在 import 里提到过自己」而永远判活。
-- **判据**：临时给 `remote/job_fs.py` 加 `ZZ_PROBE_SENTINEL` 并从 worker 转发 ⇒ 门禁红（并点名
-  该名字与定义模块）；还原后绿。另有一条口径自检（`JOB_DIR_KEEP` / `pack_opt_tar` 必须被判活）
-  与一条入口自检（转发名 ≥ 90，由派生地板给出）。
-- **现状**：103 个转发名，**零死名**（人工普查的结论与门禁一致）。
-
-## §2026-11-15-forward-gate-covers-every-facade
-
-- **决定**：上一节的门禁从「`remote/worker.py` 一张表」推广成**全仓门面**：
-  `tests/test_forward_names_are_live.py` 自动收录所有含 ≥3 个 `name as name` 转发的文件
-  （今天 15 个：`remote/worker` 103 名、`common/protocol` 84、`worker/config` 48 …），
-  逐名判活。
-- **为什么推广**：一张表只管得住那一个文件；同样的死别名在别的门面一样会长。推广后立刻抓到
-  真例：`common/protocol.GOAL_SCRIPT` / `INTENT_SCRIPT` —— 定义模块（`common/manifest.py`）自己
-  还在用，但**门面上这两个别名零读者**，已删。
-- **一个差点自证的坑**（值得记）：第一版判活用「全仓文本含该名字」，而门禁文件自己的说明里
-  点名了 `GOAL_SCRIPT` 作例子 ⇒ 它自己成了「还有人引用」的证据，两个死名被判活。修法：门禁
-  自身排除出扫描面（`SELF`）。**判据文件的示例文字不得成为判据的输入**。
-- **性能**：一次分词建 `{标识符: 文件集合}` 倒排索引（`@cache`），逐名字判活 O(1)；
-  三个用例合计 ~4s（不做索引时是 17s）。
-- **判据**：① 真例红→绿（`GOAL_SCRIPT`/`INTENT_SCRIPT` 删前红、删后绿）；② 合成探针
-  `ZZ_PROBE_SENTINEL` 从 `common/manifest` 转发进 **`trainer/batch_eval.py`**（另一个门面）⇒ 红
-  并点名；③ 口径自检（`JOB_DIR_KEEP` / `pack_opt_tar` / `ProtocolError` 必须被判活）+
-  入口地板（门面 ≥ 13、转发名 ≥ 270，均为派生地板）。
-
 ## §2026-11-15-g9-remaining-29-classified-26-contractual-3-leaks
 
 - **决定**：G9 剩余 **29 处 / 22 文件**逐条定性完毕（全文见审计档 `python.refactor.md` 附录 C）：
@@ -6692,899 +5926,9 @@ left 32% / right 28%，丢基地时玩家 p50 距基地 9 格、6 格内平均 0
   必须穿出」用例即可。
 
 ## §2026-11-15-b-class-narrowed-probe-cache-and-sha
+- **决定**：复合工程清理：B 类宽捕收窄 + 注释指针/模块 docstring/动作空间判据/仓根锚点/线程所有权/时钟注入/Runtime 等一揽子（正文已逐节指向 e
+—— 全文 → docs/nn/engineering.md §2026-11-15-b-class-narrowed-probe-cache-and-sha
 
-- **决定**：把附录 C 里 B 类三处宽捕收窄（G9 29 → **26** 处 / 19 文件，G4 397 → **394**）：
-  ① `remote/push_client._probe_sha` → 模块级 `PROBE_ERRORS = (*NET_ERRORS, ValueError)`；
-  **200 但 body 不是 JSON 照抛**。② `remote/worker.run_job` 的结果复用 →
-  `except (OSError, ValueError, ProtocolError)`。③ `trainer/bc_loop.append_weights_md_row` 取 sha →
-  `except (OSError, subprocess.SubprocessError)`，取不到仍写 `"n/a"`。
-- **为什么 ①必须抛**：`_probe_sha` 的 `None` 被上层读成「问不到 ⇒ 沿用上次命中 / 保守上传」。
-  节点回执形状变了（200 + 非 JSON）是**确定性**问题，读成 `None` 的结果是每轮白传 `code.zip`
-  （1.69MB + opt 1MB），链路越慢越必然超时 —— 真因永不出现。与 `common/distribution` 探针、
-  `hub_http` 薄壳同一条判据。
-- **为什么 ②重要**：`validate_result` 自己的 bug（TypeError）原被读成「缓存坏了」⇒ **静默重算
-  一次 PPO**（几十分钟 + 权重与上次不同），日志里只有「缓存无效」。
-- **为什么 ③算漏网**：`"n/a"` 是显式降级（不是静默），但宽捕让「git 不在 PATH / 超时」与
-  「命令拼错」同形，而这一列是模型档案的**溯源列**。
-- **判据**：三处各自撤回 `except Exception: pass` ⇒ 4 条新用例红（非 JSON 被读成问不到 /
-  `TypeError` 被吞 / `TypeError` 记成 n/a / 校验器崩了被当缓存坏）；恢复后全绿。全量
-  6113 passed / 2 skipped；mypy 936 文件。
-- **附带发现（测试纪律）**：`LogRouter.warn_once` 去重是**进程级**的。断言「同一 key 只喊一次」
-  的用例必须注入**同一个** `LogRouter()` 实例 —— 每次 `lambda: LogRouter()` 都 new 一个等于把
-  去重关掉（断言退化成「喊了几次就是几次」）。这条是「全量 forkdist 分片一变就随机红」的成因。
-- **2026-11-15 补（A 类就地注明）**：附录 C 的 26 处 A 类逐条在**各自的 `pass` 上方**写了
-  `# 契约静默（G9 冻结，非旧债）：<理由>`，并由
-  `tests/test_silent_except_budget.py::test_frozen_silent_sites_say_why_in_place` 双向钉住
-  （缺理由 ⇒ 红；注释对不上静默宽捕 ⇒ 红）。**不新增 noqa / 清单文件 / 例外表**：清单离代码远，
-  改代码的人看不到它，这正是同一批 `except Exception: pass` 被反复重审的成因。
-  标记**不减轻** G9 计数 —— 它是「理由已就近表达」的证据，不是豁免凭证。
-- **2026-11-16（§9 注释指针门禁）**：新增 `tests/test_docstring_refs.py` —— 注释 / docstring /
-  字符串里「带目录的 `file.py::name`」必须落在真实文件上（`tokenize` 只读 COMMENT + STRING，
-  解析顺序：仓库根 → `nn-training/` → 引用者目录 → 包内后缀）。落地时 13 处指针仍指着 `biz/` →
-  `worker/` 搬家前的旧家，全部改成现在的家（含把「三处行构造点」修正成现在的两处）。
-  **被否决的两个口径**：① 连 `path.py:123` 行号一起查 —— 行号天然随代码漂移，而且它出现在被
-  引用的事故 traceback 里（那是历史证据，改写等于伪造现场），查它只会逼人删注释；
-  ② 连裸文件名（散文里的 `queue.py`）一起查 —— 同名模块在仓里常有多份，写信人只是提一句模块名，
-  查它会把 100+ 处叙事写成红。只查「带目录 + `::`」既覆盖「去那个文件看契约」的真实指针，
-  存量又是可清零的（13 → 0，无基线文件）。
-- **2026-11-16（§9 模块 docstring 上限门禁）**：新增 `tests/test_module_doc_budget.py` +
-  `tests/golden/module_doc_baseline.json` —— 模块 docstring 超过 50 行按文件冻结（13 文件），
-  只拦增长 + 基线只许调小。**被否决：一次清零（把三个 `__init__.py` 的 113/99/90 行搬进
-  `docs/nn/`）** —— 那几段是分层契约（谁能 import 谁、哪一层能改状态），必须能在 import 那一刻
-  读到；搬走等于把契约挪到读者不会去的地方，与 §9「注释离代码太远」自己矛盾。门禁只做止损：
-  新模块不许一出生就超 50 行，已超的不许更长；顺手删短就顺手把基线调小。
-  口径只数**模块**级 docstring（函数/类的不算：它们的长度由 G1 的函数形状与可读性另管）。
-- **2026-11-16（G2 名册清零：`UnreapedProcs`）**：`common/platform_utils.py` 的模块级
-  `_UNREAPED: list[Any]` 搬进 `UnreapedProcs`（`keep` / `sweep` / `__len__`），三个公开函数
-  `keep_unreaped` / `sweep_unreaped` / `unreaped_count` 签名不变、多一个 `store=` 注入位，
-  `L0_MUTABLE_ALLOWED` 清空。`common/` 至此零模块级可变容器（`common/__init__.py` 契约 #4）。
-  为什么不留 `list` + 锁：那是一本**进程级账本**，锁只是让并发写不打架，测试里仍然无法隔离；
-  对象的 `store=` 让用例自己造账本（新用例断言注入的那个不碰默认实例）。
-  名册本体不删：`test_l0_allowlist_is_still_needed` 靠它继续拦「过期豁免」，将来真有拆不动的
-  存量时加条目仍要在表头写日期与理由。
-- **2026-11-16（动作空间判据单源）**：`worker/ppo/np_core.py` 的两处 `"a_hold" in d`
-  （掩码宽校验、episode 字段集）改走 `ActionSpace.from_batch(d).is_v6`；新增门禁
-  `tests/common/test_action_space_contract.py::test_only_one_place_decides_v6` —— 生产面除
-  `common/contracts.py` 外不许再自己判 `a_hold`（`ast.Compare(In)` 与 `.get("a_hold")` 都算）。
-  为什么值得一条门禁：第二处判据拼错一个字母 ⇒ 静默走 legacy ⇒ 9 宽掩码按 7 宽切、hold 头
-  永不训练，loss 照降；这类错误没有任何运行时现象。`_RL_SHARD_SPEC` 里的 `"a_hold": (...)` 是
-  键名声明不是判据，所以门禁只认 `in` / `.get` 形态（不是「出现即红」）。
-- **2026-11-16（B8 第一刀：`common/codehash.py`）**：`common/distribution.py`（1622 → 1409 行）
-  的代码身份面整体搬到 `common/codehash.py`：`compute_code_hash` / `CODE_HASH_MANIFEST` /
-  `_collect_code_hash_files` / `_skip_codehash_{dir,file}` / `code_hash_report` /
-  `compute_engine_epoch` / `check_code_hash` / `dirty_hash_files` / `_parse_porcelain` /
-  `_git_{index,cat}_blobs`。仓库根锚点同时单源成 `common/paths.py::REPO_ROOT`（原先在
-  distribution 里自己上溯 3 层，`common/codehash.py` 若照抄就是第二份）。
-  **不留 `X as X` 门面**（与前几次搬家不同）：调用点 16 文件全部改成 `common.codehash.X`，
-  打桩面（`monkeypatch.setattr(common.codehash, ...)`）跟着走 —— 门面会让「codeHash 在哪」
-  永远有两个答案，而这次搬迁的动机正是「一个 1600 行的杂物间里没人找得到它」。
-  随之收紧的判据：`tests/test_distribution_io_budget.py` 的扫描面从「一个模块」扩成
-  `L0_IO_MODULES = (distribution, codehash)` 并按「模块 + 原语」记账 —— 搬家不能把副作用
-  从账本上搬没。
-- **2026-11-16（仓根锚点单源：`common/paths.py`）**：`REPO_ROOT` 原来有 13 份「自己数层数」的副本
-  （`biz/ hub/ remote/ trainer/ worker/` 各自 `Path(__file__).resolve().parents[2]`）。这不是重复代码，
-  是重复**算术**：`hub/store_offline.py` 从 `remote/hub/` 搬到 `hub/` 那次少了一层，代码不报错，只是
-  所有相对路径指到仓库父目录（靠一个工装用例才抓住）。所以口径定为「仓根只在 `common/paths.py`
-  算一次，类型是 `Path`」，13 个模块改 import；`trainer/batch_eval.py` 的 `from biz.batch_plan import
-  REPO_ROOT as REPO_ROOT` 自别名一并删（`X as X` 门面正是这轮 P1-11 在清的债）。
-  **入口脚本例外**：`train/train_bc_v6.py`、`trainer/eval_*_once.py`、`worker/eval_replays_once.py`、
-  `worker/ppo/bench.py`、`worker/models/*`、`worker/data/*` 要在 import `common` **之前**算出根来插
-  `sys.path`，那种自举只能在本地算（写错是 ImportError，不是静默类错误）—— 它们按文件冻进
-  `tests/test_repo_root_anchor.py` 的 BASELINE，只许调小。
-- **2026-11-16（hold 判活窗下沉 `common/hold_window.py`）**：「接管后多久没进度算掉线」是**两侧共用**的
-  判据（hub 判 hold 活性 / 训练侧读控制文件时就地自判活），原先只有 `hub/task_pack.py` 一份，训练侧靠
-  函数内 `from hub.task_pack import hold_progress_stale_sec` 取 —— 一个阈值就造出一条「纯逻辑模块碰网络」
-  的边。搬到 L0 后两侧都只依赖 `common/`。**没有**合并 `AUTO_HANDOFF_PENDING_SEC`（导包窗口，巧合同值）、
-  也没有合并 `hub/store_leases.py` 的 BC 进度租约窗：语义不同，plan §1.5.2-P0-1 明令禁合并。
-- **2026-11-16（`loop_control` 归属：`trainer/` → `worker/`）**：它只 import `common.*`（纯逻辑），此前被
-  算作「编排」全靠 `from trainer.dispatch_queue import REPO_ROOT` —— 为取一个路径常量而存在的一条边，
-  与 `biz/batch_plan.py` 那笔同一型。仓根收口删掉这条边后，`test_trainer_holds_only_orchestration_modules`
-  立刻红（这正是那条门禁的用途）。归属按既有口径定：纯控制面契约住 `worker/`（`worker/gate_halt.py` 同族），
-  搬家顺带正过来一条反向边（`worker/loop_hold` 曾 import `trainer.loop_control`）。同步改了
-  `TRAINER_ORCHESTRATION`、`remote_dag.LAYERS`（`worker.loop_control: 0`）、`test_production_isolation`
-  的路径钉与 dashboard/docs 里的指针。
-- **2026-11-16（`worker/ppo/engine.py` 的转发面：11 名 → 1 名）**：`RolloutBackend` 契约（`worker/backend.py`）
-  要求 `per-tick` 后端模块上有 `load_episode_from_shard`，`trainer/stream.py` 运行期取 —— 这条是契约，不是
-  旧名字。其余 7 个（`compute_gae` / `discover_*` / `load_shard*` / `load_episodes_common` /
-  `_RL_SHARD_SPEC`）的唯一消费方是两个 worker 测试的属性取用，改成 `from worker.ppo.np_core import …`
-  后删除，并把守护测试翻转（断言 engine 上**没有**这些影子）。**反面教训**：契约成员不能用
-  `y = X.y` 赋值发布 —— 静态契约扫描器只认 `from X import y`，赋值会判 `<unresolved>` 而
-  `test_backend_contract_runtime` 红；那一条 `noqa` 留着，并在 import 里写清来路。
-- **2026-11-16（`trainer/` 的 "re-exported for tests" 面归零）**：`trainer/{run_rl,eval_dispatch,loop,dispatch}.py`
-  上 12 条 `# noqa: F401` 的注释都写着「for tests / 兼容外部引用」，但那些读者只有 `e2e/test_run_rl.py` 与
-  两个单测。停机条件本来是「tests 全量改完后删除」，一直没兑现是因为没人量过谁在用。这批把 5 个
-  `worker.resume` 名 + `run_rollout_queue` + `find_archive_weights` / `report_winrate_safe` /
-  `select_delayed_eval_it` + `resolve_tail_join_sec` 的消费方改到真家，`trainer/loop.py` 的
-  `run_inspect` / `log_iter_error` 因全仓零消费直接删。G6 基线 18 处 / 10 文件 → 6 处 / 6 文件。
-  口径不变：**转发面只在有停机条件时成立**；测是读者，就该跟测试一起迁走。
-- **2026-11-16（P1-5 第一批：`common/settings.py` + G13「env 直读只减不增」）**：审计说「130 处 env
-  直读 ⇒ 建 `Settings` 层」。先量后动：AST 数出生产面 **94 处 / 44 个变量**，被 >1 个模块读的只有 5 个，
-  真「同一根旋钮两个默认值」的只有 2 个（`EVALBOARD_DATA`：`trainer/batch_store` 与
-  `worker/eval_heartbeat` 各解一次，而 `worker/` 不能 import `trainer/`；`BATTLE_HUB_TOKEN`：
-  `remote/run_loop` 与 `remote/deliver_worker` 各抄一遍 strip 归一化）。所以这批**不**建穿透签名的
-  `Settings` 对象（那是给 44 个旋钮加一层转发面），只建 `common/settings.py` 收多读者旋钮，形态沿用
-  `common/hold_window`：常量 + 调用时读 env 的纯函数 + `env=` 注入（不给测试塞 `monkeypatch.setenv`）。
-  **G13** `tests/test_env_reads_budget.py` 按文件冻结直读次数（63 / 32，只许调小）+ 旋钮单家判据；
-  豁免 `STANDALONE_BOOT_MODULES`（它们不许 import `common.*`，本地解是有意为之）。
-- **2026-11-16（P1-11 第三批：拆 `ppo/common` → `np_core` 的再导出门牌）**：`worker/ppo/common.py` 再导出
-  29 个 `np_core` 名字，其中 10 个全仓零读者；其余 19 个只有 5 个文件消费，而 `worker/ppo/__init__.py`
-  的便捷名表**已经声明**这些名字住 `np_core` ⇒ 这层是第三份门牌，撤名字时看不见第二入口。5 处
-  `from worker.ppo.common import …` 改直取 `np_core`（`remote/train_core` 那条是延迟 import，`np_core`
-  免 torch，顺带少拖一次）；`common` 只留自己真用的四个名字，`# noqa: F401` 消失 ⇒ G6 6 → 5 文件。
-  **判据换代**：`test_ppo_common.py` 原来断言「四个再导出面仍在、但必须是同一对象」——白名单会替壳背书；
-  改成结构判据「`common` 里 `from … np_core import X` 的 X 必须在本模块体内被引用」，整类壳被禁。
-- **2026-11-16（P1-11 第四批：`worker/data/{dataset,weights_io}.py` 的 split 残壳）**：两处都是
-  2026-09-26「把免 torch 的那一半搬出去、留层再导出以便调用点不改」的产物。量出：`dataset` 的 5 名里
-  4 名（`_MOVE_FLIP` / `BULLET_MIRROR_LUT` / `ENEMY_MIRROR_LUT` / `_flip_direction`）**全仓零读者**；
-  `weights_io` 的 6 名里唯一有外部读者的是 `latest_weights_path`（`eval_bridge`，改直取 `weights_meta`），
-  另有两个（`latest_weights_path` / `validate_weights_meta`）本就是文档里的字。收成真 import ⇒ G6 5 → 3 文件。
-- **2026-11-16（P1-12：`compute_gae` 向量化，逐字节不变）**：GPU/CPU 上 GAE 原本每个
-  transition 都做 4 次 `float()` 装箱 + 1 次 `pow`。改法只向量化**无递推的那半**（γ_step、δ、
-  carry），tick 循环里留一行 `last = δ[t] + carry[t]·last` —— 实测 2.2~4.3×（N=128→4096）。
-  审计档原建议「按 done 分段后 `np.cumsum` 折扣前缀积」**被否**：它要乘一遍再除一遍，舍入顺序
-  与逐项递推不同（`adv` 虽落 float32 但按 float64 累积），golden 签名会变；且 `P_t` 长局上下溢。
-  `γ^Δt` 也**不用 `np.power`**（整数指数走 numpy 自己的快路径，末位不保证一致）⇒ 按 distinct Δt
-  建 Python `pow` 查表。回归用例把旧循环逐字留作独立实现做逐位对账。
-- **2026-11-16（P1-12：`append_jsonl` 去掉写者线程）**：账本每行原走「队列 + 写者线程 +
-  `Future` ack」，实测 161 µs/行，其中写盘只占 28 µs、**99 µs 是跨线程 ack 的等锁延迟**
-  （cProfile 的第一大项就是 `_thread.lock.acquire`）。改成「每路径一把锁 + 就地追加」：
-  40 µs/行（4.0×），「返回即已写完」的契约不变，异常直接抛给调用方。否决两条：常开句柄
-  （7 µs/行，但破坏「写者不持有句柄」且 Windows 上会撞 `os.replace`，本机无法证伪）与
-  批量/异步（把「返回即可读」变成「稍后可见」）。顺带 `close()` 的排空/`timeout`、空闲
-  退场常量与那条跨线程回传用的宽捕一起消失（G4 `common/fs.py` 1 → 0）。
-- **2026-11-16（P1-4：`Any` 先上预算门禁，不批量换 `object`）**：审计原方案是「`Any` 换成
-  `object`（惰性）」。实测两轮：全量 236 处 `dict[str, Any]` → `dict[str, object]` 触发
-  **406 个 mypy 红点 / 93 文件**；缩到「单文件 ≤2 处」的 50 个文件仍是 **102 红 / 29 文件**，
-  回滚到还剩 42 个红点时它们全在调用方（`object` 不可下标、`dict` 的值型不变式）。
-  ⇒ 这些 dict 缺的是**字段表**（`TypedDict` / dataclass / 只读面 `Mapping[str, object]`），
-  收益只能按数据边界逐个拿。故本批只落 **G14**（`tests/test_any_budget.py`：1176 处 / 182 文件
-  按文件冻结、只减不增、`Any as A` 改名绕过单独拦），先把「只涨不跌」掐掉。
-- **2026-11-16（P1-4 第一处：`demo_bank` 上 `TypedDict`）**：`demo_bank` 原是全链裸 `dict` +
-  字符串键，`remote/train_common` 的字段安全阀自带一份手抄名单（`need = {...}`），与
-  `engine_paddle` 的 `if "extra" in demo_bank` 各说各话 —— 缺 `extra` 时它是**静默跳过**，
-  BC 项少一半而日志正常。新增 `worker/ppo/demo.py::DemoBank`（L0，只 import numpy/typing）：
-  五键具名；`DEMO_BANK_FIELDS` 由 `__required_keys__` 派生，安全阀与类型只有一份名单。
-  消费面四处改注（`decode_demo_bank` / `check_demo_bank` / `_CoreRun` / 两侧 `ppo_update`）。
-  判据 `tests/remote/test_demo_bank_contract.py`（字段表 == 导出端五个 / 安全阀同源 / 缺 extra 拒收）。
-- **2026-11-16（P1-6 第一刀：线程必须有名字 + G15）**：55 处 `Thread(` 里最后 10 处补上 `name=`
-  （`batch-worker:<node>-<i>` / `batch-supervise:<node>` / `batch-watch` / `queue-local:<node>` /
-  `queue-worker:<node>` / `stream-collector` / `push-bootstrap` / `smoke-hub-server` / `tunnel-ab-hub`），
-  新增**零容忍门禁** `tests/test_thread_names.py`（AST 要求 `Thread(...)` 带 `name=` 关键字；
-  位置参数不算）。`Runtime`（executor 生命周期 / 有界共享池）不在本批，属 B6，见 §P1-6。
-  顺带：`trainer/batch_runner.py` 顶在 1000 行 LOC 预算上，三处 spawn 收进 `_spawn_thread(...)`
-  ⇒ 1000 → 997，没有开新豁免。
-- **2026-11-16（bugfix：torch 侧 demo BC 缺 `extra`，两后端输入分叉）**：`demo_bank` 有五个字段，
-  `engine_paddle` 一直把 `extra` 物化进 `demo_t`，torch 侧 `_setup_demo` 只建 obs/scalars/actions/masks
-  ⇒ 同 bank 两侧喂给模型的输入不同。`policy_extra=True` 的 `StudentNet` 在 `_require_extra` 处
-  拒绝 `extra=None`（明确「不静默用 0」）⇒ torch「demo 开 + 带 extra 模型」腿每次更新直接炸；
-  legacy 模型看不出差别。修 `_setup_demo` 与 Paddle 同口径（存在即物化）；先红后修用例
-  `test_demo_bc_feeds_the_bank_extra_to_a_policy_extra_model`。详见 `docs/nn/training-stack.md` §77。
-- **2026-11-17（B8：`remote/offline_boot.py` 改生成物，12 段源码 `.pyfrag` + 拼接器）**：审计 §0.4-12 /
-  §7.6 要求「3554 行改成生成物：源码拆多文件、构建时拼成单文件发行」。动前的约束是硬的：
-  `offline_boot` 是 **standalone 运输单元**（notebook 引导格从 GitHub raw **按文件名**拉它，那时
-  `code.zip` 还没进 `sys.path`）⇒ 拆成可 import 的模块会直接破掉运输契约，所以拆的只能是**源码**：
-  `remote/_offline_boot/*.pyfrag` 12 段（按**顶层块边界**切，每段都能独立 `ast.parse`，最大 441 行），
-  `tools/build_offline_boot.py` 按 `PARTS` 逐字节拼回发行物（6 行「不要手改」文件头 + 12 行分段头 + 段间 11 个空行
-  ⇒ 与拆分前 **+29 行、其余逐字节相同**，一次性切分脚本先对账过 `"".join(parts) == 原文件`）。
-  **分片后缀刻意是 `.pyfrag` 不是 `.py`**：生产树的静态门禁（print / 宽捕获 / `Any` / 函数形状 / LOC /
-  层级账本 / 抑制符）全部按 `rglob("*.py")` 扫**发行物**，分片叫 `.py` 会把同一行字数两遍 ⇒ 只剩两条
-  坏路（抬基线，本仓禁；或给每个门禁加排除名单 = 让门禁看不见代码）。`.pyfrag` 让「被检查的东西」与
-  「被运输的东西」是同一个文件。代价写进明处：分片不被 mypy/ruff 解析，一致性与语法靠「重建 → mypy +
-  用例」兜住（分段头编号漂号也会被守卫当场抓住）。
-  **LOC 豁免因此改成有条件的**：`offline_boot.py` 之所以还豁免，不再是「拆不开」，只剩「运输契约要
-  单文件」 ⇒ `tests/test_python_loc_budget.py` 新增逐分片 LOC 判据（同一个 `loc_of`；实测往
-  `12_entry.pyfrag` 塞 1000 行 ⇒ 红），下一个「懒得拆」的巨段长不出来。
-  守卫 `tests/remote/test_offline_boot_is_generated.py` 四条（提交物 == `build()` · 分片目录无表外分片 /
-  无 `.py` · 分段头与位置一致 · 每段以换行收尾），四向证伪实测红（手改生成物 / 加表外分片 / 混进
-  `.py` / 分段头漂号）。`test_module_doc_budget`（53 行）与 G3/G4/G14 读数**一个都没动**。
-  全文 → `docs/nn/engineering.md` §118。
-- **2026-11-17（B6 第一刀：`Runtime` = 线程池的唯一所有者 + G16）**：全仓 10 处
-  `with ThreadPoolExecutor(...) as ex:` 就地建池（生产包 9 + `tools/e2a_readout` 1），四个缺口同时存在 —— 没有所有者（池的生死绑在
-  词法作用域上）、没有上限（`min(8, len(nodes))` ×2 / `len(items)` / `n_slots` 叠加无人报数）、
-  没有取消点（`halt_event` 到不了池边）、线程名各写各的（10 处只有 1 处带 `thread_name_prefix`）。
-  新增 `common/runtime.py`（L0，stdlib-only）的 `Runtime`，做成 **`ThreadPoolExecutor` 的同形替身**
-  （`with Runtime(scope=…, workers=N) as ex:` 后 `ex.submit/map` 照旧，转发默认池 `"main"`）：
-  池按名存在 Runtime 里、`close()` 一次收完；线程名 `<scope>-<pool>`（scope 必填）；取消点 =
-  `request_stop()` / `check()` / `sleep()` / `submit|map` 拒绝新活（已开跑的不打断 —— Python 线程
-  杀不掉）；`describe()` 首次让「开了几个线程、超没超」可见。
-  **三条有意不做**：① 不静默节流（`workers=N` 是操作员的决定，静默砍并发 = 拿吞吐换好看的数字，
-  而上限只约束隐式请求 `workers=None` 并只报数）；② 不读 env（G13 只许调小，且并发旋钮不许再
-  种一遍「同一根旋钮两个默认值」）；③ 不替调用方接 `halt_event`（6 个模块的 halt 语义一起改要真跑，
-  `stop=` 已吃 `Event`，接线是调用方一行）。`RuntimeCancelledError` 不并进 `common.errors`（失败分类
-  ≠ 取消）。门禁 **G16** `tests/test_executor_ownership.py`（零容忍无基线：生产包只许 `common/runtime.py`
-  构造池 + `Runtime(` 必须带 `scope=` + 迁移处数下限），落地时迁移前红（9 违规 / 0 处使用）、迁移后绿。
-  两笔基线有意抬并逐笔记账：SOURCE 1159→1160（G16 两向护栏被口径 B 计入，与 G3/G4/G13/G14 同一限边）、
-  同名散落 110→113（`__enter__`/`__exit__` 协议名 + `describe`；exact 14 / clone 17 未动 ⇒ 无实现被复制）。
-  全文 → `docs/nn/engineering.md` §119。
-- **2026-11-17（B6 第二刀：PPO 的三条显式随机流 `PPORng` + ckpt 存 bit generator）**：审计 §P1-7 /
-  §10-B6。原先切块重排 / 每 epoch 的 minibatch 顺序 / demo 抽样共吃**全局 `np.random`**，ckpt 存的是
-  全局 MT19937 状态 ⇒「同一 seed ⇒ 同一条轨迹」实际依赖「进程里没别人抽随机数」这条不可执行的前提。
-  现在：`common/runtime.py`（L0，stdlib-only）加 `substream(seed, name)`（blake2b·128bit，不引 numpy）
-  + `Runtime(seed=)`/`Runtime.substream()`；新 `worker/ppo/rng.py::PPORng` 持 **三条**流
-  （`chunk`/`epoch`/`demo`，加/删一处抽样不移动另外两条）；ckpt 改存 `state.json["rng_streams"]`
-  （每条流的 `bit_generator.state`），旧 ckpt 缺这段 ⇒ `restore()` 返回 False + 响亮 WARN（不半份续跑、
-  也不装成精确续跑）；`chunk_episodes(shuffle=True)` 缺 rng ⇒ `ValueError`（不留全局后门）；四条训练线
-  + `remote/train_core`（种子改用完整 hex）+ `trainer/stream`（`scope=f"stream-{iter_id}"`：同 iter 可复现、
-  跨轮独立）显式传流。**有意代价**：PCG64 ≠ MT19937 ⇒ 与历史轨迹数值断代（写进模块 docstring，不当 bug）；
-  `train_core` 那行全局 `np.random.seed` 保留给本进程其他历史抽样，PPO 已不读它。门禁
-  `tests/worker/test_ppo_rng_streams.py`（含 AST 零容忍：`worker/ppo/**` 不许消费全局 numpy 随机）+
-  `REQUIRED_UPDATE_KWARGS` 加 `rng`（四条线的签名自动对账）+ 账本 `worker.ppo.rng` L0、
-  `checkpoint_paddle` 2→1、`engine_paddle` 3→2。读数：6181 收下 / 2 skipped · mypy 956 · ruff 全绿；
-  本机无 paddle ⇒ `paddle_parity` 八用例仍未跑。全文 → `docs/nn/engineering.md` §120。
-- **2026-11-17（B6 收官：时钟进 `Runtime`，量 `clock()`/`monotonic()` 两读数）**：审计 §P1-6 / §7.4。
-  生产面 **95 文件 / 517 处** `time.time()/monotonic()/perf_counter()` 全就地读 —— 要固定「现在几点」
-  只能 monkeypatch 模块里的 `time`（改全局，同进程用例一起变），于是超时/过期/租约这些最该测的逻辑
-  基本不测。现在 `Runtime(clock=, monotonic=)` 收两个零参可调用（缺省 `time.time` / `time.monotonic`），
-  调用点 `rt.clock()` / `rt.monotonic()`，`describe()["clock"]` 报可调用名。**两个而非一个**：墙钟只做
-  时间戳（会被 NTP 拉回）、单调钟只做时长/超时（绝不回跳），收成一个 `now()` 就是邀请跨机器时差才显形
-  的错。**不建 `Clock` 类型**：既有约定已是 `clock: Callable[[], float] = time.time`（5 个模块在用），
-  再造同名 Protocol 会与 `common/logutil.Clock` 撞名。`sleep()` 仍是真等待（注入不改时间流逝）。
-  首个迁移点 `common/distribution.post_weights_parallel` 的 4 处计时走 `ex.monotonic()`，顺带被
-  `test_python_shape_budget` 逼出 **`PushHooks`**（`log`/`on_alive`/`monotonic` 三根可选参数收成一个
-  frozen dataclass ⇒ 签名 9→7，§P0-3「>7 参数 = 缺对象」），于是注入是**真能用**的：用例断言秒数
-  `[0.5, 2.5]` 而不是「日志里有 0.xs」。存量 482 处 / 92 文件按文件冻结进
-  `tests/golden/wall_clock_baseline.json`（只许调小；`common/runtime.py` 与 `remote/offline_boot.py` 豁免），
-  新门禁 **G17** `tests/test_wall_clock_budget.py`（冻结 + 只降 + 扫描自检 + **两向护栏**：seam 点分调用 ≥4）。
-  读数：6188 收下 / 2 skipped · mypy 957 · ruff 全绿；**paddle 3.3.1 实跑** `tools/paddle_parity.py`
-  六条命令全绿（8 个 PPO 用例含 `ckpt_resume` 的 `rng_streams` 往返 + BC 三段），此前「本机无 paddle」
-  的结论作废。全文 → `docs/nn/engineering.md` §121（paddle 读数在 §120 末）。
-
-- **2026-11-17（B6 真正的收尾：裸线程收进 `Runtime.thread()`，配 G18 存量闸）**：审计 §P1-6 另一半。
-  池那一半同日结了（G16 零容差），裸 `threading.Thread(...)` 还剩 **50 处 / 35 文件** —— 与池同源的问题
-  但没有 `shutdown` 可接管：名字各写各的（G15 只判「有没有 `name=`」）、**没人 join**（退出靠 daemon 硬切，
-  在飞的活静默没掉）、`describe()` 看不出某线程属于哪一轮。`Runtime.thread(target, *args, name=, …)`
-  是所有者：名字统一 `<scope>-<name>`、登记在本域、`describe()["threads"]` 报是否还活、
-  `join_threads()` 返回仍活着的名字、`close(wait=True)` 一并 join。**不替 target 包 `check()`**（往别人线程体里
-  塞可能抛异常的取消点会改写各家退出语义 —— 「跑完这轮再走」vs「立刻走」），取消点仍由当事人自己调。
-  **不建隐藏单例**：剩下 48 处多在模块级函数、手上没有 Runtime，要搬得把 runtime 从调用方传下来（§P1-4 接缝）;
-  为省一行而造模块级 Runtime 只是把「无主线程」换成「无主 Runtime」。首批迁移 `CloudEvalRunner` +
-  `LocalLane`（顺手把三条同名 `rollout-local` 改成 `worker-<slot>`）。门禁 **G18**
-  `tests/test_thread_ownership_budget.py` + `tests/golden/thread_construction_baseline.json`：按文件冻结、
-  只许调小、扫描自检 9 成地板、两向护栏（`rt.thread(...)` ≥1）；豁免只有 `common/runtime.py`（所有者本人）
-  与 `remote/*_boot.py`（引导期单文件）。全文 → `docs/nn/engineering.md` §122。
-- **2026-11-17（§122 第二批：五个类各自持 `Runtime`）**：`DelivererProcess`（`deliver-proc-out/-err`）·
-  `UploaderProcess`（`upload-proc-out` 先起、`-in` 后起 —— `boot ok` 只可能被 reader 读到，顺序是原注释
-  里的契约，迁移不许改）· `PushDispatcher`（`hub-push-tick` + `hub-push-<jid>`；空 jid 退化成 `-job`，
-  旧代码的 `hub-push-` 本来也不算名字，而 `thread()` 拒空名 —— 不为一个坏 jid 抛异常）·
-  `HeartbeatPublisher`（`trainer-heartbeat-write`）· `EvalExecutors`（`eval-exec-<key>-<i>`：节点池伸缩，
-  同名槽位在转储里等于没名字；`close_pools` 用 `join_threads(0.0)` 只清登记不等线程，因为调用点可能在
-  仲裁锁里）。**`Runtime.thread()` 起新线程时丢掉已退出的登记**：这两个长驻对象会一批批换线程，
-  不收的话 `describe()["threads"]` 只涨不落。存量 48 → **40 处 / 30 文件**（`rt.thread(...)` 11 处），
-  G18 基线同步调小。全文 → `docs/nn/engineering.md` §122。
-- **2026-11-17（§122 第三刀：`Runtime.thread(start=False)` —— 顺序也是契约）**：把 `EvalExecutors`
-  的槽位线程收进 `Runtime` 时，默认形态（起线程即登记）与它就是**先挂进池子、再开跑**的顺序冲突：
-  一个已经能领牌的 worker 在池里还看不见 ⇒ `_resize_locked` 当成「池子空」再孵一条同节点线程
-  ⇒ 同一节点两条 worker，公平发牌退化成 `A,A,B,B`（满载实测 3/10 次红；`start=False` 后 6/6 绿，
-  该判据是 2026-11-04 决策的验收面，**不许**放宽）。决定：`thread()` 加 `start: bool = True`，
-  `False` = 只登记不开跑，何时开跑由当事人定（所有者仍负责名字 / 登记 / 收尾）。**不**放宽
-  `test_two_eval_rounds_share_dispatch_round_robin` 的 A,B,A,B —— 那是用户口径 1 的验收判据。
-  迁移下一个类之前先读它的启动顺序有没有别处依赖。全文 → `docs/nn/engineering.md` §122。
-
-- **2026-11-17（§122 第三批：十一个类 + 两个派发器的 `start` 合成一份）**：收编 `hub/offline_push`
-  （`-tick` / `-pump-*`）· `remote/push_dispatch`（`-tick`）· `deliver_outbox`（`-loop`）· `job_round._StartBeacon`
-  （`-run`）· `offline_deliver`（`-drain-loop`）· `offline_push._Child`（`-tee-*` / `-wait-*`）· `payload_proc`
-  （`-out`）· `payload_worker._Engine`（`-fill`）· `result_upload`（`-run`）· `trainer/loop_eval`（`-it<轮>`）·
-  `worker/eval_gate`（`-<name|round>-<序号>`）· `worker/serve_pool._Worker`（`serve-worker-<pid>-read`）。三条判据：
-  ① **mixin 没有 `__init__` 就不许造类属性 Runtime**（`TrainingEval._eval_rt` 走实例属性懒建 —— 类属性 = 所有课程
-  共享一条 Runtime = 隐藏单例，正是 §122 拒绝的形态）；② **调用方给的 `name=` 是语义名不是唯一名**（`EvalGate`
-  并发多轮时加序号，否则转储里三条约同名线程读不出是哪一轮）；③ **两个派发器的 `start()` 逐字节相同** ⇒ 按重用
-  账本抽共用（`remote.push_dispatch.start_tick_thread()` + `TickLoopHost`），既让 `exact_groups` 回到 14，也把
-  `hub/offline_push.py` 从 1046 行压回 **997**（1000 行 LOC 预算）。顺带两条基线往小改：G15 地板 40 → 3（那条只防
-  扫描入口写歪，扫描器正确性由同文件的合成源码用例盯），`any_baseline` 的 `push_dispatch` 11 → 10（`Callable[[], Any]`
-  收成 `Callable[..., dict]`）。存量 40 → **27 处 / 21 文件**（`rt.thread(...)` 24 处）。读数 6194 收下 / 2 skipped ·
-  mypy 958 · ruff 全绿 · 全量 ×6（5 绿，第 4 次一条墙钟上界的计时 flake，单跑全绿）。全文 → `docs/nn/engineering.md` §123。
-
-- **2026-11-17（§P1-6 第四批：模块级扇出清零，G18 转零容忍）**：第三批剩下的 27 处全在模块级函数里，
-  §122 当初留账的理由是「手上没有 Runtime」。这一批证明每处都有自然的域：拥有一轮/一个单元/一个 job 的
-  函数里建**局部** `Runtime`（随函数收尾而散，不造模块级单例 —— 那只是把「无主线程」换成「无主 Runtime」），
-  有 `self` 的挂实例（`BatchEvalRunner._rt`），有 `q` 的挂本轮状态。三处「迁移改变语义」的坑写进
-  §124：① `rt.thread` 只收位置参数（`args=c` 的元组要 `*c`，否则 target 里抛 TypeError 且 `done` 永不置位）；
-  ② `start()` 已代调，原来的「先造列表再统一 start」必须删（否则 `threads can only be started once`）；
-  ③ `remote/push_bootstrap.py` 整份进 notebook cell、顶层零仓内 import ⇒ 进 G18 的 `EXEMPT`（连
-  `common.runtime` 都不能拿）。**G18 转零容忍**：基线清空、旧的 9 成地板换成「扫到 >200 文件 + 所有者本人那两处
-  还数得出」（存量归零后「数到多少处」证明不了扫描器活着）、两向护栏下限 1 → 40（实测 49 处）。存量
-  **51 → 0 处**（四批）。读数：6194 收下 / 2 skipped · mypy 958 · ruff 全绿 · 全量 ×3（1 次端口回收计时 flake，
-  单跑全绿）。全文 → `docs/nn/engineering.md` §124。
-
-- **2026-11-18（B5 第四块：manifest / result 校验改用 pydantic 模型，`common/` 放行 pydantic 一个包）**：
-  `python.refactor.md` §P0-4 / §7.1 要的是「字段级错误 + 类型进 mypy 视野」，手写 `isinstance` 链给不了。
-  `Manifest` 与 `CloudResult` 就此成为字段级校验的**唯一实现**，`normalize_manifest` / `validate_result`
-  降为薄包装（默认值补齐 + 保留未知键；三方对账与逐 kind 形状仍留在 `validate_result`——它要 manifest、
-  还要写回 `r`）。三条「不许改变收/拒集合」的口径：`extra="allow"`（未知键保留，`model_dump()` 会吃掉它们）·
-  严格标量（`True` 不冒充 int、`"5"` 不冒充 number，但 `int` 仍是 `float` 的合法替身**且类型不变**——
-  manifest 进 jsonl，`1` 与 `1.0` 是不同文本）· 错误文案关键词逐字保留（`proto=` / `kind=` / `mode='bc'` /
-  `role=` / `缺失必填字段` / `result 缺失字段 x`）。
-  **代价（本条才是决策）**：`Manifest` 只能住 `common/`（搬去 `biz/` = L0 反向 import），于是 L0 的
-  「stdlib-only」契约①第一次有例外。裁定放行**且仅放行** `pydantic`：它本就是 `pyproject.dependencies`
-  里的声明依赖、纯 Python、随 `code.zip` 装 ⇒ 与那条契约要防的「云机没有 torch/numpy/trainer」不同类。
-  闭集落在三处：`common/__init__` 契约①（指向 §128）· `test_common_layer::THIRD_PARTY_ALLOWED` ·
-  `test_manifest_split::ALLOWED_IMPORTS`——加第二个第三方包必须先改这三处，不能顺手。
-  读数：6210 收下 / 2 skipped · mypy 959 · ruff 绿 · G14/G5 不动 · 模块 docstring 与文本断言基线**都没抬**。
-  全文 → `docs/nn/engineering.md` §128。
-
-- **2026-11-18（P1-9 第二刀：G7 扩到全生产面，函数级 assert 转冻结存量）**：模块级 assert 是
-  「`python -O` 一关就消失的正确性根基」，但 G7 自 2026-11-14 起只扫 `common/**`。扩面后抓到仅剩
-  两处 —— `trainer/loop_round_steps.py` 的步骤表同步、`worker/eval_track.py` 的「评估池必须落在
-  rollout 抽签区间之外」—— 都改成 import 期显式 `raise RuntimeError`（消息里带上两侧集合/常量）。
-  函数体里那 62 处**不清零**：P1-9 原裁定是「热路径的 assert 保留但注明」，清零等于把它们改成
-  永远执行的 `if … raise`（热路径代价 + 语义从调试期变成生产期）⇒ 按文件冻结进
-  `tests/golden/assert_baseline.json`，只许调小、归零删条目（豁免 `worker/scripts/` 与
-  `hub/smoke_loopback.py` —— 冒烟脚本的 assert 就是结论）。同文件补第三条门禁：可执行命令面
-  （`tools/githook/*.sh` / `Makefile` / CI / `package.json` scripts）不得出现 `python -O`。
-  G7 文件随之改名 `tests/test_common_module_asserts.py` → `tests/test_module_asserts.py`（它已不只
-  管 `common/`）。全文 → `docs/nn/engineering.md` §129。
-
-- **2026-11-18（B8 第二刀：调度策略离开线协议，`common/scheduling.py`）**：`python.refactor.md` §5.1
-  点名 `protocol.py` 把「线协议常量」与「调度策略」混在一起——策略会变、协议不该变，改一个掉队阈值
-  不该让评审去读线格式。做法是**逐字节搬家**（不重写）：32 名（优先级五档 + `job_priority` + 两个
-  阈值 + `CLAIM_MODE_*` / push 节奏·冷却·告警 + `push_worker_id_of` / 节点能力 `CAP_*`·`NODE_*` +
-  三个形状函数 + `pick_push_worker` / `push_job_wants_hub_push`）整段剪进 `common/scheduling.py`，
-  `protocol.py` 只留 `X as X` 门面（房规 `force-single-line`，与 `common.manifest` 门面同形）⇒
-  所有历史 import 一行不改、hub 与 `remote/push_dispatch` 的调用点无需动。新模块依赖面 = stdlib，
-  **不** import `common.protocol`（依赖方向是「协议不解释策略」）。`protocol.py` 1120 → 969 行。
-  守卫 `tests/common/test_scheduling_split.py` 把四问（定义唯一 / 依赖闭集无环 / 转发同一对象 /
-  不抄线协议常量）收进一条用例、逐问带标签——合并的直接好处是文本断言预算口径 B 只 +1 而不是 +4，
-  实测 SOURCE 预算**未动**（1165）。全文 → `docs/nn/engineering.md` §130。
-
-- **2026-11-18（P1-5 第二批：`REMOTE_PUSH_NODE` 收进 `common/settings.py`）**：按 AST 重扫全生产面后，
-  「≥2 个模块各解一次」的旋钮只剩这一个（`PATH` 不算：两处读的是系统变量）。三处读法里有一处还包了
-  `str(... or "")`，也就是同一根旋钮的归一化写了三份。收成一个 `push_node_from_env()`（读 + 去空白；
-  未设/空 ⇒ 空串 = 显式无覆盖），并登记进 `MIGRATED_ENV` 让 G13 的单家判据开始盯它。**刻意不做**
-  `rstrip("/")`：那是拼 URL 的调用方的细节，旋钮只负责「读出来的字符串 같不一致」。存量
-  63/32 → **60/30**，两个文件条目归零即删。全文 → `docs/nn/engineering.md` §131。
-
-- **2026-11-18（P0-7 第十六批：`loop_transport` 的五处宽捕是五处自欺）**：`trainer/loop_transport.py`
-  五个读 rl-config 课级覆盖的函数各罩一条 `except Exception: <用缺省>`。它们从来没在捕「配置读不到」
-  ——`load_dist_config` 的契约就是永不抛（文件缺失 / 坏 JSON / BOM 都返回 `None` 并在内部喊一行）
-  ——捕的是本模块自己的 bug（配置块从对象变列表 ⇒ `AttributeError`、键改名 ⇒ `TypeError`），处置
-  却是「静默用缺省」：配置改了却没生效，而日志里一个字都没有。修法是**形状总函数**而不是更窄的
-  except：`_config_block` / `_course_stem` / `_course_value` 三个纯读取助手（形状不对 `warn_once`），
-  于是整段没有可捕的东西；`run_iters` 的非数字值仍窄捕 `(TypeError, ValueError)`（真配置错误 ⇒
-  按 0 + 一行）。**顺带改口径**：三条用例原来用 `side_effect = RuntimeError/OSError` 测「静默」，
-  那是把宽捕当契约 —— 改成真实失败形态（`load_dist_config → None`）+ 两条「程序员错穿出去」的
-  反向判据（把 `return_value` 改回 `side_effect` 即红）。G4 397 → **385**（该文件 9 → 1，剩那处是
-  `_with_node_failover` 的单节点边界）、G9 26 → **25**。全文 → `docs/nn/engineering.md` §132。
-
-- **2026-11-18（P0-7 第十七批：`hub/task_pack.py` 的观测面捕什么要写清楚）**：三个读包助手
-  （`pack_index_part_sha` / `pack_index_meta` / `pack_seg_end_kind`）与三个打控制台的调用点
-  （触发重导 ×2、问导出状态 ×1）原为 `except Exception`。前者是**观测面**（离线清单 + 段末判据），
-  必须捕；但宽捕把本模块的 `AttributeError`（索引 JSON 从对象变列表）读成「这包没有计划」⇒
-  云机拿到空段末判据、静默回退旧行为，而包其实是好的；后者把本模块的 bug 记成「控制台不可达 →
-  降级为手动导出」（有人会去查隧道）。改成两个**具名异常集**：`_PACK_UNREADABLE`（OSError /
-  BadZipFile / EOFError / KeyError / NotImplementedError / ValueError = 真读不出来）与
-  `_CONSOLE_NET_ERRORS`（OSError / HTTPException / ValueError = 传输失败）；`AttributeError` /
-  `TypeError` 穿出。判据 `tests/hub/test_offline_task_pack.py` +3。G4 385 → **379**（138 文件）。
-  全文 → `docs/nn/engineering.md` §133。
-
-- **2026-11-18（P0-7 第十八批：`hub/offline_push.py` 的读面边界 + 「查询升公开」而非抬 G5 基线）**：
-  该文件 10 处 `except Exception` 混了四种东西：① 三个**契约永不抛**的读面（`traj_root()` 返回
-  `Path | None`、`pack_index_meta()` 已是总函数、`_release`/`_anchor` 按 key 直取）⇒ 直接删 `try`，
-  按契约的返回值写；② 「盘上那份派发记录读不出来」⇒ 新具名集 `_STORE_READ_ERRORS`
-  （OSError / ValueError / KeyError）；③ `still_mine` 的 **fail-open**（读不到 ⇒ 「还是我的」）；
-  ④ 真边界 2 处（pump 主循环的单轮兜底、`_claim` 的网络腿）留宽捕并留痕。删 `try` 的关键收益：
-  `Path.cwd()` 原本是 `except Exception` 的**危险缺省** —— hub 读面一坏就静默往启动目录落包。
-  返工记账（G5）：新增的三条判据原打 `_default_root` / `_still_mine` / `_resume_ok`，撞
-  `private_assert_baseline.json`「只许降」。修法是**把只读查询升成公开名**（`still_mine` /
-  `resume_ok`：不调网络、不改状态），`_default_root` 改从公开构造路径验（`root=None` 能构造 ⇒
-  落到 cwd；`traj_root` 抛 `AttributeError` ⇒ 构造失败）—— 抬基线会把这批的诚实换掉。判据
-  `tests/hub/test_offline_push_dispatch.py` +3。G4 379 → **371**（138 文件）、G9 25 不变。
-  全文 → `docs/nn/engineering.md` §134。
-
-- **2026-11-18（P0-7 第十九批：四条 fail-open 读面的具名集）**：`hub/http_face.py` 4→2、
-  `hub/store_offline.py` 3→0、`worker/sibling_reuse.py` 3→1、`remote/bc_job.py` 4→2（G4 371→**362**）。
-  共同判据一句话：**这个变量坏了，能不能被读成那个结论？** ① 请求体读：`rfile` 形状变了
-  （`AttributeError`）原来答成 400「read body failed」= 把我们的 bug 说成客户端发错了 ⇒
-  `_BODY_READ_ERRORS = (OSError, ValueError)`（`ValueError` 必留：两个助手都把
-  `int(Content-Length)` 包在同一条 try 里）。② 回传 wire 解码：实测路面是
-  `binascii.Error`(ValueError) / `EOFError`（截断 gzip，**不是** `BadGzipFile`）/ `zlib.error`
-  （魔数对但 deflate 坏，`gzip.decompress` 不包装）/ `BadGzipFile`(OSError) ⇒ `_WIRE_DECODE_ERRORS`；
-  两条「观测面不拖垮回传」改成 `_LAND_ERRORS`（盘错 + 行形状错）。③ 兄弟课程：`load_course` 只捕
-  文件面 `(OSError, ValueError, KeyError)`；`episode_identity_fp(other)` 对**过了 pydantic 的**
-  `CourseConfig` 是全函数 ⇒ try 整段删（旧的 `except Exception: continue` 让训练照跑、复用默默死掉）。
-  ④ BC 两条回传腿：`_BC_HTTP_ERRORS = (OSError, RetryableError, ProtocolError)` = `_request` 的全部
-  路面 ⇒ `AttributeError` 不再被记成「网络不通」而白等两轮退避。留下的 5 处都就地注释了为什么只能宽
-  （handler 顶层分 400/500、torch 探针、调用方给的任意课程对象）。判据 4 处全部从公开入口/可观察结果
-  验，四组反向判据改回宽捕各实测红。全文 → `docs/nn/engineering.md` §135。
-
-- **2026-11-18（P0-7 第二十批：补传腿的「不可达 / 没送达」不许当垃圾桶）**：
-  `remote/offline_deliver.py` 12 → **6**（G4 362 → **356**）。这一批的错法是一句话被合写成两句：
-  **「hub 连不上」是传输事实**（补传必须忍，跳过本轮即可），**「这一发没成」是我们自己的判断**
-  （不能忍）。① `probe()` / `_post()` 改捕 `_DELIVER_NET_ERRORS = (OSError, http.client.HTTPException,
-  RetryableError)` = `_opener` 的全部路面 —— 旧宽捕把 `_headers()` 的 `KeyError`（配置键改名）与
-  `_timeout_for` 的 `TypeError` 记成「hub 不可达 ⇒ 下轮再试」，于是坏配置伪装成网络抖动、永远重试；
-  ② 构造器里 `sanitize_run_id` 只捕 `ProtocolError`（它唯一的契约失败）—— 旧宽捕把它的 bug 读成
-  「run_id 空 ⇒ 补传静默关闭」；③ `backup_pending` 的 `pending()` 与 `_prune_drawer` 的
-  `_ledger_its()` 收窄成 `(OSError, ValueError, KeyError)`（盘 + 账行形状）；④ `_err_text` 删 try
-  （`decode("utf-8","replace")` 按定义不抛）；⑤ `_guard` 的 `BaseException` → `Exception`（后台线程
-  不该吞 `SystemExit` / `KeyboardInterrupt`；内层 `pass` 是 G9 冻结的「日志写不出去 ≠ 线程该死」）。
-  留下的 6 处全部就地写明只能宽的理由。判据 `tests/remote/test_offline_deliver.py` +3（全走公开面：
-  断连仍不可达 / 本模块 bug 穿出 / 非法 run_id 是唯一构造失败 + 备份判据面）。
-  全文 → `docs/nn/engineering.md` §136。
-
-- **2026-11-18（P0-7 第二十一批：探活面的结论最贵）**：`remote/rollout_node.py` 8 → **4**
-  （G4 356 → **352**）。判据从「捕得宽不宽」换成「结论有多贵」：`_ping` 的回答是「节点死了 ⇒
-  重启 agent」，旧宽捕让一个回执形状的 `AttributeError` 也答成不健康 ⇒ **重启环**；`_status` 同集
-  （后果轻些：摘要变「不可知」）；`_probe_https` 用同一集（姿势选择落到错候选）。三处共用
-  `_NODE_PROBE_ERRORS = (*NET_ERRORS, http.client.HTTPException, ValueError)`（`ValueError` = 200 但
-  body 不是 JSON）。`_install_bun_mirror` 的返回值是「镜像装没装上」，所以只吞「网/盘/坏 zip」
-  （`_BUN_INSTALL_ERRORS` = OSError / RuntimeError / BadZipFile / EOFError）——把自家 bug 记成
-  「镜像不行」等于让镜像路径永久静默失效。留下的 4 处：`_terminate` 的两级 kill（G9 冻结的收尾
-  边界）、`_slot_count` 的 platform_utils 兜底（异常类型已写进 `note`）、`_open_tailscale`（异常族
-  由 `tailscale_boot.ensure` 定义）。判据 `tests/remote/test_rollout_node.py` +2；反向把集改回
-  `(Exception,)` 实测 `DID NOT RAISE`。全文 → `docs/nn/engineering.md` §137。
-
-- **2026-11-18（P0-7 第二十二批：进程内判据不许宽捕）**：`remote/push_dispatch.py` 6 → **3**
-  （G4 352 → **349**）。这一批立了一条分界线：**这个 try 包住的代码能不能自己坏？** 能（网络 /
-  盘 / 对端进程 / 第三方 API）⇒ 宽捕是边界；不能（纯内存、同进程的两个我们自己的对象）⇒ 宽捕
-  只能是垃圾桶。① `_job_priority_of` 读 hub 本地判据表：`PRIORITY_HIGHEST` 的语义是「没人在做
-  这一份」⇒ 备份不派；旧宽捕把判据表换形状的 `AttributeError` 读成那件事 ⇒ **备份永不派发且
-  无日志**，现在整段删 try（边界在 `run_tick_loop`）。「老 hub / 替身没有该方法」那条兼容分支
-  保留，判据同时钉住两条。② `_http` 收窄成 `_PUSH_HTTP_ERRORS`（`NET_ERRORS` +
-  `http.client.HTTPException` + `ValueError`），4xx/5xx 仍算「有答」；HTTPError 里读体失败收窄成
-  `(OSError, http.client.HTTPException)`（状态码已经是结论）。判据
-  `tests/remote/test_hub_push_dispatch.py` +1。全文 → `docs/nn/engineering.md` §138。
-
-- **2026-11-18（P0-7 第二十三批：引导形态的两类边界）**：`remote/offline_boot.py` 19 → **16**
-  （G4 349 → **346**；**生成物** ⇒ 改 `remote/_offline_boot/07_queue.pyfrag` 后跑
-  `tools/build_offline_boot.py` 重建，`test_offline_boot_is_generated` 守字节一致）。standalone
-  契约（notebook 从 raw 单拉、那时 `code.zip` 还没解开）让 `_progress_label` /
-  `_should_log_progress` 的 `except Exception` 里混了两类**真边界**与一类垃圾桶：① **没这个包**
-  ⇒ `ImportError`（常态，退回最小标签 / 恒打）；② **跨版本** —— 解开的 `code.zip` 可能是老快照，
-  老 `should_log_progress` 签名不同 ⇒ `TypeError` / `ValueError`（宁可恒打，也不吞进度行）；
-  ③ 我们自己读错（`AttributeError` / `KeyError`）现在穿出去 —— 否则「进度行全消失」永远被读成
-  「引导形态本来就这样」，真因一次也不会进日志。判据 `tests/remote/test_offline_boot.py` +1；
-  改回 `except Exception` 实测 `DID NOT RAISE`。全文 → `docs/nn/engineering.md` §139。
-
-- **2026-11-18（P0-7 第二十四批：引导态的控制面读面）**：`remote/offline_boot.py` 16 → **13**
-  （G4 346 → **343**；生成物，改分片后 `tools/build_offline_boot.py` 重建）。新点：本文件
-  **不得 import 本仓代码**（standalone 运输单元）⇒ 不能复用 `common.errors.NET_ERRORS`，就地组装
-  standalone 版 `_BOOT_NET_ERRORS = (OSError, http.client.HTTPException, ValueError)`，供
-  `_post_json`（连不上仍 `(0, {})` + 一行日志）与 `_http_error_parts`（HTTPError 正文读不出来仍
-  「（无正文）」、状态码优先）。`hub_candidates` 收窄成 `(ImportError, ValueError, TypeError)`
-  （兄弟文件没拉下来 / `hub_port` 脏值）：`resolve_hub_url` 是**纯字符串**函数（没地址返空串、不抛），
-  旧宽捕把它读成「没有 tailnet 候选」⇒ 云机改走公网 URL 并**白起隧道**且日志看不出少了什么。
-  判据 `tests/remote/test_offline_boot.py` +2。全文 → `docs/nn/engineering.md` §140。
-  累计第十六~二十四批：G4 **397 → 343**（139 → 137 文件）。
-
-- **2026-11-18（P0-7 第二十五批：拉起子进程的那条边）**：`remote/deliver_proc.py` 7 → **4**、
-  `remote/child_proc.py` 7 → **6**（G4 343 → **339**）。这两个文件都在回答「子进程起不来时该怪谁」：
-  ① `_spawn` / `spawn_module` 收窄到 Popen 的真失败面 `(OSError, ValueError,
-  subprocess.SubprocessError)` —— 我把 `env`/`sys.path` 拼错（`AttributeError`）报成「Popen 失败」，
-  现场就会去查权限/路径/资源，而真因永远不露头；② `_new_state_path` 只捕 `sanitize_run_id` 唯一
-  的契约失败 `ProtocolError`；③ `backup_pending` 收窄成盘 + 账行形状 `(OSError, ValueError,
-  KeyError)`（与 §136 的 `OfflineDeliverer.backup_pending` 同一个集）。留下的 3 处是 `_stop_child`
-  的两级收尾（G9 冻结）与读面，均就地注明。
-  反面记录：`trainer/stream._load_wave` 同型（「坏 shard」混了我们的 `AttributeError`），但它住在
-  `run_rollout_stream` 的闭包里、没有公开接缝 ⇒ **按 §7「先有判据再改」的口径暂不动**（宁可留着宽捕，
-  也不留一个没人能验证的收窄）。判据 `tests/remote/test_offline_deliver_proc.py` +1、
-  `tests/remote/test_child_proc_pump.py` +1。全文 → `docs/nn/engineering.md` §141。
-
-- **2026-11-18（G5 第一批：先用已有公开面，再谈新建 seams）**：`tests/hub/test_hub_queue_split.py`
-  私有断言 16 → **11**（G5 702 → **697**）。修之前先查了「公开查询是否真的不存在」—— `_HubQueue`
-  早有 `queue_state()` / `active_worker_count()` / `course_of()`，用例只是习惯了伸手：`_stores` 表 →
-  `queue_state()["courses"]`、`_workers` 登记 → `active_worker_count()`；`_locate_cache` / `_cursor` /
-  `_leases` 三处白盒读已被公开面覆盖（`course_of` / `qs["cursor"]` / `result_token_ok` + `epoch_of`），
-  删掉重复断言而不是另造接缝。
-  留下的 11 处**不迁**并在就地写明：它们是**被测对象本体**（`__mro__` / `__bases__` 分簇结构对账、
-  `STATE_WRITERS` 跨域写入面、`_adopt_solo` 搬状态、`_job_dir` 哨兵契约），改成公开面等于把被验证的
-  东西挖掉。口径：G5 只降「耦合」，不降「被测对象」。全文 → `docs/nn/engineering.md` §142。
-- **2026-11-18（G5 第二批）**：`tests/hub/test_hub_job_store_split.py` 15 → **9**（G5 697 → **691**）。
-  与第一批同一口径：`lease_worker` / `result_token_ok` / `inflight` / `scheduling_facts` /
-  `scheduling_epoch` / `wire_stats` 都是现成公开读数，覆盖了 `_leases` / `_lease_owners` /
-  `_last_heartbeat` / `_claimed` / `_epoch` / `_wire` 六处白盒读。`inflight()` 顺带替代「有没有心跳」
-  ——活租约 = 心跳晚于 claim，比读字典键更贴原意。留下的 9 处是本体（`__mro__` / 常量 / `LAYERS` /
-  增量读缓存）。全文 → `docs/nn/engineering.md` §142。
-- **2026-11-18（P0-6 第三批：日志行格式的第三、第四份副本）**：`biz/course.py` 的三条课程日志与
-  `biz/ladder_ledger.py` 的五条 CLI 消息改走 `common/logutil.log_line`（G3 `print` 134 → **126**，
-  42 → 41 文件）。`ladder_ledger` 的第五条（`graduated`）**原本没有时间戳** —— 同一次输出的行格式
-  不一致正是「两份实现」的活标本，顺势补齐（本次唯一的可见行为变化）。
-  `ladder_ledger.updated_at` 的 `%Y-%m-%d %H:%M:%S` 是**数据字段**不是日志行，换成本模块的
-  `%H:%M:%S` 会破坏台账消费方 ⇒ 不动。全文 → `docs/nn/engineering.md` §143。
-- **2026-11-18（B6 第一刀：BC 的 epoch 打乱不再用全局 numpy 流）**：`worker/train/goal_bc.py` 的
-  `np.random.seed(args.seed)` + `np.random.permutation(...)` 改成
-  `np.random.default_rng(list(common.runtime.substream(seed, "goal-bc-epoch")))`。原因：全局播种的
-  「可复现」只在进程里没别人动 `np.random` 时成立 —— 对 BC 意味着同一命令重跑 episode 顺序就变，
-  loss 曲线对不上。`torch.manual_seed` 保留（种子权重初始化是另一条流）。
-  判据 `tests/worker/test_goal_bc_epoch_rng.py` 3 条（同 seed 同序 / 不吃全局流 / 外部抽样不干扰），
-  其中「不吃全局流」在旧实现上实测为红。B6 残留 6 处 `np.random.seed` 已逐个记下理由（云核 /
-  dataloader 全局态）。全文 → `docs/nn/engineering.md` §144。
-- **2026-11-18（G5 第三批）**：`tests/hub/test_hub_discover_eviction.py` 9 → **3**（G5 691 → **685**）。
-  摘课判据改问 `courses()` / `halt_of()` / `queue_state()["cursor"]`；留下的 3 处是**纯提速缓存**
-  （`_peeked` / `_locate_cache`，无处可问但清了只是下次探测多花几毫秒）与 `_dispatch`/`_leases`
-  的「落盘两个不动」对账。口径同前两批：只降耦合，不降被测对象。全文 → `docs/nn/engineering.md` §145。
-- **2026-11-18（G5 第四批）**：`tests/hub/test_priority_schedule.py` 9 → **3**（G5 685 → **679**）。
-  `job_root` / `stale_holder` / `lease_worker` / `courses` / `queue_state()["cursor"]` 全是既有公开面。
-  留下的 3 处读的是**别的查询不覆盖的字段**（租约截止时刻、token→owner 映射、承诺痕迹归属人），
-  不是同义改写 —— 口径仍是「只降耦合，不降被测对象」。全文 → `docs/nn/engineering.md` §146。
-- **2026-11-18（度量脚本入库：`tmp/` → `nn-training/tools/audit/`）**：`py_audit.py` / `py_clones.py`
-  从 gitignored 的 `tmp/` 移进仓库（`python.refactor.md` 附录 A 的明确要求）。理由：文档里每个
-  基线读数都靠它们，而它们**不可复跑**（换机器/清 tmp 就只剩数字）。路径改 `Path(__file__)`
-  推导，不依赖 cwd；顺手清 ruff（未用 import、空转循环、未使用循环变量）。
-  口径：这一步只保证「可复跑」，**没有**把它们接成门禁 —— 每个读数都变成断言会把「看一眼」
-  变成「跑一遍 CI」，需要时另开一刀并给判据。全文 → `docs/nn/engineering.md` §147。
-- **2026-11-18（G5 第五批）**：`tests/hub/test_hub_leases.py` 6 → **2**（G5 679 → **675**）。
-  `job_root` / `result_token_ok` / `claimable_job_ids()`（领取后立刻可领 = 没租约）/ 紧跟的
-  `heartbeat(...) is True` 覆盖了 owner、到期与心跳三件事。留下的 2 处是**否定断言**（错 token
-  心跳后截止时刻与心跳时刻「一动没动」）—— 公开面只说「现在能不能领」，说不出「一刻没动」。
-  全文 → `docs/nn/engineering.md` §148。
-- **2026-11-18（G5 第六批：采集链的公开读数）**：`tests/worker/test_rollout_volume.py`
-  私有断言 46 → **2**（G5 675 → **631**）。这条用例的 46 条断言里绝大多数只是**读进度**
-  （配额目标/已采、波次、初波局数、熔断、分关账、greedy、报告合并），却逐条伸进
-  `_volume_*` / `_greedy_*` / `_report`。新增 `VolumeView`（frozen dataclass）+
-  `TrainingVolume.volume_view()` 作为这一簇唯一的只读观测面：字段名取 `worker.events`
-  iteration 行的语义（不是内部布局镜像），`report`/`stage_stats`/`greedy_stats` 是活引用
-  （只读契约，不复制 dict）。留下的 2 处是 `CommitJournal.pending()`（独立的 WAL 对象，
-  它自己已有公开查询；要迁得先给训练循环一个「未闭合提交」读面，另开一刀）。
-  三条私有**方法调用**（`_iteration_pairs` / `_volume_stages` / `_volume_stage_ests_map`）
-  移出断言表达式：驱动被测入口不是「读私有状态」。成员闭集守卫同步 +1。全文 →
-  `docs/nn/engineering.md` §149。
-- **2026-11-18（G5 第七批：节点工具链分家）**：`tests/remote/test_rollout_node.py` 私有断言
-  43 → **8**、`test_rollout_node_notebook.py` 5 → **4**（G5 631 → **595**）。那 43 条里有 38 条
-  其实在测「bun / cloudflared 从哪来」—— 镜像候选、测速排序、下载重试、持久缓存、
-  `--version` 校验。它们只碰 `cfg`/`log`/文件系统，于是整段搬进 `remote/node_toolchain.py`
-  （L1），45 个用例改对公开函数断言。搬家逐字：18 个函数 AST 归一化后只剩 docstring 与
-  下划线前缀的差异。横幅的 `bun_version` 不再搬一份实现，改调 `common.proc.bun_version`
-  （`test_reuse_ledger` 当场抓到同名 ≥3 会从 113 涨到 114；复用后不变，并顺手给了 10s 超时）。
-  隧道用例同步搬去 `test_rollout_tunnel.py`（被测对象早就在那里）。
-  留下的 8 处都是驱动 `_status`/`_slot_count`/`_start_cloudflared`/`_open_tailscale` 的调用。
-  全文 → `docs/nn/engineering.md` §150。
-- **2026-11-18（G5 第八批：in-loop 评估链的公开读数）**：`tests/worker/test_eval_timing.py`
-  私有断言 32 → **0**（G5 595 → **563**，125 文件）。32 条里绝大多数只是读派发状态
-  （在飞线程 / local gate / 已交棒的尾巴 / 补账队列 / 顺延位 / 在跑轮集合），却逐条伸进
-  `trainer/loop_eval.py` 的五个私有槽位。新增 `EvalTimingView`（frozen dataclass）+
-  `TrainingEval.eval_timing()`：`round_thread` / `gate` / `tail` / `join_sec` /
-  `backfill`（元组快照，队列会被 pop）/ `pending_m` / `open_threads`。顺手给
-  `_eval_thread` / `_eval_gate` 补类级 `None` 默认值（裸构造脚手架在「还没派发」时能读）。
-  成员闭集守卫同步 14 → 15、import 闭集 + `dataclasses`。全文 → `docs/nn/engineering.md` §151。
-- **2026-11-18（G5 第九批：推模式派发用例走公开结果面）**：`tests/remote/test_hub_push_dispatch.py`
-  私有断言 17 → **0**（G5 563 → **546**，124 文件）。`hub._stores[c].get_result/store_result/
-  wire_stats/scheduling_facts` 全部换成队列已有的公开门面（`hub.get_result` / `store_result` /
-  `wire_stats` / `job_status(...)["computing_at"]`），派发器在飞账改读 `disp.tick()["inflight"]`
-  （本来就是 `/admin/push-workers` 的快照）。不是为测试新开口；造场景的 `_publish` 与
-  `_inflight[...] =` 不在 G5 口径内，保持原样。全文 → `docs/nn/engineering.md` §152。
-- **2026-11-18（G5 第十批：干烧熔断执行面的读数）**：`tests/worker/test_kickstart_burn_guard.py`
-  私有断言 20 → **0**（G5 546 → **526**，123 文件）。新增 `BurnGuardView`（frozen dataclass）+
-  `TrainingGuardsLeg.burn_view()`：`streak` / `stop_cause` / `stop_detail` / `notified` /
-  `fallback_logged`；判据本体没动。测试替身的 `_halt_calls` 改成公开 `halt_calls`（替身自己的
-  记录表，不是生产状态）；`assert leg._kickstart_burn(...)` 这类驱动被测入口的私有方法调用
-  移出 assert 表达式。守卫的 stdlib 闭集 + `dataclasses`。全文 → `docs/nn/engineering.md` §153。
-- **2026-11-18（G5 第十一批：门禁执行面的读数）**：`tests/trainer/test_loop_gate_soft_remediate.py`
-  私有断言 19 → **0**（G5 526 → **507**，122 文件）。新增 `GuardStateView`（frozen dataclass）+
-  `TrainingGuards.guard_state()`：`cloud_halted` / `leg_abort` / `soft_remediate_count`。
-  `_apply_verdict` / `_gate_halt_mode` 这类驱动被测入口的私有方法调用移出 assert 表达式。
-  守卫三处同步：`STAYS` + `guard_state`、顶层名字闭集 + `GuardStateView`、stdlib + `dataclasses`。
-  全文 → `docs/nn/engineering.md` §154。
-- **2026-11-18（G5 第十二~十五批：四处执行面读数）**：G5 507 → **449**（119 文件）。
-  四笔同口径——执行面状态给公开读数，驱动被测入口的私有方法调用移出 assert：
-  ① `test_ppo_profile_gate.py` 12 → 0：`_profile_steps` 转正为 `profile_steps`（纯判定是契约，
-  不是内部件）；② `test_remote_failure_policy.py` 15 → 1：`RemoteFailState` +
-  `TrainingRemoteFail.remote_fail_state()`（连败数 / 停腿），留 1 处轮级 `_consec_fail` 另开一刀；
-  ③ `test_baseline_eval.py` 16 → 0：`BaselineEvalView` + `baseline_eval_state()`（落账 wver / 在飞线程），
-  份额门复用 `eval_timing().gate`；④ `test_train_ledger_wiring.py` 16 → 0：`ResumeState` +
-  `TrainingLifecycle.resume_state()`（启动继承十二项 + 账本摘要），停腿复用 `guard_state()`。
-  三个拆分守卫同步成员闭集 / stdlib 闭集。全文 → `docs/nn/engineering.md` §155。
-- **2026-11-18（G5 第十六~十七批：调用移出 assert 与两处传输/补传读数）**：G5 449 → **400**（116 文件）。
-  ① `test_kickstart_plan.py` 15 → 0、`test_ppo_watchdog.py` 13 → 0：命中的私有名都只是驱动入口
-  （`_kickstart_burn` / `_remote_ppo_step` / `_bump_remote_fail`），调用赋给局部变量再断言；
-  `_leg_abort` 改读 `remote_fail_state().leg_aborted`。② `test_wire_reroll.py` 12 → 2：
-  `remote/wire.py` 新增 `best_rate()`（读与写分离；注入点仍必须是 `wire._BEST_RATE`），
-  留 2 处 `_WIRE` / `_BULK` 拆分契约的结构断言。③ `test_deliver_mode.py` 11 → 0：
-  `DeliverState` + `DeliverStateMixin.deliver_state()`（`delivered` / `metrics_sent` /
-  `metrics_stat` / `metrics_unsupported` / `mode`），`status()` 的 operator 字典面不变；
-  读数按 LOC 预算（腿本体 1008 行）下沉成 `remote/deliver_state.py`（L1，拓扑账本同步）。
-  全文 → `docs/nn/engineering.md` §156。
-- **2026-11-18（G5 第十八批：worker 名册的读数）**：`tests/worker/test_remote_serve_pool.py`
-  私有断言 10 → **0**（G5 400 → **390**，115 文件）。5 条建池前置断言把
-  `iter_rollout._make_pool(...)` 的调用移出 assert；另外 5 条读 `_workers` 的断言改读新增的
-  `ServePool.workers()` —— 返回**活引用元组**（锁内快照），因为「跨轮复用不重建」与
-  「未就绪不杀」两条契约要看同一个 worker 的身份和它的 `proc.poll()`，计数读数不够。
-  全文 → `docs/nn/engineering.md` §157。
-- **2026-11-18（G5 第十九批：自检判据与测试助手的名字）**：G5 390 → **376**（113 文件）。
-  ① `test_payload_selfcheck.py` 7 → 0：`_old_heuristic_misjudges` / `_payload_reader_selfcheck`
-  是重打循环内部的两条判据（生产自己调），不是契约 ⇒ 不为用例造公开 API，只把调用移出 assert。
-  ② `test_warmup_criterion.py` 7 → 0：`tests/helpers/warmup._needed` 是测试助手自己的判据，
-  整份用例测的就是它 ⇒ 改成公开 `needed`（助手 API，不涉生产）。全文 → `docs/nn/engineering.md` §158。
-- **2026-11-18（G5 第二十批：派发器的线程读数）**：`tests/hub/test_offline_push_dispatch.py`
-  私有断言 7 → **0**（G5 376 → **369**，112 文件）。替身字段 `_late_body` → `late_body`；
-  `_adopt_existing` / `_settle_assignment` / `_settle_retry` 的调用移出 assert；新增
-  `OfflinePushDispatcher.pump_count()` 回答「拉取线程退干净没有」（账本先空、线程后退出，
-  与 `tick()["assignments"]` 不是同一时刻的同一件事）。全文 → `docs/nn/engineering.md` §159。
-- **2026-11-18（G5 第二十一批：notebook 运行时的探测入口）**：`tests/remote/test_notebook_runtime.py`
-  私有断言 8 → **0**（G5 369 → **361**，111 文件）。`_resolve_backend` / `_run_probe` /
-  `_tpu_holders` / `_hub_base_of` 都是被测入口本身（前两个还是夹具注入点 / 被 monkeypatch），
-  改名带不来契约收益 ⇒ 一律把调用移出 assert，判据本体不动。
-  全文 → `docs/nn/engineering.md` §160。
-- **2026-11-18（G5 第二十二批：greedy 槽位的读数）**：`test_paired_kill.py` 6 → 0、
-  `test_greedy_rollout_chain.py` 6 → 0（G5 361 → **349**，109 文件）。paired kill 全是驱动入口
-  （调用移出 assert）；greedy 链的「跨轮清零」改读新增的 `GreedyView` +
-  `TrainingVolume.greedy_view()`（`plan` / `stats` / `report` / `waves`），用例脚手架换成继承
-  `TrainingVolume` 的最小 `_NodeLoop`；volume 拆分守卫成员闭集 12 → 13。
-  全文 → `docs/nn/engineering.md` §161。
-- **2026-11-18（G5 第二十三批：补传视图补上拒收面）**：`tests/remote/test_offline_deliver.py`
-  私有断言 6 → **0**（G5 349 → **343**，108 文件）。`DeliverState` 增加
-  `rejected`（升序轮次）与 `ledger_readable`（抽屉删除的硬门槛，DoD-3c），
-  D6 的 TTL/人工重置用例改读它；`_reject_round(...)` 的调用移出 assert。
-  全文 → `docs/nn/engineering.md` §162。
-- **2026-11-18（G5 第二十四批：D9 闭锁的读数）**：`tests/hub/test_hub_auth_d9_order.py`
-  私有断言 8 → **0**（G5 343 → **335**，107 文件）。新增 `AuthState`（frozen dataclass）+
-  `_AuthGuard.auth_state()`：`failures` / `blocked_until`，两份 dict 锁内复制（请求线程持续改写，
-  测试要的是某一刻的一致快照）；`_JobStore` 继承 `_AuthGuard`，既有入口可直接读；
-  `hub/queue_auth.py` 按鉴权四则同一条「单课程借 store」路径转发。`test_hub_queue_split.py`
-  同步四处账本（门面闭集 34 → 35 / declared 38 → 39、DOMAINS、DOMAIN_METHODS 135 → 136、
-  实现名 137 → 138）。全文 → `docs/nn/engineering.md` §163。
-- **2026-11-18（G5 第二十五批：课程 store 与即时闸的公开读面）**：
-  `tests/hub/test_auto_handoff.py` 私有断言 8 → **0**（G5 335 → **327**，106 文件）。
-  新增 `QueueScopeMixin.course_store(course)`（课程 → store 的只读查询，未知课程 None）与
-  `LedgerMixin.is_cancelled(job_id)`（进程内即时闸的当前成员，不按账本对账）；可领池断言
-  改用既有门面 `hub.claimable_job_ids(course)`，租约断言改用 `lease_worker(jid) == ""`。
-  守卫同步：`DOMAIN_METHODS` 136 → 137、实现名 138 → 139、store `MIXIN_METHODS` 71 → 72。
-  全文 → `docs/nn/engineering.md` §164。
-- **2026-11-18（G5 第二十六批：收工读数）**：`tests/trainer/test_loop_park.py` 6 → **1**
-  （G5 327 → **322**，106 文件）。新增 `TrainingLifecycle.stop_reason()`（只读、不清账）与
-  `collect_child()`（活引用），`finish_course` 内部同步改用；`_budget_hard_cut` 的调用移出
-  assert。留 1 处 `_node_rollout` 初值断言 —— 它是**构造契约**（AttributeError 事故），
-  不是执行面读数。lifecycle 拆分守卫成员闭集 7 → 9。全文 → `docs/nn/engineering.md` §165。
-- **2026-11-18（G5 第二十七批：复用既有接缝）**：`test_loop_gate_nopark.py` 5 → 0、
-  `test_remote_ppo_phases.py` 5 → 0（G5 322 → **312**，104 文件）。零生产改动：停机旗标读
-  `guard_state().cloud_halted`、连败/停腿读 `remote_fail_state()`，两处驱动调用移出 assert。
-  收编旧用例是接缝建设的一部分 —— 否则「视图没人用」与「视图没建」在基线上无法区分。
-  全文 → `docs/nn/engineering.md` §166。
-- **2026-11-18（G5 第二十八批：驱动入口）**：`test_boot_wire_guard.py` 4 → 0、
-  `test_offline_eval_wiring.py` 5 → 0（G5 312 → **303**，102 文件）。零生产改动：
-  `offline_boot` 是生成物（改名要重建发行物，收益为零），`_sync()` / `_post_artifact()` 的
-  返回值就是判据 ⇒ 调用赋给局部变量后再断言。全文 → `docs/nn/engineering.md` §167。
-- **2026-11-18（G5 第二十九批：租约表的两个读数）**：`test_dead_lease_sweep.py` 5 → 0、
-  `test_remote_iter.py` 4 → 1（G5 303 → **295**，101 文件）。新增 `has_lease()`（有记录、
-  不回收）与 `lease_state()`（四态判据的公开读数）；调度承诺三表改读既有
-  `scheduling_facts()`；`_leg_abort` 读 `remote_fail_state()`，`_kill_and_reap` 调用移出
-  assert。留 1 处 `_zero_shard_streak`（测试替身承载、生产直接读写的槽位）。
-  store 拆分守卫 `MIXIN_METHODS` 72 → 74。全文 → `docs/nn/engineering.md` §168。
-- **2026-11-18（G5 第三十批：节点监护的驱动入口）**：`test_rollout_node.py` 8 → **1**
-  （G5 295 → **288**，101 文件）。`_status` / `_slot_count` / `_start_cloudflared` /
-  `_open_tailscale` 的调用全部移出 assert；刻意留 1 处 `_slot_count` 作为
-  `test_scan_sees_the_known_surface` 的扫描面活性锚（该自检要求本文件基线 > 0）。
-  全文 → `docs/nn/engineering.md` §169。
-- **2026-11-18（G5 第三十一批：纯判据与多课程 hub）**：`test_multi_course_hub.py` 5 → 1，
-  `test_eval_a_once.py` 4 → 0、`test_eval_course_once.py` 3 → 0、
-  `test_eval_dispatch_resilience.py` 4 → 0、`test_stage_rotation_wiring.py` 3 → 0
-  （G5 288 → **270**，97 文件）。鉴权计数读 `auth_state()`、旧 store 旗标经 `course_store()`
-  读 `halt_workers`；其余全是纯判据/驱动入口 ⇒ 先赋值再断言。留 1 处 `hub._job_dir`
-  （队列门面里它就是 `_job_dir`，无另一份公开名）。同批修正门禁自身地板：
-  `test_scan_sees_the_known_surface` 的 `len(baseline) >= 100` 改为按扫到的测试文件数
-  （`>= 150`，实测 554）——旧地板在清到 97 个文件后从「防扫描坏了」变成「不许清干净」。
-  全文 → `docs/nn/engineering.md` §170。
-- **2026-11-18（G5 第三十二批：notebook 与信号面的小尾巴）**：`test_ppo_redo.py` 3 → 0、
-  `test_seg_end_kind.py` 4 → 0、`test_rollout_node_notebook.py` 4 → 0、
-  `test_lifecycle.py` 3 → 0（G5 270 → **256**，93 文件）。驱动调用移出 assert；
-  notebook 命名空间里的 `_fetch_archive` 先取结果；bound method 先赋 `handler`；
-  测试替身的 `"_block"` 键改公开 `"block"`。全文 → `docs/nn/engineering.md` §171。
-- **2026-11-18（G5 第三十三批：三处状态读数）**：`test_bc_dp.py` 4 → 0、`test_reward_golden.py`
-  3 → 0、`test_stream_alpha.py` 3 → 0、`test_admin_cancel_job.py` 3 → 0、
-  `test_offline_deliver_async.py` 3 → 0、`test_offline_task_queue.py` 3 → 1、
-  `test_bulk_sched.py` 3 → 1（G5 256 → **236**，88 文件）。新增 `RewardFn.backend`
-  （`formula` / `builtin`）、`DelivererProcess.child()`、`StreamCollector.alpha_started`；
-  其余为公开门面替换与纯判据调用移出 assert。留 `_TASK_PACK_TRIGGERS`（清单即契约）与
-  `_p1_waiting`（计数器对称性白盒）各 1。全文 → `docs/nn/engineering.md` §172。
-- **2026-11-18（G5 第三十四批：轮级连击与假引擎死腿态）**：`test_loop_round.py` 5 → 0、
-  `test_serve_aborted_revival.py` 5 → 3（G5 236 → **229**，87 文件）。轮级 `_consec_fail`
-  复用已有的 `resume_state().consec_fail`；假引擎加 `leg_aborted` 公开读数（`_leg_abort`
-  保留给 `_revive_hygiene` 按槽位清账）；`_revive_hygiene` 的 `SimpleNamespace` 槽位契约
-  3 条刻意保留。全文 → `docs/nn/engineering.md` §173。
-- **2026-11-18（G5 第三十五批：租约到期读数与三处纯判据）**：`test_priority_schedule.py`
-  3 → 0、`test_batch_runner_split.py` 3 → 0、`test_tools/test_forkdist.py` 3 → 0、
-  `test_biz/test_course_spec_split.py` 3 → 2（G5 229 → **219**，84 文件）。新增
-  `LeaseMixin.lease_expiry()`（纯读：这次操作有没有动过租约表）；持有人/承诺痕迹改读
-  `lease_worker()` / `scheduling_facts()`；纯判据调用移出 assert。store 拆分守卫
-  `MIXIN_METHODS` 74 → 75。`_block_dict` 两处身份契约刻意保留。全文 →
-  `docs/nn/engineering.md` §174。
-- **2026-11-18（G5 第三十六批：心跳读数、哨兵快照与十处纯判据）**：12 个文件各 2 → 0
-  （G5 219 → **195**，72 文件）。新增 `LeaseMixin.heartbeat_at()`（错 token 心跳不许动
-  心跳锚）与 `HubHandler.pulse_readout()`（哨兵只读快照；`pulse_events` 会推进状态）；
-  其余为纯判据调用移出 assert。store 守卫 `MIXIN_METHODS` 75 → 76。转发名 / 身份 /
-  兼容参数 / 归属缓存本体等 6 个文件刻意保留。全文 → `docs/nn/engineering.md` §175。
-- **2026-11-18（G5 第三十七批：生命周期读数与增量读面）**：16 个文件各 1 → 0，
-  `test_rollout_volume.py` 2 → 1（G5 195 → **178**，56 文件）。新增
-  `common.runtime.ThreadOwner.running`（三条后台线程腿共用一份实现——三处各抄会被
-  逐字节重复审计记成新增债）、`UploaderProcess.degraded`、`PrefetchStore.handoff_path`、
-  `StreamCollector.plan_cap`、`_JobStore.ledger_offset`；其余为纯判据调用移出 assert 与
-  既有读数替换。store 守卫 `MIXIN_METHODS` 76 → 77。`test_rollout_volume` 保留 1 处
-  `_commit_journal()`（生产同名钩子 + 扫描面活性锚）。全文 → `docs/nn/engineering.md` §176。
-- **2026-11-18（G5 第三十八批：派发器在飞快照）**：`test_rollout_end_event.py` /
-  `test_offline_deliver_proc.py` / `test_push_priority_dispatch.py` 各 1 → 0
-  （G5 178 → **175**，53 文件）。新增 `PushDispatcher.inflight_records()`（同步状态副本，
-  防止把快慢读成先后）；`ctl_offset` 改读 `status()`（它本就并入子进程状态面）；断言里的
-  `_traj_dir` 改读脚手架路径。全文 → `docs/nn/engineering.md` §177。
-- **2026-11-18（G5 第三十九批：三处既有状态的公开读数）**：`test_rollout_dispatch_resilience.py` /
-  `test_prefetch_proc.py` / `test_push_register.py` 各 1 → 0（G5 175 → **172**，50 文件）。
-  新增 `common.distribution.aborted_tags()`（全表收工态副本）、`PayloadProcess.local_store`
-  （降级后的进程内实现）、`PushRegister.retry_step`（退避档位）。全文 →
-  `docs/nn/engineering.md` §178。
-- **2026-11-18（长函数存量第一刀：replay 导出）**：`worker/eval_replays_once.py::_export`
-  202 → **157** 行（拆出 `_load_games` / `_read_replay_ledger`，失败语义与返回码逐字不变），
-  长函数存量 **37 → 36**，形状基线删除该文件条目——`python.refactor.md` 附录 B
-  「真·下一批」第 1 项开始还债。全文 → `docs/nn/engineering.md` §179。
-- **2026-11-18（长函数存量第二刀：rollout 派发）**：`trainer/rollout_phase.py::dispatch_rollout_phase`
-  207 → **191** 行（拆出 `_stream_extra_kwargs`：stream 腿的 backend/update_kwargs
-  注入，纯取值、不碰闭包），长函数存量 **36 → 35**，形状基线删除该文件条目。
-  全文 → `docs/nn/engineering.md` §180。
-- **2026-11-18（长函数存量第三刀：离线租约领取）**：`hub/offline.py::_post_offline_lease`
-  211 → **168** 行（拆出 `_offline_claim_refusal`：claim 被拒的三条 409 回执，
-  文案/返回码逐字不变），长函数存量 **35 → 34**，形状基线删除该文件条目。
-  全文 → `docs/nn/engineering.md` §181。
-- **2026-11-18（长函数存量第四刀：worker 服务端）**：`remote/worker_server.py::make_worker_server`
-  213 → **182** 行（拆出 `_decode_job_body`：`POST /job` 体解析与 428 补传判定，
-  错误文案/状态码逐字不变），长函数存量 **34 → 33**，形状基线删除该文件条目。
-  全文 → `docs/nn/engineering.md` §182。
-- **2026-11-18（长函数存量第五刀：补传器构造）**：`remote/offline_deliver.py::OfflineDeliverer.__init__`
-  218 → **191** 行（拆出 `_init_background_state` / `_init_probe_state` 两组状态位，
-  赋值次序不变），长函数存量 **33 → 32**，形状基线删除该文件的长函数条目
-  （宽参数条目保留）。全文 → `docs/nn/engineering.md` §183。
-- **2026-11-18（长函数存量第六刀：Paddle PPO 更新）**：`worker/ppo/engine_paddle.py::ppo_update`
-  230 → **181** 行（拆出 `_prepare_demo` / `_build_ref_cache` / `_zero_stats`，
-  数值口径与循环体不变），长函数存量 **32 → 31**，形状基线删除该文件的长函数条目
-  （宽参数条目保留）。全文 → `docs/nn/engineering.md` §184。
-- **2026-11-18（长函数存量第七刀：run_loop CLI）**：`remote/run_loop.py::main`
-  233 → **86** 行（拆出 `_build_parser()`：整张 argv 定义表，描述/默认值/help 逐字保留），
-  长函数存量 **31 → 30**，形状基线删除该文件条目。全文 → `docs/nn/engineering.md` §185。
-- **2026-11-18（长函数存量第八刀：评估结算）**：`worker/eval_track.py::settle_eval_summary`
-  238 → **180** 行（拆出 `_scan_ledger` + `_LedgerTally` 读数对象，行过滤/去重口径
-  逐字不变），长函数存量 **30 → 29**，形状基线删除该文件条目。
-  全文 → `docs/nn/engineering.md` §186。
-- **2026-11-18（长函数存量第九刀：动态节点回场）**：`trainer/queue_local.py::rescan_nodes`
-  242 → **184** 行（拆出 `_rescan_stale_code` / `_rescan_push_weights`，codeHash 门与
-  权重重握手口径逐字不变），长函数存量 **29 → 28**，形状基线删除该文件的长函数条目
-  （宽参数条目保留）。全文 → `docs/nn/engineering.md` §187。
-- **2026-11-18（长函数存量第十刀：离线产物落账）**：`hub/store_offline.py::store_offline_artifact`
-  243 → **181** 行（拆出 `_decode_offline_artifact` / `_write_offline_round` /
-  `_artifact_land_note`），长函数存量 **28 → 27**，形状基线删除该文件条目。
-  全文 → `docs/nn/engineering.md` §188。
-- **2026-11-18（长函数存量第十一刀：BC 周期评估）**：`worker/bc_eval.py::dispatch_bc_eval`
-  244 → **163** 行（拆出 `_build_eval_sources` / `_run_bc_eval_one`，busy 退避与聚合
-  口径逐字不变），长函数存量 **27 → 26**，形状基线删除该文件的长函数条目
-  （宽参数条目保留）；新 helper 不新增 `Any`，该文件 `Any` 存量 14 → 12
-  （G14 基线同步调小）。全文 → `docs/nn/engineering.md` §189。
-- **2026-11-18（长函数存量第十二刀：回环冒烟）**：`hub/smoke_loopback.py::main`
-  249 → **177** 行（拆出 `_smoke_parser` / `_check_round_wire` / `_assert_smoke_final`，
-  计量与断言文案逐字不变），长函数存量 **26 → 25**，形状基线删除该文件条目。
-  全文 → `docs/nn/engineering.md` §190。
-- **2026-11-18（长函数存量第十三刀：intent 探针）**：`worker/train/intent_probe.py::main`
-  261 → **171** 行（拆出 `_probe_parser` / `_build_report`，口径与输出逐字不变），
-  长函数存量 **25 → 24**，形状基线删除该文件的长函数条目（宽参数条目保留）。
-  全文 → `docs/nn/engineering.md` §191。
-- **2026-11-18（长函数存量第十四刀：BC 云端作业）**：`remote/bc_job.py::_run_bc_job`
-  263 → **184** 行（拆出 `_check_corpus_lineage` / `_run_bc_echo` / `_load_bc_trainer` /
-  `_bc_train_namespace`），长函数存量 **24 → 23**，形状基线删除该文件的长函数条目
-  （宽参数条目保留）；`test_bc_job_split` 的延迟 import 断言改锚 `_load_bc_trainer`。
-  全文 → `docs/nn/engineering.md` §192。
-- **2026-11-18（长函数存量第十五刀：多课程服务循环）**：`trainer/loop_serve.py::serve`
-  275 → **186** 行（拆出 `_discover_tick` / `_publish_heartbeat` / `_finish_serve`），
-  长函数存量 **23 → 22**，形状基线删除该文件的长函数条目（宽参数条目保留）。
-  全文 → `docs/nn/engineering.md` §193。
-- **2026-11-18（长函数存量第十六刀：单轮执行）**：`remote/plan_run.py::_run_iteration`
-  276 → **162** 行（拆出 `_round_volume` / `_apply_greedy_budget` / `_iter_manifest`），
-  长函数存量 **22 → 21**，形状基线删除该文件的长函数条目（宽参数条目保留）。
-  全文 → `docs/nn/engineering.md` §194。
-- **2026-11-18（长函数存量第十七刀：greedy 采集）**：`trainer/loop_volume.py::_volume_collect_greedy`
-  286 → **187** 行（拆出 `_dispatch_greedy_wave` / `_greedy_collected` / `_greedy_plan_games` /
-  `_greedy_scan`），长函数存量 **21 → 20**；`LONG_FUNCS_BASELINE` 的 `trainer/loop_volume.py`
-  2 → 1（`_volume_collect_continuous` 327 仍在余量里），`CLUSTER` 守卫 13 → 15，
-  `_StubLoop` 补两个同源转发。
-  全文 → `docs/nn/engineering.md` §195。
-- **2026-11-18（长函数存量第十八刀：hub 入口）**：`hub/boot.py::main` 327 → **148** 行
-  （拆出 `_hub_parser` / `_build_hub_queue`），长函数存量 **20 → 19**，形状基线删除
-  该文件条目。同日记录三处**结构跳过**（`rollout_node.run` / `bc_dispatch.dispatch_bc_corpus` /
-  `loop_volume._volume_collect_continuous`）：均为需先造上下文对象的闭包式编排，
-  理由见 §196，不是欠账消失。全文 → `docs/nn/engineering.md` §196。
-- **2026-11-18（长函数存量第十九刀：杠杆扫描 tools）**：`tools/lever_scan.py::main`
-  204 → **164** 行（拆出 `_print_panel`：§1 面板体检 + §2 税基尺寸表），长函数存量
-  **19 → 18**，形状基线删除该文件条目。生产侧余量均为闭包式编排，先收工具面。
-  全文 → `docs/nn/engineering.md` §197。
-- **2026-11-18（长函数存量第二十刀：TPU 探针 tools）**：`tools/tpu-probe.py::main`
-  207 → **151** 行（拆出 `_tpu_parser`：整张 argv 表），长函数存量 **18 → 17**，
-  形状基线删除该文件条目；notebook 脚本 cell 由 `sync_tpu_probe_nb.py` 重新生成。
-  全文 → `docs/nn/engineering.md` §198。
-- **2026-11-18（长函数存量第二十一刀：空间探针 tools）**：`tools/spatial-probe.py::main`
-  232 → **152** 行（拆出 `_probe_linear_bufa` / `_probe_region16`），长函数存量
-  **17 → 16**，形状基线删除该文件的长函数条目（宽参数条目保留）。
-  全文 → `docs/nn/engineering.md` §199。
-- **2026-11-18（长函数存量第二十二刀：Wave2 判据 tools）**：`tools/wave2_judge.py::main`
-  270 → **189** 行（拆出 `_load_judge_rows` / `_print_health` / `_print_point_deltas` /
-  `_print_tail`），长函数存量 **16 → 15**，形状基线删除该文件条目。
-  全文 → `docs/nn/engineering.md` §200。
-- **2026-11-18（长函数存量本轮收口：37 → 15）**：共 22 刀纯搬移，每刀独立提交并过
-  全量门禁。余 15 个均为闭包/局部状态编排或超长报表（`rollout_node.run` 312、
-  `bc_dispatch.dispatch_bc_corpus` 316、`offline_boot.run_one_course` 323、
-  `loop_volume._volume_collect_continuous` 327、`worker.worker_loop` 334、
-  `notebook_runtime.run_push_worker` 336、`bc_paddle.train` 372、`job_round.run_one_round`
-  396、`offline_eval.run_cloud_eval` 401、`hub_client.publish_job` 418、`worker.run_job`
-  439、`stream.run_rollout_stream` 442、`loop_remote_job._remote_ppo_publish` 444、
-  `bc.train` 456、`paired_power.main` 625），纯搬移无干净切面；逐条理由与下一步接法
-  → `docs/nn/engineering.md` §201。**不是欠账消失**：门禁读数仍是 15。
-- **2026-11-18（长函数存量第二十三刀：配对功效报表 tools）**：`tools/paired_power.py::main`
-  625 → **35** 行（按 §1–§11 报表段拆出 11 个 `_print_*` helper，打印与判据逐字不变），
-  长函数存量 **15 → 14**，形状基线删除该文件条目。
-  全文 → `docs/nn/engineering.md` §202。
-- **2026-11-18（长函数存量第二十四刀：采样节点会话对象 remote）**：`remote/rollout_node.py::run`
-  312 → **175** 行（新增 `_Tunnel` / `_Session` 两个上下文对象，原 `_get_postures` /
-  `_open_cloudflared` 闭包与注册 / 重启 / 隧道自愈块搬进方法；`run` 保留监护循环骨架与
-  try/finally 收线），长函数存量 **14 → 13**，形状基线删除该文件条目。
-  全文 → `docs/nn/engineering.md` §203。
-- **2026-11-18（长函数存量第二十五刀：BC 派发槽位上下文 worker）**：
-  `worker/bc_dispatch.py::dispatch_bc_corpus` 316 → **185** 行（152 行的 `slot_worker`
-  闭包搬成 `_Corpus.run_slot`，计数改 `_Stats` 字段表，`_is_busy_hint` 提为模块级），
-  长函数存量 **13 → 12**，形状基线删除该文件的长函数条目（宽参数条目保留）。
-  全文 → `docs/nn/engineering.md` §204。
-- **2026-11-18（长函数存量第二十六刀：连续配额循环 / 收官 trainer）**：
-  `trainer/loop_volume.py::_volume_collect_continuous` 327 → **48** 行（新增 `_Continuous`
-  常量快照，循环与收官分别搬进 `_volume_continuous_loop` / `_volume_continuous_settle`），
-  长函数存量 **12 → 11**，形状基线删除该文件条目；测试侧 `_StubLoop` 与
-  `test_loop_volume_split.CLUSTER` 同步登记。
-  全文 → `docs/nn/engineering.md` §205。
-- **2026-11-18（长函数存量第二十七刀：推送守候两条分支 remote）**：
-  `remote/notebook_runtime.py::run_push_worker` 336 → **99** 行（already_serving 分支与
-  主分支的守候循环搬成 `_wait_existing_serving` / `_wait_started_serving`），
-  长函数存量 **11 → 10**，形状基线删除该文件条目。
-  全文 → `docs/nn/engineering.md` §206。
-- **2026-11-18（长函数存量第二十八刀：云评估逐局与轮内重投 remote）**：
-  `remote/offline_eval.py::run_cloud_eval` 401 → **182** 行（新增 `_eval_preflight` /
-  `_EvalPrep` / `_EvalRound`，逐局闭包搬成 `run_one`，轮内重投与结算搬成
-  `run_rounds` / `finish_round`），长函数存量 **10 → 9**，形状基线删除该文件条目；
-  命名避开同名散落账本（`run_round` → `run_rounds`、`settle` → `finish_round`）。
-  全文 → `docs/nn/engineering.md` §207。
-- **2026-11-18（长函数存量第二十九刀：每 job 一轮的会话对象 remote）**：
-  `remote/job_round.py::run_one_round` 396 → **75** 行（新增 `_Round`，旁路装配 / 执行 /
-  四档异常与收尾分别为 `start` / `_execute` / `run`），长函数存量 **9 → 8**，
-  形状基线删除该文件条目。
-  全文 → `docs/nn/engineering.md` §208。
-- **2026-11-18（长函数存量第三十刀：Paddle BC 训练循环 worker）**：
-  `worker/train/bc_paddle.py::train` 372 → **138** 行（新增 `_Train`，
-  `run_epochs` / `finalize` 两段搬出；`args` 作方法参数以免新增 `Any` 字段），
-  长函数存量 **8 → 7**，形状基线删除该文件条目。
-  全文 → `docs/nn/engineering.md` §209。
-- **2026-11-18（长函数存量第三十一刀：Torch BC 训练循环 worker）**：
-  `worker/train/bc.py::train` 456 → **145** 行（`_resolve_class_weights` + `_Train`：
-  `run_epochs` / `_emit_epoch` / `finalize_bc`），长函数存量 **7 → 6**；
-  形状基线删除该文件条目，并清掉三条已归零的历史条目（`train_core` / `dispatch` /
-  `eval_dispatch`）。全文 → `docs/nn/engineering.md` §210。
-- **2026-11-18（长函数存量第三十二刀：离线单课编排 remote）**：
-  `remote/offline_boot.py::run_one_course` 323 → **183** 行（改生成源
-  `_offline_boot/06_run.pyfrag`，拆出 `_prepare_roots` / `_choose_pack` /
-  `_probe_hub` / `_deliver`；ctx 用 `SimpleNamespace` 以保持独立导入），
-  长函数存量 **6 → 5**，形状基线删除该文件条目。
-  全文 → `docs/nn/engineering.md` §211。
-- **2026-11-18（长函数存量第三十三刀：发布编排 remote）**：
-  `remote/hub_client.py::publish_job` 418 → **23** 行（按原 `# 4)`/`# 5)` 段切三相：
-  `_publish_facts` / `_publish_stage` / `_publish_commit`；中间形状 `PublishFacts` /
-  `PublishStaged` 下沉 `remote/publish_spec.py`，本地 55 行绑定块删除），
-  长函数存量 **5 → 4**，形状基线删除该文件条目。
-  全文 → `docs/nn/engineering.md` §212。
-- **2026-11-18（长函数存量第三十四刀：worker 轮询壳 remote）**：
-  `remote/worker.py::worker_loop` 334 → **196** 行（while 体一行未动；壳外四段搬进新模块
-  `remote/worker_session.py`：`hub_plan` / `acquire_retry` / `yield_self_check` /
-  `close_worker`；接缝件 `_setup_bulk_yield` / `_ensure_pf_store` / `_start_services` /
-  `_poll_halt` 与 `make_uploader` 调用点因 `W.*` patch 点留在宿主），长函数存量 **4 → 3**，
-  形状基线 `remote/worker.py` 2 → 1。
-  全文 → `docs/nn/engineering.md` §213。
-- **2026-11-18（长函数存量第三十五刀：作业壳 remote）**：
-  `remote/worker.py::run_job` 439 → **134** 行（七段相位搬进新模块
-  `remote/job_shell.py`：`precheck_job` / `land_materials` / `bc_or_none` /
-  `resolve_job_weights` / `run_iter_phase` / `check_mode_and_d14` / `echo_smoke_result`，
-  状态住 `JobState`；热替换护栏与训练核调用留在宿主），长函数存量 **3 → 2**，
-  形状基线删除 `remote/worker.py` 条目。同批把 `_bulk_yield_params` /
-  `_setup_bulk_yield` / `epoch_mult_of` 下沉 `worker_session.py`（worker LOC 996 → 807）。
-  全文 → `docs/nn/engineering.md` §214。
-- **2026-11-18（长函数存量第三十六刀：流式迭代 trainer）**：
-  `trainer/stream.py::run_rollout_stream` 442 → **112** 行（嵌套闭包搬进同文件的
-  `_StreamRun`：collector 回调 / wave 装载 / drain / eval 闸 / 预采播种 / 收尾；
-  输入与运行时状态收进 `_StreamCtx`；PPO RNG 派生留在宿主函数体，模块顶层仍零 torch），
-  长函数存量 **2 → 1**，形状基线删除该文件条目。
-  全文 → `docs/nn/engineering.md` §215。
-- **2026-11-19（长函数存量第三十七刀：发布相位 trainer）**：
-  `trainer/loop_remote_job.py::TrainingRemoteJob._remote_ppo_publish` 444 → **192** 行
-  （七段相位拆成本类 `_remote_*` 助手：guard_plan / transport / course_and_shards /
-  code_snapshot / kickstart_demo / pack_inputs / after_publish / export_bundle），
-  长函数存量 **1 → 0**——`LONG_FUNCS_BASELINE` **清空**（存量清零，此后一律按新增判）。
-  全文 → `docs/nn/engineering.md` §216。
 ## §2026-11-13-goalnn-bc-corpus-lazy-mmap（BC 大语料逐 shard mmap + 训练前内存预检）
 
 - **决定**：训练装载改 `lazy=True`（obs/scalars/extra 走 ShardArray，每 shard mmap），
@@ -8033,7 +6377,6 @@ left 32% / right 28%，丢基地时玩家 p50 距基地 9 格、6 格内平均 0
   - **hub 侧同时段复测仍正常**（隧道 `401/1.08s`；hub 日志 18 条 `/relay/` 全是本机测试，节点 0 条）⇒ DSW 的出网对该组 anycast IP 是黑洞，修法在承载侧（`CFG.net_proxy` / 非 CF 入口 / 换机器），不在代码侧。
   - **验收**：relay 单测 14→17、node +2；文本断言口径 A **不抬格**（措辞断言换成 `kind`/返回值结构判据）。
 
-
 ## §2026-11-18-goalnn-node-reclaim-on-cell-rerun（cell 重跑 = **先清场再起**：SIGINT 收旧节点 + 同进程 relay 遗留线程一起收）
 
 - **用户口径（2026-11-18 原话）**：「重复执行 `rollout.ipynb` 的 cell，应该把之前的所有进程杀掉，再重新起新进程。」上一轮只做了「告警」（`_warn_if_node_id_taken`），实测证明**不够**：`§goalnn-relay-unreachable-forensics` 的复盘里，DSW 现场那几行旧格式日志只能来自**另一个还活着的旧进程**（notebook 重启不杀子进程），而告警只是把它写进日志给人看。
@@ -8191,7 +6534,6 @@ left 32% / right 28%，丢基地时玩家 p50 距基地 9 格、6 格内平均 0
   （`CHANNEL_STALE_SEC` / `PING_TTL_SEC` / `PING_SERVE_MAX_SEC` / `channel_age` / `ping_snapshot`）·
   `hub/http_face.py`（`_serve_relay_ping` / `_refresh_relay_ping` / `_cache_relay_ping`）。
 
-
 ## §2026-11-19-goalnn-relay-lanes-follow-workers（relay 的道数必须盖住 agent 的 worker 数：6 条道把 16 worker 的节点腰斩）
 
 - **现场（hub 日志 `tmp/hub-server.out` 09:40–11:24 + trainer 读数）**：节点自报
@@ -8347,40 +6689,6 @@ left 32% / right 28%，丢基地时玩家 p50 距基地 9 格、6 格内平均 0
   `killPid` 只许一次」）。真机：`:443/:2096/:2083` 带 token 200、**0 个 502**。
   全文 → `docs/nn/remote-transport.md` §168。
 
-## §2026-11-20-dashboard-home-multi-course-trends（首页走势图直接多课同图：全局一组对比课 + 显式序列键批量端点）
-
-- **背景**：用户 2026-11-20 要求「首页配置的走势图也直接支持配置多个课程同图展示」——原来只有
-  「比较课程」浮窗能多课同图，来回开关太繁琐。本条**取代** `plan/dashboard-compare-trends.plan.md`
-  的非目标「不把多课曲线塞进 Hero 的小图」（用户需求优先）。
-- **裁定**：
-  ① **全局一组对比课**（当前课恒第一色 + 最多 3 门额外课），作用于所有可见走势图；不做每图各配一组——
-  色序跨图必须一致，否则同色在不同图代表不同课。
-  ② 当前课序列由 `/api/state.metrics.iters` 客户端现算；额外课走 `GET /api/trendSeries?courses=&keys=&from=&to=`，
-  按**显式序列键**批量取，复用比较端点的课程级账本缓存（行为指标从缓存行现算，换统计量不重读盘）。
-  ③ 范围档位在**每门课自己的序列**上客户端截取，稀疏 eval 保留 NaN 缺口（不连假趋势）；切档位不重新读盘。
-  ④ 配置存 `tc.trend.compare = {on, courses}`（只存额外课，顺序 = 色序），走「走势配置」草稿，点「完成」才落盘。
-  ⑤ `MultiTrendChart` 扩展 `yBounds` / `label` / `compact` / 受控 `hoverIter`：首页小图用「一课一行」提示框，
-  y 轴规则由 `homeYBounds` 单一出处给（cap03/zero/scaled）。
-- **被否决**：① 每图各配课程集（颜色身份跨图不一致）；② 把 N 门课塞进 `/api/state`（3s 轮询反复读 N 份账本）；
-  ③ 每张图各打一次 `/api/compareTrends`（映射复制、请求数随图数上涨）；④ 服务端做范围截取（切档位重拉，
-  且与单课图语义分叉）。
-- **补充（同日第二轮用户反馈）**：
-  ① 首页小图 hover 提示框改画在**图上方**的 HTML 浮层（`tc-mchart__tip`，`left` 按准星 x 计算后钳回图内），
-  不遮折线；大图（比较/放大浮窗）仍用 SVG 内提示框——空间足够且要贴着多条线对齐。
-  ② 放大入口恢复为图区**左下角独立按钮**（`TrendZoomButton`，单课格与多课格共用）；多课格放大只画**当前课**
-  （同一浮窗），对比课的数在 hover 提示里看；行为指标走统计曲线放大。
-  ③ 数据源为「eval」时 hover **只吸附 eval 点**（`nearestEvalIter`：只收 eval 序列的有限值点，NaN 缺口不算点）；
-  本图没有有效 eval 点才回退全部 iter。首页多课格、比较浮窗、统计放大浮窗统一走这条。
-- **护栏**：`web-home-compare.test.ts`（配置/映射/稀疏截取/合流/颜色/y 下界/`HomeCompareCell` SSR/配置弹窗/
-  Hero 源码纪律）· `server-api-compare-trends.test.ts`（`parseTrendSeriesQuery` + `buildTrendSeriesView` +
-  共用缓存）· `web-trend-config-modal.test.ts`（复选框计数）· `web-compare-trends.test.ts`（`nearestEvalIter`）·
-  `web-style-discipline.test.ts`（首页提示框 `left` 是唯一新增的计算值豁免）· 第三/四轮：`HomeCompareLegend`
-  SSR（`aria-pressed`/tooltip 文案）+ `HomeCompareCell.hiddenCourses`（隐藏不画线、格头读数仍在、全隐藏空态）。
-- **补充（同日第三/四轮）**：图例项改成按钮，点击把所有可见图上的该课曲线同步摘掉/恢复；`aria-pressed` 与
-  删除线+灰字同源。隐藏名单全局按课名、临时（不落盘）：不改选课/不重拉，格头当前课读数照报；配置「完成」清空；
-  全隐藏时图区提示恢复。图例并进走势控制条（与「走势配置」同排），说明语只做课程名 tooltip；被否决：每图各存一份、持久化。
-  切换当前课时，新当前课若在对比里 ⇒ 把它摘掉、旧当前课补进集合并落盘（集合不缩，唯一额外课时对比不熄灭；不专门保色位）。
-
 ## §2026-11-20-goalnn-defense-reward-integrals（守家奖励必须是「累计/积分」形态：g7 的滑动均值与终局存量都学不动）
 
 - **背景**：`g7-base`（c1 的 26 项 + 3 项基地奖励）vs `g7-ctrl`（同起点/面板/形状，去掉那 3 项）跑到 it190：
@@ -8467,147 +6775,10 @@ left 32% / right 28%，丢基地时玩家 p50 距基地 9 格、6 格内平均 0
 - **实现**：Hero 不再 `[course, ...compareExtras]`，直接 `courses: compareCourses`（列表原样）；
   `requestExtras` 排除当前课（当前课序列客户端现算，不走端点）；图例 entries 同源于列表。
 - **全文**：`dashboard/tests/web-home-compare.test.ts`。
-## §2026-11-20-goalnn-dp-unwrap-before-artifacts（产物段必须先剥 DataParallel：`module.` 前缀会让权重 delta 全量拒发）
-
-- **事故**：`g7-lam98` / `g7-hot11` 的 it1 在 `kaggle-c`（**2×T4，cuda-dp**）上训练成功后全量被拒：
-  `weights delta：新权重缺 44 个参数（['blocks.0.dw.bias', …]）——拒发（结构不一致）`，`skip (not retried)`，
-  训练侧进 30s 一次的 `gate_verdict` 死循环。
-- **根因**：`remote/train_core._torch_artifacts` 里 `raw_model = model`，而 `st.model` 在 `cuda-dp` 下
-  **已经是被 `torch.nn.DataParallel` 包过的对象**（`_restore` 末尾落的）⇒ `HostModule` 取到的
-  `state_dict()` 键全带 `module.` 前缀 ⇒ 与 init 权重（`blocks.0.dw.weight` 等）**零交集** ⇒
-  `pack_weights_delta` 判「缺 44 个」。
-- **为什么潜伏**：只有 ≥2 卡的节点才走 DP 分支；今天之前跑 PPO 的都是单卡 DSW/T4。**单卡从不触发**。
-- **决定**：`worker/ppo/common.unwrap_module()` 剥壳（DP/DDP，最多 8 层），产物段一律用它；
-  剥壳只改键名（DP 与底层模块共享参数对象，数值等价）。**不**用「把该节点标成不可跑 PPO」绕过——
-  那等于让任何多卡节点都跑不了 PPO，且下次换机器再犯。
-- **被否决**：① 关掉节点的 `cuda-dp`（DP 是吞吐旋钮，不是错源；关掉只掩盖 bug）；
-  ② 在 `save_weights_json` 里统一 `removeprefix("module.")`（会在真名以 `module.` 开头的模型上误伤，
-  且治不了 `_ppo_save` 的 ckpt）；③ 新增一条「源码文本断言」守调用点（`test_source_text_assert_budget`
-  只许降不许升，抬格是欠债）⇒ 改为行为测试 + 调用点内联注释点明事故。
-- **护栏**：`nn-training/tests/worker/test_dp_artifact_unwrap.py`（剥壳 / 嵌套 / DP 前缀是病灶 /
-  `HostModule` 剥壳后键集与数值一致）。
-- **部署**：`code.zip` 是**发布时按工作区重打包**的内容寻址快照（加课程 jsonc 都会换 sha）⇒
-  **改完不需要重启 hub**，下一轮 publish 自动带上；节点侧 `code_sha` 变了会重新解包。
-
-## §2026-11-20-gate-workers-capped-by-commit-headroom（门禁 worker 数按**提交余量**封顶，余量充足时一个不减）
-
-- **报障**：跑 `bun run pygate` 吃满内存；两个开发环境同时跑会 OOM。要求「不拖慢时钟」地降内存。
-- **实测（本机 8 核 / Win / xdist，采样器 5Hz 采全树 PrivateUsage）**：单份门禁峰值提交 **6.58GB**
-  / RSS 5.88GB；每 worker 峰值 673~859MB。分层：`--collect-only` 单独就 378MB（每个 worker
-  都要收集并 import 全量用例——Windows 无 fork，xdist 只能这样起）；跑起来后每个 worker 再累积
-  100~480MB，且**是弥散增长**（逐用例 delta 最大 177MB，没有可摘的大户；`_heapmin` 与
-  `gc.collect` 都验证过：这不是「堆没还」，是真留存）。
-- **根因**：峰值 ≈ worker 数 × 每 worker 内存。每 worker 的形状改不动（地板是 import、增长弥散），
-  **唯一旋钮是 worker 数**。
-- **决定**：`nn-python-gate.sh` 在算完核数后，再问一次 `available_commit_bytes()`
-  （Windows = `GlobalMemoryStatusEx().ullAvailPageFile`；Linux = `MemAvailable`；macOS = None），
-  经 `common.platform_utils.memory_budget_workers(cores, free, per_worker_mb, reserve_mb)` **单向封顶**：
-  余量够 ⇒ 原样（**时钟不变**）；不够 ⇒ 装得下几个开几个；探不到 ⇒ 维持核数（fail-open，并打一行说明）。
-  预算 1024MB/worker（实测 859MB 向上取整）、预留 1024MB，`NN_GATE_MEM_PER_WORKER_MB` /
-  `NN_GATE_MEM_RESERVE_MB` 可按机器重标。
-- **被否决**：① 默认就按「给另一个环境留一份」砍半（如 reserve=cores×预算）——余量充足时也慢 12%，
-  违背「不拖慢时钟」；② 减少 worker 以外的旋钮：`_heapmin`/`gc.freeze`/Arena 调参全部实测无效
-  （见上），改每 worker 形状要先砍 import 地板，做不到；③ 用「torch 池 ‖ 免 torch 池」拆分降内存——
-  文件头已实测更慢（33s → 40/41s）。
-- **已知边界**：两个环境**同一瞬间**启动仍可能各自取满核数（单份峰值就是 6.5GB）；先起后起的那份
-  会看到已被吃掉的余量并自动变窄。跨进程预留文件属于另一个设计点，本次不做。
-- **验证**：单跑 `NN_GATE_MEM_PER_WORKER_MB=4096`（模拟内存紧张）⇒ 打印「8 → 3」、峰值提交
-  6515 → **3973MB**（-39%）、墙钟 98 → 181s；默认参数下**不封顶**、峰值 6515MB、墙钟与改动前同量级。
-  口径守卫：`tests/common/test_platform_utils_cores.py`（纯函数四例）+
-  `tests/test_githook_scripts.py::test_gate_caps_workers_by_available_commit`（只许减、fail-open、逃生口）。
-
 ## §2026-11-20-gate-worker-growth-is-native-fragmentation（门禁每 worker 那 100~480MB 是原生碎片，不是泄漏）
+- **决定**：每 worker 100–480MB 弥散增长实测为 MKL-DNN workspace/原生碎片，非泄漏；唯一旋钮是 worker 数
+—— 全文 → docs/perf-optimization.progress.md §2026-11-20-gate-worker-growth-is-native-fragmentation
 
-- **问题**：单个 worker 的提交量从「收集完 378MB」涨到 673~859MB，要找「谁留住了」。
-  （上一批收益已落地：门禁 worker 数按提交余量封顶；见上一节。）
-- **逐项实测（同一次全量、`-n 8`）**：
-  - **Python 对象**：`gc.get_objects()` 两次快照差 ≈ **+60MB/worker**（dict +21 / function +13 /
-    type +9 / list +5 …），其余全在原生侧。
-  - **存活张量**：`pytest_sessionfinish` 时 `isinstance(o, torch.Tensor)` 计数 **= 0**（total 0MB）
-    ⇒ 不是「有人把张量/梯度留在全局里」。
-  - **已释放但没还给系统？** `msvcrt._heapmin()` 返回 0、`HeapCompact(GetProcessHeap())` 只回收
-    **3.6MB** ⇒ 也不能靠「定时收紧堆」追回。
-  - **逐用例 delta**：大全在真跑训练步的用例（AST 扫描类 177MB 那种是瞬时的，跑完就还）。
-    文件级终值（全新进程、180MB 地板）：`test_bc_v6_data` **+437MB**、`test_ppo_lazy_loader`
-    +294、`bc_epoch_resume` +145、`log_diet` +142、`ppo_common` +138、`rl_model` +123、
-    `spatial_leg_smoke` +105、`p0_auc_probe` +102。
-  - **成因定位**：一次 64 条的 `forward+backward`（17×26×26 输入）单独就吃掉 ~216MB 瞬时 + ~90MB
-    不回退；`DNNL_PRIMITIVE_CACHE_CAPACITY=0` 只省 5MB ⇒ 是 MKL-DNN 卷积侧的 workspace/池与
-    堆碎片，env 与 trim 都碰不到，**随「每个 worker 做了多少卷积」线性增长**。
-- **决定（唯一还能改的形状：测试自己分配多少）**：把「只验回传字段/形状」的训练类用例的 batch
-  缩到语义够用：`test_bc_v6_data`（loader 用例 32→8、train 参数 64→16）、`test_bc_policy_heads`
-  与 `test_bc_value_only`（32→8）。**不动任何断言**；同一口径的先例是 `test_bc_epoch_resume.py`
-  的「样本减到 1 个 batch，语义断言不变」。实测：`test_bc_v6_data` 文件终值 617 → **396MB**，
-  全量门禁峰值提交 6515 → **6300MB**（-3.3%，墙钟 98~123s 噪声内）。
-- **被否决**：① 关 `torch.backends.mkldnn`（换卷积实现 = 改数值，KL/CE 的精确断言就废了）；
-  ② 按用例 `gc.collect()`（原生内存不受影响，白付墙钟）；③ 继续缩 `test_ppo_lazy_loader`
-  （它断言的就是「每批转移次数 = chunks × epochs」，缩大会把判据一起缩）。
-- **天花板（写清楚，免得下个人再找）**：全量门禁的每 worker 增长总计只有 ~435MB，测试侧再怎么
-  省也超不过这笔；**真正的旋钮是 worker 数**（上一节的提交余量闸），内存闸变窄时每 worker 反而
-  会长得更高（实测 3 worker 时单进程 1086MB）。
-- **全仓扫描补记（2026-11-20 同批）**：把 `tests/` + `e2e/` 里所有 `batch=` / `batch_size=` 旋钮
-  （≥16 的全部逐条看判据）过了一遍，最终只动了 4 个文件 7 处：`test_bc_v6_data`（32→8、64→16）、
-  `test_bc_policy_heads` / `test_bc_value_only`（32→8）、`test_bc_xla`（16→8，两条 SPMD 断言里的
-  `(16,…)` 同步改成 `(8,…)`——**判据宽度不变**，8 仍满足「批能被 8 核整除」）。
-  **有实测理由放过的两处**：`test_shard_split`（`batch_size=64` 只走 `make_loaders`，文件终值
-  192MB ≈ torch 地板 180MB，且批构成就是它的断言面）；`test_ppo_lazy_loader`（把 parity 用例的
-  `mb` 8→4 只省 41MB：348→307MB，该文件的 348MB 主要是**三个 `PPOStudent` + 一次 `ppo_update`**
-  本身，不是 batch；再缩就要缩判据）。
-  全量复测：峰值提交 **6515 → 5998MB（-7.9%）**，墙钟 120.9s（基线 123s，噪声内），pytest 只剩
-  已知的 `test_commit_journal` RSS 三条偶发红。
-- **非 batch 大户扫描（2026-11-20 同批，逐用例**峰值**采样）**：给整棵门禁加了 20ms 采样线程，
-  6583 条用例的「峰值增量 / 峰值后留存」全部落表。结论分两类：
-  - **可修（已修，Python 侧缓存常驻，与 batch 无关）**：
-    ① `tests/test_module_asserts.py::_parse` 挂着 `@cache` ⇒ 650 个生产文件的 **AST 常驻**
-    （实测该用例在 worker 里峰值 +189MB 且**一分不还**，整个 worker 底盘 219MB）。改成
-    `source_scan.parse`（AST 用完即释放、文本仍走缓存）⇒ 同一条 worker 的占用 **219 → 62MB**
-    （峰值 +189 → +29）。这正是 `tests/helpers/source_scan.py` 头部 2026-09-29 记过的净亏损反模式。
-    ② `tests/test_forward_names_are_live.py` 的 `_texts/_index/_py_files/_facades` 缓存（全仓
-    `.py` ≈30MB 文本 + 标识符索引）在模块跑完后仍留着 ⇒ 加 module 级 autouse fixture 在
-    teardown `cache_clear()`：模块内仍共享（速度不变），模块跑完把 **137MB** 还回去
-    （该 worker 结束提交量 190 → 53MB）。
-  - **看着大但改不动（有实测理由）**：`e2e/test_volume_e2e.py` 九条 124~248MB 峰值，但**留存
-    全 ≈0MB**，且它们都是各自 worker 里**第一条**碰 `trainer.dispatch` 全链路的用例（一次性
-    import/夹具，8 worker ⇒ 8 份）——缩 quota/帧数只会改掉「几波收敛 / 过冲 ≤1 波」这条判据
-    本身。其余留存大户（129/90/81/76/72/71/66/48MB）全是训练类用例的原生 churn（存活张量 = 0、
-    `HeapCompact` 只回收 3.6MB 那两条已把「泄漏 / 堆没还」排除，见上一节）。
-  - **累计复测**：峰值提交 6515 → 6300 → 5998 → **5949MB（-8.7%）**；墙钟 120~134s（机器噪声带，
-    本批的墙钟代价 ~2s：跨用例重解析 650 份源码 ~0.7s/次×3）。
-- **`@cache` 全量盘点（2026-11-20 同批）**：把 `tests/` + `e2e/` 里所有 `@cache` / `@lru_cache` 与模块级
-  大字典（`_MODULES_CACHE` / `_REPO_CACHE` / 三个图集合…）逐个**单文件跑完量进程提交量**（pytest 地板
-  ~30MB）：其余全部落在 **36~60MB**，即比地板多 5~30MB 的「每文件计数小字典」级别——与先前两处
-  （AST 189MB、标识符索引 137MB）差一个数量级，**不再动**。
-  唯一还在跨模块持有全仓数据的是 `tests/helpers/source_scan` 的文本/事实缓存（7 个扫描模块叠在同一
-  worker 里实测结束 123MB，清掉它 72→42MB / 63→48MB，即 **15~30MB**）；但它是**共享提速**缓存，
-  按模块清会让后续每个扫描模块重解析 650 份源码（~0.7s/次）——30MB 换 ~7s 墙钟不值，**决定保留**。
-- **门槛（写下来供下一个人判断）**：只处理「单个 worker 里 ≥100MB 且纯测试侧」的缓存；十几 MB 级
-  一律不动（复杂度与墙钟风险大于收益）。
-
-## §2026-11-20-forensics-rss-probe-must-declare-ctypes-signatures（RSS 探针崩在「别人改了共享 ctypes 签名」上）
-
-- **报障**：`bun run pygate` 里 `tests/worker/test_commit_journal.py` 三条快照用例偶发红
-  （`probe_errors={'rss': …}`、`rss=0.0MB`），单跑绿、全量才红，且**同一进程内保质**（同 pid 连红）。
-- **现场（全量 + 采样插件抓到的原文）**：
-  `ctypes.ArgumentError: argument 1: OverflowError: int too long to convert`
-  @ `worker/forensics.py::_rss_mb_windows` 的 `psapi.GetProcessMemoryInfo(handle, …)`。
-- **根因**：`ctypes.windll` 是**每进程一份**的 `LibraryLoader`，函数对象也是共享的。
-  **paddle**（`paddle/base/core.py:147`）为拿自己的进程句柄写了
-  `ctypes.windll.kernel32.GetCurrentProcess.restype = ctypes.c_void_p` —— 这一改在全进程生效。
-  此后 `GetCurrentProcess()` 返回的是 `0xFFFFFFFFFFFFFFFF`（不再是未声明 restype 时按 `c_int`
-  截断出的 -1），而旧实现把它**直接**塞进未声明 `argtypes` 的 `GetProcessMemoryInfo`（按 `c_int`
-  转换）⇒ 溢出。**为什么看着像偶发**：只有先 import 过 paddle 的 worker 中招（`test_bc_paddle` /
-  `test_paddle_ppo_*` 与它们同 worker 的那些），且一旦中招就不再恢复。
-- **决定**（不是「测试放宽」）：`_rss_mb_windows` 显式声明 `GetProcessMemoryInfo` 的
-  `argtypes=[c_void_p, c_void_p, c_ulong]` / `restype=c_bool`，并把伪句柄包成
-  `ctypes.c_void_p(handle)` —— 后者对「别人改过 restype」与「没人改过」两种状态都成立
-  （`c_void_p(-1)` 与 `c_void_p(0xFFFF…)` 是同一个值）。同族先例：`hub/admin.py:rss_bytes`
-  早就在注释里记过这条，「只差谁先把这句话抄到 forensics 里」。
-- **为什么不去修 paddle**：那是第三方 wheel 里的进程级副作用，改不动；本仓能守住的是**自己的探针
-  不依赖别人的签名状态**（取证是诊断手段，不该被无关库的初始化毒化）。
-- **护栏**：`tests/worker/test_commit_journal.py::test_rss_probe_survives_a_foreign_module_rewriting_kernel32`
-  —— 用 monkeypatch 把 `GetCurrentProcess.restype` 改成 `HANDLE`（与 paddle 同款），断言
-  `snapshot()` 仍有真读数且不带 `probe_errors['rss']`。改前**确定性红**（报错原文与现场逐字一致），
-  改后绿；全量门禁 0 failed（103s），带采样插件的全量里**一条探针失败痕迹都没有**。
 ## §2026-11-20-eval-round-spec（P0-3 的参数对象：装载值可以收成一个对象，装配点只能有一个）
 
 - **背景**：`python.refactor.md` §P0-3 里最大的宽签名 = `worker/eval_arbiter.EvalRound.__init__`
@@ -8647,49 +6818,6 @@ left 32% / right 28%，丢基地时玩家 p50 距基地 9 格、6 格内平均 0
   `GATE_SITES` 全部改读新家。基线按实测簿记（G4 6→3+3 · G7 2→1+1 · G17 30→7+23 · G5 3→1 ·
   G19 SOURCE 1210→1221，性质未变）。
 - **全文**：`docs/nn/engineering.md §230`。
-
-## §2026-11-20-run-setup-spec（`RunSetup`：三个宽签名收成一个旋钮袋，`device` 缺省按入口取）
-
-- **背景**：`python.refactor.md` §7 的「下一批」——`remote/plan_handoff.open_run_context`(35)、
-  `remote/run_loop.run_standalone`(29)、`remote/plan_run.run_plan_job`(25) 与 `RunContext.__init__`(29)
-  是同一条链上的四个宽签名（装配点 + 两条入口 + 状态对象）。已有 `PublishSpec` / `TrainSpec` /
-  `RoundSpec` / `UnitLedger` 的先例。
-- **决定**：引入 `remote/plan_handoff.RunSetup`（frozen + kw_only，37 字段）：
-  - 三条入口都只收它（`run_plan_job` 另收上一份产物 `first_result`）；
-  - **除身份位外全部带缺省**——它是**旋钮袋**，不是 `RoundSpec` 那种全必填（各调用方只传自己那几簇，
-    `run_standalone` 最小形态 = `RunSetup(artifacts_dir=…)`）；
-  - 规范化（`int` / `float` / 放大倍数 / 轮换 / `Path`）从 `RunContext.__init__` 上移到
-    `RunSetup.__post_init__`（frozen ⇒ `object.__setattr__`），`RunContext.__init__` 只剩 4 参；
-  - 身份位（plan / manifest / job_dir / work_dir）由入口回填，`_require_run_identity` 是**唯一**校验点。
-- **`device` 的缺省不统一**：`RunSetup.device = None` 表「按入口取缺省」，因为两条腿历史缺省不同
-  （`run_standalone` = `"cuda"`、装配点 = `"cpu"`）。悄悄统一 = 一条腿突然不用 GPU 了。
-- **顺手删死参**：`run_plan_job(job_id=…)` 函数体 0 读点（AST 实测）。`first_result` 留在形参
-  （它是上一段的产物，不是旋钮）。
-- **账**：全仓宽签名 129 → 125（`WIDE_FUNCS_BASELINE` 三条删除）；`Any` 基线三处下调
-  （11→9 / 10→8 / 3→2）；同名 ≥3 模块 142 → 143（已在 `tests/test_reuse_ledger.py` 记账：门面转发同型）。
-- **否决**：① 只收 `RunContext.__init__` 不动两个入口（调用点仍是 33 个 kwarg，等于没减宽）；
-  ② 加一层 builder（`dataclasses.replace` 已经是「只覆盖几个旋钮」的语义）。
-- **守卫**：`tests/remote/test_run_setup_spec.py`（字段表闭集 / frozen + kw_only / 三条入口形参表 /
-  身份守卫恰一处 / 两条入口都走装配点 / `RunContext.__init__` 恰 5 参）。
-
-## §2026-11-20-rescan-spec（全仓最宽的 `rescan_nodes`(27 参) → `RescanSpec`；字段是引用不是快照）
-
-- **背景**：`trainer/queue_local.rescan_nodes` 是全仓最宽的签名（27 参，其中 19 个位置参数），
-  它的 docstring 自己记着两次事故：实参逐位对应，第 19 个错位过一次 ⇒ 线程启动即抛 ⇒
-  `rollout-rescan` 报废 ⇒ 运行中上线的节点永远不被发现（症状只有「新节点不干活」）。
-  唯一调用点是一串 27 项的 `kwargs=dict(...)`。
-- **决定**：`RescanSpec`（frozen + kw_only，27 字段）住定义点 `trainer/queue_local.py`；
-  `rescan_nodes(spec)` 只收一个对象，函数体逐字保留（顶部解包）；装配点
-  `trainer/queue_worker` 改成 `kwargs=dict(spec=RescanSpec(...))`（仍全关键字，错位只可能落在一个键）。
-- **为什么抄 `QueueState` 的字段表而不是直接收 `q`**：`queue_worker` → `queue_local` 是单行道，
-  反向 import `QueueState` 就是环。类型照抄其注解（`lock: threading.Lock`、`all_settled:
-  threading.Event`、`iter_id: str`），`Any` 一位没加。
-- **frozen 不等于快照**：`spawned_ids` / `alive` / `streaks` / `extra_threads` 与主循环**共享**同一份
-  容器（rescan 要登记新节点、补孵线程）——这一点写进类 docstring。
-- **账**：全仓宽签名 125 → 124（`WIDE_FUNCS_BASELINE` 的 `trainer/queue_local.py` 3 → 2）；
-  LOC 756/1000；`Any` / exact / clone / 同名四条基线未动。
-- **守卫**：`tests/trainer/test_rescan_spec.py`（字段闭集 / frozen + kw_only / 形参恰 `["spec"]` /
-  唯一调用点按关键字传 `spec`，探针 `tests/helpers/run_setup_probe.thread_kwarg_keys`）。
 
 ## §2026-11-20-job-exec-spec（`_execute_job`(14 参) → `JobExecSpec`：线程调用点只收位置参数）
 
@@ -9183,177 +7311,32 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
      **停课 → 重新开课**强制重建 runtime，否则照旧报 0 shard。
 - **全文**：`nn-training/curricula/g8-god-bc.bc.jsonc` 头部（三路 shard 前缀约束 + data_fp）。
 ## §2026-11-21-goalnn-bc-weight-exp-hotstart（BC 热起微调必须关类别加权：零样本类被 `max(1,count)` 放大到 240×）
+- **决定**：① weight_exponent 1.0 会把零样本类抬到 240× 带歪主干；② 首塌先看各头相对多数类基线符号。
+—— 全文 → docs/nn/experiments.md §2026-11-21-goalnn-bc-weight-exp-hotstart
 
-- **事故**：`g8-god-bc` 第一轮（lr 1e-4 / `weight_exponent` 默认 1.0）**20 epoch 全 0 胜**。诊断：
-  `ep1` 就已 0.14% 胜、`cellsVisited` 14（init 105）、2.2 杀（init 13）⇒ 不是"跑过头"，是**第一轮就废**。
-- **根因**（`worker/train/bc.py:_resolve_class_weights`）：`((_tot / (3 * max(1, count))) ** weight_exp)`。
-  本语料 `a_fire = [651, 0, 68]` —— 第 1 类**零样本**，`max(1,·)` 让权重 = (719/3)^1.0 ≈ **240×**，
-  而这项与 move 头共享主干 ⇒ 把特征带歪；hold（91:9）满额反频率加权也让 hold=1 从 9.8% 抬到 14.5%。
-  旁证：fire/hold 的 train acc（0.83 / 0.86）**双双低于多数类基线**（0.905 / 0.911）。
-- **决定**（用户口径"先做 1"）：课程改三处 —— `weight_exponent: 0.0`、`lr 1e-5`、`eval.every_epochs: 1`
-  （配合 `ckpt_every 1` 逐轮择优）。判据：**第一个跌破 44.29%（init）的 epoch 就停**；若全 60 轮都平，
-  说明单帧 obs 学不到有状态教师（per-state move acc 上限 ~0.61）⇒ 转"PPO + 教师 KL 辅助项"。
-- **未做**（留作 2）：`bc.py` 零样本类的权重钳制 + 失败用例（`max(1,·)` 是通用潜伏 bug，
-  任何"某类恰好没出现"的语料都会踩）。
-- **结构性上限**（记下来备查）：God-AI 的 path/camp/hunt-commit 是逐帧记忆，学生只看单帧
-  ⇒ 部分模仿可能比两个原策略都差，热起只能"轻推"，不能"覆盖"。
 ## §2026-11-21-goalnn-bc-cold-v2（冷启动 BC：教师自跑 420 局 + weight_exponent 0.3；附一条勘误）
+- **决定**：① 冷启动语料=初始策略本身，不复用 DAgger；② `--action-v6`/`--near-miss-times 1` 早已可用。
+—— 全文 → docs/nn/experiments.md §2026-11-21-goalnn-bc-cold-v2
 
-- **背景**：热起 BC 两次都炸（`g8-god-bc` ep1 0.14%、`g8-god-bc2` ep1 9.14%，而后者权重只动 **0.58%**）
-  ⇒ 结论：BC 梯度与"保持 it120 策略"近乎正交。改走**冷启动**（仓库已验证：`bc-v6-train` 随机起 → 1950 局 win 53.85%）。
-- **语料重采**（不能复用 g8 的 580 局 DAgger）：冷启动时语料**就是初始策略本身**，DAgger 那批 51% 帧来自输局、
-  且标签打在学生状态上（God 复现 60.5%）⇒ 天生"被逼到墙角"。
-  新语料 = `export-godai-labels.ts --action-v6 --wins 0 --near-miss-times 1`：
-  **420 局 / 251,665 帧 / 2.9GB**，教师胜率 **65.5%**（275 胜 / 128 基毁 / 17 命尽），
-  标签 move 36/24/20/20%、fire class2 8.8%、hold=1 13.6%，`data_fp = b0c65590…`。
-- **三条取舍**：
-  ① `--wins 0` 保留 God 输局 = **真防守样本**（不做人造加权）；
-  ② `--near-miss-times 1`（**关掉默认 2**）：判据是「环墙掉一格 OR 敌距基地 4 格内」，实测 16–50% 帧命中，
-     2× 等于把大半个语料翻倍；
-  ③ `weight_exponent: 0.3`：0 学成永不开火；1.0 让 fire 的**零样本类**拿 240× 炸主干（g8 第一轮的根因）。
-- **判据**：BC win ≥35% + cells ≥90 + 无整局级长停 ⇒ 接 PPO；<30%/cells<80 ⇒ 转 PPO + `demo_bc_coef`。
-- **勘误**：此前在 `g8-god-bc` 课程头与对话里说"教师采集器只写 legacy 2 头" —— **不对**。
-  `collect-godai.ts` 是 legacy，但 **`export-godai-labels.ts` 早有 `--action-v6`**（还带 near-miss 加权与 returns）。
-  以后不要再据此排除教师语料。
-- **产物**：`nn-training/curricula/g9-def-bc-cold.bc.jsonc`、`tmp/g9-bc-cold-collect.sh`（35 job × 12 seed，P=12）。
 ## §2026-11-21-goalnn-bc-cold-1m（冷启动语料扩到 1M 决策帧 = 1680 局；**门是内存不是样本**）
+- **决定**：① 1M 帧≈25–28GB 峰值，16GB 必 OOM；② epochs 60→30 保持通过量同量级。
+—— 全文 → docs/nn/experiments.md §2026-11-21-goalnn-bc-cold-1m
 
-- **动机**：`g9-def-bc-cold` 初版语料只有 **420 局 / 251,665 帧**（`data_fp b0c65590…`）。用户问
-  "样本量偏少？再采 36 seeds 凑到 1M"，与 `bc-v6-train`（447k 帧 × 80 epoch = 35.8M 通过量，
-  最终 win 53.85%）对照，25 万帧确实偏薄 ⇒ 扩到 **seed 1-48**。
-- **读数**：**1680 局 / 1,020,123 决策帧 / 12 GB / 1680 shard**，教师胜率 **68.2%**
-  （1145 clear / 452 基毁 / 83 命尽），标签 move 36/24/20/20% · fire class2 8.8% · class1 0 · hold=1 13.6%，
-  `data_fp = 15f9bf6a1ec16b77489d584deb5e65306b2749c23ddc45f5e5b6d70e3d6458c0`（校验 32.2 s）。
-  采集 **1m14s**（`xargs -P 12`，35 job × 48 seed）。
-- **"帧"是决策帧不是 tick**：God 走 `godHoldK=10` ⇒ ≈607 样本/局（局均 5467 tick）。写报告时别混。
-- **★ 硬约束：BC 节点 ≥32 GB**。1.02M × 17×26×26 `u1` ≈ 11.7 GB obs + 0.4 GB scal，按 `bc-v6-train`
-  峰值 ≈2.4× 估 ⇒ **25–28 GB 峰值**。Kaggle（16 GB）**必 OOM**；只有 16 GB 时把语料裁到 seed 1-28
-  （≈600k 帧 / 7 GB 数组）。**这条决定"能上哪跑"，比配方更卡。**
-- **课程同步改**（`g9-def-bc-cold.bc.jsonc`）：`epochs 60 → 30`（1.02M×30 = 30.6M 通过量，
-  与 `bc-v6-train` 的 35.8M 同量级）；`eval.every_epochs 5` 不变 ⇒ **总 eval 次数从 12 降到 6**，
-  择优粒度变粗是可接受代价（真正的判读本来另跑 2000000001+ 面板，不靠这个 700 局混合读数）。
-- **`--near-miss-times 1` 复核**：末关 frac **14.95%**（早关 1-3 曾 50.6%）。默认 3× 会让早关语料翻倍以上，
-  且**冷启动不需要守家帧超采样**（随机权重没有"该多看守家"的先验）。
-- **不变的三条门**：(i) win ≥35% · (ii) cells ≥90 · (iii) 20 局抽查中 ≥100 决策长停段 <5 局。
-  过门才接 PPO；<30%/cells<80 转 `PPO + demo_bc_coef`。**`bc-v6-train` 就是死在 (iii)**。
-- **状态**：课程已建、`test_jsonc_courses_load` 绿、**未开课**（按课程名在控制台起）。
 ## §2026-11-21-goalnn-bc-hotstart-dead（热起 BC 两轮全判死：加权/不加权是同一坑的两端；结课报告已写回 jsonc）
-
-- **面板钉死**：classic35 · 35 关 × seed 1-20 = 700 局（hard / 3 lives / 0★）。
-  **anchor 现场重跑**（`eval-course-ckpt.ts` 277.1 s）：`g7-def.it120` 胜 **40.57%** · kills 13.71/局 ·
-  k/千 2.46 · cells **113.9**。⚠ 44.29%（744 局，seed 2000000001-20）是**另一个池**，不得与本节相减。
-- **结果**：`g8-god-bc`（加权 1.0 / lr 1e-4，ep24 停）胜 **0.57% 最高 / 0.15% 均值**、cells 33.9–51.2；
-  `g8-god-bc2`（加权 0 / lr 1e-5，ep25 停）胜 **9.14%（ep1）**、此后单调下滑到 0.29%。
-- **★ 两轮的差别只是"塌到哪儿"**（多数类基线：move 0.3492 / fire **0.8989** / hold **0.9107**）：
-  加权 1.0 ⇒ fire **0.8234（低于基线 7.6pp，乱开火）**、hold 0.8610（低于 5.0pp）⇒ 主干被 240× 零样本类权重带歪；
-  加权 0 ⇒ fire **0.8987（= 基线 0.02pp，永不开火）**、hold 0.9234（高于 1.3pp）⇒ 头精确退化成常数预测。
-  ⇒ **"少开火"是这份语料的损失最优解，"开火"却是唯一能赢的动作。**
-- **val 反向**：两轮 val_loss 都从 ~2.6/3.4 降到 1.6（−38% / −53%），胜率同时从 40.57% → 0。
-  **BC 的 val/acc 与胜负在这条任务上系统性反相关**，禁止再用它择优（§47 的 BC 版）。
-- **结构结论**：教师"少开火但打得准"靠**有状态瞄准**（目标锁定 / 路径预判 / hunt-commit），单帧学生学得到
-  "少开火"的边际分布、学不到"何时开火"的条件 ⇒ 问题在不**单帧可观测性**，不在类别不均衡（两种加权都试过）。
-- **判据沉淀**：热起 BC 若第一轮就塌，**先看每个头相对多数类基线的符号** —— 全头 ≥ 基线仍塌 = 学的是"平均动作"；
-  任一头 < 基线 = 加权带歪主干。本组是后者。
-- **流程教训**：bc2 的预注册 (i)「第一个 eval <40% 立刻停」在 ep1 就触发（9.14% vs 40.57%），却被拖到 ep25。
-  **判据写在文件里不算数，要在动作上生效。**
-- **下一步**：只剩 ① `PPO + demo_bc_coef`；② 冷启动 `g9-def-bc-cold`（1.02M 决策帧）。**不要再调 BC 超参。**
-- **产物**：结课报告写回 `nn-training/curricula/g8-god-bc.bc.jsonc` / `g8-god-bc2.bc.jsonc`；
-  账本 `docs/nn/experiments.md` §155。
+- **决定**：① 禁止用 BC val/acc 择优；② 不要再调 BC 超参，只剩 PPO+demo_bc_coef 或冷启动。
+—— 全文 → docs/nn/experiments.md §2026-11-21-goalnn-bc-hotstart-dead
 
 ## §2026-11-21-goalnn-bc-cold-dead-rl-handoff（冷启动 BC 第三轮也全灭；**逐帧教师一致率与胜率反号**；g9-def 立课把问题交给 RL）
-
-- **面板钉死**：classic35 · 35 关 × seed 1-20 = 700 局（hard / 3 lives / 0★）。BC 的 eval 与 anchor
-  **同池同 seed0** ⇒ 本轮读数可直接相减（前几轮要绕开 744 局池的 44.29%，本轮不用）。
-- **结果**：`g9-def-bc-cold`（1680 局 / 1.02M 决策帧、`weight_exponent 0.3`、`value_coef 0.0`、56 epoch）
-  700 局池胜率 **ep4 0.71% 最高 / ep56 0.14% 末态**，55 个 eval 点从未越过 1%。
-  同期 `train_loss 1.30→0.76`、`val_loss 1.11→0.78`、三头 acc 全升。**第三次出现"训练面健康、行为零"**。
-- **★ 纠错（方法层面，代价最高的一条）**：`arch_meta.build_ppo(weights_path)` **只按 arch 建模、不装载权重**
-  （函数体只有 `return model_cls(**read_arch_kwargs(path))`）。任何"用权重做探针"的脚本必须自己
-  `load_state_into(model, path)`；漏掉就是在测**随机初始化模型**，而 BN-free ConvMixer + GAP 的随机网
-  对任何输入都输出近似同一条 hidden ⇒ argmax 恒定，极易被误读成"策略退化成常数"。
-- **★ 新判据（可复用）**：**逐帧教师一致率不是胜率代理，符号可能反**。
-  同 1911 帧：ep56（胜 0.43%）move/fire/hold 一致率 **0.843/0.914/0.962**；
-  `def.it120`（胜 **40.57%**）只有 **0.557/0.816/0.910** —— 低 27pp。
-  ⇒ BC 侧的择优/判死**只能用同池胜率**，禁 acc / val_loss / 教师一致率（§47 与 §155 的第三次重复）。
-- **BC 侧的结论已封口**：off-policy 逐帧模仿学到"状态→方向"的局部映射（远高于先验基线 +40.7pp），
-  学不到闭环纠错（学生从未见过自己诱导出的状态）。**不要再调 BC 超参/语料规模/权重指数。**
-- **接力**：`nn-training/curricula/g9-def.jsonc` 已立 —— g7-def 逐字复用（reward 1688 项展开 / 71 params /
-  terminal 全同，已用 `load_course` 逐字段 diff 证明），只改 **`bc` → ep55** 与 **`kickstart_ref: false`**
-  （它是把 KL 拴在 `bc` 快照上的缰绳：g7-def 的 ref 是好策略、有益；此处 ref 是 0.43% 的解、有害）。
-  `iters 200 / max_hours 24`（判死点 it100），`breakers_off: true`（换管线起点首轮 KL 必爆表）。
-- **判据（预注册）**：it100 时 700 局池 ≥ **10%** 且 cellsVisited ≥ **60**（起点 28.8）；
-  **it20 rollout 胜率仍 <1% 且 cells <40 ⇒ 当日可判"BC 起点不值得磨"**（对照：g7-def 好起点 it1 即 0.268、it5 0.413）。
-- **账本**：`docs/nn/experiments.md` §156。
-
-## §2026-11-21-goalnn-demo-bank-ppo（BC 从"起点"改"偏置项"：g9-demo 立课；顺手修掉 demo 链路的 v6 静默错位）
-
-- **决策**：BC 侧的结论已封口（§2026-11-21-goalnn-bc-cold-dead-rl-handoff），但语料本身可用。
-  换成 **PPO 主导 + 教师 BC 辅助项**：`demo_bank + demo_bc_coef + demo_per_mb` 三键同开
-  （`course_spec.py:1163` 的链路）。策略连贯性由 RL 优势保住，教师只加在 move 头上做偏置。
-- **起点 = `g7-def.it120`（同池 44.43% / 311·700，seed 2000000001-20）**，不是 ep55：it0 就等于一个已知好策略，
-  可对着 **g7-def 自己 it120→it190 39.14%→it380 36.86%** 的"平且下行"直接判。
-  `kickstart_ref: true`（与 g7-def 同，ref 本身就是好策略）。**g9-def 不动，继续跑**。
-- **★ 那条 demo 链路原先只支持 legacy，v6 语料直接开是"炸或静默错位"**：
-  `build_demo_bank.py` 硬编码 `masks (N,7)`、`backend.py` 写死 `dmm[:, :MOVE_DIM]`(=5)。
-  9 列掩码取前 5 列 ⇒ **0=STOP 被当成 0=up**，CE 在教错动作且不报错。
-  已修三处：`--v6` 构建器 / `layout.move_slice` 切片 / 两框架 `_setup_demo`·`_prepare_demo`
-  加"bank 掩码宽必须等于本课 `layout.mask_dim`"的**双向拒收闸**。回归 8→12 条用例全 PASS，
-  真 bank + 真权重端到端冒烟 `demo_bc=0.35279`，Paddle 9/9 对账 PASS。
-- **系数标定口径（可复用）**：PPO 的 `policy` loss 在好策略上只有 0.008–0.014（`-ratio·adv` 天然贴 0），
-  **不能当 CE 的分母**；安全量纲锚是 value 项（≈0.5）。`demo_bc 0.353 × 0.08 ≈ 0.028` ⇒ 4–6%。
-  `demo_per_mb 128 / mb 1024` = 每 minibatch 12.5% 教师样本。`agg.demo_bc` 已存在 ⇒ it10 可读实测占比。
-- **只训 move 头**：g8 两轮证明教师开火边际（90.5% 不开火）灌进 fire 头会教出哑炮。
-  教师走位值得抄、开火节奏不值得（有状态瞄准，单帧不可见）。
-- **预注册**：主判 it190 ≥ **45%**；副判 k/千 ≥2.65、胜局拍数不升超 8%、教师梯度占比 ∈[3%,15%]；
-  it70 判死（<38% 且 k/千 <**2.40**）；it10 保护（<35% ⇒ 夺权，立即停）。
-  （2.40 = 同池 it190 实测，不是拍的 2.3；上一版写 2.3 已改。）
-- **账本**：`docs/nn/experiments.md` §157。课程：`nn-training/curricula/g9-demo.jsonc`。
+- **决定**：冷启动 BC 第三轮全灭；逐帧教师一致率与胜率反号 ⇒ BC 择优只能用同池胜率，BC 线封口交 RL
+—— 全文 → docs/nn/experiments.md §2026-11-21-goalnn-bc-cold-dead-rl-handoff
 
 ## §2026-11-21-goalnn-demo-bank-defense-only（bank 只留防守块；系数按**梯度范数**标定到 0.005）
-
-- **用户裁定**：「为什么需要 70k 普通块？普通块的场景和语料，每一轮自己 rollout 就有了呀。」
-  ⇒ **对**，普通块删掉。三个更称职的承担者：① 自 rollout 是 on-policy 的普通状态、advantage 已在
-  那里做完信用分配；② `kickstart_ref` 的 KL 缰绳已包住"别忘掉起点行为"；③ 普通状态上加 CE 只是
-  让教师项与 advantage 抢梯度。教师样本只该花在 **rollout 采不到的状态**：学生很少走到"基地被压
-  而它在近处"，走到了也守不住 ⇒ 那里 advantage 全负、**没有正样本**，教师的动作是唯一正样本源。
-- **bank = `s38≥0.20 ∧ s17×39≤12 格 ∧ outcome=="stage_clear"` 全取 86,596 帧**（1.00 GB）。
-  不按动作筛（教师在该子集朝基地 53.5%/背离 46.5%，近抛硬币 ⇒ 筛出来只是"一半时候的选择"）；
-  排除 `base_destroyed` 局（压力子集里 27–30% 是教师防守失败的过程帧）。
-- **★ 系数 0.005，不是 0.05–0.1**：用户区间源自「CE≈1 对 value≈0.25」那把尺，它假定学生是**BC
-  策略**。本课起点是 RL 策略 + logits 过置信（std≈10 / absmax≈40）⇒ 实测 `demo_bc` 均值 **7.93**。
-  且 **loss 值不能用来标定**（CE 对 logits 梯度有界，值大 ≠ 梯度大）⇒ 改量**梯度范数**：
-  ‖g_demo‖ 3.72e3（128 帧）vs ‖g_ppo‖ 2.09e2（1024 帧）= 每样本 **143×**；coef 0.08 ⇒ **142.7%**（夺权）；
-  目标 5–10% ⇒ [0.003, 0.006]，取 **0.005（≈8.9%）**。it10 允许一次性提到 0.01。
-- **★ 顺带量化了 g7-def 的原始假设**（86,596 帧上 move argmax，基地 row 24 ⇒ down=朝基地）：
-  学生 up **51%** / down **17%**；教师 up 19% / down **37%**
-  ⇒ 基地被压且玩家在近处时**学生一半以上时间在往远离基地的方向推**。
-- **★ 纠一条我自己的跨池误用**：runner eval 用 seed 2000000001-20，BC 的 `bc_eval` 用 seed0=1，
-  两池不可相减。同池 g7-def：**it120 44.43% → it190 39.14% → it380 36.86%**
-  （k/千 2.65→2.40→2.18、胜局拍 6479→6838→7358、丢基地 49.6%→52.7%→57.7%）。
-  上一版把 "it0=40.57%"(seed0=1) 与 "it190 39.14%"(2000000001) 写在同一句，已改正。
-- **账本**：`docs/nn/experiments.md` §157（立课 + 三处代码修复 + 系数推导）与 §158（语料量化）。
+- **决定**：bank 只留防守压力块（`s38≥0.20 ∧ s17×39≤12 ∧ stage_clear`，86,596 帧）
+—— 全文 → docs/nn/experiments.md §2026-11-21-goalnn-demo-bank-defense-only
 
 ## §2026-11-21-goalnn-demo-bank-96seeds（池子 2.02×：局数才是有效样本量；per_mb 不砍）
-
-- **用户纠正**：「使用其它 seeds 补充采样呀！」—— 我上一版写"池子已基本取尽"是**错的**：
-  取尽的只是**这 48 个 seed**（1–48 / 1680 shard），不是这一筛选口径。放宽阈值（改状态定义）
-  与加 seed（同口径更密）是**两件事**，我把后者漏了。
-- **扩样**：`tmp/g9-demo-collect2.sh` 补 seed 49–96（参数与 g9-bc-cold 逐字相同，P=16），
-  **94 秒**跑完 ⇒ 3360 局 / 96 seeds / 35 关。防守候选 **86,596 → 175,113（2.02×）**，
-  npz 41.8 → **84.7 MB**，上设备 obs 1.00 → **2.01 GB**（uint8 常驻，16 GB 卡占 13%）。
-- **★ 为什么扩 seed 比抽更多帧更有价值**：同一局内帧强时序相关 ⇒ **有效样本量 ≈ 局数**。
-  贡献局数 **1008 → 2010**（`stage_clear` 且出现压力帧的局），教师项的聚类方差才真的减半；
-  帧数只是把同一批局算得更细。分布稳定性同时校验过：move 边缘逐项差 **<0.4pp**、
-  s38 均值 0.476 / 到基地 6.6 格 / 朝基地 53.5% 与 48-seed 版本一致 ⇒ **同分布更密，没换口径**。
-- **轮替结论反转**：每 iter 抽 12,288 帧（96 mb 步 × 128）⇒ 200 it **14.0 遍**（原 28.4）、
-  500 it **35.1 遍**（原 71.0）。⇒ ① 200 it 保持 `demo_per_mb 128` + `coef 0.005` **不动**；
-  ② 上一条"扩到 500 it 就把 per_mb 砍到 64"**作废**（那条是为了把 71 遍压回 28 遍；现在 500 it
-  只有 35.1 遍，而砍 per_mb 会让教师项梯度减半 ⇒ 得把 coef 抬到 0.010 重标定，不划算）。
-- **每关刻意不均衡**（按教师实际遇压次数分配）：s26 8.66% / s32 8.04% / s24 6.50% 最厚，
-  s34 **0.23%（401 帧 / 23 局）**最薄 —— s34 在 96 个 seed 里只有 23 局产生压力帧，
-  是"教师基本不允许基地被压"，不是采样不足；在此处人为加权 = 教一个教师身上不存在的先验。
-- **账本**：`docs/nn/experiments.md` §158 补三。课程：`nn-training/curricula/g9-demo.jsonc`。
-
+- **决定**：① 有效样本量≈局数，扩 seed 优于抽更多帧；② s34 薄是教师不允许基地被压，人为加权=教不存在的先验。
+—— 全文 → docs/nn/experiments.md §2026-11-21-goalnn-demo-bank-96seeds
 
 ## §2026-11-20-p05-closure（P0-5 债表结账：表行补正、`global` 计数改为实测 11 处、`common/**` 之外另列清单）
 
@@ -9369,22 +7352,6 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   §P0-5 末小节列清单，不顺手改。
 - **决定三（留给下一轮）**：是否把 G2（`L0_MUTABLE_ALLOWED`）扩到 L2/L3，需要单独决策——会引入
   15 条只许变小的基线，其中 `remote/tailscale_boot._BEST_RATE` 受零依赖约束不可动。
-
-## §2026-11-21-control-pool-object（`_CONTROL_CONNS` → `ControlPool`；三档关闭时机是本轮的正题）
-
-- **背景**：`remote/control_pool.py` 的 `_CONTROL_CONNS` 是 §237 盘点的 15 处模块级可变容器里
-  后果最重的一处 —— 连接是有 fd 的资源，而旧形状（模块 dict + 四个模块函数）答不出「谁负责关」。
-- **决定一**：`ControlPool` 持池，`request` / `drop` / `close` / `count` 挂对象；模块只留默认实例
-  `_POOL` + 四个薄包装 ⇒ `remote/http.py` 的调用点零改动。
-- **决定二（关闭时机，三档刻意不同）**：① 失败即作废并 `close()`（fd 立刻还回去，旧实现靠 refcount
-  隐式回收）；② `close()`/`reset()` 整池关闭，**只在没有在飞请求时调**（池跨线程共享，关别人的连接
-  会把正常请求变成异常）；③ 进程退出不挂 `atexit`（会打断正在退出的在飞请求，fd 交 OS）。
-  `close()` 失败静默跳过（作废本身不该变成新异常）。
-- **决定三**：生产路径不调 `reset()`；用例隔离优先自建 `ControlPool()`，走真链路的用例仍用
-  `reset()`（唯一能碰到默认池的缝，比给 `http._request` 加 `pool=` 参数便宜）。
-- **门禁教训**：类体单行注解赋值 `self._conns: dict[...] = {}` 会与 `hub/store_wire._init_wire`
-  撞结构克隆（17→18）⇒ 类型声明放类体（同 `WireMeterMixin._lock`）、`__init__` 里只赋值。
-  旧替身 `_FakeConn` 没有 `close()` ⇒ 关闭路径必须对缺 `close` 的对象宽容。
 
 ## §2026-11-21-live-links-registry（`_LIVE_LINKS` → `LiveLinks`；锁外调 `stop()` 是硬约束）
 
@@ -9428,66 +7395,6 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **决定三**：不加锁（与旧实现一致）：只 lookup/remember，dict 单次读写原子，同 key 并发写的值相同。
 - **守卫**：`tests/worker/test_scan_cache.py` 4 条（未记住落空 / 满则整表清空 / forget_all 与上限 /
   实例互不相见）；`e2e/test_run_rl.py` 改用 `scan_cache().forget_all()`，判据不变。
-
-## §2026-11-21-http-state-objects（`remote/http` 的节流表与懒建 opener 收成对象；「转发名是快照」的例外随之消失）
-
-- **背景**：`remote/http.py` 有两份进程级状态：`_POLL_WARN_AT`（非 200 告警节流 dict，窗口是调用点
-  里的 `<= 60.0` 字面量）与 `_opener`（`global _opener` 懒建单例）。后者的形状逼出一个妥协：
-  `tests/remote/test_http_split.py` 的 `REBOUND_NAMES` 让 `_opener` 只查「名字在」不断言 `is`
-  ——转发名会停在 import 那一刻。
-- **决定一**：`WarnThrottle(window_sec=WARN_THROTTLE_SEC)`（`allow(key, now)` / `forget_all` / `__len__`）。
-  窗口变**构造参数**，于是「每条都放行」（0 秒）与「一分钟一条」都是数据而不是调用点字面量；
-  `allow` 一步完成「查 + 记」，不再靠两行代码的自觉。不加锁（与旧 dict 一致：最坏两条线程各打一行，
-  比在日志路径持锁便宜）。
-- **决定二**：`ProxyOpeners`（`get()` 懒建一次 / `reset()` 是「下次重建」的唯一入口）。env 只在
-  首次 `get()` 定型这条旧语义**逐字保留**（Colab 2026-09-16 实测），因此重建必须显式 `reset()`，
-  不做「env 变了自动重建」。
-- **决定三**：模块内部也走访问器（`warn_throttle()` / `openers()`），取用路径只有一条 ——
-  用例替换公开名字即可接管，新增用例不必对私有名打桩（`test_job_identity_collision` 的两处
-  `monkeypatch.setattr(worker_mod, "_POLL_WARN_AT", {})` 因此改成替换 `http.warn_throttle`，
-  私有打桩基线 3 → 1）。
-- **决定四**：`worker.py` 删掉两条旧转发，改转发 `WARN_THROTTLE_SEC` / `WarnThrottle` /
-  `ProxyOpeners` / `openers` / `warn_throttle`；`GLOBAL_BASELINE` 的 `remote/http.py: 1` 归零，
-  `MOVED_NAMES` 恢复对全部名字的 `is` 恒等断言（`REBOUND_NAMES` 删除）。
-- **守卫**：`tests/remote/test_http_state.py` 6 条（懒建一次 / `reset()` 重认 env（读
-  `ProxyHandler.proxies` 的行为判据）/ 默认持有者一份 / 窗口内一次 + 跨窗放行 + 不同 key 互不影响 /
-  0 秒窗口 + `forget_all` / 缺省 60s）；`test_http_split.py` 新增「零 `global`」「顶层零可变容器字面量」；
-  `test_worker_state_contract.py` 的三个宿主清单改口径（`_OPENERS`/`_WARNS` 进实例表并标 `INTERNAL_ONLY`）。
-- **行为差异**：无（键、窗口、文案、env 定型时机逐字未变）。详见 `docs/nn/engineering.md` §242。
-
-## §2026-11-21-rate-reference（`remote/wire` 的参照速率 + 迟滞计数收成一个 `RateReference`；清场必须两半一起清）
-
-- **背景**：坏签判据的参照是 `_BEST_RATE` 与 `_stale_samples` 两个 `global` 重绑的模块标量。两者
-  同生共死却分开存放：旧夹具只重绑 `_BEST_RATE = 0.0`，迟滞计数留在原地 ⇒ 下一个用例可能带着
-  「已经慢了几个」开局；重绑也让 `worker._BEST_RATE` 成为 import 那一刻的快照。
-- **决定一**：`RateReference`（`sample(rate, nbytes)` / `level()` / `floor()` / `clear_samples()`），
-  默认实例 `_RATE` + 读面 `rate_reference()`；`_note_rate` / `_ref_rate` / `best_rate` / `_min_rate`
-  保留为薄包装（被 `remote/http` 与 `remote/worker` 直用/转发）。语义（阈值、衰减、迟滞、地板）
-  逐字未变；`floor()` 把 `max(WIRE_MIN_RATE, 参照/4)` 的名字从函数体里提出来。
-- **决定二**：`stale_samples` / `decay` 是构造参数，缺省取模块常量 ⇒ 「每个慢样本都衰减」与
-  「永不衰减」都是数据而不是去改常量。
-- **决定三**：方法名避开高频名。首版 `note` / `forget_all` 把同名 ≥3 模块计数推到 145（基线 143），
-  改成 `sample` / `clear_samples`（全仓唯一）。
-- **守卫**：新增 `tests/remote/test_rate_reference.py` 7 条（小 body 不采样 / 单个慢样本不覆盖 /
-  连乘但下限是本次样本 / 恢复瞬时且迟滞清零 / 地板 / 清场两半一起清 / 旋钮是构造参数）；
-  `test_wire_split` 的注入点用例改为对象恒等 + 公开 `sample()`；`GLOBAL_BASELINE` 的
-  `remote/wire.py` 归零。详见 `docs/nn/engineering.md` §243。
-
-## §2026-11-21-sha-cache-hits（`remote/push_client._CACHE_HITS` → `ShaCacheHits`；两条翻面理由进类头）
-
-- **背景**：推送前的内容寻址探针有一份「这台节点上次探到有这份 (kind, sha)」的记忆（2026-10-30
-  修正反馈事故时加的）。写点散在三处：命中记、明确 miss 翻面、节点 428 翻面；上限是调用点里的
-  `if len > CAP: clear()`。
-- **决定一**：`ShaCacheHits(cap=)`（`record` / `known` / `forget` / `__len__`），key 归一到
-  `(base_url, kind, sha)`；默认实例 `_HITS` + 读面 `cache_hits()`，`forget_cache_hit()` 保留为公开薄
-  包装（`remote/push_dispatch` 与用例都调它）。
-- **决定二**：类头并排列出**两条翻面理由**（探针明确 miss / 节点 428 说缺）与「上限为什么是整片
-  清空而不是 LRU」——这份账只在探针失败时被读，淘汰策略越简单越可预测。
-- **决定三**：探针路径也走访问器（`cache_hits()`），读面单源；用例替换公开名字即可接管。
-- **守卫**：新增 `tests/remote/test_sha_cache_hits.py` 6 条（记/查/翻面 · 三把 key 独立 · 空段归一 ·
-  上限整片清空 · forget 幂等 · 默认记忆一份且公开 `forget_cache_hit` 到达它）。既有
-  `test_hub_push_dispatch` 的「失败沿用命中 + 428 翻面」行为用例未动、照旧绿。
-- **行为差异**：无。详见 `docs/nn/engineering.md` §244。
 
 ## §2026-11-21-code-sha-cache（`worker/cmd._CODE_SHA_MEMO` → `@functools.cache`；不用 `Cell` 的理由）
 
@@ -10028,7 +7935,6 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   `tests/worker/test_bc_eval_spec.py`（字段表 / 冻结 / `kw_only` / 入口形状 / 旧调用面 `TypeError`）。
   全文 → `docs/nn/engineering.md` §306。
 
-
 ## §2026-11-22-greedy-push-round-specs
 
 **P0-3 批 D1：云机轮内的 greedy 采集与 push 发一轮各收一份值对象（宽签名 30 → 28，24 → 22 文件）。**
@@ -10058,7 +7964,6 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   `tests/worker/test_greedy_round_spec.py` / `tests/trainer/test_push_round_spec.py`。
   全文 → `docs/nn/engineering.md` §307。
 
-
 ## §2026-11-22-upload-spec
 
 **P0-3 批 G：回传腿的两个入口共用一份 `UploadSpec`（宽签名 28 → 26，22 → 21 文件）。**
@@ -10080,7 +7985,6 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **验证**：`bun run pygate` 绿（6853 passed / 13 skipped）；`ruff` + `mypy`(1079 文件) 绿。守
   `tests/remote/test_upload_spec.py`（字段表 / 冻结 / 两入口形状 / `mode=""` 的两种解释 /
   旧关键字面 TypeError）。全文 → `docs/nn/engineering.md` §308。
-
 
 ## §2026-11-22-tool-report-specs
 
@@ -10153,31 +8057,6 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   `tests/remote/test_bundle_spec.py`（两张字段表 / frozen+kw_only / 入口只吃一个 spec /
   旧调用面 TypeError / 相邻字段名拼错 TypeError / 状态缺省不表达成功）。
   全文 → `docs/nn/engineering.md` §311。
-
-## §2026-11-22-lane-breaker-specs
-
-**P0-3 批 D2 前两刀：`LaneSpec`（`LocalLane.__init__` 12 参）与 `BreakerSpec`（`breaker_update` 12 参）
-（宽签名 21 → 19，17 → 15 文件）。**
-
-- **背景**：两处的坏点都是**相邻同类位**。`LocalLane` 是两份共享单元素账
-  （`local_cap` `list[int]` / `last_remote_ok` `list[float]`）外加两个 Event（`all_settled` /
-  `halt_event`，后者可为 `None`）；`breaker_update` 是**五条相邻阈值分属两族**
-  （KL 族 / ENT 族）。互换都不抛，只让「补孵判据恒真/恒假」「该停的没停 / 健康轮误熔断」
-  静默发生 —— 后者是 2026-09-06 p4-onset it8 误熔断（§339）的形状。
-- **决定**：`LaneSpec`（11 字段，住 `trainer/queue_local.py`）与 `BreakerSpec`（12 字段，住
-  `worker/breaker.py`），frozen + kw_only；两个入口各做一次展开（`LocalLane` 是逐字段
-  `self.x = spec.x`，`breaker_update` 是局部展开），函数体逐字不动。调用面：`LocalLane` 1 处，
-  `breaker_update` 19 处（生产 2 + 用例 17）。
-- **被否决**：① 只收 `breaker_update` 的 KL 族、ENT 三阈值留散参 —— 两族互换正是要防的事，
-  留一半等于留一半风险；② 把 `LaneSpec` 的 `local_cap` / `last_remote_ok` 改成「返回值 + setter」
-  （去掉共享可变账）—— 那是 P0-5 的题目（谁拥有状态），与签名收敛混做会让读数无法归因；
-  ③ 给 `breaker_update` 保留 `**kwargs` 兼容旧调用面 —— 旧面只有 19 处且全是本仓代码。
-- **读数**：宽签名 21 → **19**、17 → **15** 文件（`trainer/queue_local.py` / `worker/breaker.py` 归零）。
-- **验证**：`bun run pygate` 绿（97s，log clean）；`ruff` + `mypy`(1085 文件) 绿。守
-  `tests/trainer/test_lane_spec.py`（字段表 / 形状 / `slot_allowed` 两条语义）与
-  `tests/worker/test_breaker_spec.py`（字段表 / 形状 / 两族阈值互不挪用 / `enabled=False` 短路 /
-  `ent_peak=None` 退回绝对电平）。
-  全文 → `docs/nn/engineering.md` §312（LaneSpec）· §313（BreakerSpec）。
 
 ## §2026-11-22-rollout-cmd-spec
 
@@ -10287,34 +8166,6 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   `test_monkeypatch_targets_budget` 基线保持 0。
 - **遗留（删除候选）**：`hub_http.report_job_failure` 无生产调用者，只经 `hub_client` 转发名 + 一条用例活着，
   与 `job_lifecycle.report_job_failure` 是重复实现 —— 收 spec 只是让这份重复不再是「宽签名」。
-
-## §2026-11-23-hub-shared-ts-code-bootstrap
-
-**采样节点的代码来源：git 拉不动 ⇒ 从 hub 取 python + TS 两份代码包（新端点 `GET /ts_code`）；取不到就无限重试，不再 `SystemExit`。**
-
-- **背景**：`ipynb/rollout.ipynb` 的采样节点要的是整棵树（`src/` + `tools/` + `nn-training/`）。hub 的
-  `GET /code` 只有 python 侧（`pack_code_zip` 按角色裁掉 `tools/`），TS 运行时此前只在
-  `GET /jobs/{id}/ts_code` 上 —— 而采样节点**没有 job**。于是 `git fetch` 一失败（DSW / 国内云机的常态）
-  整个 cell 就 `SystemExit`：节点起不来，而 hub 上恰好有本会话冻好的同一份 TS 包。
-- **决定**：hub 新增 exact 路由 `GET /ts_code`（鉴权与 `/code` 同规）→
-  `hub/queue_observe.py::shared_ts_code_zip()`：集群代码快照的 ts 件优先，其次「第一份真存在的
-  `<job_root>/ts_code.zip`」。notebook cell 在两条失败路径（既有 checkout 的 fetch/checkout/reset 失败、
-  新 clone 与源码归档全挂）改调 `_wait_hub_code()`：`/code` 解到 `code_dir/nn-training`、`/ts_code`
-  解到 `code_dir` 根，**无限重试**（退避 5→60s，唯一出口是两份包都就位或人按 ■）。
-- **被否决**：① 拿任意 job id 复用 `/jobs/{id}/ts_code` —— 那是别的课的指针，采样节点不拥有那个 job；
-  ② 把 TS 塞进 `code.zip` —— 破坏「一个包一份 sha、按角色裁剪」的传输契约；③ 只对 git 无限重试 ——
-  被墙的 GitHub 永远不收敛，节点照样起不来；④ 保留 `SystemExit` + 提示 —— 用户 2026-11-23 明确否掉。
-- **与 §2026-10-10-goalnn-cluster-code-snapshot-ts 的关系（不是翻案）**：那次否决的是「publish 时另开一条
-  共享 ts 指针」（job 目录里已有一份，按路径拷贝即可）。这里服务的是**没有 job 的 bootstrap 取件**，与
-  `/code` 存在的理由同构；两条路递出的字节同源（同一份集群快照），只是定位方式不同。
-- **违反后果**：让 git 的可用性成为节点的单点（今天就是它）；或者反过来用旧树「先跑起来」——
-  「不拿旧代码凑合」是 `SystemExit` 当初存在的理由，这里只是把出口换成更硬的来源。
-- **落地与门槛**：`hub/{blob,http_face,queue_observe}.py` · `ipynb/rollout.ipynb`（含 markdown 第 5 条）·
-  `tests/hub/test_shared_code_snapshot.py`（快照优先 / 回落 / 404 措辞）·
-  `tests/hub/test_hub_routes_split.py`（`blob` 内联鉴权 1 → 2）· `tests/hub/test_hub_queue_split.py`
-  （域成员 112 → 113）· `tests/remote/test_rollout_node_notebook.py`（两包铺成同一棵树 + 无限重试）。
-  hub 需重启才带 `/ts_code`：旧 hub 回 404，cell 的日志行直接点名「重启 hub」。
-
 
 ## §2026-11-23-student-net-spec
 
@@ -10784,24 +8635,6 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   `tests/worker/test_eval_settle_split.py` 5 条（9 例）；全量门禁 7026 passed / 3 skipped。
   全文 → `docs/nn/engineering.md` §344。
 
-## §2026-11-25-batch-lane-split
-
-- **背景**：`_UnitLanes.worker` 178 行、3 条顶层语句，一个 `while` 里混着熔断 / 领取 / 竞速 /
-  取包 / 结算 / 背压六种判据；`LONG_FUNCS_BASELINE` 第 9 格。
-
-- **决定**：按「锁内只改账、锁外跑局」切成 `_lane_claim` / `_lane_fetch` / `_lane_accept` /
-  `_lane_fail` 四段 + `_LanePick` NamedTuple，入口 29 行；`trainer/batch_lanes.py` 移出
-  `LONG_FUNCS_BASELINE`（60 → 59）。`is_transient_error` 的 AST 入边归属随 `fetch_manifest`
-  改记 `_UnitLanes._lane_fetch`。
-
-- **被否决**：① 按 §345 草案把「取包」与「结算」合成 `_lane_settle` —— 取包的 `try/finally`
-  与结算的锁不是同一条边界，合成后 `in_flight` 归零要跨锁传 5 个返回值，入口反而更绕；
-  ② 让 `_lane_fail` 自己读 attempts —— 背压分支会先回退 attempt，读晚一拍会多减一次；
-  ③ 删 `slot` 死参 —— 调用点按位置传参，改动波及 `threads` 装配面，不在本刀范围（保留）。
-
-- **验证**：HEAD(`51c3ca67`)-vs-新 289 组决策表 **0 差异**；新增 7 条行为守卫；
-  全量门禁 7033 passed / 3 skipped。全文 → `docs/nn/engineering.md` §346。
-
 ## §2026-11-25-push-await-split
 
 - **背景**：`PushDispatcher._await_result` 165 行、11 条顶层语句，一个 `while` 里混着续租、
@@ -10905,7 +8738,6 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 
 - **验证**：HEAD(`80c23d4f`)-vs-新 6 组差分 **0 差异**；全量门禁 7051 passed / 3 skipped。
   全文 → `docs/nn/engineering.md` §352。
-
 
 ## §2026-11-25-remote-ppo-publish
 
@@ -11683,8 +9515,6 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **证明/复现**：`tests/god/nn-option-parity.test.ts` · `tests/god/intent-option-parity.test.ts` · `tests/god/nn-option-exec.test.ts`；`tmp/p3/intent-{oracle,option}-700.json`（一次性，未入库）；全文 → `docs/nn/experiments.md` §167；`bun run check` **2915 pass**。
 - **违反后果**：`_optionCmd` 漏进 DECISION_STATE_FIELDS ⇒ 分支回档分叉；`_optionChains` 不在 reset 重建 ⇒ stage 切换后用旧链；新增 GodAIInput 字段不进 hub-fields allowlist ⇒ 结构门红。
 
-
-
 ## §2026-11-28-hier-p2a2-modifiers（2026-11-28，P′-2a2 修饰维度：pathMode=break 独活 +5.2pp；targetKind/target/param 砍）
 
 - **口径**：classic35 / hard / 3 命 / 0★ / 20 敌 / 36000 拍；seeds 2000000001–2000000060（2100，逐 (stage,seed) 配对）；codeHash `76705562…`。option 固定 = oracle 全链意图，exec = E2′ `nnOption`；`searchEvery=H=120`，窗口分 = `tools/sim/window-score.ts`。M0 = `intent-option --replan 120`（同 cadence 纯委托）。累积消融 L1..L4，每档加一个维度；门 = 相邻臂 Δ 单侧 95% LCB>0（预注册 `plan/hier-options-prereg.v1.json` `p2a2`）。
@@ -11700,14 +9530,6 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **被否决**：① 直接复用 b0 的 `actionOf`（hold=1 仍展开成方向）：GodAIInput 的 hold 输出是 null，强制「实际动作」会在 null-move 拍分叉（self-check 红）；② 用 `ForcedTickInput` 默认档（跳过 inner think）：executor 有 tracker/计数器，后续决策与「只替换动作」语义分叉；③ option 臂基线用 oracle 重规划（会把 cadence 收益混进 option 价值）；④ 用 terminal 副读数当主判决（H 内几乎无终局，CI 跨 0）。
 - **证明/复现**：全文/分层表 → `docs/nn/experiments.md` §169；产物 `tmp/p2b1/{pilot-h60,confirm-h30,confirm-h120}.json`（一次性，未入库）；工具 `tools/sim/executor-branch-headroom.ts`；`IntentOptionProbe.captureDecisionState/restoreDecisionState` + `readOptionCommand`，`ForcedTickInput(decideFirst)`；`tests/nn/intent-option-probe-state.test.ts`；`bun run check` 2924 pass。
 - **违反后果**：probe 快照只存 exec 不存 oracle ⇒ 分支里 oracle 意图分叉；option 分支不恢复 `st.exec` 而用新鲜 GodAIInput ⇒ 冷启动分支（不是同状态反事实）；`decideFirst` 覆盖 `isHolding/isFireBeforeTurn` 时不查询 inner ⇒ 自检与真实轨迹漂移。
-
-## §2026-11-28-hier-p4a-top1-probe（2026-11-28，P′-4a 前置：option3 top-1 0.885；不加权坍缩全 HUNT；HOLD 仅 93 窗口）
-
-- **口径**：classic35 / hard / seeds 1-4（140 局，28,376 采样帧；语料 = `tools/sim/export-intent-labels.ts`）。option3 映射（预注册 `p4.option3Mapping`）：HUNT←HUNT/CLEAR/PICKUP/CRUISE；INTERCEPT_BASE←INTERCEPT/RETURN_DEFENSE；HOLD←HOLD_LANE/ESCAPE。探针 `worker/train/option_probe.py`：StudentNet 主干 + linear head(3)，无注入，按局切分，2 epochs。门 = top-1 ≥ 0.65（`p4.top1Acc`）。
-- **决定**：① **修复语料导出 bug**：`intent-label-core.ts` 的 `obs.npy` 头写死 `14` 通道（当前 `OBS_CHANNELS=17`）⇒ numpy 读出截断帧；改为 `OBS_CHANNELS` 并加回归断言。② **top-1 门通过**：balanced CE 下 val top-1 **0.8854**（majority 0.9726）、balancedAcc **0.6064**、IB recall **0.50** / HOLD **0.42**；不加权 CE 完全坍缩到全 HUNT（recall IB/HOLD = 0）⇒ **训练侧必须类平衡/熵约束**。③ 自然分布 HOLD 仅 **93 窗口 < 200**（§6.1 rare-mode 阈值），RETURN_DEFENSE/ESCAPE 结构性 0 ⇒ **P′-4a 首版掩码 HOLD（有效 2 类）或明确论证保留**；不得为凑数开 God 默认参数。
-- **被否决**：① 用不加权的 0.9726 当门通过（= majority，零信息）；② 把 ESCAPE/RETURN_DEFENSE 塞进 option 标签（白名单结构性不可达）；③ 不修 obs 形状而在探针里裁通道（会把 bug 留在语料里）。
-- **证明/复现**：全文/混淆矩阵/分层 → `docs/nn/experiments.md` §170；产物 `tmp/option-probe-hard/probe-report-{unweighted,balanced}.json`（一次性，未入库）；测试 `nn-training/tests/worker/test_option_probe_mapping.py`、`tests/intent-tagger.test.ts`（obs 形状回归）；`bun run check` 2924 pass。
-- **违反后果**：obs 头通道回写死 ⇒ P′-4a 所有 shard 帧截断；不加权 CE 直接进 PPO ⇒ option 坍缩到 HUNT；HOLD 不掩码 ⇒ 1.2% 帧的类在策略里永远不选（防守全丢）。
 
 ## §2026-11-28-hier-p4a-option6（2026-11-28，P′-4a 实施：6 槽 option 线接通；init 21.4% vs per-tick 35.7%（70 局同面板）；阻断四修）
 
@@ -12021,446 +9843,13 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   任务侧不动；部署需重启 trainer（新代码进 code.zip）。
 - **全文** → `docs/nn/experiments.md §191`（同一节追加「闭环」小节）。
 
-## §2026-12-01-publish-corpus-fmt-from-shards（发布端只认 shard 自述格式；全局档只管采样端）
-
-- **触发**：`hier-option-low-lr1e5.it2` 已按 replay 采好 shard，全局档被切/进程重启使
-  `args.corpus_fmt=full` ⇒ 旧形态门拒发 + 兜底 `build_slim` 默认 full 报
-  `shard corpus_fmt=replay != 本轮请求 full`，5 连败 ABORT；hub 队列空、paddle worker 空转。
-- **决定**：发布端唯一格式口径 = 本轮 shard 自述的 `corpus_fmt`（盘上 manifest 与零落盘段账
-  `mem` 同源），全程不读 `args.corpus_fmt`。`trainer/loop_transport.py::resolve_shard_corpus_fmt`
-  在 `_remote_course_and_shards` 算出 `self._published_fmt`；段账 `take()` / 兜底 slim / manifest
-  自述 / 转换器四处都读这一个量；`remote/hub_publish.py::_publish_commit` 兜底 `build_slim`
-  补 `corpus_fmt=spec.corpus_fmt`。**混合形态仍响亮拒发**（唯一保留的格式硬门）。全局档只影响
-  `_resolve_corpus_fmt` 的采样端读数，下一轮生效。
-- **被否决**：① 旧口径「盘上形态与请求不符 ⇒ 切全局档重跑或清 shard 重采」（用户否定：全局档
-  只管采样，已采好的 job 必须能正常领取）；② 只修兜底 `build_slim`（形态门仍会拒发，等于没修）；
-  ③ 让 worker 兼容两种格式（把格式歧义推到云端，错误落在「payload 缺件」这种假因上）。
-- **边界**：任务侧（命数/敌数/关卡/难度）零改动；`args.corpus_fmt` 在采样端仍随全局档切换。
-- **回归**：`tests/trainer/test_export_shard_gate.py`（按 shard 自述 / 零落盘同源 / 混合拒发）+
-  `tests/trainer/test_replay_publish_wiring.py`（args 漂移仍按 shard 打包 + 兜底 slim 带格式）；
-  门禁 `bash tools/githook/nn-python-gate.sh` **7453 passed / 13 skipped** 绿。
-
-## §2026-12-01-job-failure-loud-both-ends（job 失败两端都报错；worker 按 shard 自述自动体检语料）
-
-- **触发**：job `ef3c3de7a77630e9` 认领后 replay 转换失败 `[replay-to-shard] missing metrics.npy`。
-  worker 端报了 REJECTED，但 hub 侧只有 handler 的 `log_message`（stderr 被控制台吞掉），
-  现场像静默；而 worker 的 `verify_corpus_format` 只查 `replay.json`/`obs.npy`，漏了
-  option-low 线必需的 `metrics.npy` ⇒ 坏 shard 一路走到 TS 转换器才炸，诊断最弱那层。
-- **决定**：① `remote/replay_corpus.py::verify_corpus_format` 在 replay 分支按**每个 shard 自述**
-  的语料线（`common.shard.shard_files_for`，与发布端同源）核必需成员集，缺件在转换前抛
-  `ProtocolError` 并点名成员；老包/桩无 shard manifest ⇒ 沿用 `replay.json` 门，不误报。
-  ② `hub/result.py::_post_fail` 改走 `common.logutil.tag_logger` 的 `_log`，打
-  `★ JOB FAILED <jid>（worker=…）：<reason>`，与账本 `job_failed` 双留痕。
-- **被否决**：① 只靠 TS 转换器报错（诊断弱，hub 端静默）；② hub 继续用 handler stderr
-  （控制台吞掉）；③ 测试打私有名桩（掩盖日志是否真写出来，且撞 monkeypatch-target 闸）——
-  改成直接读 stdout。
-- **边界**：`kind≠ppo` 不判格式；不改任务侧；发布端格式口径仍是上一条的 shard 自述。
-- **回归**：`test_replay_convert_pool` 新例（option-low replay 缺 metrics.npy 在 worker 端拒收）
-  + `test_job_fail_report` 新例（hub stdout 含 JOB FAILED 与原因）；文本断言基线 1552→1554
-  （两端诊断文案必须可核），hub 顶层依赖白名单补 `common.logutil`（L0，秩不变）。
-  门禁 `bash tools/githook/nn-python-gate.sh` **7455 passed / 13 skipped** 绿。
-
-## §2026-12-01-wire-diet-reward-is-legal-replay-fmt（reward.npy 是合法奖励面；自检与转换器都得认）
-
-- **触发**：删工作目录重采重训后，job `22d6ed610c8b0a56` 仍被 worker 自检拒收
-  （`70/70 shard 缺 metrics.npy`，首个 `rl_s2000_seed552092602`）。盘上 shard 其实全带
-  `metrics.npy`；payload 里没有，是因为 wire-diet P1（`remote/payload_slim.py:245-248`）
-  **合法地**把它换成 `reward.npy` + `reward_meta.json`。
-- **根因**：训练核早就认这条合法形态（`worker/ppo/np_core.need_any` /
-  `option_low_shard.OPTION_LOW_SHARD_SPEC_REWARD`），只有 2026-12-01 新加的 worker 自检
-  和 `tools/sim/replay-to-shard.ts` 的 option-low 分支硬要 `metrics.npy` ⇒ 自检误杀合法包，
-  即使过了自检转换器也会炸。**重采无用**：坏的是读端判据，不是盘上语料。
-- **决定**：① `verify_corpus_format` 认 `reward.npy` + `reward_meta.json` 为 `metrics.npy`
-  的合法替代（两条奖励面任一齐全即放行，缺两者仍响亮拒）；② 转换器 option-low 分支
-  同口径：有 `reward.npy` 校验 `(N,)` 行 + meta 存在，否则回退 `metrics.npy` `[N+1,METRICS_DIM]`。
-- **被否决**：① 关 wire-diet（+10% payload、要重启教练腿，只是掩盖读端 bug）；
-  ② 重采/删工作目录（读端判据不变，再采多少遍都一样）；③ 自检整条放宽（真缺奖励面的坏包就漏了）。
-- **回归**：`test_replay_convert_pool` +1（reward-only 自检放行，原「真缺件仍拒」保留）；
-  `export-option-low-rollout-replay.test.ts` +1（reward-only shard 重建与 full 逐字节相同）。
-  门禁 `bun run check` **3008 pass / 12 skip / 0 fail**、`nn-python-gate` **7456 passed** 绿。
-
-## §2026-12-01-p4c-option-low-cluster-rollout（两层权重 + BCV2 `--pack` + 能力位）
-
-- **触发**：`hier-option-low-lr1e5` 的 rollout 在 `dispatch.py:235–243` 硬短路为本机（it2 70 局全
-  `local`），同一时间 GPU 集群闲置；plan `plan/option-low-cluster-rollout.plan.md`（v2，含评审修订）。
-- **决定**：① 两层权重各走现有 `POST /v1/weights`：低层训练头 `kind=option-low`、冻结上层
-  `kind=option`（sha = 课程 `option_weights` 文件内容 sha256）；`reuse` 收紧为「两层都 reuse」，
-  need 拆 `need_low`/`need_opt`，`_push_need` **先冻结层（不挂 on_alive）、再训练头层（挂 on_alive）**，
-  两层就绪才孵化；rescan 同序。② `FetchTaskSpec.option_wver/option_kind` + taskKey 尾缀 `:ow<16>`
-  （Python/TS 同配方）；单局 manifest 增 `option_wver`，trainer fetch 后逐字比对（缺字段即拒收）。
-  ③ agent `/v1/ping` 增 `optionLowRolloutSupport`；trainer 在节点准入之后按能力过滤，全池缺位才回本机
-  并打 `[dist] option-low: no capable node — local-only round`。④ 导出器 `--pack` 产 BCV2
-  （full/replay 清单；0 样本响亮失败）；`--target-mode`/`--replan` 对 option-low 同样拼；
-  `--pack-memory` 接受但本阶段不启用。⑤ `option_weights` 是冻结件：只读，delta 容器直接拒，
-  不跑 `ensure_standard_weights`（那会就地改写归档）。
-- **被否决**：① 复用 `intent` 桶装冻结策略（与意图课共用 64 桶历史）；② `latestWeightsOfKind('option')`
-  兜底（两层错配静默换策略）；③ 两层各自 `on_alive`（低层 reuse + option need 的节点提前孵化 → 409 风暴）；
-  ④ 对冻结件做就地整份化；⑤ 顺手补 `--code-sha` 校验（与本链路无关，单开）。
-- **边界**：任务侧（lives/敌数/max_ticks/α/reward）与 PPO/hub/eval 全不动；长驻池/node bundle 留 P6；
-  `option_wver` 只校验 dist 腿（本机腿不带该参数，manifest 无该字段）。
-- **回归**：`test_rollout_dispatch_resilience` 三例（两桶顺序/无 capable 响亮兜底/option 层失败阻断孵化）、
-  `test_task_cancel` 两层向量 + 能力位、`test_task_key_spec` 字段表、`tests/sim/option-low-rollout` pack 两例、
-  `tests/agent/option-low-rollout-args`、taskKey `:ow` 两例；守卫：RescanSpec/RescanPushSpec 字段表、
-  reuse 账本（`node_id` 下沉 `common/scheduling`）、whitebox 基线 27→26。
-  `bun run check` **3014 pass / 12 skip / 0 fail**；`nn-python-gate`（`NN_GATE_NPROC=6`）
-  **7460 passed / 13 skipped** 绿。默认 worker 数下 `test_two_eval_rounds_share_dispatch_round_robin`
-  触发 30s 墙钟预算（30.29s，单跑绿）⇒ 判为并行负载抖动，未改测试。
-
-## §2026-12-01-p4c-option-low-p6（长驻池 + 内存打包）
-
-- **触发**：用户选 A2/B2（P6 先行，不上真机）；plan `plan/option-low-cluster-rollout.plan.md` §P6。
-- **决定**：① option-low 进长驻池：`PERSIST_MODE_BY_ENTRY` / `SERVE_MODES` / `NODE_BUNDLE_ENTRIES`
-  三张 TS 表 + `common/manifest.py::SERVE_MODE_BY_SCRIPT` 同集；导出器补 `--serve`
-  （`runServe(main)`）——否则池 worker 跑一局就退（`tests/export-goal-intent-serve.test.ts`
-  的源码钉子会红）。② `--pack-memory` 与落盘共用 `optionLowShardFiles`（同一 npy/JSON
-  序列化源）；内存路径不写 shard 目录；agent 只在 `corpusFmt=replay` 时默认传（full 档
-  obs 每 tick 51KB，保留磁盘）。③ `persist-pool.ts` / `rollout-runner.ts` 入 codehash。
-- **实测**：1200 tick、replay、8 并发 ⇒ 单进程 entries 0.6MB / RSS 105–112MB，8 并发总 RSS
-  **863.6MB**、pack 合计 240KB；`serve-any --serve` 单行 `option-low` 实跑 `__SERVE_OK__`
-  且无 shard 目录。
-- **被否决**：① full 档也默认内存打包（obs 每 tick 51KB，8 槽顶内存）；② 本地 Python 池同时
-  放开 option-low（`serve_pool.SERVE_CAPABLE_SCRIPTS` 未动，保持逐局 spawn 的既有策略）。
-- **回归**：`tests/sim/option-low-rollout` 内存 vs 磁盘逐字节；`tests/agent/persist-pool` 5 条表；
-  `tests/export-goal-intent-serve` 源码钉子；`test_remote_serve_pool` 表 5 条。
-  `bun run check` **3015 pass / 12 skip / 0 fail**、`bun run build` 绿；`nn-python-gate`
-  （`NN_GATE_NPROC=6`）**7462 passed / 13 skipped** 绿。
-
-## §2026-12-01-p4c-option-low-g3-cluster-eval（G3 评估走 sampler 集群）
-
-- **触发**：option-low G3 的 700 局本机 subprocess 太慢、集群节点闲置；plan
-  `plan/option-low-gate-cluster.plan.md` v2。
-- **决定**：① 新 `mode=eval-gate`，`kind=eval`（低层训练头）+ `optionWver/optionKind=option`
-  （冻结上层），一个任务 = 同一 (stage, seed) 的两臂，**配对不跨节点**；② 节点导出器
-  `tools/sim/export-option-low-gate.ts` 回 `gate_row.json` + BCV2 pack；③ 统计/判定在 trainer
-  侧用逐局原始读数独立重算（`paired_lcb_pp` / `mcnemar_exact`），不信任节点 summary；
-  ④ `/v1/result` 与 `_poll_result` 两端都补 `optionWver`（提交键 `:ow` 的协议完备性）；
-  ⑤ 能力位 `optionLowGateSupport`，并复用 codeHash/bun 门与 `eval_slot_cap` 每节点限流；
-  ⑥ 整份化/读权重字节/sha 留在 trainer（`worker.option_low_gate` 仍是低层，DAG L1，
-  只依赖 `worker.eval_yield`/`common.*`，不 import `remote.weights_standard`）；cluster 与本机
-  兜底用不同 out_dir，防读到残留 summary。
-- **被否决**：① 一臂一任务（配对跨节点，统计与失败语义都变复杂）；② 节点自报 summary
-  （无法独立复核）；③ 复用 `validate_eval_result`（硬要求 `mode=eval`，会拒 eval-gate）；
-  ④ 给 eval-gate 拼 `--target-mode`/`--pack-memory`（两臂实现已硬编码 defense，内存参数无意义）。
-- **回归**：`test_option_low_gate.py`（统计固定向量/无节点/缺行/409/坏行）、
-  `test_dist_common_poll.py`（`optionWver` 轮询参数）、`option-low-gate-exporter` /
-  `option-low-gate-args`；导出器实跑一局两臂 + BCV2 解码通过。
-
-
-## §2026-12-01-p4c-option-low-g3-cluster-eval-review-fix（G3 集群评估评审修正：argv 公共尾 / self codeHash / 总预算 / 每节点槽位 / 统计舍入）
-
-- **触发**：`e3255b95` 落地后的评审（2026-12-01）：eval-gate 节点腿 argv 漏拼公共尾，每个任务
-  在导出器 `--wver required` 处 exit 2 ⇒ 集群 gate 永远静默回退本机（本机腿掩盖了故障）。
-- **修正**：① `sampler-agent` 把公共尾抽成 `sampleTailArgs`，eval-gate 走完整 argv 纯函数
-  `optionLowGateFullArgs`（回归用例钉 `--pack/--wver/--out`）；② 参考 codeHash 改回
-  `codehash_ref.reference_code_hash`（self 自报，与 rollout/eval 同口径——`compute_code_hash`
-  在脏工作区会把全池判 stale）；③ 集群腿加整批 `budget_sec`（哨兵 900s / 全量 3600s，超时收口
-  不判决），`FATAL_TASK_HTTP`（400/401/403）立即停派、不按行重试；④ 派发改为「共享队列 +
-  每节点 free 个消费者」，在飞数严格 ≤ `eval_slot_cap`，某节点慢/挂不堵别的节点；⑤ 409 只对
-  该节点重发一次（不再每行全池重发 = 权重风暴）；⑥ 集群统计按 TS `summary.json` 精度落账
-  （胜率 4 位 / LCB、Δ 2 位），两条腿的 `decide()` 不分叉。
-- **回归**：`tests/agent/option-low-gate-args.test.ts`（完整 argv）、
-  `nn-training/tests/worker/test_option_low_gate.py`（self-codeHash / fatal-400 / budget=0）；
-  既有统计/聚合用例不变。
-
 ## §2026-12-02-p4c-option-low-lr3e5（option-low lr 中间档新腿）
-
-- **触发**：ent0 / ent0b 跑满 21 / 20 轮，rollout winRate 斜率 +0.20 / +0.09 pp/it（SE 0.21 /
-  0.23），G3 哨兵全负且从未触发 700 局升级；参数侧 `low_head` 0→0.88、主干 2.3% 说明头在动，
-  但每轮 KL ≈ 2e-6（target 0.02）⇒ 更新量太小，继续跑下去只是把熵磨到 0。
-- **决定**：新课程 `hier-option-low-lr3e5`，与 ent0 唯一差异 = `lr: 3e-5` + 新种子流
-  `paired_rotate_seed: 20261205`（20261202/03/04 已占用）+ 新 out/traj/backup（§15.5）；
-  α/epochs=4/mb=1024/γ/λ/ENT_COEF=0/seed_rotate=2/奖励/冻结上层/warmstart 逐字不动。
-  单变量对比：1e-5 是停滞端、1e-4 是 it1 崩坏端（§187），3e-5 取几何中点。
-- **被否决**：① 就地改 ent0 / ent0b 的 lr（违反 §15.5，且会把两条已完成腿的语料血缘搅混）；
-  ② 同时抬 epochs 或 mb（两变量，KL 上去了也分不清是谁的功劳）；③ 复用一个已占用的
-  seed 流（§15.1 闭环语料纪律）。
-- **观察窗**：KL 进 0.005–0.02；>0.05 立即停腿。判决仍为 700 局配对 vs v6-contract（LCB>0），
-  三腿不同种子流不得互比。
-- **验收**：`test_course_modes` + `test_course_openable` 19 pass；`load_course` 回读
-  lr=3e-5 / seed=20261205 / reward 368 项 / terminal 4 项。
+- **决定**：① 3e-5 取 1e-5 停滞端与 1e-4 崩坏端几何中点；② KL 观察窗 0.005–0.02。
+—— 全文 → docs/nn/experiments.md §2026-12-02-p4c-option-low-lr3e5
 
 ## §2026-12-02-p4c-option-low-wall10（守墙权重消融：wWallKeep 26→10）
-
-- **触发**：option-low 的奖励公式里 `wWallKeep*baseWallIntact` 满额 208（26×8），是 `wWin`(80)
-  的 2.6 倍；实测 280 局 ticks p50=4018、kills mean=16.2、胜局 ticks p50=4596。怀疑守墙奖励把
-  「墙别破」排在「清场快」前面，压制击杀与耗时。
-- **决定**：新课程 `hier-option-low-wall10`，**唯一变量** `wWallKeep: 26 → 10`（满额 80，与 wWin
-  等权）。formula 串逐字不动（只动参数，reward_fn 结构不变）；lr 保持 1e-5，**刻意不与
-  lr3e5 的 3e-5 叠加**，两条并行腿各自单变量、互相正交；新种子流 `20261206` + 新路径（§15.5）。
-  `course_fp` 实测 `aec181ce…` ≠ ent0 `24efb128…`。
-- **被否决**：① 加 `wPace`/`wSpeed` 磨耗时——280 局里毁局 ticks p50=2886 比胜局 4596 更短，
-  配速项会给「快速送死」更高分（kills 10 仍能拿满），送死套利；wSpeed 是终端脉冲，§144/g6
-  已证稀疏终局下不可学。② 同时抬 wPickup（双变量）。③ 把 pickup 写成主门（违反「拾取只是
-  最低阶链路自检」）。
-- **预注册**：主判仍是 G3 700 局配对 LCB>0；次读数（ticks/kills/pickup/基毁率）只作探索性
-  并列，不作判决。人工停止：基毁率连续 2 点 >0.50 或 winRate 连续 2 点 <0.40 ⇒ 守墙必要，
-  停腿回填结论。
-- **验收**：`test_course_modes` + `test_course_openable` 19 pass；`load_course` 回读
-  wWallKeep=10 / lr=1e-5 / seed=20261206 / reward 368 项 / terminal 4 项。
-
-## §2026-12-02-ppo-dp-forward-bridge（DataParallel 下自定义前向走 forward 桥）
-
-- **触发**：kaggle 双 T4 上 `nvidia-smi` 一张卡 100%、另一张 0%。2026-12-01 修 it2 的
-  `AttributeError: 'DataParallel' object has no attribute 'forward_option_low'` 时改成
-  `unwrap_module(model).forward_option_low(...)`，剥壳消了崩溃，但前向同时绕过 `DP.forward`
-  的 scatter/gather ⇒ 只有 `device_ids[0]` 在算。`intent.py` / `goal.py` 自 2026-11-29 起
-  是同一状态。
-- **决定**：三条腿各加 `forward` 传真入口，训练前向按 `is_parallel_wrapped(model)` 分支——
-  包装形态走 `model(...)`（DP 代理 `forward`），非包装形态才调 `forward_rl` /
-  `forward_option_low`。具体：`OptionLowNet.forward` 新增；`IntentNet.forward` 增
-  `with_value: bool = False` 关键字返回四元组；`GoalNet.forward` 本就等价（with_value 时三元）。
-  `entities`/`entity_mask` 必须是位置参数（DP 的 kwargs 不 scatter），`with_value` 走关键字。
-  顺带修 `inject=None` 时 `torch.zeros` 缺 `dtype/device`（DP 下 `h` 在 `cuda:1` 会崩）。
-- **被否决**：① 只剥壳（= 静默单卡，本次事故本身）；② 手写 `chunk`/`split` 跨卡再拼
-  （等于第二套 DP，梯度语义与 `parallel_apply` 不可对账）；③ 换 DDP（进程级改造，超出范围，
-  且单机双卡 DP 足够）；④ 给 `forward` 加 `alpha` 等关键字（DP kwargs 不 scatter，且 alpha
-  不属于网络）。
-- **边界**：DP 改梯度归约顺序 ⇒ 与单卡不可逐位比，与在跑的 `lr3e5` / `wall10` 权重不可续跑；
-  生效需重启 trainer（重打 `code.zip`）+ 重开 kaggle cell。
-- **回归**：`test_forward_mixture_routes_through_data_parallel` /
-  `test_forward_intent_routes_through_data_parallel` /
-  `test_policy_logprobs_routes_through_data_parallel`（CPU `device_ids=[]` 的计数子类，
-  断言 `DP.forward` 被调一次且与直调同值）。
-
-## §2026-12-02-console-global-epoch-mult（控制台全局 epoch 倍数：override notebook 的 `CFG.epoch_mult`）
-
-- **触发**：`CFG.epoch_mult`（PPO 每轮更新遍数 ×N）是调「rollout 与 PPO 耗时对齐」的旋钮，但改它要
-  编辑 notebook + 重启 cell；多门课并行时想按当前 worker 配置临时换挡很别扭。
-- **决定**：① 首页「PPO worker」块头加 select：`auto` / 0.5x … 10x，写 `rl.epoch_mult_mode`
-  （数字；`auto` = **删键**，存量配置逐字节不变）；② 训练侧每轮发布 PPO job 时重读
-  （`worker.config_file.global_epoch_mult`，与 `global_corpus_fmt` 同一条轮边界热读），非 auto 时把值写进
-  manifest 的 `epoch_mult`（auto ⇒ 键缺席，旧 manifest / 旧 job_id 逐字节不变）；
-  ③ worker 的 `train_common.course_prep` 用 `job_epoch_mult(manifest, --epoch-mult)` **让 manifest 值压过
-  notebook 的 `--epoch-mult`**（替换，不是相乘）；`epochs_eff = ceil(manifest.epochs × N)`、最少 1 遍，
-  与离线盘同一个 `effective_epochs`；④ 只作用于在线 PPO job（kind=ppo/iter）；导出任务包（kind=run）
-  不带该键——那条腿的倍数仍由包/notebook 声明。
-- **被否决**：① 只改 trainer 侧 `epochs`（worker 的 `--epoch-mult` 会二次放大，全局 0.5× + notebook 2×
-  变成 1×）；② 改 worker 的 serve argv（要重启 cell = 用户点名要避开的事）；③ 让 trainer 直接乘好 epochs
-  再让 worker 归 1（多一个「已乘过」布尔契约，且账本里 `epochs` 与真实遍数分叉）。
-- **边界**：值域白名单两侧同源（TS `EPOCH_MULT_CHOICES` / py `EPOCH_MULT_CHOICES`），脏值 = auto 不猜；
-  `1x` **不等于** auto（auto 听 notebook，1x 是压成 1 遍）；不改采样量 / 评估语料 / 关卡 / 命数；
-  manifest 里的 `epoch_mult` 坏值由 worker 响亮拒收（静默当 1.0 = 操作员以为放大了、实际没放大）。
-- **回归**：`tests/remote/test_epoch_mult.py`（白名单 / auto / manifest 压过 knob / 坏值拒收）、
-  `tests/remote/test_remote_ppo.py::test_publish_job_epoch_mult_only_when_global_override_is_set`
-  （auto 不添键、非 auto 随 job 下发）、dashboard `server-api-route`（白名单 400 / 写盘 / auto 删键）与
-  `worker-contribution`（PPO 块头 select、缺省 auto、挡位齐全）。
-
-## §2026-12-02-body-timeout-range-resume（body 截断/超时也走 Range 续传）
-
-- **触发**：云机 `[payload] prefetch … BodyTimeoutError('body 提前结束… 已收 17301504 / 共 18231464')
-  — 2s 后第 2/3 次重试`。hub 的 `/jobs/{id}/payload` 早已支持 `Range: bytes=N-`（2026-10-12），
-  但 worker 只在**低速重抽**（`WireSlowError`）时保留半截；截断/空闲超时/总超时走
-  `BodyTimeoutError`，`_plan_settle` 不并 `partial` ⇒ 每次重试从 0 重传 17MB。
-- **决定**：`BodyTimeoutError` / `WireSlowError` 带 `status`（`_read_body` 从 `resp.status` 传入）；
-  `_plan_settle` 在瞬时失败时把 `exc.partial` 并进累积前缀（206 或前缀为空），服务端回 200
-  （忽略 Range）时旧前缀作废、按本次半截从 0 重起并记 `_wire_note_resend`；日志写
-  「带 Range 续传，起点 N bytes」。`_plan_reroll` 同规。
-- **被否决**：① 只给 payload 特判——`_get_with_retry` 是所有 GET 的唯一实现，按 endpoint 分叉
-  会漏 code/blob；② 不校验 200/206 直接并 `partial`——服务端忽略 Range 时会把「从 0 起的新前缀」
-  拼到旧前缀后，产出静默损坏的整份；③ 把超时挪进重抽路径（既有边界：重抽=幂等 GET 换连接，
-  超时=退避）。
-- **边界**：同日把 `hub/http_face.py::_serve_path` 也接上 `parse_range` ⇒ code/ts_code/blob
-  与 payload 同规（206 + `Content-Range`，不可满足回落 200）；至此 worker 的大文件 GET
-  都能续传。内存上界 = 一份 payload（与已有重抽续传同）。
-
-## §2026-12-02-hub-restart-refresh-job-code（hub 重启把未回传 PPO job 的代码换成新快照）
-
-- **触发**：hub 重启会重打 `tmp/.code-snapshot/code.zip`，但已在 `<job_root>/<jid>/` 里冻结的
-  `code.zip`/`ts_code.zip` 与 manifest 的 `code_sha256`/`ts_code_sha256` 还是旧包 —— worker
-  领到就继续跑旧代码（用户口径：重启后未回传结果的 ppo job 要用最新打包代码）。
-- **决定**：`main()` 在 `_build_hub_queue` 之后、开始服务之前调
-  `refresh_unresulted_job_code`：逐课扫 `remote-jobs/*`，只对「无 `result/result.json`、
-  无 `fail.json`、kind ∈ {ppo,iter}、manifest 有 `code_sha256`」的 job 原子替换 code/ts 两件
-  并回写两个 sha；快照缺失整段跳过。job_id 不变（code sha 不在幂等键）。
-- **被否决**：① 改 job_id 强制重领（换身份 = 旧结果/账本对不上）；② 在 `/jobs/{id}/code`
-  动态代理到快照（manifest 里的 sha 是发布时冻结的，动态换字节只会让 worker 判损坏）；
-  ③ 连已回传/失败 job 一起改（读数与字节脱节 / 救不活失败单）。
-- **边界**：已在跑的租约不会被打断（它已解压完旧代码）；重启后新领的 job 才会拿到新包。
-  写入顺序 zip→manifest，中途崩溃留「新 zip + 旧 sha」（worker 判损坏重下，下次启动补刷）。
-- **回归**：`tests/hub/test_job_code_refresh.py`（只刷 pending、done/fail/bc 不动、幂等、
-  快照缺失不改）· `tests/test_remote_dag.py`（新模块 L0）。
-- **回归**：`tests/remote/test_wire_retry_plan.py`（206 续传 / 200 作废重起 / 无 partial 不续）、
-  `tests/remote/test_body_transfer_guard.py`（截断重试带 `range_start=已收` 且 206 拼回整份）。
-
-## §2026-12-02-prefetch-payload-cache（预取腿也读/写 payload 内容寻址缓存）
-
-- **触发**：用户报「payload 缓存似乎没起效？job 更新的代码重启内核后还是会再下载一次 payload」
-  （云机日志：claim 行写着 `downloading payload`，19s 后 `[payload] job prefetch: wire
-  payload=18.11MB/3.0s`）。claim 行是无条件文案、那行 wire 账属于预取腿，但顺着查出了**覆盖面**
-  上的真缺陷：常态下 payload 字节由预取腿取，而 claim 命中 `staged_dir` 时 `_ensure_payload` 直接
-  返回、不碰 `payload_cache` ⇒ 预取拿到的语料**永远进不了缓存**（重启/重派/重领同一份时没有东西
-  可命中），反过来缓存里已有的语料也拦不住预取再下一次。
-- **决定**：`job_round._prefetch_fill` 下载前先 `read_cached_payload`（命中 ⇒ 零网络 +
-  `_wire_hit("prefetch", "payload", "cache")`），下载成功后 `cache_payload` 回填。
-  `PrefetchStore.store(..., fetched=False)` 只把「字节来自本机缓存」的这份**排除在网费账外**
-  （`prefetched` / `downloaded_bytes` / `taken_bytes`）——自停判据回答的是「预取花了多少带宽」，
-  读盘不花；若不排除，零字节预取会被当成「白传」把健康会话判停。
-- **被否决**：① 只回填不读——重启后同一个 job 仍白付一整份；② 只在 claim 侧补写——staged 快路径
-  上根本没有字节（解包后 zip 已删），写不进；③ 把缓存读写搬进 `PrefetchStore`——读必须发生在
-  下载**之前**（属于填充器的控制流），而且暂存器的根不是「缓存根」的语义。
-- **边界**：`fetched=False` 只跳过网费账，暂存/解包/命中交付逐字不变；缓存仍在 `work_dir/payload_cache`
-  （`prune_job_dirs` 豁免、LRU 保留 2 份 / 4GB）。
-- **回归**：`tests/remote/test_soft_hold_prefetch.py::test_filler_reads_and_fills_the_payload_cache`
-  （下完必进缓存；同 sha 换 jid 的下一份零 `download_payload` 且不计入 `prefetched`）。
-
-## §2026-12-02-option-low-gate-async（G3 门禁挪到后台，不再阻塞 rollout）
-
-- **触发**：G3 门禁排在 `step_eval_join`（本轮 PPO 完成 → 下一轮 rollout 开始之间），而
-  `run_cluster` 是阻塞调用 ⇒ 每 3 轮把下一轮 rollout 硬推后 300s。现场：11:06:59–11:11:58
-  lr3e5 gate、11:12:02–11:17:16 wall10 gate，it4 到 11:17:17 才开轮；PPO worker 同期空转
-  644s。A 层 eval 的「rollout 绝对优先」（`eval_gate.begin_rollout`）只包住采集段，管不到
-  这道门。
-- **决定**：`_option_low_eval_join` 只提交后台任务立即返回；`_ol_gate_harvest` 在每轮
-  `step_eval_join` 开头非阻塞收割，`step_gate` 只认已收割的 `_ol_stop`。权重快照写进
-  `gate/itN-kind/weights.snapshot.json`（后台线程必须读本轮字节，`args.out` 会被下一轮覆写），
-  `entropy` 在提交时抓进 job（收割时账已翻页）。线程走 `common.runtime.Runtime.thread`，
-  只捕 `(OSError, ValueError, RuntimeError)`。
-- **被否决**：① 保持同步、只调大 `eval_every`（治标，少堵几次而已）；② 门禁挪进 rollout 采集段
-  抢节点（rollout 是 CPU 密集，抢槽等于换一种堵）；③ 异步后仍在本机 fallback——本机也在跑
-  rollout，两份负载会叠在同一 CPU 上。
-- **无槽语义**：`ClusterGateSpec.defer_when_no_slots=True` 时全节点占满 ⇒ 抛
-  `GateDeferredError`，本轮不评估、等下一评估点（默认 False 保持旧 `return None` 语义）。
-  _（2026-12-02 字段更名为 `defer_when_cluster_unavailable` 并扩到「零 capable / 权重没铺上」，
-  见 §2026-12-02-option-low-gate-no-local-steal）_
-- **边界**：pass/collapse 判定最多延后一轮；门禁 job 是 daemon 线程，trainer 退出不等它。
-- **回归**：`tests/trainer/test_option_low_eval_async.py`（提交不阻塞 / 无槽不 fallback /
-  收割落账恰好一行 / 上一轮在跑不重复提交）+ `test_option_low_gate.py` 两条 defer 判据。
-
-## §2026-12-02-option-low-gate-fill（G3 集群腿缺行只补缺，503 退避不计 attempts）
-
-- **触发**：lr3e5 / wall10 的 eval 落后 1–2 轮。集群缺行（122/140、118/140、132/140）⇒
-  `run_cluster` 返回 None ⇒ 本机**重跑 140 行**（587.5s / 621.1s），一个评估点 17 分钟；
-  wall10 it6 集群 12:07:48 跑完、12:27:56 才落账，白滞 20 分钟；账本 `nodes` 恒 `{}`，
-  看起来像「没派集群」（实际 7/7 节点都派了）。
-- **决定**：① `ClusterGateSpec.fill_missing`：缺行只补缺失 `(stage, seed)`
-  （`run_local_rows` → `eval-option-low-gate.ts --only`），集群行不重跑，来源记 `local`；
-  ② `DistError.transient`（503 busy / 5xx）**不消耗** 3 次上限，按节点指数退避
-  （0.5→8s），只受 `budget_sec` 兜底；③ `step_eval_join` 每轮无条件
-  `_ol_gate_harvest()`（修正上条的「每轮开头收割」——旧实现实际只在 `ctx.eval_on_round` 时进）；
-  ④ `GateOutcome.nodes` 记逐局来源，`summary_row` 不再硬编码 `{}`。
-- **被否决**：① 缺行就整批重跑（简单，但把 8–22 行的缺口放大成 140 行，5–10 分钟/次）；
-  ② 调大 attempts 到 10 次但仍是秒级（rollout 占节点 10 分钟量级，打几次都是同样的 503，
-  只是把「早失败」换成「晚失败」）；③ `nodes` 用 `sec==0` 反推来源（本机腿才恒 0，
-  集群腿也可能 0.x 秒失败，反推不可靠）。
-- **边界**：补缺仍走本机单进程（8–22 行 ≈ 35–90s）；集群与补缺行都按 `(stage, seed)`
-  配对，统计口径不变。`--only` 批次不判门（TS 侧 `exit 0`），避免补缺 summary 被误读成判决。
-- **回归**：`test_option_low_gate.py`（补缺只补缺 / 补不齐仍 None / 503 六次仍成功 /
-  summary 带 nodes）+ `test_option_low_eval_async.py::test_harvest_runs_on_non_eval_round`
-  + `tests/sim/eval-option-low-gate.test.ts::--only 补缺参数`。
-
-## §2026-12-02-option-low-gate-book-on-land（G3 门禁读数在后台线程当拍落账，数据面不进轮次）
-
-- **触发**：it15 两腿的 140 局读数（13:33:59 / 13:36:5x 在集群跑完）**从未落账**。G3 提交与
-  收割都挂在 `step_eval_join`（本轮 PPO 完成 → 下轮 rollout 之间），而 it16 的 PPO 自 13:22 起
-  `job_pending`（hub 在线 worker = 0，kaggle worker 认领后 notebook 死亡）⇒ 轮次再没走到第 ⑨ 步；
-  16:31 重启后纯内存的 `_ol_gate_job` 蒸发，`eval_log.jsonl` 只到 it12。
-- **被否决**：① 把 `_ol_gate_harvest()` 挪到 `step_ppo` 进等待前 —— 否，那只是把「等 worker」换成
-  「等另一步被调度」，**eval 与其它 it 的 ppo 仍互相阻塞**（按此改过一版，被否两次）；② 保持同步、
-  只在 `step_eval_join` 收割 —— 否，轮次一旦停在第 ⑧ 步，读数就没有任何写盘时机；③ 本机 fallback
-  兜底 —— 否，本机也在跑 rollout，两份负载叠同一 CPU（同 §option-low-gate-async 第 ③ 条）。
-- **决定**：数据面拆出去 —— `_ol_gate_book()`（`trainer/loop_round_steps.py:1041`）由后台线程拿到
-  outcome **当拍**调用，`booked` 幂等；`_ol_gate_harvest` 只补「线程写失败」的那次（`:1103`）并做
-  控制面 `option_low_decide`；`step_ppo`（`:761`）留反向注释、**永不**作收割跳板。
-  **调度铁律**：rollout 永远优先于 eval（`KIND_FAMILY`），而 eval 与其它 it 的 ppo **互不阻塞**。
-- **违反后果**：任何「把收割挪进某一步」的修法都会在 PPO 卡死时再次丢读数；数据面（`eval_log`
-  纯追加、与轮次无关）与控制面（decide / 连击 / 停车，只在主线程）必须分开判。
-- **回归**：`test_option_low_eval_async.py`（`test_gate_books_without_any_round_step` 跑完当拍落账、
-  不等任何轮步骤 / `test_book_failure_falls_back_to_harvest` 落账失败主线程兜底 /
-  `test_harvest_writes_summary_and_updates_streak` 重复收割不重写）。
-
-## §2026-12-02-ty-replaces-mypy（类型检查器换 ty 1.0，存量走迁移基线）
-
-- **触发**：用户要求引入 [astral-sh/ty](https://github.com/astral-sh/ty) 替代 mypy。ty 1.0 于
-  2026-12-01 发布（Rust，冷启动实测 1.4s / 1194 文件，旧 mypy 热缓存 ~4s），官方支持
-  `--baseline` 与 `ty: ignore` 抑制语法；门禁只需要一个可判定的退出码。
-- **决定**：① dev 依赖 `mypy>=1.11` → `ty>=1.0.0`，删 `[tool.mypy]`（含 overrides），新增
-  `[tool.ty]`：`environment.python-version = 3.12` / `python-platform = linux`、
-  `src.exclude = [.venv, weights, tmp, ipynb, __pycache__]`（mypy 不解析 notebook，ty 会解析 cell，
-  Colab/Kaggle 魔法导入不属本仓契约）、`analysis.allowed-unresolved-imports` 承接旧
-  `ignore_missing_imports` 的 torch/numpy/torch_xla/sympy/paddle 清单；
-  `replace-imports-with-any = [torch_xla.**, sympy.**, paddle.**]` 让可选加速器始终按 Any
-  分析（同一份基线在「装了 paddle 的开发机」与「没装 paddle 的 CI」上诊断一致）。
-  ② 门禁/CI/pre-commit/Makefile/task.py 统一跑 `python -m ty check . --output-format concise`
-  （pre-commit 按 `path:line:col: error[rule]` 做 staged 归因）；`NN_GATE_SKIP=ruff,ty`。
-  ③ ty 第一遍比 mypy 严格得多（无注解函数体、`**dict` 展开、多继承覆写、只认 `ty:` 前缀的
-  `type: ignore` 规则码）⇒ 迁移时已存在的 **596** 条诊断冻结在
-  `tests/golden/ty_baseline.json`；`tests/test_ty_baseline.py` 钉住「结构可读 + `ty check` 绿
-  + `--update-baseline` 后条目数只减不增」，新代码零新增。
-- **被否决**：① mypy + ty 双跑（用户明确要求替代；双份配置/双份抑制会长期漂移）；② 一次性
-  修完 595 条（换检查器不是重构；混在一次提交里无法区分「ty 误报」与「真缺陷」）；③ 把 595 条
-  全转成 `# ty: ignore`（inline 抑制爆炸，G6 预算与评审面被稀释）；④ 只检查生产面、把 tests
-  排除（旧 mypy 覆盖 tests/e2e，降覆盖不是换工具）。
-- **边界**：`# type: ignore[code]` 的 mypy 规则码对 ty **不生效**（ty 只认裸 `type: ignore` 或
-  `ty:` 前缀），这些行上的诊断仍在基线里；后续小刀清理时优先把它们换成 `ty: ignore[rule]`。
-  ty baseline 按**列位置**匹配，大改文件后需 `--update-baseline` 并在提交信息里说明增减。
-- **回归**：`tests/test_ty_baseline.py`（3 例）· `test_python_version_matrix.py::test_ty_target_is_supported`
-  · `test_ci_workflow_paths.py::test_ty_step_is_a_hard_gate` · `test_githook_scripts.py`
-  （skip 名单 / fail-fast 静态腿改 ty）· 完整 pygate **7532 passed / 5 skipped**（ruff + ty 绿）。
-
-## §2026-12-02-ty-migration-debt（596 → 11，剩余全是负向/平台专项）
-
-- **触发**：用户「处理迁移债」。ty 第一遍冻结的 596 条不是一张永久豁免证，逐批修。
-- **决定**：① 按规则聚类修（子模块 import、基类签名、`contextmanager` Generator、异构
-  `**kwargs` 袋、Optional 张量/池、frozen dataclass 只读字段、mixin 借来的方法）；②
-  生产面的 Optional 用 `cast` / 先判空，**不**用运行时 `assert`（`test_module_asserts` 拦）；
-  ③ 测试替身与「故意非法参数」负向用例的剩余诊断保留在基线，逐行 `ty: ignore[rule]` 只在
-  确有需要时使用；原有 mypy `# type: ignore[...]` 按对应 ty 规则码迁移（68 行）。
-- **结果**：ty 基线 **596 → 11**；生产包 / `tools/` 为 0；`suppression_baseline` 按实际收紧
-  （type: ignore 141 → 51）；`any_baseline` 未抬。完整 pygate **7532 passed / 5 skipped**，
-  根 `bun check` **3002 pass / 37 skip / 0 fail**。
-- **被否决**：① 一次性全转 `ty: ignore`（把迁移债变成永久抑制）；② 为消诊断在生产热路径加
-  运行时 `assert`（既改行为又撞 G 断言预算）；③ 把 `Any` 基线抬高来换类型通过（G14 只许降）。
-- **第二轮（测试替身）**：`SimpleNamespace` 宿主改在**调用点** cast 成对应 `*Host`（替身只声称
-  会用到的那几个成员）；`vars(mod)[name] = …` 替换模块全局，避开 ruff B010 把
-  `setattr(mod, “name”, …)` 自动改回属性赋值；override 参数名与基类对齐。
-- **剩余 11 条不再“修”**：8 条 `unknown-argument` 是故意传错 kwarg 的拒参用例，3 条
-  `invalid-assignment` 是 POSIX 上模拟 Windows 的专项回归；消掉它们等于删掉被守护的行为。
-
-## §2026-12-02-option-low-gate-no-local-steal（有集群但跑不了 ⇒ defer，不许拿 trainer 宿主的核顶 140 局）
-
-- **触发**：`run_cluster` 零 capable 节点直接 `return None` ⇒ trainer 走 `local_fn` 在本机跑
-  140 局，而 `defer_when_no_slots` 只管「有节点但槽被 rollout 占满」（`worker/option_low_gate.py`
-  原 `:863-865` / `:877-882`）。两腿实测每个评估点本机 140 局（缺 18 行那次 587s），与 rollout
-  抢同一个 CPU 池。**在自主云机上「零 capable」是结构性的**：agent 缺 `optionLowGateSupport`
-  位（2026-12-01 才加）/ codeHash / bun 版本任一不符 ⇒ 每次评估都必然回落本机，等于把 G3 的
-  成本永久转嫁给 rollout。
-- **被否决**：① 一律 defer（含 `cfg.nodes` 为空的单机腿）—— 否，单机腿没有集群可等，那会让
-  所有本机 run 的 G3 永不出读数；② 「本机空闲才兜底」—— 否，trainer 侧没有可靠的「本机此刻
-  在不在跑 rollout」判据（rollout 在 worker 子进程/线程里，无租约），按它判就是竞态；③ 干脆
-  删掉哨兵 —— 否，§195 已把它降级为**护栏**（判崩不判赢），删了连护栏都没了。
-- **决定**：判据 = `cfg.nodes` 登记表（`sampler_nodes`）区分「有集群可等」与「单机腿」。
-  `ClusterGateSpec.defer_when_no_slots` 更名 **`defer_when_cluster_unavailable`**，扩到三种
-  「跑不了」：① 全节点零空闲槽；② 登记了节点却零 capable；③ 两层权重一个都没铺上。①②③ 在
-  有集群时抛 `GateDeferredError`（本轮不评估、下一评估点重试），`cfg.nodes` 为空时仍
-  `return None` 让调用方本机兜底。生产恒 True（`trainer/loop_round_steps.py:997`）。
-- **违反后果**：任何「有集群但跑不了 ⇒ 回落本机」的路径都是把 gate 成本转嫁给 rollout
-  （rollout 绝对优先是硬规则）；反过来「无集群也 defer」等于关掉单机腿的 G3。
-- **前提（必须知道）**：云机上 G3 可能长期只由**训练侧窗口**产出（哨兵永不升级）—— 这是
-  2026-12-02 用户拍板「训练侧位移当前置」的直接后果，不是本条的副作用；日志会写明
-  `N 个节点登记在 cfg 但零 capable`。
-- **回归**：`test_option_low_gate.py::test_run_cluster_no_capable_node_does_not_steal_local_cpu`
-  与 `::test_run_cluster_no_capable_node_still_falls_back_on_single_machine`（一对，防矫枉过正）、
-  `::test_run_cluster_unposted_weights_defer_on_cluster`、原 `::test_run_cluster_no_free_slot_*` 两条；
-  `test_option_low_eval_async.py` 的「无槽不 fallback」不变。
-
-## §2026-12-02-option-low-chunk-mb-align（option-low 分块丢尾对齐 mb，TPU 只编一张图）
-
-- **触发**：`worker/ppo/option_low_shard.py::chunks_from_episodes` 旧文档「末块可小」⇒ 变长 B ⇒
-  **每轮一张新 XLA 图**。per-tick 在 2026-09-23 就有硬保证（`np_core.chunk_episodes` 丢尾
-  `n % mb`），2026-12-01 新开的 option-low 这条路没跟上。真机读数（`docs/nn/tpu-perf.md §10`）：
-  B=1024 → 0.179s/步，B=709 → 12.5s/步，83.8s 里 50s 买编译。
-- **被否决**：① 末块「补齐 + 权重掩码」（Plan A）—— 否，改归约树 ⇒ 与满块 ulp 不一致，XLA 里
-  还多一个 mask 分支；② 只把 `target_transitions` 取成 mb 倍数 —— 否，那是配置侧软保证：
-  option-low 的池子是**逐局拼**出来的（每局 ticks 不等），`n % mb == 0` 不可控；③ 末块 pad 到
-  mb（有放回抽样）—— 否，重复样本进梯度；丢尾是重排序列的尾部，均匀随机子集、无偏。
-- **决定**：只取置换后的前 `(n // mb) * mb` 步；`n < mb` 不裁（WARN 一块 ragged，丢空 = 静默
-  不训练）；`n % mb == 0` 时逐字节不变。Paddle 双生共用这一份函数（`option_low_paddle.py:46`
-  直接 import），不需要改两处、也不改 parity 口径。
-- **违反后果**：这是**语义变更**，不是纯性能补丁 —— 参与每步梯度的样本集合变了（少 ≤ `mb-1`
-  步）⇒ 与 2026-12-02 及以前的 GPU 腿**不可逐位比**，跨这条线只能当新实验臂。两条腿只要共用
-  同一份代码，臂间配对与腿间比较仍然成立。
-- **回归**：`test_ppo_option_low.py::test_chunks_are_all_exactly_mb`（n=8/mb=3 ⇒ 2×3、丢 2；
-  池子 < mb 不裁）。
+- **决定**：① 满额 208 是 wWin 2.6 倍，疑压制击杀/耗时；② 人工停止：基毁率连续 2 点 >0.50 或 winRate <0.40。
+—— 全文 → docs/nn/experiments.md §2026-12-02-p4c-option-low-wall10
 
 ## §2026-12-02-userscript-favicon-status（状态提醒走 favicon；标题只钉 notebook 名）
 
@@ -12469,113 +9858,13 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **决定**：图标 🔥 在跑 / ⛔ 已停 / ⏰ 有定时，优先级 停 > 跑 > 定时（只有一个图标位）；`ui/tab-title.ts` 的状态部分删除，名字钉扎独立成 `ui/title-name.ts`（`stripStatusPrefix` 兼容旧版残留前缀）；Kaggle 的 `createTabTitleSync` / `parseKaggleNotebookName` / `preferredNotebookTitle` 原样保留；适配器告警口径更名 `markState`。
 - **违反后果**：再把状态图标写回 `document.title` 等于和站点抢标题（Kaggle 必输）；标题里只允许出现 notebook 名。
 
-## §2026-12-02-option-low-gate-alpha-param（节点 α 参数化 + `optionLowAlphaSupport` fail-closed）
-
-- **触发**：α 扫描（零训练判决面：固定 checkpoint、只变混合系数 α）要跑在 sampler 集群上，而
-  节点 argv 里 `--alpha` 是**硬编码 '0.5'**（`tools/agent/sampler-agent.ts::optionLowGateArgs`），
-  Python 侧 `common/task_client.py::_task_params` 也没有可传的字段 ⇒ 集群只能跑一档。
-- **备选与否决**：① 只跑 α=0.5、把「不同头」当 α 轴的替代 —— 否，哨兵已有同口径读数
-  （ent0.it21 −7.14 / lr3e5.it15 −9.29 / wall10.it15 −1.43，140 局），不产生新信息；
-  ② 在节点上用环境变量塞 α —— 否，agent 是长驻进程、无 per-task env 通道；
-  ③ 改 `low_head` 权重去等价 α —— 否，μ = (1−α)·onehot(a_exec) + α·π_head 里的 (1−α) 原子项
-  不可被 logits 重标定复现；④ 新增 `?optionAlpha=<α>` 查询参数 + 能力位 —— 采用。
-- **决定**：`FetchTaskSpec.option_alpha: float | None = None`（None = 不下发，旧 URL 逐字节不变）；
-  节点 `optionLowGateArgs(alpha?)` 缺省 0.5；任务键尾加 `:oa<α>`（TS `taskKey` 与 Python
-  `common.task_key` 同步，**不加就会让节点 resultCache 把 α=0.25 的行当成 α=1.0 返回**）；
-  能力位 `optionLowAlphaSupport` 只由新 agent 自报 ⇒ α≠0.5 时 `worker/option_low_gate.py::_
-  capable_nodes` **fail-closed 拒派**，绝不混批。
-- **违反后果**：旧 agent 收到 α≠0.5 会静默按 0.5 跑，产出的「α=1.0 读数」与 α=0.5 逐位相同 ——
-  整条扫描结论作废且看不出来。所以缺能力位必须拒派，不能「尽力而为」。
-- **前提**：节点必须重启到新 agent 代码才会上报该能力位（`/v1/restart` 走 `git fetch origin`，
-  云机不可达 ⇒ 按各自既有流程更新）。实测：α=0.5 时 8 节点 capable，α=0.25 时 0 节点、
-  逐节点打印「缺 optionLowAlphaSupport」。
-- **回归**：`tests/agent/option-low-gate-args.test.ts`（α 进 argv，缺省仍 0.5）、
-  `tests/agent/decision-events-taskkey.test.ts`（`:oa` 后缀、缺省键不变）、
-  `tests/common/test_task_cancel.py::test_option_alpha_only_sent_when_explicit`（键逐字节对拍）、
-  `tests/worker/test_option_low_gate.py`（能力位拒派 + `row_task_spec` 只在偏离缺省时下发）。
-- **补丁（2026-12-02 夜，实跑撞墙后加）**：α 链路贯通后第一发真实 gate 任务仍然失败，
-  但**不是**在这条决定覆盖的任何一层 —— 节点侧子进程自己有一道独立的闸：
-  `tools/sim/export-option-low-gate.ts` 里 `if (alpha !== 0.5) fail("only supports --alpha 0.5")`
-  （`e3255b95` 建集群 gate 时留的「今天只定义了 0.5」，无其它理由）。它和 `optionLowAlphaSupport`
-  方向相反：后者是「旧 agent 不认 α ⇒ 拒派」，前者是「新请求带了 α ⇒ 你也不许跑」。
-  ⇒ 改成定义域校验（`0 ≤ α ≤ 1`，与本机 `eval-option-low-gate.ts` 同口径），α 的合法域
-  由 `src/nn/option-low-executor.ts::clamp01` 与 trainer 侧能力位两道守，不在节点 argv 上钉死。
-  **教训**：给一条链路加参数时，必须沿 argv 追到**子进程的消费点**（本机 gate 与节点 exporter
-  是两个不同的脚本，本机那份早就支持 α，所以我只查到本机就以为通了）。
-  **代价**：该文件在 `tools/agent/codehash-files.txt` 里 ⇒ codeHash 变 ⇒ 需再一轮 push + 节点重启
-  （含 self，否则 `reference_code_hash` 指向旧值、全部节点判「代码不符」）。
-  同日 3 个 α=0.5 基线格（0.5 不触发该闸）已在旧代码上跑完，不受这次部署影响。
-
 ## §2026-12-03-option-commit-ticks-dead（option 承诺时长不是旋钮：commit 桶撤销）
-
-- **触发**：plan `nn-hierarchical-options` §4.10 拍板 commit=120/240/360，但
-  `src/nn/hier-option-executor.ts:150` 恒 30 且 eval 入口从不传 `replanEvery`
-  ⇒ 承诺粒度一次没测过。b1 又量到 option 臂 H=120 > H=30，先接通再测。
-- **实测**（700 局配对 × 5 档，`hier-option-def.it408` 固定）：最大 |Δ| = 3.14pp
-  （120 拍，p=0.222），五档 p 全 > 0.22，LCB 全负；曲线不单调 ⇒ 噪声。
-  分歧 b/c 对称（`only_base ≈ only_arm`），与 option-low α 网格同指纹。
-- **决定**：① plan §4.10 的 commit 120/240/360 桶**撤销，不实现**；
-  ② 旋钮留代码（缺省 30 逐字节不变）但不进课程面；
-  ③ 不开「长承诺」课程臂（预注册门未过，开了就是白烧 GPU）。
-- **推理**：混合比例（α）与时间粒度（承诺）两个正交旋钮都测空 ⇒ 剩余杠杆不在
-  「怎么混合/诚实多久」，在**选择层**（55.4% vs intent-oracle 64.3%）与
-  **执行器兑现**（64.3% vs God 80.4%）。后续试验不得再拿这两个旋钮重开。
-- **产物**：`reports/option-commit-ticks-20261203.md`；`docs/nn/experiments.md §197`。
+- **决定**：① 承诺粒度与 α 两个旋钮都测空；② 剩余杠杆在选择层与执行器兑现。
+—— 全文 → reports/option-commit-ticks-20261203.md §2026-12-03-option-commit-ticks-dead
 
 ## §2026-12-03-e1-oracle-regauge（E1 重测推翻 16.8pp：执行器到顶，19.7pp 全在选择层）
-
-- **触发**：plan §2.3 的 A/B/E1 产自 §165，而 §184 的执行器修复把策略 48.71→54.29；
-  且 `intent-oracle` 自删 `m1-eval` 后不可跑 ⇒ 旧差值是两个执行器版本的横截面。
-- **做法**：把 `intent-oracle` 接回统一入口（`export-eval-game --policy intent-oracle`，
-  无 NN 权重），并加**同路径诊断臂** `--oracle-no-filter`（算 oracle 意图但不提交白名单）。
-- **读数**（700 局同面板）：策略 54.29 / E1 **74.00** / noFilter 71.86 / God **79.00**；
-  E1−策略 **+19.71pp**（LCB +15.75）；God−E1 **+5.00pp**（LCB +1.52）；
-  E1−noFilter +2.14pp（p=0.306）。
-- **决定**：
-  ① plan §2.3 里「A 25.5pp / E1 差 God 16.8pp」**作废**，一律不得再引用；
-  ② **执行器兑现 ≤3pp 有效**（5pp 里 ~2.14 是双 God 实例 RNG 底噪）⇒ E2′ 委派链判为到顶，
-     不再投入「执行器兑现」方向；
-  ③ **白名单不是损失**（点估计 +2.14pp）⇒ 不为「候选被裁」扩 option 集（3→5 类不做）；
-  ④ 下一步唯一方向 = **选择层（19.7pp）**，先做 regret 分解再决定训练手段。
-- **方法论**：`_lastBranch` 粒度不足以数「首选被排除」（实测 mismatch=0）；同路径 A/B 臂
-  一次分开「白名单损失」与「探针噪声」⇒ 以后优先造对照臂，不造新指标。
-- **产物**：`reports/e1-oracle-regauge-20261203.md`、`docs/nn/experiments.md §198`。
-
-## §2026-12-03-option-target-kind-bypass（`targetKind='enemy'` 绕过 God 候选链，22.14pp）
-
-- **触发**：选择层一致率诊断（700 局 89,721 窗口）——策略 99.4% 恒选 HUNT、tagger 99.3%
-  同，option 级一致率 89.85% 是多数类幻觉，**balanced acc 33.55% ≈ chance(33.3%)**
-  ⇒ 「选择层 19.7pp」的归因错误，选择层没有 headroom。
-- **真相**：`buildOptionCommandFromContext`（`src/ai/intent/options.ts:234`）在有敌时给
-  HUNT 填 `targetKind='enemy'` ⇒ `NNOption` 走「目标执行」分支（自己 `navigateTowards` +
-  自己开火），绕过 God 的 7 候选链（清场/切角/追击/废射门判断全丢）。
-- **实测**（700 局配对，it408 固定，只加 `--option-delegate` 强制 `targetKind='none'`）：
-  54.29% → **76.43%，+22.14pp（SE 2.41 / LCB +18.18 / p<10⁻⁴）**；
-  与 E1 74.00 / 固定 HUNT 75.14 / God 79.00 **两两不显著**（p 0.23–0.38）。
-- **决定**：
-  ① 判 `NNOption` 的「目标执行」分支为**劣化路径**，不得作为产品默认；
-  ② 修法顺序：先只改 HUNT（不填 `targetKind`），700 局验证 ≥76%；再分别测 IB/HOLD 的
-     `anchor`/`enemy` 是否也该委托；最后决定删除或保留该分支（保留则只作诊断臂）；
-  ③ **P′-4c 低层头的全部阴性结论（α / 承诺时长 / lr / wall / ent）不成立为「低层头无用」**
-     —— 它们是在劣化 22pp 的路径上做的微调，路径修好后必须重跑；
-  ④ §P′-3 的 byte-identical 只覆盖「同一 option 命令的委托等价」，不覆盖「targetKind
-     切换实现」——以后任何「等价」声明都必须写明覆盖的输入域。
-- **产物**：`reports/option-exec-path-20261203.md`、`docs/nn/experiments.md §199`。
-
-## §2026-12-03-hunt-pure-delegate（HUNT 不注入 target：+18.14pp，落地第一刀）
-
-- **决定**：`buildOptionCommandFromContext` 的 HUNT 分支删掉——不再填
-  `targetKind='enemy'/'powerup'`，HUNT 成为**纯委托**（target 由 God 候选链自己解析）。
-- **依据**：§2026-12-03-option-target-kind-bypass 的 A/B（全委托 +22.14pp）。
-  本刀只改 HUNT（占 89% 窗口），700 局实测 **54.29% → 72.43%（+18.14pp，LCB +14.11）**，
-  吃掉 22.14 里的 18.14；与全委托差 −4.00pp（p=0.0584，边缘）。
-- **副作用（明确接受）**：HUNT_break（槽 1）因 targetKind=none 与槽 0 等价 ⇒ 6 槽实际
-  5 个有效槽；break 语义要恢复需重新设计「有目标的 carve」，不在此补。
-- **不做（需单独拍板）**：IB/HOLD 的 `targetKind`（anchor/enemy）是否也纯委托。
-  那等于废掉 `intent_target=defense` 变体（`targetId` 是它唯一的行为差异）。
-- **口径断裂**：这是执行器语义变更 ⇒ 2026-12-03 之前的 hier-option 线读数
-  （48.71/54.29/55.43 系列）与之后**不可相减**，只能当新实验臂。
-- **回归**：`tests/intent-options.test.ts` 的 HUNT 用例改钉纯委托（原用例钉的是旧行为）。
+- **决定**：① 执行器兑现 ≤3pp 到顶，白名单不是损失；② 下一步只做选择层 regret 分解。
+—— 全文 → reports/e1-oracle-regauge-20261203.md §2026-12-03-e1-oracle-regauge
 
 ## §2026-12-03-target-mode-eval-accounting（eval 必须与训练 targetMode 一致；全天读数作废重算）
 
@@ -12598,130 +9887,9 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   没有 = nearest。任何「策略 vs 基线」的绝对数字引用前，先确认这一行。
 - **产物**：`reports/target-mode-accounting-20261203.md`、`docs/nn/experiments.md §205`。
 
-## §2026-12-04-hard-default-0star（hard/chaos 缺省 1★ → 0★；训练口径与难度定义对齐）
-
-- **触发**：用户核查「classic35 / hard / 3 命 / 0 星」口径。核实发现评估只覆盖开局
-  `world.playerLevel`（`export-eval-game.ts:1253`），而复活路径
-  `SimulationEffects.ts:151/183` 读的是 `difficulty.playerStartLevel`（hard=1★）
-  ⇒ 旧 700 局面板实为「0★ 开 + 死后 1★」的混合口径：God 77% / NN 79% 的局死过，
-  胜局里 80.8%（God）/ 85.6%（NN）带过 1★ 双倍弹速（`fastBulletMult: 2.0`）。
-- **决定（用户 2026-12-04 拍板，二选一里选的改表）**：`src/config/difficulty.ts`
-  `hard.playerStartLevel: 1 → 0`。同日追加：**`chaos` 同批改 0**（理由相同——chaos 面板
-  的复活同样读本表，1★ 会重新渗进 chaos 读数）。备选「只修 `World.startLevel` 复活路径、
-  难度表不动」被否。
-- **代价（明确接受）**：人类 hard/chaos 出生不再 1★（§104 的「出生即一星」作废，§110 的
-  「2★ 欺负敌人」结论不再约束这两个档的默认）；God 三难度基线与 golden 签名全废。
-- **新读数（700 局 / seeds 2000000001 起 / 35 关 × 20 / 纯本地 `--no-dist`）**：
-
-  | 臂 | 新 win | 新率 | 旧率 | Δpp | 配对 p |
-  |---|---:|---:|---:|---:|---:|
-  | God | 469 | 67.00% | 79.00% | −12.00 | <1e-4 |
-  | fixed-HUNT（intent-oracle 固定 HUNT） | 443 | 63.29% | 75.14% | −11.86 | <1e-4 |
-  | E1（intent-oracle 白名单） | 438 | 62.57% | 74.00% | −11.43 | <1e-4 |
-  | delegate（it408 + defense + 全委托） | 428 | 61.14% | 76.43% | −15.29 | <1e-4 |
-  | def-policy（it408 + defense） | 412 | 58.86% | 75.43% | −16.57 | <1e-4 |
-  | nearest（it408 + nearest） | 409 | 58.43% | 72.43% | −14.00 | <1e-4 |
-
-- **三条判决**：
-  ① **God 领先扩大**：vs def-policy −3.57 → **−8.14pp**（p=0.0010）；vs delegate
-     −2.57 → **−5.86pp**（p=0.0157）。旧口径的「差 2–3pp、不显著」不再成立。
-  ② **`targetMode=defense` 在 0★ 下失效**：defense 58.86 vs nearest 58.43（+0.43pp，p=0.887），
-     旧口径它值 +3.00pp ⇒ 该变体的收益依赖 1★ 弹速，不能作为独立实验线继续记账。
-  ③ **固定 HUNT 反超训练策略**：fixed-HUNT 63.29 vs def-policy 58.86（+4.43pp，p=0.075）。
-     旧口径 75.14 vs 75.43（+0.29，不显著）⇒ 0★ 下「策略选槽」没有兑现任何增益。
-- **新纪元 60-seed 三难度基线（eval-suite v7，35 关 × 60 seeds / maxTicks 18000 / `--json` 落盘）**：
-  **hard SUITE 0.4890 / win 69%**（旧 A9 纪元 0.5748 / 79%）· **classic 0.7182 / 88%** ·
-  **chaos 0.4520 / 64%**（旧「chaos 1★」0.5997 / 81%）。产物 `tmp/hard0/suite-{hard,classic,chaos}.json`。
-  chaos 掉 17pp（比 hard 的 10pp 更大）：chaos 敌人 AI 最强，1★ 双倍弹速的边际价值最高。
-- **新纪元三件套已完成**：
-  ① 本条目；② 60-seed 三难度基线（上）；③ `tools/det-golden.v1.sha256` 换钉
-  `14cc092bd7af022905fb753e932fa51816bc466c88133fa640a94512eee56703`
-  （`freeze:check` → FROZEN-SIGNATURE OK）。
-- **连带重标（同纪元）**：
-  · `tests/sim/metrics-v11-hotlane.test.ts`：rollout 三例 + eval 三例按 `s0–s2 × seed1-30`
-    重扫（旧例 `near`/`lane` 归零，哨兵失效）⇒ rollout s1/9（163/291）、s0/13（0/0 零例）、
-    s0/4（468/132）；eval s0/6（303/162）、s0/28（160/140）、s1/11（149/156）。
-  · `tests/midlane-sticky.test.ts`：seed 10 → **seed 12**（0★ 下 10 变 gameover；
-    12 满足 sticky=0 clear 6814 / sticky=90 gameover 2685）。
-  · `tests/sim/eval-game-parity.test.ts`：`maxDt ≤ 10` → **`≤ 12`**
-    （= K 10 + minGap 3 − 1；事件决策落在 t=8/9 时均匀边界被 minGap 拒一次，
-    下一条在 t=20 ⇒ Δt 11/12 是实现保证，旧断言靠事件时机碰巧绿）。
-- **口径断裂**：2026-12-04 起 hard 与 chaos 读数与之前**不可相减**；`relax` 仍是 1★
-  （人类易玩档，不进工具扫描），`classic` 本就没动（0★）；签名因「难度配置快照」
-  一并漂移，故 golden 整文件换钉。
-- **产物**：`reports/hard-0star-baseline-20261204.md`、`tmp/hard0/`（六臂 rows + `compare.py`
-  + `golden-scan.ts` + `suite-*.json`）。
-
-## §2026-12-04-slot1-semantics-and-idle（槽 1 恢复训练语义：58.86→66.00%；idle 四法全负）
-
-- **触发**：0★ 重建基线后 NN 58.86%（God 67.00%）。idle 诊断（200 局 / 2066 段）显示
-  槽 1 吃 **65%** 的窗口、零位移率 28.2%、连续零位移 ≥30 拍 **345 段 / 70 局**。
-- **根因**：it408（11-30）训练时槽 1 = `HUNT_break`，与 `HUNT_direct` **逐字节等价**；
-  P-E（`3804fb13`）原地改成真 `BREAK`（`INTERCEPT_BASE + break + 显式敌目标`，走 `NNOption`
-  目标执行、**绕过 God 候选链**），权重未重训 ⇒ **65% 的窗口在跑一个没学过的执行器**。
-- **决定**：`HierOptionExecutor` 缺省 **槽 1 = 槽 0（HUNT 纯委托）**；真 BREAK 须显式
-  `breakSlot: true`（CLI `--break-slot`）。`option-slot-audit.ts` 两处构造显式开。
-- **读数**（700 局 / seeds 2000000001 起 / hard 0★ / it408 + defense）：
-
-  | 口径 | win | rate |
-  |---|---:|---:|
-  | 真 BREAK（旧默认） | 412 | 58.86% |
-  | 槽 1 = HUNT 委托 | 458 | 65.43% |
-  | ＋ long 不可达降级 | **462** | **66.00%** |
-  | God 同面板 | 469 | 67.00%（差 −1.00pp，p=0.5376 不显著） |
-
-- **同批负结果（全部默认关，代码与注释留档）**：
-  · `defenseEta`（ETA 提前切 IB）：守锚点 **6.71%**；伪造受压打威胁敌 50.14/51.71/49.71
-    （−7~−9pp，阈值不敏感）。
-  · `huntDefend`（活动半径 4/6/8）：49.86/50.43/52.14（**半径越小越差**，单调）。
-  · `TURN_HYSTERESIS` 2/3：**11.14 / 8.86%**（「未达 N 拍输出旧方向」= 强制走错方向）。
-  · `huntCommitTicks` 30/60：63.14 / 66.71（p=0.795 不可读）。
-- **边界**：God 默认链未动（`params.tables` 里 `huntDegradeMode/huntMoveTag` 都是 0，
-  只在 `HierOptionExecutor` 构造时把 `huntDegradeMode` 设为 1）⇒ `freeze:check` 仍
-  `14cc092b…6703`；`bun run check` 3058 pass / 0 fail。
-- **未做**：`carveDigBlockTicks`（被困 90 拍才脱困）提前需新纪元三件套；观测层 ETA 场
-  （`src/nn/eta-field.ts` 已实现但未接 obs）留待下一阶段。
-- **产物**：`reports/idle-slot1-20261204.md`、`reports/defense-eta-20261204.md`
-  （`reports/` 被 `.gitignore:33` 忽略，不入库）、`tmp/hard0/` 全部探针与 rows。
-
 ## §2026-12-04-godai-freeze-plan-negative（2026-12-04，冰冻窗口目标选择 R2–R5）
-
-- **背景**：冰冻期旧逻辑 `freezeChaseTarget` 打「离玩家最近」；`freezeBaseAlways`
-  （打离基地最近的，曼哈顿）实测 18 赢变输 / 18 输变赢净 0。用户给出口径：
-  威胁优先 → 轴向对齐且按**玩家通行代价**选位 → 兼顾「杀完站哪」→ 冷却期向下一目标漂移
-  → 目标残血 ≤ 单发时**开火即走**。
-- **两条被纠错的推法（不得复用）**：① **hard/chaos 是 `fireModel === 'cooldown'`**
-  （`SimulationCombat.ts:360-405`，纯时间门）⇒ **射速与子弹是否在飞无关**，不能用
-  classic 的 `bulletCap`（飞行≈冷却 ⇒ 腰斩）去推 hard 的射程上限（据此加的
-  `freezePlanRangeMax` 管线已整条撤销）；② **子弹沿 `tank.dir` 出膛、玩家 `dir` 只跟随
-  移动请求，转身被 200ms 冷却拒绝时那一枪直接不打**（`SimulationCombat.ts:310,322`）
-  ⇒ **停在射击位 = 朝向锁死 + 掉枪**，这是「冰冻期击杀负提升」的唯一真因。
-- **备选与否决**：`FreezePlan`（对齐位停车 + 贪心链）—— 模式 1 无条件接管**否**：
-  1400 局配对 v1 −2.50 → v4 −1.43 → v9 −1.36 → **v11 −0.64pp（p=0.356）**；
-  模式 2 只在有基地威胁时接管，5600 局 **+0.20pp / p=0.39**（63 赢变输 / 74 输变赢，
-  基毁 −0.16pp）⇒ 「不再更差、无证据更好」，够不上开卡。被否的支线：killFrames 折
-  飞行时间（−1.50 vs −1.43）、排序改「打死首目标时刻」（−1.93，反证两跳偏置有用）、
-  交接加瞄准门（−1.71，把「开火即走」拖成「站到对齐才走」）。
-- **窗口内击杀已追平**（用户判据被证实）：40 局探针 A 105.6 vs B 105.3 每千冻结采样、
-  命中 278 vs 269；修前 B 少 11% 开火次数，全部由前提 ② 解释。剩余 −0.64pp 不是窗口
-  问题，而是窗口结束后：B 终局 `br=navigate` + `tg=-1`（`StrategyPlanner.ts:2147`
-  无目标撤退）+ `ne=4`，30 拍内基毁 64 血。
-- **决定**：`freezePlanMode / freezeBaseAlways` 一律**默认关**，代码与注释留档
-  （`FreezePlan.ts` 模块头已写全三条前提 + 读数阶梯）；`freezeThreatEta` 缺省 60→**20**
-  （60 在本作地图上覆盖全图 ⇒ 旧「灵敏度为零」是门没在门上，不是门没用）。
-  冰冻期目标选择**不再重做**，除非先解决「窗口结束后的防守姿态」。
-- **2026-12-04 追加裁定（用户拍板，同日）**：`freezePlanMode` 缺省 **0 → 2**
-  （只在 `hasBaseThreat()` 成立时接管）。新纪元三件套已执行：本条 + 60-seed 三难度
-  基线（hard 0.4858/69%、classic 0.7183/88%、chaos 0.4479/64%，全部落在 ±se 内且
-  符号不一）+ golden 重钉 `14cc092b…6703 → 44493ac6…0191`。
-  **诚实口径**：官方 eval-suite 60-seed 是 hard −0.32pp / chaos −0.41pp / classic +0.01pp，
-  与 5600 局赢率面板的 +0.20pp 方向相反，两者都在噪声内 ⇒ 这是**「不比旧逻辑差 +
-  威胁优先语义正确」的语义翻转，不是收益翻转**；出现 ≥se 的负读数立即改回 0。
-  连带：`runEvalOne` 的 `freezePlan` 尾参缺省改 **−1 = 不写覆盖**（`0` = 显式关）。
-  不改这一条的话，A/B 的 A 臂会靠「恰好是缺省」表达旧逻辑，缺省一翻就静默变成新逻辑。
-- **违反后果**：重开这条线会重付 5 刀评估预算，且大概率仍落在 −0.6pp 附近。
-- **产物**：`reports/freeze-plan-ab-20261204.md`（`reports/` 被 `.gitignore` 忽略）、
-  `tmp/hard0/{ab-pool,fz-worker,pool-stat,ab-fzplan,loss-probe-run}.ts`。
+- **决定**：冰冻期目标选择 R2–R5 阴性；默认关后用户翻案 `freezePlanMode=2`（仅 hasBaseThreat 接管）
+—— 全文 → docs/god-ai-tuning.progress.md §2026-12-04-godai-freeze-plan-negative
 
 ## §2026-12-04-goalnn-sampler-subproject（采样节点提为仓内子项目 `sampler/`）
 
@@ -12733,34 +9901,8 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **验收**：`bun run check` · `bun run build` · `cd sampler && bun run typecheck && bun run test` · dashboard 三件套 · 双语 `code_hash_report` 逐字节一致。
 
 ## §2026-12-06-p0-goal-labels（P0 数据/口径：human x80 终端 74/6；4-slot 标签落地）
-
-- **背景**：执行 `plan/spatial-goal-set-policy.plan.md` 的 P0 任务卡；human 语料从 x71 扩到 x80。
-- **决定**：
-  1. 语料改用 `nn-demo/human-classic35-hard-x80.ndjson`；**终端口径 74 胜 6 负 = 92.5%**
-     （Wilson 95% CI 84.59–96.52%）；metadata `killCount>=enemiesTotal` 交叉校验是 75/5，
-     差 1 局 stage 33（20/20 但基地被拆）。**胜负以重放终局为主**，`perGame.outcome` 作废。
-  2. 开局从 `initialSnapshot` 断言 3 命/level0/enemiesTotal=20；80/80 通过。
-  3. `tools/nn/export-goal-labels.ts` 落地 4-slot 标签：49,083 decisions；**truncation 0**
-     （当前归因标签集 ≤4，4 槽够用）；raw 边际 DEFEND 11.49 / ATTACK 31.78 / PICKUP 10.27 /
-     CARVE 9.01 / NAVIGATE 4.57%；stage-equal 10.59/32.33/10.67/8.48/4.96%。
-  4. **A1 matchKey 重锚**：ATTACK token 16,404；ok 16,136、drift 0、lost 0、noTime 125；
-     unknown 268（1.6%）。x80 上实体目标稳定，P2 仍要补“两敌交换最近性”确定性单测。
-  5. **A3 canonical 序**：P0 序代理 violation 3,477/6,172 = **56.3%** ⇒ canonical 只作确定性
-     槽序，**不是人类优先级真值**；P3 priority 只做弱初始化/弱正则，不作强约束。
-  6. **unknown pickup 3,151/7,092 = 44.4%**（决策拍尚未 spawn 的道具）⇒ P1 必须 mask，
-     不得把 unknown 当负样本；PICKUP raw/stage-equal 边际降为 7.62%/7.93%。
-  7. **当前 0★ 败局归因**：DECISIONS 的 66.00%（462/700）只在 `degrade.jsonl`/`th-0.jsonl`
-     等简化行（win/kills/ticks，无 baseAlive/lives）里存在；当前 HEAD 同面板/同权重/同 defense
-     全量重跑 = **458/700 = 65.43%**（完整终局字段）：基地被拆 184/242=76.0%、命耗 58、
-     超时 0；败局 stage top 2033(20)/2027(13)/2015(13)。4 局差不可复现，可能来自原 degrade
-     参数/代码快照；用 65.43% full-detail 作 current baseline，不伪造 66% 的败因拆分。
-     旧 75.43% 时代的 86–89% 基地被拆**不直接沿用**。
-- **产物**：`tmp/goal-labels/`（manifest/report/goals.jsonl/grouped npy/loss-attribution）、
-  `tmp/spatial-goal-prereg.v1.json`、`src/nn/goal-set.ts`、`tools/nn/export-goal-labels.ts`、
-  `tools/nn/aggregate-loss-attribution.ts`、`tests/nn/goal-set.test.ts`。
-- **门**：G0 绿；P1 可在用户审查后开工。
-- **违反后果**：终端/metadata 混用会把 1 局败局写成胜局；unknown pickup 当负样本会污染 P1；
-  把 A3 canonical 当人类优先级真值会把 56.3% 的序冲突硬编码进 P3。
+- **决定**：human x80 终端 74/6 口径；4-slot 标签落地；unknown pickup 必须 mask；canonical 序非人类优先级真值
+—— 全文 → docs/decisions/details/goalnn.md §2026-12-06-p0-goal-labels
 
 ## §2026-12-06-p1-goal-head-fail（P1 quick probe：AP 过、槽位坍缩、exact2≈0，P2 暂停）
 
@@ -12778,30 +9920,8 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **违反后果**：把 P1 AP 过当成 goal-set 可用，会把坍缩策略送进 P2/P3；exact2/ top1 门不可省。
 
 ## §2026-12-06-p1b-heatmap-goal-head-fail（P1b：AP 全过、槽位/集合仍崩；P2 继续暂停）
-
-- **口径**：`tmp/goal-labels/` 全量 49,083 decisions；5 折按局 grouped / 按关分层；2 epochs、
-  batch 256、约 200K 参数；U-Net 与 GAP 同 seed；target 改 26×26 高斯 heatmap（sigma 0.8、
-  pos_weight 5）+ slot-specific type 头；unknown/invalid 只 mask。预注册门见
-  `plan/spatial-goal-set-policy.plan.md` §5.2。
-- **结果（5 折均值）**：U-Net AP DEFEND/ATTACK/PICKUP/CARVE = 76.6/53.4/61.6/27.4（4/4 过门）；
-  top1 54.0%（门 <37.3%）；target hit@1 16.5%（门 ≥50%）；距离中位 3.8（门 ≤1）；
-  set P/R 14.5/9.5%（门 ≥50%）；exact2 0.16%（常量 4.31%）。GAP：AP 77.0/53.0/60.7/27.4；
-  top1 52.6%；hit@1 24.0%；距离 4.4；set P/R 19.8/13.3%；exact2 0.24%。
-  **两臂均不过门；U-Net 仍无定胜证据。**
-- **事后饱和诊断（非预注册门；前 2 折、6 epochs、U-Net）**：AP 升至 81.0/57.1/70.8/29.7；
-  hit@1 37.9%、距离中位 1.5、set P/R 25.6/18.1%、exact2 0.64%；**top1 仍 54.0% 不变**。
-  ⇒ target 定位欠训练（更多 epoch 可能接近 hit/距离门），但**槽位/类型赋值与集合输出是结构瓶颈**，
-  加 epoch 不会自动过门；exact2 仍低于常量基线。
-- **标签缺陷**：PICKUP 的 `cellOf(..., TANK=32)` 取 2×2 footprint 右下格，obs ch12 只标左上格；
-  3,941 个 PICKUP 中 84.5% 固定 (+1,+1) 偏移；ATTACK/CARVE 对齐 100%。
-  下一语料必须统一角点约定（改 extractor，不动 obs schema），并作为新实验重跑（§15.5）。
-- **决定**：**P1b 未过；P2 继续暂停，不烧 RL。** 不据此否决 goal-set 假设；下一步 P1c 需新 prereg：
-  ① 修 PICKUP 角点并重导标签；② per-slot 类型先验/校准 + Hungarian/set-prediction 仅消融；
-  ③ 目标指标拆分静态/实体目标与未来位置目标，新门重跑前预注册。
-- **产物**：`tmp/p1b/`、`tmp/p1b-gap/`、`tmp/p1b-sat/`；`nn-training/probes/p1b_goal_head.py`、
-  `nn-training/probes/p1b_gate.py`；`docs/nn/experiments.md §217`。
-- **违反后果**：把 6-epoch 诊断的 hit@1 上升当成 P1b 过门，会跳过槽位/集合瓶颈直接烧 RL；
-  继续用 PICKUP 的 (+1,+1) 标签评估 exact-cell，会把系统偏移误判成模型定位失败。
+- **决定**：P1b heatmap 头 AP 全过但槽位/集合仍崩、exact2 低于常量 ⇒ P2 继续暂停
+—— 全文 → docs/nn/experiments.md §2026-12-06-p1b-heatmap-goal-head-fail
 
 ## §2026-12-06-v2-action-labels（v2 动作归因标签定版：8 类、每类一个目标、逐 tick）
 
@@ -12839,182 +9959,8 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   必须保留 Flat BC 对照。
 
 ## §2026-12-06-p1c-v2-probe-fail（P1c：AP/动作过、target/set 崩；不进 P2）
-
-- **口径**：`tmp/goal-corpus-v2/`（x89，169,958 samples，`labelVersion=v2.4`）；
-  U-Net，3/5 折按样本量平衡、2 epochs、batch 256；Goal-aux vs Flat Human Action BC。
-- **结果**：action exact **0.8184 vs 0.8055（+1.29pp，3 折同向）**；AP 7/7 过
-  （PICKUP 0.620 / DEFEND 0.457 / NAV 0.861 / FREEZE 0.990 / CARVE 0.274 /
-  SHOOT 0.770 / HUNT 0.796；IDLE 0.519 只报）；target hit 0.122、dist 中位 4.0；
-  set P/R 0.070/0.107（门 0.40）⇒ **target/set fail**。
-- **判决**：**P1c 未过**；v2 标签有信号且 goal-aux 对动作有正增量，但空间 target/集合
-  在 2 epochs 下不可用。**不进 P2/P3，不烧 RL。**
-- **下一步候选**：① 2 折 × 6–8 epochs 饱和检查（P1b 曾 2ep 16.5%→6ep 37.9%）；
-  ② target 指标拆“静态/当前可观测”与“未来/回顾”，DEFEND 中点不按 hit 判；
-  ③ 若欠训练，再改 heat head 条件/容量。
-- **产物**：`tmp/p1c/report.json`、`nn-training/probes/p1c_v2_goal_action.py`、
-  `docs/nn/experiments.md §219`。
-- **违反后果**：把 +1.29pp 动作增量当成 goal-set 可交付，会跳过 target/set 失败直接进 P2；
-  用 2 epochs 的 target hit 否定标签假设，会重复 P1b 的“欠训练 vs 不可学”混淆。
-
-## §2026-12-06-v2-target-defend-candidates（SHOOT/HUNT 目标改子弹视角；DEFEND 多候选）
-
-- **背景**：P1c quick probe 的 target/set 崩，诊断出两处标签问题：① SHOOT 目标是玩家
-  自己的停留格，不是“打谁”；HUNT 44.7% 目标落在空射终点，部分前窗目标是当前帧不可见
-  的未来落点。② DEFEND 只给一个中点，命中判定过严。
-- **SHOOT/HUNT 新目标**（用户 2026-12-06 指令）：子弹**命中敌人** → 敌人格；
-  **未命中** → 弹道行进中与任意敌人曼哈顿距离最近那一刻的格；无敌人 → 弹道终点。
-  SHOOT/HUNT/CARVE 归因分类共用同一函数（CARVE 仍是墙格）。
-- **DEFEND 多候选**：取**所有符合条件**的威胁敌人（不只最近）。直射威胁 = 敌人与
-  基地/环墙之间的**所有可站立空位**（不含两端）；非直射且距基地 ≤6 = 敌人到最近基地格
-  的分数中点候选。去重后 cap 64；主 `label_cell` 仍取首个威胁的拦截中点（兼容旧视图）。
-- **语料契约**：`labelVersion` 升到 **v2.5**；新增 `defend_count/gameXX.npy [n] u1` +
-  `defend_cell/gameXX.npy [n,64] u2`（pad 0xffff）；采样签名加入候选集合变化。
-  x89 重导出 **191,491 samples**（原 169,958），137,673 个 DEFEND tick 全部有候选
-  （均值 7.7、最大 50）。
-- **P1c 评估口径**：DEFEND 训练目标 = 每个候选一个高斯峰取 max；评估时预测格命中任一
-  候选即 hit，距离取到最近候选；set P/R 的 DEFEND 匹配同样按候选集合。
-- **P1c 指标勘误**：旧 probe 的 `TYPE_NAMES` 把 NAVIGATE/DEFEND 写反（label type id
-  2=NAVIGATE、3=DEFEND）。§2026-12-06-p1c-v2-probe-fail 里的 AP DEFEND 0.457 /
-  NAVIGATE 0.861 实为 **NAVIGATE 0.457 / DEFEND 0.861**，target 两列同理对调；
-  门判定不变（两类 AP 都过、target 都 fail）。本轮 probe 已按正确顺序修正。
-- **P1c v2.5 重跑（2026-12-06，3/5 折 / 2 epochs）**：Goal-aux action exact **0.8068**
-  vs Flat **0.8118**（**−0.49pp**，动作门 fail）；AP 7/7 过（DEFEND 0.901 / NAV 0.499 /
-  PICKUP 0.593 / FREEZE 0.989 / CARVE 0.282 / SHOOT 0.802 / HUNT 0.804）；
-  **DEFEND target 过门**：hit 0.419、距离 1.20（旧单中点实际 0.046 / 4.74）；
-  PICKUP 0.323 / SHOOT 0.040 / IDLE 0.244 / HUNT 0.042 仍 fail；set P/R 0.093/0.136 fail。
-  ⇒ **P1c 仍未过**；多候选修复了 DEFEND，但“打谁”的 SHOOT/HUNT 目标头没学出来
-  （后续规则对账证明单帧可算，见下条）、goal-aux 的动作增量消失。下一步：先改目标头，
-  再做 2 折 × 6–8 epochs 饱和检查，不放宽门、不烧 RL。
-- **SHOOT/HUNT 规则对账（2026-12-06）**：用“敌人当前速度/朝向 + 子弹速度”的匀速
-  直线规则复现标签。5,118 发非拆墙子弹中 2,816 发实际命中（55.0%）；命中子弹上
-  规则格精确 **68.4%**、≤1 格 82.4%、同敌人 87.3%（静止瞄准基线 52.0%/71.4%/78.3%）。
-  **未命中回退**同规则逐拍找“子弹路径离敌人最近的格”：2,515 行可比样本格精确
-  **83.3%**、≤1 格 92.2%（静止基线 70.3%/84.4%）。之前 36.5% 只是“是否预测碰撞”，
-  不是回退目标。全非拆墙子弹精确上限 ≈ 55.0%×68.4% + 45.0%×83.3% = **75.1%**。
-  ⇒ 命中与回退目标都可由单帧物理算出，**P1c 的 4% 是目标头/特征瓶颈，不是标签不可算**。
-  下一步优先改目标头（敌人实体选择 + 拦截点/回退路径格 + 显式速度），不是堆 epoch。
-- **目标头改造（2026-12-06，`labelVersion=v2.6`）**：SHOOT/HUNT 标签 meta 加
-  `targetEnemyId`；语料新增 entity tokens、`shoot_hit`、`shoot_slot`、
-  `shoot_intercept`（各 enemy 槽的规则拦截格）。P1c 加 4-way enemy-slot 头
-  （4 个 enemy token + trunk ctx → slot CE），预测槽位后用 `shoot_intercept[slot]`
-  解码目标格；评估新增 slot 准确率/解码命中，并把 SHOOT/HUNT 的 heat 指标按
-  `shoot_hit` 拆“真命中 vs 未命中回退”。结果见 `docs/nn/experiments.md §222`。
-- **slot 头结果（3/5 折 2 epochs，goal-only）**：slot 选敌 **81.6%**；真命中且可解码
-  样本上 slot 解码命中 **39.4%**、≤1 格 63.1%（heat 头同口径 ~5%）；组合目标全量
-  9.9%（真命中 16.0%、回退 3.2%）。**P1c 仍未过**：约 45% 的 slot-valid 样本在预测槽
-  上无拦截点、且 `shoot_intercept` 只存碰撞格，未命中回退没有解码路径
-  （§221 已证明回退可算 83.3%），所以回退 3.2% 是解码口径缺失，不是标签不可算。
-  下一步：**统一每槽解码**（碰撞格或最近路径格）+ 给未命中标签也填
-  `targetEnemyId`，让 slot 头在真命中/回退两类样本上一起训练；再做容量/attention。
-- **统一解码结果（v2.7，3/5 折 2 epochs，goal-only）**：未命中标签也填
-  `targetEnemyId`；`shoot_intercept` 改为每槽“碰撞格或最近路径格”；slot 头在
-  hit/回退两类样本上训练。slot 选敌 **79.9%**（hit 82.4 / 回退 77.4）；
-  解码精确 **19.6%**（hit 19.5 / 回退 13.7）；组合全量 **16.7%**（v2.6 9.9%）、
-  回退 **13.7%**（v2.6 3.2%）。真槽 tick 级解码上限 23.8%，而出生帧规则是
-  hit 68.4% / 回退 83.3% ⇒ **选敌已接近 tick 级上限，瓶颈是标签把子弹目标摊到
-  最长 74 拍 hold/pre 窗口的归因漂移**。下一步把 SHOOT/HUNT 目标头改成
-  **开火帧监督/评估**（或只给出生拍/在飞窗口赋目标）；这是标签时序变更，需确认。
-  详见 `docs/nn/experiments.md §223`。
-- **开火帧监督（v2.8，3/5 折 2 epochs，goal-only）**：SHOOT/HUNT 的 heat/slot 只在
-  目标子弹开火拍监督，type presence 仍逐 tick；语料新增 `shoot_spawn` 并强制采样
-  开火帧（196,379 samples；开火帧 4,152）。结果：spawn slot 选敌 **79.0%**；
-  spawn 解码精确 **42.7%**（hit **54.5%** / 回退 30.8%）；**spawn 组合 41.5%**
-  （hit 53.0% / 回退 30.0%），首次越过 40% target 线；heat 头同口径仅 5.2/7.3%。
-  Flat 动作对照 **0.8212** vs Goal **0.8167**（**−0.45pp**，动作门 fail）。
-  ⇒ **开火帧口径验证了“打谁”目标头**；但 P1c 整体仍未过（动作/set/IDLE/heat 其他类）。
-  下一步：预注册 SHOOT/HUNT target 门改开火帧口径、提高回退解码精度；
-  动作价值留给 P2 执行器/RL 验证。详见 `docs/nn/experiments.md §224`。
-- **产物**：`tools/nn/export-goal-labels-v2.ts`、`tools/nn/export-goal-corpus-v2.ts`、
-  `nn-training/probes/p1c_v2_goal_action.py`、`tmp/goal-labels-v2/`、`tmp/goal-corpus-v2/`、
-  `docs/nn/experiments.md §218/§220`。
-- **违反后果**：把 SHOOT 目标当玩家格会训练“位置分类器”而不是“打谁”；只取单个
-  DEFEND 中点会把“拦在敌人与基地之间任意位置”都判错。
-
-## §2026-12-06-goalnn-conv-shape-runtime（conv 内核 in_ch/h/d 运行期化；board 保持编译期）
-
-- **背景**：换网络宽度/深度/输入通道时，`CF_H/CF_D/CF_IN_CH` 全是 C 头常量 ⇒ 改 C、
-  bump ABI、重出 10 个 prebuilt（9 native + wasm）、同步 6 处 TS 常量；漏一项的表现是
-  **静默回落**（native→wasm→TS），不是崩溃。
-- **决策**（用户 2026-12-06 指令「board 继续做编译期常量」）：`in_ch/h/d` 进入运行期
-  `cf_shape`；`board=26 / SP=676` 保持编译期。入口改为
-  `cf_student_features(shape, wblob, in16, pooled, bufA, ws)`，`CF_ABI 2→3`；工作区
-  （pad3 + pad5 + bufB）由调用方传入，删除 static scratch 与「一进程一内核实例」契约。
-- **为什么 board 不跟着改**：配对 A/B（同轮比值，机器中途降频故只信比值）——board 运行期化
-  native 1.06–1.11×、wasm **2.56×**（pw 完全标量化，0 条 `f32x4`）；board 常量时 native
-  0.91–0.98×、wasm 1.01–1.03×，即免费。board 是 26×26 观测网格，不是网络超参。
-- **不采纳**：显式 `vector_size(32/64)` pw tile（wasm 可回 1.21×，但 native 退化 20%+）；
-  board 运行期化；保留 static scratch（多实例/多形状会互相踩工作区）。
-- **形状来源**：JS 从权重反推（`h=stemB.length`、`d=dwW.length`、`in_ch=in16.length/SP`）
-  并交叉校验 stem/dw/pw/bufA/pooled 长度；不自洽 ⇒ `null` ⇒ 回落 wasm/TS。
-  `conv-shape.ts` 只保留 `BOARD/SP`、生产默认形状与
-  `deriveConvShape/blobFloats/workspaceFloats/shapeCfg`，生产路径不再依赖默认形状常量。
-- **验证**：生产形状 + 非生产形状 `in_ch=5, h=15, d=2`（h%4≠0，覆盖 conv3 与 pw 尾路径）
-  native↔wasm 容差 ≤1e-5；参考 CLI 走 6 参协议；poison 库 ABI 3；WSL dlopen 两条
-  linux-x64 产物 abi=3（基线逐位、FMA 最大差 1.43e-6）；prebuilt 9 native + wasm 同源重建，
-  `--check-prebuilt` 绿；`bun run check` 2903 pass / 9 skip / 0 fail；`bun run build`；
-  sampler 201 pass。
-- **后续**：换网络形状只换权重，不再动 C/ABI/prebuilt；换 tap 大小（3×3/5×5/1×1）仍是
-  架构变更。
-## §2026-12-06-goalnn-lint-warnings-are-red（oxlint 警告即红）
-
-- **背景**：`bun run build` 长期打印 15 条 oxlint 警告却 exit 0 —— oxlint 默认**警告不影响退出码**，
-  而 `build` / `lint` / pre-commit 都只看退出码 ⇒ 门禁「运行了但什么都没拦」。仓库口径一直是
-  「oxlint 0 warning」（多处 progress 文档拿它当验收证据），实际从 2026-11-10 起逐条累积：
-  * `sampler/sampler-agent.ts` 的 `cancelledTotal` 只自增不读（取消功能那次的漏项）；
-  * `src/nn/hier-option-executor.ts` 的 `...(opts.godParams ?? {})` 空兜底（展开 undefined 本就无副作用）；
-  * `tools/gap-text-table.ts` ×2 处、`sampler/tests/import-boundary.test.ts` 的冗余正则转义；
-  * `tools/diag/positioning-dose-probe.ts` 用三元表达式当语句（计数值靠副作用）。
-- **决定**：root `build` / `lint`、`sampler` 的 `lint`、pre-commit 的 oxlint 调用一律加
-  `--deny-warnings`；15 条警告按最小改动修掉（`cancelledTotal` 补进 `/v1/status` 计数器出口，
-  不是删变量 —— 取消数是运维要看的量）。
-- **被否决**：① 只修这 15 条、不动门禁 —— 下一条新警告照样静默通过（就是这次事故的形状）；
-  ② 把 `.oxlintrc.json` 全规则改 `error` —— 规则集（84 条 / correctness）不是问题，改严重度是
-  同一件事的另一种写法，还会抹掉「警告 vs 错误」的语义；
-  ③ 给 dashboard/userscript 的 `lint` 也加 flag —— 根 `build` 已整仓扫这 554 个文件，重复加只在
-  两个子项目各自单跑 lint 时才有差别，留给它们按需加。
-- **后果**：staged 文件出现任何 lint 警告即拦提交（归因语义不变：只看 staged）；修复时点从
-  「攒到某天有人跑 build」提前到「提交时」。
-- **验收**：`bun run build` → `Found 0 warnings and 0 errors`；`cd sampler && bun run typecheck && bun run test`
-  （201 pass）；`sh tools/githook/pre-commit --selftest` 通过；反证：临时文件 `const unusedThing = 1`
-  裸跑 oxlint exit 0，加 `--deny-warnings` 后 exit 1。
-
-## §2026-12-06-goalnn-sampler-cli-fail-fast（sampler CLI 坏值启动即失败）
-
-- **背景**：`sampler/sampler-agent.ts` 手写 CLI 用 `parseInt` 后直接 `Math.max(1, …)`，缺值/坏值得到
-  `NaN`：`--workers` 缺值 ⇒ `workers=NaN` ⇒ 准入容量 `free() <= 0` 恒假（**不限流**）；`--cache-mb`
-  坏值 ⇒ 上限 `NaN` ⇒ 缓存**不驱逐**（内存无界）。`--admission-*` 的 `|| 0` 则把坏值静默吞成 0。
-- **决定**：CLI 解析搬到 `sampler/agent/config.ts`，表驱动、纯函数、返回冻结配置；缺值/非整数抛
-  `ConfigError`，bootstrap 打 usage + `exit(2)`。保留旧夹取语义（`--workers/--cache-mb/--max-cache-items/
-  --pool-floor` 低于下界夹到 1，`--admission-*/--pool-idle-ms` 夹到 0）；`--port` 限 1..65535；
-  未知 `--flag` 收进 `unknown[]` 由真起服务时告警；位置参数（`bun test` 路径）静默忽略；`--help` 优先。
-  磁盘两个 flag 只解析，范围与 `warn ≥ floor + 512` 仍由既有磁盘段校验（错误文案不变）。
-- **被否决**：① 只把 `NaN` 用 `|| 默认值` 兜住——把「打错参数」静默变成「按默认跑」，正是本次要消灭的
-  故障形态；② 继续在 3374 行单体里就地校验——不可单测、下次加 flag 仍会漏；③ 未知 flag 直接 fail-closed——
-  会破坏向前兼容（旧脚本带新 flag）且 `bun test` 自身 argv 也含未知 flag。
-- **后果**：坏 CLI 值从「静默 NaN/0」变「启动即 exit 2」；`--admission-wait-ms abc` 以前起成 0、现在拒起；
-  `--port 0/-1` 以前交给 Bun.serve、现在拒起。合法值与旧夹取行为逐字节不变。
-- **验证**：`cd sampler && bun run check`（229 pass）；根 `bun run check`（2852 pass / 39 skip）；
-  `bun run build` 绿；手工 `--workers`（缺值）exit 2 + usage、`--help` exit 0、`--print-code-hash` exit 0。
-  plan：`plan/sampler-engineering-refactor.plan.md` §4 W1 / §12 R1–R16。
-
-## §2026-12-07-goalnn-sampler-task-request-w2a（任务请求契约与 taskKey mapper）
-
-- **背景**：`/v1/task` 的 query 读取、400 校验、taskKey 拼装与 33 个位置参数的 `runGame`/`beginTask`
-  全在 handler 闭包里；新增一个任务开关要改 5 处，漏传一格是静默的。taskKey 的提交端/轮询端
-  各手写一遍 20 个实参，跨端漂移只能靠源码断言兜。
-- **决定**：新增 `sampler/agent/task-request.ts`：`TaskRequest` + `parseTaskQuery` + `validateTaskRequestLate`；
-  `beginTask(key, req)` / `runGame(req, opts)`；`TaskKeyParts` + `taskKeyOf`，提交端/轮询端各一个 mapper；
-  同步/异步共用 `recordSuccess` / `recordFailure`。parser 只做权重 409 之前的 400，后段由 late 校验在
-  409 之后调用，保持旧「409 先于后段 400」顺序；stageJson hash 留到 key mapper，避免 409 前哈希超大 body。
-- **被否决**：① parser 内注入权重查询以一并做 409（把纯契约重新绑回 runtime）；② 把 `mode/kind/policy`
-  收成枚举（会收紧旧 fallback，属行为变更）；③ 顺手把轮询端 `replanTicks` 规范化（跨端行为变更，另开任务）。
-- **后果**：加新任务开关只改 `TaskRequest` + parser + argv 三处，且 required 字段强制；键串逐字节不变。
-  已知不一致：`replanTicks=0120` 提交 `:rp120`、轮询 `:rp0120`；`replanTicks=0` 提交无后缀、轮询 `:rp0`，
-  已由 `sampler/tests/task-key-submit-poll.test.ts` 钉住；后续已由
-  `§2026-12-07-goalnn-sampler-replantick-key-canonical` 修复（轮询端与提交端同规范化）。
-- **验证**：`cd sampler && bun run check` 262 pass；根 `bun run check` 2852 pass / 39 skip；`bun run build` 绿。
-  bench 同输入 `taskKeyOf` 2.44M ops/s vs 旧签名 oracle 2.23M（+9%）；W1 记录的 6.24M 在本机对
-  821cd023 原样复测也是 2.15M（宿主差异，不是 W2a 回归）。
+- **决定**：① 2 epochs 不能判标签不可学（防 P1b 欠训练混淆）；② 下一步 2 折 6–8ep 饱和检查。
+—— 全文 → docs/nn/experiments.md §2026-12-06-p1c-v2-probe-fail
 
 ## §2026-12-07-goalnn-sampler-replantick-key-canonical（轮询端 replanTicks 规范化）
 
@@ -13027,65 +9973,6 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **后果**：`0120/0/120.5/abc` 两端同键；非法 heartbeat/NaN 语义未收紧（既有 bug 仍记录）。
 - **验证**：`tests/task-key-submit-poll.test.ts` 的矩阵覆盖上述四类；`cd sampler && bun run check` 267 pass。
 
-## §2026-12-07-goalnn-sampler-status-payload-w2b（CAPABILITIES 单表与 ping/status 载荷）
-
-- **背景**：`/v1/ping` 手写 19 个 `*Support`，`/v1/status` 再手抄一遍共享基础字段；两处漂移只能靠
-  源码断言兜。`inflight` 在 ping 是数量、status 是数组，不能强行合并；status 当前没有能力位。
-- **决定**：新增 `sampler/agent/capabilities.ts`：`CAPABILITIES` 单表，`AgentFacts` + `buildPing` /
-  `buildStatus`；两路由共用基础字段（含磁盘五字段），ping 追加能力位，status 追加池/计数器/产出窗口；
-  `diskReport()` 仍由 runtime 单点出值、每请求各调一次；`inflight` 形状各自保留；status **不**新增
-  `*Support`。`disk-level` 的「源码里恰好两处 `...diskReport()`」改成行为断言（两载荷磁盘五字段相等）。
-- **被否决**：① 合并成单一 payload 构造器（ping 会被迫构造 status 字段，或引入 optional 分支）；
-  ② 给 status 也加能力位（payload 变更）；③ 把 `diskReport()` 搬进纯模块（档位回差是进程状态，
-  留给 W3-5 的 DiskMonitor）。
-- **后果**：新增能力位只改 `CAPABILITIES`；status 字段集由 `status-payload.test.ts` 快照钉住；
-  ping/status 的磁盘五字段同源由行为测试守护。
-- **验证**：`cd sampler && bun run check` 267 pass / 0 fail；typecheck 绿；根 `bun run check` 2852 pass /
-  39 skip；`bun run build` 绿。bench：`buildStatus` 1.02M ops/s（200k 固定快照）；ENV 指纹见
-  `bench-agent.ts`。
-
-## §2026-12-07-goalnn-sampler-w3a-paths-cache-runtime（W3a：路径 / 结果缓存 / runtime 骨架）
-
-- **背景**：`sampler-agent.ts` 仍把 auth/lock/bundle 路径、LRU 结果缓存、bootId/单实例/重启/更新等
-  进程状态散在模块级；W2b 已把状态载荷收口，但缓存与状态没有可注入的契约，测试只能整只 import。
-- **决定**：W3a 先落三个无 IO 的骨架并接线：① `agent/paths.ts` 单点 `AGENT_AUTH_PATH` /
-  `LEGACY_AGENT_AUTH_PATH` / `WORK_DIR` / `LOCK_PATH` / `BUNDLE_DIR`；② `agent/result-cache.ts`
-  的 `createResultCache({maxBytes,maxItems})`（`put/get/touch/stats`，同 key 覆盖不双计字节）；
-  ③ `agent/runtime.ts` 的 `createAgentRuntime({cache,startedAt?,bootId?})`，收 `startedAt/bootId/
-  instanceGuard/authKey/activeServer/restartPending/pendingChildPid/updating/cache`。入口创建单个 `rt`，
-  提交/轮询/`serveResult`/status 全走同一个缓存；`stampServiceSec` 改为显式接单时刻，不再读 inflight。
-- **边界（本轮例外）**：W3-3 `WeightStore`、W3-5 `DiskMonitor`、W3-6 logger 未做；`diskLevel` /
-  `diskLevelSince` 与权重桶、池/CLI 配置仍留在模块级，属已记录的后续波次，不宣称 W3a 全完。
-  结果缓存测试覆盖「提交算键 → 落缓存 → 轮询算键取回」，不启动真实导出器子进程（`handle` 依赖
-  全局 runtime 与 spawn）；HTTP 级 submit→poll 留给 W4 router 测试。
-- **dashboard 对账**：`fetchSelfStatus` 的 inline 解析抽成导出纯函数 `parseSelfStatus`；新增完整
-  W2b 37 字段 fixture 测试，未知字段忽略、旧 agent 缺磁盘/缓存字段降级 null/0。
-- **被否决**：① 一次搬完 ~1100 行（W3a 拆不开评审，且 WeightStore/DiskMonitor 未设计）；② 用 class
-  包 ResultCache/Runtime（仓库「能函数别类」）；③ 异步集成测试起真实子进程（门禁不可控、会写工作目录）。
-- **验证**：`cd sampler && bun run check` **283 pass**；`cd dashboard && bun run typecheck && bun run test`
-  **2263 pass**；根 `bun run check` 2852 pass / 39 skip；`bun run build` 绿。
-
-## §2026-12-07-goalnn-sampler-w3b-persist-task-router（W3b：持久池 / task 状态 / router 出门）
-
-- **背景**：W3a 后入口仍有整套长驻池实现（spawn/切行/预热/回收/熔断）、task 的 `inflight`/`failedTasks`/
-  按轮计数/产出窗口，以及鉴权与权重门；根 `tests/dist-agent.test.ts` 仍从入口 import 13 个内部符号，
-  入口一改就整组测试失焦。W4 的路由拆分也被鉴权/权重门挡着。
-- **决定**：① `agent/persist-runtime.ts` 收池的 IO 与熔断（`createPersistRuntime`：`prewarm/run/recycle/
-  notePoolFailure/reapIdle/startReapTicker/shutdown/stats`），入口只注入 `launch`/`workers`/`log` 与薄
-  wrapper；切行抽成 `consumePersistLines`，半行/多行/READY/ERR 可直接单测；② `agent/task-state.ts` 的
-  `createTaskRunState()` 收 `inflight/failedTasks/gamesDoneByIter/outputState`，`newInflightTask` /
-  `cancelTaskState` / `noteTaskOutput` / `currentOutputWindow` 纯函数化，入口保留同名导出；③ 根测试迁移：
-  `agent/shards.ts`、`agent/container-v1.ts`、`agent/codehash-memo.ts`、`agent/update.ts`，权重用例改用
-  `createWeightStore`，根测试不再 import 入口；④ `agent/router.ts` 收公开池页、Bearer 鉴权、
-  `/v1/weights/cached`、POST/GET 权重门，其余路由经 `rest` 回调留在入口（W4 继续收）。
-- **行为变化**：POST 权重已缓存现在返回真正的 **204 空 body**（旧实现借 `jsonResponse` 带了
-  `{"cache":"kept"}`；Python 客户端本来就把空 body 读成 `kept`，兼容）。
-- **被否决**：① 一次把 `handle` 全部 500 行搬进 router（依赖面未冻结，W4 再做）；② 为测池起真实
-  worker/服务（门禁不可控、写工作目录）；③ 把 `memoizedCodeHash` 留在入口只 re-export（测试仍会因
-  入口副作用/大文件 import 失焦）。
-- **验证**：`cd sampler && bun run check` **302 pass / 0 fail**；根 `bun run check` **2852 pass / 39 skip**；
-  `bun run build` 绿（仅既有 Vite 动态 import/chunk 警告）。新增 `persist-lines` 2 例、`router-http` 10 例。
-
 ## §2026-12-07-goalnn-sampler-w3a-weight-disk-log（W3a 续：WeightStore / DiskMonitor / logger / 异步路由 / status 单源）
 
 - **背景**：W3a 前半只落了 paths/ResultCache/runtime；入口仍有 29 个模块级 `let`，权重桶、磁盘档位、日志包装、异步 submit/poll 分支继续塞在 2800 行文件里；dashboard 的 status fixture 另抄一份 37 键清单，两侧漂移只能靠人眼。
@@ -13093,7 +9980,6 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **被否决**：① 把 WeightStore 做成 class / 模块级单例（仓库能函数别类，且测试要注入目录）；② logger 继续包装全局 console（import 副作用，测试互相污染）；③ HTTP 测试起真导出器（门禁不可控、写工作目录）；④ dashboard 自己维护 schema（正是漂移来源）。
 - **后果**：`grep -nE '^let ' sampler/sampler-agent.ts` = 0；权重/磁盘/日志都可不启服务单测。保留例外：`persistBreaker`、`poolPageMod` 是 const 可变对象，属 W3b/W4 的池页/持久池迁移，不宣称模块级状态已清零。路由原语只覆盖异步分支，鉴权/权重门仍在 `handle`，由源码/行为测试兜。
 - **验证**：`cd sampler && bun run check` **290 pass**（+7）；`cd dashboard && bun run typecheck && bun run test` **2264 pass**；根 `bun run check` **2852 pass / 39 skip**；`bun run build` 绿（仅既有 Vite 动态 import/chunk 警告）。
-
 
 ## §2026-12-07-goalnn-sampler-w3b-instance-taskrun（W3b 收尾：锁 IO / 任务执行 / 薄入口）
 
@@ -13109,360 +9995,931 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **被否决**：① 建 `method+path` 字符串 map（每请求分配，收益为零）；② 保留 `/pool` 占位页（死代码 + 误导运维）；③ 保留 `test-*` 旧名（会被 `bun test`/人误判）。
 - **后果**：新增路由 = `router.ts` 一个 case + `handler.ts` 一行注入；`/pool` 监控统一走控制台 :8900；旧脚本路径 `test-dist-ops.ts` 不再存在。
 - **验证**：`sampler/tests/router.test.ts` 直接 `handler(new Request(...))` 覆盖 401/404/400/202/409/503 与权重 204/413；sync 缓存==对外值；根 `tests/dist-agent.test.ts` 守卫跟随新模块；`cd sampler && bun run check` 333 pass / 34 files。
-## §2026-12-07-p1c-spawn-target-prereg（P1c 预注册修订：SHOOT/HUNT target 改开火帧口径）
-
-- **背景**：2026-12-06 的 P1c 预注册要求 SHOOT/HUNT 在全 tick 标签上 hit@1 ≥40%/25%。
-  §223/§224 诊断证明一发子弹的目标被摊到最长 74 拍 hold/pre 窗口，当前帧朝向/敌人
-  状态漂移：逐 tick 真槽物理上限 25.0%，开火帧 63.0%（hit）/ 41.0%（回退）。
-  继续用全 tick 口径会把“归因漂移”误判成“目标不可学”。
-- **修订（只动 SHOOT/HUNT target）**：
-  - 样本 = `shoot_spawn=1` 且该类型 `label_valid=1`；
-  - 预测格 = slot-combined：预测 enemy slot 的 `shoot_intercept` 解码格；无有效
-    slot/解码时回退 heat 格；
-  - 门 = SHOOT hit@1 ≥40%、HUNT ≥25%，中位距离 ≤3（每类开火帧样本上
-    slot-combined 预测格到标签格的曼哈顿距离中位数）；
-  - PICKUP/DEFEND/IDLE 仍逐 tick；AP/set/action 门不变。
-- **确认纪律**：fold 0–2 的 spawn 组合 41.5% 只作开发证据，**不直接宣称过门**；
-  用未参与诊断的 fold 3–4（2 折、2 epochs、goal-only、不调参）确认，通过才更新
-  P1c 的 target 判决。`nn-training/probes/p1c_v2_goal_action.py` 新增
-  `--fold-start` 与 `spawn_combined_hit1_SHOOT/HUNT` 指标。
-- **已知折扣**：开火帧回退 30.8% 低于出生帧审计 83.3%（pre-tick 枪口/基础弹速 vs
-  实际子弹抖动/出生状态）；可继续提高解码精度，但门不回退到逐 tick。
-- **产物**：`plan/spatial-goal-set-policy.plan.md §5.2b`、`docs/nn/experiments.md §224`。 
-- **违反后果**：用本次 41.5% 直接宣称 P1c 过门（未做 fold 3–4 确认）会把开发集
-  读数当确认；把其他类别也改成开火帧口径则是超范围改门。
-
 ## §2026-12-06-conv-round2（conv 二轮：pad5 并进 dw + wasm 8-oc conv3；其余两项实测否决）
-
-- **背景**：conv 形状运行期化之后重审 native/wasm 内核的性能余量（用户 2026-12-06 指令：
-  「试验仍然值得做的前 4 项，任何微小提升都要，只要正确且稳定」）。
-- **采纳①（pad5 单通道化）**：原实现一次铺 h 个通道的 30×30（h=64 ⇒ 230 KB 写 + 回读），
-  再逐通道读；现在在 `conv5dw` 的通道循环里每通道铺一张 3.6 KB 小图（放**工作区**，不是栈：
-  3.6 KB 栈帧会引入 `__chkstk`，破坏 freestanding 零符号）。写入字节与拷贝内容不变 ⇒ 逐位相同。
-  工作区契约不变（仍按 `workspaceFloats` 的上界分配，`pad5` 区只用到前 900 个 float，不 bump ABI）。
-- **采纳②（conv3 组宽 = `CF_CONV3_OC`，wasm 8 / native 4）**：wasm 单层 1.23–1.34×（4 条累加链
-  藏不住 FMA 延迟）；native 8 组在寄存器压力下无稳定收益（0.81–1.20×，噪声内）。组宽只决定
-  「哪几个 oc 共用一次像素循环」⇒ 两侧输出仍逐位相同。
-- **实测否决③（bias 初写 / relu 尾扫融进 conv3 像素循环）**：native ≈1.00×、wasm **0.905×**
-  （每像素多一个 first/last 分支，破坏像素向量化）；而两趟整张扫本来就只值 ~1%（173 KB×2）。
-- **实测否决④（dw+pw 行融合，去掉 bufB 往返）**：native **0.90×**、wasm **0.59×**（逐位相同）。
-  pw 已在 FMA 峰值，按 26 像素行切块只能出 16+8+2 的碎 tile；dw 也失去整行 26px 的矢量循环。
-- **测量方法（本轮教训）**：本机墙钟抖动 ±40%，同一进程 dlopen 两个库还会让权重工作集翻倍
-  （绝对时间近似 ×2）。可信做法 = 单库单进程、逐次计时取**最小值/分位数**，两库交替跑多轮；
-  `kernel-phases.ts` 的插桩库在 pw 阶段与生产库差 ~20%（插桩改变内联/寄存器分配），**不能**
-  当生产 A/B 用，只能看阶段占比。
-- **收益（保守口径）**：native ≈ +1%（min/p10，噪声内偏正）、wasm ≈ +2–6%（各进程最小值的
-  中位数）；四项合起来是「小优化」，不是大改。
-- **验证**：4 个形状（含 `h=17` ⇒ 8-oc 与 4-oc 尾路径、`in_ch=18`）native/wasm 输出与 HEAD
-  **逐位相同**；prebuilt 重建 9 native + wasm32（wasm 7350→9963 B），`--check-prebuilt` 绿；
-  `bun run check` 2894 pass / 9 skip / 0 fail；`bun run build`；conv-wasm / native-parity /
-  native-prebuilt 37 pass（含 WSL dlopen 两条 linux-x64，最大差 1.43e-6）。
+- **决定**：pad5 单通道化 + conv3 组宽采纳；bias/relu 融合、dw+pw 行融合实测否决；结论并入 docs/nn/runtime-opt.md
+—— 全文 → docs/nn/runtime-opt.md §2026-12-06-conv-round2
 
 ## §2026-12-07-idle-not-goal（IDLE 移出 goal 类型；probe 层先执行，语料列暂留诊断）
-
-- **决定**：IDLE 不再是 goal 类型。P1c / 后续 goal 头用 **7 类**
-  （PICKUP/NAVIGATE/DEFEND/FREEZE/CARVE/SHOOT/HUNT）；“无目标”由全零 presence 表示。
-  本条取代 §2026-12-07-p1c-spawn-target-prereg 中“PICKUP/DEFEND/IDLE 逐 tick”的 IDLE 部分。
-- **理由**：IDLE 是残余类——只有该 tick 无其他任何标签，且不开火、不位移、无基地威胁
-  才给（`export-goal-labels-v2.ts` 的 `labels[i].length > 0 continue`）；target = 玩家
-  当前格，是自指而非可追求目标；执行层没有 IDLE 动作，hold 已由 action 头从人类动作学。
-  它可作为 state 诊断，但不进 goal 集合，也不该有 heat/target 门。
-- **执行**：`tmp/goal-corpus-v2` 的 `label_valid` / `label_cell` 第 8 列**暂时保留**
-  （诊断用）；P1c 只取 `[1:1+TYPE_DIM]`，TYPE_DIM=7。**不为它单独重导 89 shards**；
-  下一次因其他原因重导语料时升 v2.9，从 schema 去掉 IDLE。
-- **门**：target 门移除 IDLE；PICKUP/DEFEND 逐 tick、SHOOT/HUNT 开火帧口径不变；
-  AP/set/action 门不变。
-- **纪律（重要）**：本修订发生在看到 8 类确认折 IDLE target 15.5%（<40%）之后，
-  理由是定义冗余，**不是放宽门**。P1c 整体仍 fail（fold 3–4 set P/R 13.0/19.4%；
-  动作 Goal 0.8054 vs Flat 0.8072，−0.18pp），不得据此宣称 P1c 过。
-- **确认状态**：7 类 fold 3–4 已重跑（`tmp/p1c-spawn-confirm-7cls/`）：SHOOT **41.85%**
-  （门 ≥40）、HUNT **48.09%**（≥25）、中位 **1.0 / 0.5**（≤3）；PICKUP 48.3%、
-  DEFEND 59.6%；AP 7/7；set P/R **14.4/20.1%**；action **0.8021 vs Flat 0.8072**
-  （−0.51pp）。⇒ 开火帧 SHOOT/HUNT 的 target 门确认通过；PICKUP/DEFEND hit 过
-  （per-class 中位距离未单独落指标）；但 **P1c 整体仍 fail**。8 类同折读数
-  （SHOOT 41.6 / HUNT 48.4 / 中位 1.0、0.5）只作对照，不能替代 7 类确认。
-- **产物**：`nn-training/probes/p1c_v2_goal_action.py`、`tmp/p1c-spawn-confirm-7cls/`、
-  `plan/spatial-goal-set-policy.plan.md §5.2b`、`docs/nn/experiments.md §225`。
+- **决定**：IDLE 移出 goal 类型，goal 头改 7 类，「无目标」=全零 presence；语料第 8 列暂留诊断
+—— 全文 → docs/nn/experiments.md §2026-12-07-idle-not-goal
 
 ## §2026-12-07-p1c-action-prereg（action 有用性复验：配对 RNG + 加权 + goal→action 通路）
-
-- **背景**：P1c action 门在 7 类确认折为 0.8021 vs Flat 0.8072（−0.51pp）；差额全在
-  move（−0.54pp），fire/hold 持平。诊断：action head 只吃 ctx，goal 头是并行辅助头；
-  辅助损失未加权（goal 总 loss ~1.88 vs flat action ~0.64）；且两臂 sampler RNG 未配对。
-- **决定**：按新预注册做 4 臂复验（F Flat / W Goal-weighted / G Goal-conditioned /
-  D Goal-detached），5 折 × 4 epochs，固定 λ（type 0.2 / heat 0.1 / slot 0.1）、
-  `--pair-rng`、`--action-goal`。主臂 G；主判据 G vs F 均值 Δ exact ≥ +1pp 且
-  配对 95% CI LCB > 0；W 只作 secondary，D 只作诊断，不替换 G。
-- **纪律**：这是新实验，不改变 P1c 旧门与判决；λ 只按分项 loss 比例定，不按 action
-  读数调；失败则记录“action usefulness 未确认”，不放宽 +1pp，P2 继续暂停。
-- **结果（4 epochs，G vs F）**：F 0.8149；G 0.8214；Δ **+0.66pp**，配对 95% CI
-  [**−2.15, +3.46**] ⇒ 门 **fail**。逐折 −0.47 / −0.16 / −0.45 / **+4.69** / −0.33；
-  fold 3 的 ep3→ep4 单折跳升（0.8072→0.8467）驱动均值，去掉该折约 −0.35pp。
-  G 的 ep3→ep4 均值 +0.92pp ≥0.2pp ⇒ 触发预注册的 G/F 6-epoch 延长；W/D 继续跑。
-- **6-epoch 延长结果**：F 0.8147；G 0.8393；Δ **+2.46pp**，配对 95% CI
-  [**−1.28, +6.21**] ⇒ mean ≥+1pp 但 **LCB<0，门 fail**。逐折 +1.12/+1.51/−1.00/
-  +6.94/+3.75；前 4 个 epoch 与 4ep 运行逐折完全一致（干净续训）。+2.46pp 是
-  **未确认信号**，不放松 LCB>0；要确认需更多折/seed 的新预注册。
-- **W/D 4ep 消融**：W（只加权）0.8170，Δ **+0.21pp**，CI [−1.51, +1.94]；D（detach）
-  0.8149，Δ **0.00pp**，逐折逐指标与 Flat 完全一致（验证 detach/pair-rng 无旁路）。
-  机制：aux 梯度 only（W）≈0；无 aux 梯度、无通路（D）= Flat；正信号只能来自
-  **goal→action 通路**（G），但 5 折 CI 含 0 ⇒ action 有用性未确认，P1c 旧判决不变。
-- **产物**：`plan/spatial-goal-set-policy.plan.md §5.2b`、
-  `nn-training/probes/p1c_v2_goal_action.py`、`nn-training/probes/p1c_action_pair.py`、
-  `tmp/p1c-action-*/`、`docs/nn/experiments.md §226`。
+- **决定**：action 有用性 4 臂复验：G 6-epoch +2.46pp 但 LCB<0 未确认；W/D 消融证明正信号只能来自 goal→action 通路
+—— 全文 → docs/nn/experiments.md §2026-12-07-p1c-action-prereg
 
 ## §2026-12-07-temp-training-jobs（临时训练 job：新 kind=script + 本机 10 分钟闸）
-
-- **背景**：P1c 探针在本机 CPU 上单次跑 30 分钟到数小时；云端 GPU 空闲。现有 hub 只服务
-  PPO/BC/iter/run 四种固定 kind，一次性脚本无法上云。
-- **决定**：
-  1. 新增 job kind **`script`**：manifest = `script`（`nn-training/` 相对路径）+ `argv` +
-     `inputs` + `artifacts` + `timeout_sec`；豁免 PPO/BC 的课程/奖励/权重字段；角色 online，
-     并在 `BOTH_ROLE_KINDS` 中允许两类盘领取。
-  2. 复用现有 hub：发布走 `job_pending` + job 目录；worker 用 `peek/claim/lease/heartbeat`；
-     执行挂在 `remote.run_job` 的 kind 分叉（与 `bc_or_none` 同位置）；结果走 `post_result`。
-  3. 提交入口 = `bun dashboard/src/launch/cli.ts --script … --remote`（无头通道，AGENTS §5.6）；
-     底层 `python -m remote.temp_submit` 负责打包/发布/跟随。
-  4. **本机 10 分钟闸**：启动前必须估时；实际跑超 10 分钟**立刻杀本机进程并自动转云 job**，
-     不挂机等完；每任务记录 `tmp/temp-jobs/<jid>.json`（含 `killed_over_budget`）。
-  5. 产物只回传 **压缩打包后 ≤8MB** 的产物（按 zip 字节判，不按原始文件之和）；权重等大产物
-     走云机网络盘手工下载（本项目预估无大产物）。
-  6. 输入语料 **gzip 压缩上传**，按压缩包 sha 去重；云机重启丢缓存按同 sha 重传。
-  7. 云机优先级：临时 job **排在 PPO 后面**，不抢占；节点取活面在无 PPO 可领/在算时才 claim。
-- **评审修订 v2（2026-12-07，`plan/tmp-job.review.md`）**：
-  - 契约层不采用「把 PPO 必填字段改成 Optional」：新增独立 `ScriptManifest` +
-    `normalize_manifest` 早退，保住旧 PPO/BC 的红线与字节不变。
-  - `validate_result` 在 `CloudResult` 信封**之前**为 script 早退：script 不要求
-    `data_fp/init_weights_fp/weights_json/commit_echo`；hub 的 `accept_result` 由该早退覆盖。
-  - 材料层开分支：`precheck_job`（Paddle 节点拒收 script；结果复用走 script 校验）、
-    `land_materials`（script 只落 code + inputs，跳过 shard/D14）、`ensure_payload_raw`
-    （script manifest 必带 `payload_sha256`，不新增下载分支）。
-  - 执行布局写成契约：`<run_root>/nn-training/<script>`、`PYTHONPATH=<run_root>/nn-training`、
-    `NN_RUN_ROOT=<run_root>`（非密，D2=B）；artifacts glob 以 `<run_root>` 为基准。
-  - M1 验收放宽为「跑通 + 产物存在 + 量级合理」（D1=C）；M2 补「同节点同 device 两次对拍
-    逐字段相等」作为可复现性证据。
-  - 产物默认归档到 `tmp/temp-jobs/<jid>/artifacts/`，`--restore-inplace` 才回写原路径（D3=B）。
-  - script 与 PPO 严格串行、PPO 优先（D4=A）；`timeout_sec` 缺省 1800、上限 3600，
-    PPO 排队 >60s 打印提示。
-- **纪律**：临时 job 仅用于实验/分析，不替代正式训练入口（控制台）；不写 `weights/`（默认拒绝）；
-  产物不参与 P1c/RL 判决；不新增运行时依赖。
-- **产物**：`plan/temp-training-jobs.plan.md`、`AGENTS.md` §5、`.workbuddy/memory/MEMORY.md`、
-  `docs/nn/engineering.md`（实现后补「临时任务」一节）。
-
-## §2026-12-07-temp-job-review-fixes（评审 4232b937：拆集合 + 心跳 + rerun；修上条三处口径）
-
-- **背景**：`4232b937` 评审发现 P0 —— `script` 加进 `BOTH_ROLE_KINDS` 后，hub 的租约活性判据
-  （`store_leases._lease_state`）把它当成 BC：只认 `POST /jobs/{id}/epoch` 的进度锚
-  （`BC_PROGRESS_STALE_SEC=900`），而 `run_script_job` 全程零上报 ⇒ 任何 >15 分钟的临时脚本被判
-  孤儿、回池、被第二台节点重领**重跑**（`timeout_sec` 缺省 1800 整段落在误杀区）。同根两处：
-  认领时给它写了**课程级 BC 独占锁**（它根本没有课程键），`bc_drain_of` / `/jobs/{id}/status` 也走错档。
-- **决定**：把两件事拆成两个集合（判据源唯一——别再用「也在 BOTH_ROLE_KINDS 里」代替语义）：
-  1. `BOTH_ROLE_KINDS = {bc, script}` —— **只**表示「角色闸豁免 + 不长备份副本」；
-  2. `PROGRESS_LIVENESS_KINDS = {bc}` —— 进度锚定的活性档（`_lease_state`、课程独占锁
-     `_bc_lock_write`/`_bc_lock_touch`、`bc_drain_of`、`lease_expires_in`、`_drain_blocked`
-     的 `bc_exclusive` 腿）。
-  script 的活性回到通用档 = `CLAIM_TTL_SEC(300)` + 心跳：执行器主循环每 `BEAT_SEC=30s` 打一次
-  （`ScriptJobSpec.beat` 端口，`job_shell` 绑到 `job_lifecycle.heartbeat`，带 `lease_token`）；
-  第一个循环拍即打（claim 之后没有宽限期）。心跳失败不致命（窄捕
-  `OSError/RuntimeError/ValueError/TimeoutError`，每个任务只记一条；程序员错穿出去）。
-- **备选（否决）**：让 script 也发 `POST /jobs/{id}/epoch` 骗过 BC 分支 —— 那会把「一次性脚本
-  有进度语义」写进协议，且 drain / 课程锁继续串味。
-- **重跑口径**：`<jid>` 是内容身份（script+argv+inputs sha+code sha+seed）⇒ 同参数重发同 jid。
-  旧行为「净态 `job_completed` 只覆盖物料、不补 pending」= 静默空转，且 `--follow` 会把上一轮的
-  `result/result.json` 当本轮结果返回。现在：缺省**明确报告**「这一轮不会重跑，要重跑加
-  `--rerun`」；`--rerun` 先删 `<jid>/result/` 与 `fail.json`（hub 的 `landed` 判据源），再无条件
-  补一条 `job_pending`。
-- **修上条（§2026-12-07-temp-training-jobs）三处与实现不符**：① 没有 `index.jsonl`，提交记录是
-  `tmp/temp-jobs/<jid>.json`；② 本机预算/时长记录在 `tmp/temp-jobs/local-history.jsonl`
-  （`{ts, script, argv, duration_sec, killed}`），**没有** `killed_over_budget` 这个字段；
-  ③ 本机半产物隔离目录是 `tmp/temp-jobs/local-killed-<时间戳>/`（本机腿没有 jid），
-  不是 `<jid>/local-killed/`。
-- **连带修**：`--remote local` / 纯 `--input` 的本机路径不再要求 hub 配置（校验挪进云分支）；
-  隔离挪文件改同步 `copyFileSync`（旧 `Bun.write` 未 await 就 unlink ⇒ 可能落 0 字节/半文件）；
-  `--cancel` 的「最近一份」按记录 `ts` 排序（旧按 jid 字典序 = 取消一份随机的活）；
-  `/api/temp-jobs` 探 hub 加并发上限 4 + 首次失败短路（`hubReachable` 现在是真的探活结论，
-  不是「配置里有 url」）；`--node` 删除（v1 从未实现）、`--max-local-min` 计入 `isTempMode`、
-  `--timeout` 在 parse 期校验 1..3600。
-- **判据**：`tests/hub/test_hub_leases.py`（两个集合的边界 / TTL 回池 / 不写 BC 课程锁 / 心跳续命）、
-  `tests/remote/test_temp_submit_unit.py`（心跳 ≥3 次且首拍 <0.5s / 心跳失败仍跑完 / rerun 真重开张）、
-  `dashboard/tests/training-train.test.ts`（`--rerun` / `--max-local-min` 单用 / `latestTempRecord`
-  按 ts）。修前 5 条全红（`claim` 在 301s 时被原主占住、script 写出 BC 锁、`ScriptJobSpec` 无
-  `beat` 参数），修后 54 条绿。
-- **违反后果**：任何新 kind「顺便」加进 `BOTH_ROLE_KINDS` 都会静默继承 BC 的进度活性 ⇒ 长任务
-  双跑；课程锁与 drain 也会被没有课程的活污染。
-
-## §2026-12-07-goal-canonical-order-pickup-before-attack（canonical 槽序改为 DEFEND > PICKUP > ATTACK > CARVE > NAVIGATE）
-
-- **决定**：按用户 2026-12-07 指令，canonical 槽序把 PICKUP 放到 ATTACK 之前；
-  完整序 = DEFEND > PICKUP > ATTACK > CARVE > NAVIGATE > HOLD > NONE。
-- **落点**：`src/nn/goal-set.ts` 的 `CANONICAL_RANK` 改为 `[6,0,2,1,3,4,5]`；
-  `tests/nn/goal-set.test.ts` 断言同步；`plan/spatial-goal-set-policy.plan.md`
-  的 §0.4/§3.3.2/§5.2c 等已替换。
-- **注意**：这是 P0/P3 GoalToken 的 canonical 槽序，不是 v2 labels 的 display order
-  （display 仍是 PICKUP > DEFEND > NAVIGATE > FREEZE > CARVE > SHOOT > HUNT）。
-  v1 label exporter 使用 `canonicalRank` 排序，后续若重导 v1 标签会按新序。
-- **验证**：`bun run check` 2894 pass / 0 fail。
+- **决定**：新增 job kind=`script`（ScriptManifest/argv/inputs/artifacts/timeout）+ 本机 10 分钟闸自动转
+—— 全文 → docs/nn/engineering.md §2026-12-07-temp-training-jobs
 
 ## §2026-12-07-p1c-x104-v29-prereg（P1c 三 seed 确认：x104 + v2.9 语料）
-
-- **背景**：action 有用性在 x89/v2.8 上 4ep +0.66pp / 6ep +2.46pp，但 5 折配对 CI LCB<0；
-  独立局太少（89 局，每折 ~18 局）是主要限制。人类录像已扩到 **104 局**
-  （`nn-demo/human-classic35-hard-x104.ndjson`；101 独立 seed），按 plan §5.2c Step 2
-  做新预注册实验。
-- **决定**：
-  1. 语料升 **v2.9**（7 类，IDLE 出 schema；`label_valid[8]`）：x104 / 223,257 samples；
-     IDLE 不再产生（DECISIONS §2026-12-07-idle-not-goal）。
-  2. 折：5 折按局 grouped、按关分层；**同 replay seed 强制同折**
-     （1796456524277×3、1796476005035×2）；`--split-seed 20261206`；
-     fold samples 44,755/44,550/42,627/45,113/46,212。
-  3. 训练 seed 20261206/20261207/20261208；F = flat；G6 = goal + `--action-goal` +
-     λ(type 0.2 / heat 0.1 / slot 0.1)、6 epochs、`--pair-rng`。
-  4. 聚合：每个 fold 内先对 3 个训练 seed 取平均，再对 5 fold 做配对 t 95% CI；
-     主判据不变（Δ exact ≥ +1pp 且 LCB > 0）。
-- **纪律**：新语料/新 seed = 新实验，不与 x89/v2.8 读数相减；不过不加 seed/折来救；
-  不过 ⇒ 按 plan §5.2c Step 4 停止 goal→action BC 线。P2 继续暂停。
-- **产物**：`tmp/goal-labels-v2-x104/`、`tmp/goal-corpus-v2-x104/`、
-  `tmp/p1c-x104-s{seed}/`、`tmp/p1c-action-pair-x104.{json,md}`、
-  `plan/spatial-goal-set-policy.plan.md §5.2c`。
-
-## §2026-12-07-temp-jobs-namespace（临时任务独占 `tmp/_temp-jobs`：与正式课程隔离、删目录即清痕迹）
-
-- **背景**：P1c x104 的 6 个云 job 起初借 `tmp/p1c-x104` 当 hub 课程根。hub 是 discover 模式，
-  派发要求 `<课>/training-enabled.txt`；共享 trainer 于是把它当待训课程，报
-  「课程配置不可开课」（缺 `curricula/p1c-x104.jsonc`）。同时：job 目录/账本与本地 records
-  分散两处（删工作目录后面板仍有残留行）；`--hub-root` 相对路径按 cwd(`nn-training`) 解析
-  ⇒ job 发布到 hub 看不见的地方；面板读 hub 的 `status` 字段而 wire 实际是 `state`
-  ⇒ 生命周期永远「未知」。
-- **决定**：
-  1. 临时任务独占一个工作根 **`tmp/_temp-jobs/`**：`training-enabled.txt` +
-     `training_log.jsonl` + `remote-jobs/<jid>/` + `records/<jid>…` 同居。
-  2. **`_` 前缀 = 不是课程**：python `trainer/loop_plan.discover_courses` 与 dashboard
-     `discoverCourses` 都跳过；`course-metrics` 的 `isCourseName` 早已拒绝。⇒ trainer 零报错，
-     课程下拉/矩阵不出现它。
-  3. 启动器与 `temp_submit` 未显式给 hub 路径时默认落到这里，并自动补开课标记；
-     **相对 hub 路径按仓库根解析**（不是 cwd）。
-  4. 面板生命周期读 hub wire 的 **`state`**（`pending/leased/done/failed/cancelled`），
-     保留 `status` 兜底。
-  5. **删掉 `tmp/_temp-jobs/` = 清空面板痕迹**（records 与 hub 课程目录一起消失）。
-- **被否决**：给 `p1c-x104` 写 curricula（trainer 会真的开 PPO 训练并抢队列）；
-  停掉 trainer（绕过表面问题，重启即复发）；借现有正式课程当 hub 根（同样与 PPO 抢队列、
-  且会被「把历史课全拉起来」的旧事故形态命中）。
-- **验证**：`nn-training/tests/remote/test_temp_submit_unit.py`（默认根/相对路径/argv 硬分隔符）、
-  `test_script_temp_submit_e2e.py`（真 hub + worker）、`tests/worker/test_loop_scheduler.py`
-  （`_` 跳过）、`dashboard/tests/course-metrics-read.test.ts`（课程发现排除 `_`）、
-  `server-api-temp-jobs.test.ts`（`state` 映射）；真机：6 job `pending`、面板 6 行 `queued`、
-  trainer 重启后 0 课、`_temp-jobs`/`p1c-x104` 均不出现在课程列表。
-- **落点**：`nn-training/remote/temp_submit.py`、`nn-training/trainer/loop_plan.py`、
-  `dashboard/src/core/paths.ts`、`dashboard/src/server/api/{courses,temp-jobs}.ts`、
-  `dashboard/src/stack/hub-admin.ts`、`dashboard/src/launch/cli.ts`、
-  `plan/temp-training-jobs.plan.md §4.6a`、`docs/nn/engineering.md`。
+- **决定**：① 新语料/新 seed=新实验，不与 x89/v2.8 相减；② 不过则停 goal→action BC 线。
+—— 全文 → plan/spatial-goal-set-policy.plan.md §2026-12-07-p1c-x104-v29-prereg
 
 ## §2026-12-07-p1c-x104-action-passed（P1c action 有用性首次过门：+3.86pp / LCB +2.45）
-
-- **背景**：§2026-12-07-p1c-x104-v29-prereg 的三 seed 确认跑完（6/6 job exit 0，云机 cuda-dp）。
-- **结果**：fold 内 3-seed 平均后，`act_exact` flat 82.74 → goal 86.60，
-  **Δ +3.86pp，配对 95% CI [+2.45, +5.28]** ⇒ 预注册门（≥+1pp 且 LCB>0）**PASS**。
-  逐折 5/5 正（+3.31/+5.13/+4.91/+3.57/+2.40）；逐 seed +2.42/+4.53/+4.64，
-  15 个 fold×seed 中 14 正。move +4.00pp，fire/hold 持平。
-- **未过**（同一预注册的必报项）：PICKUP hit 12.7% / DEFEND hit 34.2%（≥40 门）、
-  set P/R 7.0/10.0%（≥40 门）。AP 7/7 与开火帧 SHOOT 41.2% / HUNT 51.2% 过。
-- **决定**：P1c 主判据过 ⇒ 走 §5.2c Step 4 的确认分支，进入**结构化 slots + set 头**；
-  **P1c 整体仍判 fail**（target PICKUP/DEFEND + set），P2 继续暂停到 set 过门。
-  不因 action 过门而把 set 门降级。
-- **机制解读**：heat/target 头在长训下退化（同语料 2ep PICKUP 0.483 → 6ep 0.13–0.18），
-  而 action 收益随训练增长 ⇒ 正信号来自 goal→action 通路（与 §2026-12-07-p1c-action-prereg 的
-  W/D 消融一致），target/set 需要结构性替换而不是加 epochs。
-- **代码一致性注**：云端 code.zip 与工作区逐字节一致；期间改动只有 `--workers` /
-  `--device cuda-dp` / CUDA 设备修复。两个 flat 提交于 `--workers` 之前，但已实测
-  `--workers 0` vs `2` 同折同 epoch **全指标逐位一致**，且 DataLoader `_base_seed` 无条件取自
-  `train_gen` ⇒ shuffle 序列不受 workers 影响、配对完好。
-- **产物**：`tmp/p1c-x104-s{seed}-{flat,goal}/`、`tmp/p1c-action-pair-x104-3seed.json`、
-  `tmp/p1c-wk{0,2}/`（workers 等价性）、`docs/nn/experiments.md §227`、
-  `plan/spatial-goal-set-policy.plan.md §5.2c Step 2 结果`。
-
-## §2026-12-07-temp-job-pills-budget（临时任务 pill 进总览 + bundle gzip 预算 150→155KB）
-
-- **背景**：用户要求临时任务（`kind=script`）像训练课程一样在「总览」区以 pill 显示
-  **名称 + 状态**。数据源保持 `GET /api/temp-jobs`（records × hub `state`），5s 自刷。
-- **实测（app bundle gzip）**：当前 HEAD 源码在**未加 pill** 时已是 **153,687B**——旧
-  150KB 帽已被上一笔「临时任务面板」破掉 87B，只是那笔没重跑 `build.ts`；加 pill 后
-  **154,315B**（+628B）。
-- **决定**：
-  1. 新 `TempJobPills` 与 `TrainingPills` 同处顶栏总览行，复用 `.tc-tpills/.tc-tpill`
-     视觉；`--temp` 只加左侧分隔 + 不可点。
-  2. 去重：`PILL_DOT`（TrainingPills 导出）与 `TEMP_PILL_STATE_TEXT`/`TEMP_PANEL_TONE`
-     （面板与 pill 共用）——不为同一色板/状态词付两份字节。
-  3. bundle gzip 预算 **150 → 155KB**（留 ~4.3KB 余量；下一次触顶先考虑拆分/删减，
-     不再加码）。
-- **被否决**：`minify: true`（能省 ~30KB，但客户端错误堆栈失去可读符号——诊断价值
-  高于那点体积）；把临时任务并入 `/api/state`（5s 主快照每拍陪跑 fs + 最多 6 次 hub 探测）；
-  去掉 pill 的工具提示/排序来硬挤进 150KB（只省几十字节，仍破帽）。
-- **验证**：`bun dashboard/src/server/build.ts` 四份 bundle 全过（app 154,315B / gzip）；
-  dashboard typecheck + 全量测试绿；pill 映射（`--out` 末段命名、状态词、色调）有单测。
-- **落点**：`dashboard/src/web/app/panels/TempJobPills.tsx`、`temp-job-pill.ts`、
-  `TrainingPills.tsx`（导出 `PILL_DOT`）、`app.tsx`（总览 pill 行）、`theme.css`
-  （`.tc-tpills--temp` / `.tc-tpill--temp`）、`server/build.ts`（预算）。
+- **决定**：① P1c 主判过但整体仍 fail，P2 暂停到 set 过门；② target/set 需结构性替换而非加 epoch。
+—— 全文 → docs/nn/experiments.md §2026-12-07-p1c-x104-action-passed
 
 ## §2026-12-07-p1d-set-metric-heat-weight（P1d：先对齐 set 口径/heat 权重，结构改造延后）
+- **决定**：① x104 「长训退化」是 heat 权重混淆（0.1 vs 1.0）；② 口径对齐不是降门。
+—— 全文 → plan/spatial-goal-set-policy.plan.md §2026-12-07-p1d-set-metric-heat-weight
 
-- **背景**：交接复核发现 §227 的 target「长训退化」是 heat 权重混淆：x104 G6 用
-  `aux_heat_weight=0.1`，PICKUP hit 从 ep1 0.007–0.080 升到 ep6 0.091–0.366（不是退化）；
-  通过 target 门的 7 类确认跑用默认 1.0，ep1 已 0.267–0.278。另 set P/R 对 7 类全 tick
-  取格子，但 SHOOT/HUNT 只在 `shoot_spawn=1` 拍有 heat 监督 ⇒ 非 spawn 拍未定义格被计入。
+## §2026-12-08-p1d-confirmed-p2-open（P1d 三门确认：core5 / 分科 / action 全过；P1d-3 不启动，P2 放行）
+- **决定**：P1d core5/分科/action 三门确认（3-seed +1.81pp，CI[+0.08,+3.55]），P2 放行；配对必须同 backend/同卡数
+—— 全文 → docs/nn/experiments.md §2026-12-08-p1d-confirmed-p2-open
+
+## §2026-12-08-p2-oracle-arrival-pass（P2 短前瞻 oracle「到达格」臂过门；未含拾取/预测）
+- **决定**：① 是口径纠正不是降门；② 控制器 v1 固定 13 拍保持闸仍最佳，v2 重构全更差已回退。
+—— 全文 → docs/nn/p2-executor.md §2026-12-08-p2-oracle-arrival-pass
+
+## §2026-12-08-p2-three-arms-pass（P2 三臂收口：拾取 / 带敌人 / 预测全过；一次性提交）
+- **决定**：① 预测臂走 Python 常驻服务+TS 编码观测桥；② 仍未覆盖多槽仲裁/A1 entity/带敌人+预测组合。
+—— 全文 → docs/nn/p2-executor.md §2026-12-08-p2-three-arms-pass
+
+## §2026-12-08-p2-interface-and-gates（接手 P2：高层接口改多标签主口径、扁平臂必做、P3 v1 不上记忆）
+- **决定**：① 4 槽自回归降为消融，需 3seed×5折证明增量；② 「4-slot 已可用」任何文档不成立。
+—— 全文 → plan/spatial-goal-set-policy.plan.md §2026-12-08-p2-interface-and-gates
+
+## §2026-12-08-p2-multigoal-loop（P2 多目标闭环：记账口径写死；无敌人预测臂作废）
+
+- **背景**：P2 剩下的第一件是「预测 set 跑机制闭环」。旧预测臂每次只注入一个目标、无敌人、踩到即结束，
+  所以「机制闭环」四个字一直是空的。本次把预测服务改成输出**集合**，执行器按 canonical 序仲裁 + 弹槽，
+  harness 逐目标记账。
 - **决定**：
-  1. P1c 不直接进入 4-slot/attention 重写；先做 **P1d-1** set 口径对齐（SHOOT/HUNT 只在
-     spawn 拍入集合，预测格用 slot-combined；其余类不变；门阈值仍 ≥40%）。
-  2. **P1d-2** 用 `aux_heat_weight=1.0`（type 0.2 / slot 0.1 不变）先 1 seed × 5 折诊断，
-     诊断通过后 3 seeds × 5 折确认；主判据同时要求 target/set 过门且 action Δ≥+1pp/LCB>0。
-  3. **P1d-3** 结构改造（4 slot queries + attention + per-slot type/target）仅在 P1d-2 后
-     set 仍 <40% 时启动；先 1 折 smoke。
-- **被否决**：直接按 §227 做结构重写（会把权重/口径问题带进新结构，无法归因）；
-  放宽 set 门（口径对齐不是降门，阈值仍 ≥40%）；按 action 读数回调 λ（违反预注册纪律）。
-- **落点**：`plan/spatial-goal-set-policy.plan.md §0.2/§5.2c Step 3/§5.6.6`、
-  `docs/nn/experiments.md §228`；P2 暂停不变。
+  - 集合口径 = 逐类 `sigmoid > 0.5`（与 P1d set 指标同阈值）+ 每类 heat 在 **25×25 合法顶点** argmax；
+    SHOOT/HUNT 走实体指针；**无敌人时退化成空间目标**（不退化会让整集当场判不可达）。
+  - **同一目标续用**：下一拍仍预测同一 `(type,kind,cell,slot)` 时沿用同一目标对象，不算新目标、不算被顶掉。
+  - 完成率分母 = **新目标数**（槽次 − 续用）；弹槽拆成 completed/unreachable/expired/superseded/pending 五桶。
+  - 控制器不变式：`switches = completed + expired + unreachable`（每个弹槽点只记一个原因，单测钉死）。
+  - cadence 做成 `--predict-every`：主臂 30（plan 的 δ），另跑 90 当持久化上限。
+- **读数**（204 局，带敌人）：δ30 集完 6.9% / 首目标 14.7% / 顶掉 87.7% / 漂移 8.1%；
+  δ90 集完 16.4% / 首目标 20.6% / 漂移 **74.7%**。低槽几乎从不执行（slot1 完成 2.1%、slot2 0.2%）。
+- **被否决**：① 用注入槽次当完成率分母（长目标被重注入摊薄）；② 把「重注入同一目标」记成被顶掉
+  （完成率恒 0，第一版踩过）；③ 用**无敌人**预测臂的 100% 当能力读数——实测模型在无敌人帧上
+  heat 退化到恒指 cell 0（集合恒 1、cell 恒 0），所以 §3b 的「预测 100%」是「走到地图左上角」，已作废。
+- **边界**：v1 仍无躲弹、无 A1 重锚、低槽不做顺路预移动；因此 δ90 的实体臂在追过期格子（漂移 74.7%），
+  这两个数不能当「执行器能力上限」。
+- **落点**：`nn-training/probes/p1d_predict_server.py`、`src/ai/rule/index.ts`、`tools/sim/goal-floor.ts`、
+  `tests/nn/goal-controller.test.ts`、`docs/nn/p2-executor.md §3c`、`docs/nn/experiments.md §235`。
 
-## §2026-12-07-per-run-seed-roll（网页每次开新局重掷 seed；startGame 保持种子中性）
+## §2026-12-08-pred-arm-degenerate-and-flat-baseline-invalid（预测臂读数作废 + C9 扁基线自锁）
 
-- **背景**：网页端 `World.seed` 只在构造时取一次 `Date.now()`，同一页面会话里玩多少局都沿用
-  同一个 seed 标签；`world.rng` 连续不重置，随机事件其实每局不同，但 replay 文件名全部挂
-  同一个 `seed<…>`。用户要求「每一局开始重新随机生成 seed」。
+- **预测臂退化（证据）**：`[pred]` 逐次注入实况显示 `set=1 / cell=0` 恒定（cell 0 = 第 0 行第 0 列），
+  面板统计 `uniqueCellsPerEpisode=[3,2,4,6]`、`heatMarginMean=0.117` ⇒ `degenerate=TRUE`。
+  原因是**协变量偏移**：P1d 只在人类录像状态上训练，喂执行器自己走出来的状态时 heat 头近乎平厥，
+  argmax 恒指固定角。因此 §5.3 步骤 7 的「预测臂 100%」**作废**（那只是「执行器很会走到 (0,0)」）。
+- **C9 扁基线（paddle，job `137ed1321e63c94f`）**：104 局 × 6ep，act_exact 0.8109，权重已回传。
+  闭环 70 局：**胜 0/70**（负 18 / 超时 52），均击杀 1.33；nudge 120 拍版 **胜 0/70**、均击杀 0.01。
+  逐拍追踪显示模型在出生 idle 状态下恒输出 `hold=1`（站着不动）⇒ **纯 BC 自锁**，
+  手动推 120 拍后才开始动（且贴墙、不开火）。⇒ **该基线不能用来否证 goal 层**，需 DAgger/恢复数据。
+- **决定**：① 预测臂与扁基线的读数都**不得**当作「机制闭环已确认」；② 面板新增退化护栏
+  （每局唯一目标格 ≤2 或 heat margin 均值 <0.5 ⇒ 报告打 `degenerate` 并注明读数作废）；
+  ③ C9 的下一步是 **on-policy 重标注（DAgger）**：用执行器/策略自己走出的状态采人类或专家目标，
+  再做 P1d 与扁臂的对照训练（都用 paddle 腿，同 corpus/同 split）；④ 在此之前 P3 不放行。
+- **被否决**：把 cell=0 的 completion 当「预测臂过门」；用 nudge 后的 0.01 击杀当「扁基线有效」；
+  提高阈值/挑 seed 让退化看起来正常。
+- **落点**：`tools/sim/goal-floor.ts`（退化护栏 + `--policy-flat`/`--policy-nudge`）、
+  `src/nn/policy-v6-input.ts`、`nn-training/probes/p1d_predict_server.py`（`mode:"action"` + arch 感知加载）、
+  `nn-training/probes/p1c_v2_goal_action{,_paddle}.py`（flat 也能导出权重）。
+
+## §2026-12-08-goal-ttl-negative（目标持久化/TTL 负结果；A1 重锚落地口径）
+
+- **背景**：P2 预测臂的集合 completion 16.6%，最大漏斗是 `superseded 9,972`（30 拍重注入时模型换了目标）。
+  按 plan §3.3.5「目标沿用到完成/失效」在 harness 实现 TTL 保留并做 A/B，判断该不该由执行器兜住 churn。
 - **决定**：
-  1. 新增 `World.rerollSeed(now = Date.now())`：`seed = (now ^ imul(旧 seed, 0x9e3779b1)) >>> 0`
-     并 `rng.reseed(seed)`；混入旧 seed 使同毫秒连续重掷也不撞。`now` 可注入供确定性测试。
-  2. 只在 UI 开局路径调用：`MenuController.menuStart()`（NEW GAME / 回车）与
-     `RecoveryController` 的 Restart Without Loading。
-  3. **不放进 `startGame()`**：无头 harness / 训练导出都是先 seed `world.rng` 再 `startGame`，
-     在里面重掷会把 100+ 确定性入口变成墙钟随机。
-  4. 关内切关不重掷（同一 run 的 RNG 流延续）；快照恢复仍按 `snap.rngState` 精确重放。
-- **被否决**：`Math.random()` / `crypto` 播种（破坏 seeded 纪律）；只改 seed 标签不重置 rng
-  （每局仍从旧流继续，不满足「重新随机」）；把 seed 写进快照（`seed` 是会话身份，
-  恢复以 `rngState` 为准 — WorldSerializer 的 excluded 语义）。
-- **验证**：`tests/seed-reroll.test.ts`（重掷换流 / 同毫秒不撞 / `startGame` 不重掷）；
-  `bun check --no-script` 绿；根测试 2897 pass / 0 fail（9 skip）。
-- **落点**：`src/game/World.ts`、`src/game/GameMenu.ts`、`src/snapshot/RecoveryController.ts`。
+  - **TTL 默认 0**（不改行为）；`--goal-ttl <拍>` + `--goal-ttl-tail` 只作可复现实验开关。
+  - 记账修正：`injected` 只统计模型给出的槽次（保留的旧目标不再算「新目标」），否则完成率分母被持久化虚高。
+  - A1 落地口径：**有 matchKey 就不信槽序**（按 tier/bonus + 中心格漂移 ≤2 匹配；槽序在「模型输出 →
+    执行器」之间隔一拍会翻转，实测 invalid 全来自此处）；连续 3 拍失配 ⇒ `valid=0` 弹槽；
+    弹槽拆 `invalid`（敌人在但认不出）/`targetGone`（敌人已死/消失），不变式加这两桶。
+- **读数**（204 局 = 35×2×3，3,000 拍，带敌人，δ30，同一 P1d 权重）：
 
-## §2026-12-07-userscript-favicon-takeover（状态图标接管站点那条 <link rel=icon>，不再追加第二条）
+  | 臂 | 到达 | 命中 | 击杀 | 含击杀 completion | 新目标 | 顶掉 |
+  |---|---:|---:|---:|---:|---:|---:|
+  | TTL 0（默认） | 2,208 | **840** | **342** | 16.6% | 15,345 | 9,972 |
+  | TTL 60 尾部（只记账） | 2,337 | 690 | 282 | 21.6% | 12,099 | 6,387 |
+  | TTL 60 前端（真持久化） | 2,436 | 642 | 243 | 21.7% | 12,327 | 5,373 |
 
-- **背景**：`§2026-12-02-userscript-favicon-status` 的实现是「只追加一条自己的
-  `<link rel=icon>`」，实测标签栏不换图标。根因在 Chromium 的选图标算法
-  （`components/favicon/core/favicon_handler.cc`）：候选按 `sizes` 打声明分（无 sizes 与
-  `sizes="any"` 都是 1.0），`stable_sort` 后按 DOM 顺序逐个下载，下载完再用**实际位图**
-  与首选 16px 的接近度重打分，只有更高分才替换、且下一候选声明分不更高就停止下载。
-  站点自带的多尺寸 `.ico` 含 16×16 帧（实际分 1.0）且排在前面 ⇒ 追加的 64×64 PNG 连
-  下载都轮不到；规范里的「同分取最后一条」在 Blink 里不成立。
+- **判读**：completion 上升是**分母缩小**（新目标 −21%，到达仅 +5.8%），命中/击杀/首目标命中全面下降
+  （−18%/−18%/132→123）；前端（真持久化）最差（−24%/−29%，A1 失效 1,239→2,787）。
+  ⇒ 30 拍 churn 的真实问题是**模型每 30 拍换目标**，执行器硬留只会抢走开火时间。
+- **被否决**：① 默认开 TTL 换一个更好看的 completion；② 用「已结算」当分母把 superseded 排除出统计；
+  ③ 继续调站位面/开火门来补 TTL 的损失（已在 `§2026-12-08-shoot-hunt-intercept-stance-hit` 收口）。
+- **边界**：TTL 只在决策点结算（semi-MDP，中途不改集合）；v1 仍无躲弹；`tmp/p2-ttl-120` 是旧记账产物
+  （分母虚高），不作结论。
+- **落点**：`tools/sim/goal-floor.ts`、`src/ai/rule/index.ts`、`tests/nn/goal-controller.test.ts`、
+  `docs/nn/experiments.md §237`、`docs/nn/p2-executor.md §3b/§4`、`plan/spatial-goal-set-policy.plan.md §5.3 D5b`。
+
+## §2026-12-08-human-corpus-x117（人类语料升到 x117；x104 读数不跨语料相减）
+- **决定**：① x117 是 x104 严格超集（+13 局/+89,321 拍）；② 续跑换新 `--out`，重判属新实验。
+—— 全文 → plan/spatial-goal-set-policy.plan.md §2026-12-08-human-corpus-x117
+
+## §2026-12-08-c8-error-injection-envelope（C8 目标误差注入：容差包络定为 P3 低层门槛）
+- **决定**：C8 误差注入容差包络：偏 1 格 −47pp、空集 0%、寿命 300 拍基本无损；定为 P3 门槛（0 格 ≥80%/±1 格 ≥70%）
+—— 全文 → docs/nn/experiments.md §2026-12-08-c8-error-injection-envelope
+
+## §2026-12-08-cadence-sweep-neutral（重选间隔 30/60/90/120：调度层第二个负结果；completion 不跨 cadence 比）
+
+- **背景**：TTL（§2026-12-08-goal-ttl-negative）失败后，检查「模型每 30 拍换目标」本身是不是漏斗。
+  做法：只改 `--predict-every`，不训练、不增删目标、`--goal-ttl 0`，204 局带敌人同权重。
+- **读数**：δ30/60/90/120 ⇒ 命中 840/804/780/753、击杀 342/354/342/297、到达 2,208/1,686/1,578/1,434、
+  含击杀 completion 16.6/23.3/29.3/34.2%、首目标命中 132/141/120/138、新目标 15,345/8,769/6,564/5,061。
+- **决定**：**调度层不再调**。completion 上升是分母缩小的算术（新目标 −67%），绝对产出下降；
+  δ60 的 +12 击杀 / +9 首目标在噪声内，不足以改默认（保持 δ30）。
+  **口径红线**：completion 率不得跨 cadence 比较，跨调度实验只比绝对命中/击杀/到达。
+- **被否决**：① 用 δ120 的 34.2% 宣称「决策更慢更好」；② 再扫 δ150/180 找更漂亮的数字
+  （分母继续缩，机会继续少）；③ 把 cadence 与 TTL 组合再试（两者都是调度层，已各测一次，负）。
+- **推论**：执行器导航不是瓶颈（C8：目标正确时 88.2%），瓶颈是**命中转化与存活**
+  （87/204 dead、840 命中、1.7 击杀/局）——这正是 P3 学习低层要接的能力。
+- **落点**：`tools/sim/goal-floor.ts`（`--predict-every`，无代码改动）、`docs/nn/experiments.md §239`、
+  `plan/spatial-goal-set-policy.plan.md §5.3`。
+
+## §2026-12-08-p3-low-bc-first-run（P3 低层 BC 首跑已发：x117 / 3 seed × 5 折 × 2ep / flat+goal 配对）
+- **决定**：① 门 Δ≥+1pp 且 LCB>0；② flat 的 idle 自锁是基线失败模式，不得当否证。 «target-adjusted»
+—— 全文 → docs/nn/experiments.md §2026-12-08-p3-low-bc-first-run
+
+## §2026-12-08-p3-lowbc-verdict-fail（P3 低层 BC 首跑：goal −0.41pp，预注册门 FAIL；epoch 是唯一混淆项）
+- **决定**：① 先做预注册 6-epoch 敏感性对照再定性；② 不据本轮宣布 goal 层无用。
+—— 全文 → docs/nn/experiments.md §2026-12-08-p3-lowbc-verdict-fail
+
+## §2026-12-08-p3-lowbc-actiongoal-missing（P3 低层 BC 的两轮 goal 判定作废：漏了 `--action-goal`）
+- **决定**：旧两轮 goal 判定作废（漏 `--action-goal`）+ 提交前自检；结论并入 docs/nn/experiments.md
+—— 全文 → docs/nn/experiments.md §2026-12-08-p3-lowbc-actiongoal-missing
+
+## §2026-12-08-closed-loop-flips-action-exact（闭环把结论翻过来了：goal 逐拍更差，但会打 10 倍）
+- **决定**：① action exact 高 3.4pp 的 flat 击杀仅 1/10；② 指标选择错误，闭环才判 goal 层。
+—— 全文 → docs/nn/experiments.md §2026-12-08-closed-loop-flips-action-exact
+
+## §2026-12-08-idle-lock-invalidates-closed-loop-comparison（更正 §2026-12-08-closed-loop-flips-action-exact）
+- **决定**：① 击杀差来自站桩开火率而非策略；② 任何闭环读数必须先报 holdRate/coverage。 «target-adjusted»
+—— 全文 → docs/nn/experiments.md §2026-12-08-idle-lock-invalidates-closed-loop-comparison
+
+## §2026-12-09-dagger-rounds-1-2（人类标签 DAgger 两轮读数：锁破了，但卡在「不会凿墙/不开火」）
+- **决定**：① hold 与 fire 是两条独立轴，当单一开关调必一边坏；② 缺「这一格该干什么」的目标通道。 «target-adjusted»
+—— 全文 → docs/nn/experiments.md §2026-12-09-dagger-rounds-1-2
+
+## §2026-12-09-goal-representation-per-class（目标按类表示：三类可用的不是格子）
+
+- **量法**：2,000 样本/类，只评目标头，四向随机基线 25%；脚本 `tmp/goal-representation-table.py`。
+- **结论**：DEFEND 邻域 ≤2 格 **64.2%**、SHOOT 敌槽 **67.3%**、HUNT 敌槽 **62.2%**、
+  FREEZE top5 **79.3%**（hit@1 32.6%）、PICKUP 方向 **66.4%**（落任意道具 33.4%）；
+  NAVIGATE 方向 44.4%、CARVE 57.0% 是唯一**真需要重训**的两类。
+- **判**：统一 hit@1 会误杀四类；执行层接口改为 `(type, payload)`，`SHOOT/HUNT` 传**敌槽不传交点格**。
+- **落点**：`docs/nn/experiments.md §243`、`plan §5.3.6`（工作树，不入库）。
+
+## §2026-12-09-spatial-goal-low-level-handoff（低层接手：K=1 逐拍 + 外部 goal token + 按关归一化验收）
+- **决定**：① coverage≥100 物理不可达，门须归一化；② 0 胜不是 horizon，低层死在战斗/存活。
+—— 全文 → plan/spatial-goal-set-policy.plan.md §2026-12-09-spatial-goal-low-level-handoff
+
+## §2026-12-09-s2-goal-cond-k1
+- **决定**：① 烟测 65.1 vs 69.4 不作能力结论；② load_model 对 goal_cond 权重 fail-closed。
+—— 全文 → docs/nn/experiments.md §2026-12-09-s2-goal-cond-k1
+
+## §2026-12-09-s2-oracle-goal-loop
+- **决定**：① 正式判决要 x117 全量 stream 权重；② 600 拍带敌人臂不能当存活读数。
+—— 全文 → docs/nn/experiments.md §2026-12-09-s2-oracle-goal-loop
+
+## §2026-12-09-oracle-frontier-carve
+- **决定**：oracle 子目标改边界砖+站位，pocket 仍 0/14；规划对但无提升
+—— 全文 → docs/nn/experiments.md §2026-12-09-oracle-frontier-carve
+
+## §2026-12-09-cadence-and-copy-baseline（撤回 D18 的逐拍 K=1；act_exact 必须以复制基线为参照）
+
+- **触发**：§251 审出低层在学「复制上一拍」（`act_exact 93.90%` < 零参数基线 97.54%）；用户四点纠偏：
+  ① 时序意图靠多周期复合目标表达、不加新类；② 不能只采「动作变更事件」（SHOOT 是长 hold+fire）；
+  ③ fire 要有目标命中才有价值（省 cooldown）；④ K=1 没必要，人类动作不可能到 tick 粒度。
 - **决定**：
-  1. `ui/favicon.ts` 改为**接管** `doc.head` 里每条 `link[rel~=icon]`（`shortcut icon` 也算）：
-     记下原 `href`/`type`，把它们指到我们的 PNG data URL（`type` 一并改 `image/png`）。
-     候选只剩我们的图，顺序与尺寸都无所谓。
-  2. 撤状态（`''` 或 `destroy()`）逐字段还原；页面中途自己改写/新加图标 ⇒ 每秒的
-     `refresh()` 重新接管（幂等，不比较 `shown`）。接管前记下的原值是还原口径，
-     站点中途的改写不追。
-  3. 页面本来没有图标时才自己补一条（`data-bnc-favicon` 标记），有了站点图标就撤掉自己的。
-  4. 渲染失败（无 canvas）⇒ 立刻还原站点图标，下一拍重试，不把「已上屏」缓存成永久失败。
-- **被否决**：继续追加第二条但补 `sizes`（声明分打平后仍按 DOM 顺序输给站点）；删掉站点
-  `<link>` 再插自己的（Colab 的 `#favicon-link` 有 id，页面自己会 `getElementById` 改 href，
-  删了会让页内代码抛错）；先删后插（head 由 SPA 重建，元素引用失效）。
-- **验证**：`userscript/test/favicon.test.ts` 扩到 6 例（接管/还原/站点改写后重取/
-  页面后加图标/无图标页自补/渲染失败不动站点图）；`cd userscript && bun run check` 全绿
-  （typecheck / oxlint 0 warning / 375 pass / build）。
-- **落点**：`userscript/src/notebook-companion/ui/favicon.ts`、`userscript/test/favicon.test.ts`。
+  1. **撤回 D18**（低层 cadence 改逐拍 K=1）。实测联合动作游程中位 **13 拍**、p25 5 / p75 32，
+     开火冷却 **49.5 拍** ⇒ 语料采样用 **K≈12 主采样 + 事件锚定必采**（转向/起停开火/子弹 spawn 帧；
+     exporter 已有 `spawnTick` 必入样）。K=1 只作对照臂。
+  2. **`fire` 分「训练侧」与「执行侧」两件事，不得混用**：
+     - **训练侧：不过滤任何人类 fire**。按钮事件（0→2 有 4,566 次、2→0 有 4,495 次）、发射事件、
+       空枪帧全部入语料并全部参与损失。人类空枪是策略的一部分（开路、压制、骗闪避、试探），
+       过滤掉等于删掉「什么时候不该开火」的负样本。
+     - **时长问题只调「权重/锚点」，不调「取舍」**：`fireModel='cooldown'`（hard 默认）下按住中位
+       35 拍 < 冷却 49.5 拍 ⇒ 按住期大量拍是**冷却中的无效按压**，逐拍等权加权等于教「按着不放」；
+       改为按**按钮事件 + cooldown 边界**做锚点加权，样本一个不丢。难度若切 `classic`
+       （`fireModel='bulletCap'`，玩家 1 发上限、最小间隔 18 拍）则代价换口径，权重表按
+       `world.rules.fireModel` 分支。
+     - **执行侧才「否决」**：推理时若这一发按几何必然无效（正前首格 steel 且 `power<2` 且无
+       steelPierce；或射线全空且同轴无敌），在执行层丢弃 fire，不进权重、可 ablation，
+       必须报 on/off 对照。见 `§2026-12-09-fire-veto-at-execution`（下一条）。
+  3. **目标层不加类**：多槽复合本来就在语料里（39.7% 拍 ≥2 槽、DEFEND+HUNT 8,898 次、
+     相邻周期同槽同 cell 77.0%、连续同 type 中位 8 周期）。只补**跨周期 age** 特征
+     （`goal_remaining` 每周期重置，无 aging）。
+  4. **任何 BC 读数必须并排「复制上一拍」基线**，且 `act_exact` 不作主判；主判 = transition-only
+     精度 + 闭环。K=10 语料的复制基线 **90.24%**、K=1 语料 **97.54%** ⇒ §240 的 ±1pp 判决落在
+     饱和区噪声内，只保留其「两臂无差别」的含义，不保留「goal 层 −0.41pp」的解读。
+- **被否决**：只采动作变更事件（丢长按住行为）；新增 5 类时序目标（无标签来源、且复合机制已足）；
+  K=1 全量重训（13× 冗余）；把规则执行器逐拍 91.4% 当 K=1 的理由（执行器属性，不是语料节奏）。
+- **边界**：游程/命中统计来自 x117 stream 语料；K=12 + 事件锚定的新语料**尚未导出**，
+  故「K=12 优于 K=1」目前只是推论（有 13 拍中位的支撑），须 A/B 实跑。
+- **落点**：`docs/nn/experiments.md §251/§252`、`plan/spatial-goal-set-policy.plan.md §5.3.7 A.9–A.12 + S3′ + D18`；
+  脚本 `tmp/p2-s2-latch-audit.py`、`tmp/p2-corpus-cadence-audit.py`。
+
+## §2026-12-09-fire-veto-at-execution（fire 的「命中才值钱」是执行层否决，不是语料过滤）
+
+- **触发**：§2026-12-09-cadence-and-copy-baseline 第 2 条把「fire 事件」写成监督口径，容易被读成
+  「训练时丢掉空枪帧」。用户明确：**语料采集与训练阶段所有人类 fire 事件都要用上**；
+  「fire 要有命中才有价值」指的是**行为输出**——网络想出 fire 时，若按几何必然落空或打钢墙，
+  在执行层把该动作否决掉。
+- **决定**：新增执行层 **fire veto**（推理期，不进权重）：
+  1. **必否决**：射线首格 `steel` 且 `bullet.power < 2` 且无 `steelPierce` ⇒ 子弹停住、零收益。
+  2. **必否决（可选臂）**：射线一路 `empty`（water/forest/ice 不阻挡）到出界、同轴无敌 ⇒ 纯空放。
+  3. **不否决**：首格 `brick`（开路/凿墙有收益）；同轴有敌但在射程外（概率命中）；目标含 CARVE。
+  4. **代价口径随难度分支**：`hard`（`DEFAULT_RULES.fireModel='cooldown'`，无弹数上限）⇒ 空枪代价
+     = 一次 **49.5 拍**冷却；`classic`（`fireModel='bulletCap'`，玩家 **1 发**上限、最小间隔 **18 拍**）
+     ⇒ 空枪代价 = 独占唯一弹槽直到子弹出界（≤104 拍），veto 收益更大。
+  5. 实现挂 `src/nn/` 执行器侧（判定要纯函数、只读 World），与 `GoalController` 同层；
+     由 `--fire-veto` 开关控制，默认关。
+- **证据**：x117 语料 352,079 个 `fire=2` 拍，cooldown 上限 **7,109** 发、标注开火帧 5,468；
+  标注子弹命中率 **52.3%**（`shoot_hit` 只填 SHOOT/HUNT 目标子弹 ⇒ 未标注的开路弹被排除，
+  真实「空放」比例更高）。按压中位 35 拍 < 49.5 拍冷却 ⇒ 存在大量冷却期无效按压。
+- **被否决**：训练时过滤空枪帧（删负样本、破坏时序连续）；用 `shoot_hit` 当训练掩码；
+  把 veto 写进权重（不可 ablation、会与规则层同样掉 coverage，§5.3.7 F）。
+- **边界**：veto 只挡「必然无效」，不碰概率命中；压制/骗闪避的价值未验证，故第 2 条只作可选臂；
+  veto 会改变闭环状态分布，**必须报 on/off 的墙前开火率、击杀/局、coverage、pocket escape、
+  实际发射数（≠ 输出 fire=1 的拍数）**。
+- **落点**：`docs/nn/experiments.md §252`、`plan/spatial-goal-set-policy.plan.md §5.3.7 A.13 + S3′⑥`。
+
+## §2026-12-09-s3-prime-verdict-fail
+- **决定**：① 采样密度与开关通道都没解决 loss 正负例权重；② 下一步须另开预注册（pos_weight/阈值/focal）。
+—— 全文 → docs/nn/experiments.md §2026-12-09-s3-prime-verdict-fail
+
+## §2026-12-09-s3-prime-switch-prereg-closed
+- **决定**：S3 prime switch 两臂 screening 全 FAIL，按预注册 CLOSED；问题是 switch 头没学到「什么局面该切」
+—— 全文 → docs/nn/experiments.md §2026-12-09-s3-prime-switch-prereg-closed
+
+## §2026-12-09-s3-prime-iii-verdict-fail
+- **决定**：① 瓶颈是非变更拍动作头无监督；② 转 S4 PPO 或「状态→决策因果信号」预注册。
+—— 全文 → docs/nn/experiments.md §2026-12-09-s3-prime-iii-verdict-fail
+
+## §2026-12-09-opening-bc-v2-gate-rewrite
+- **决定**：① v1 的 copy 基线实为「永远预测全零」；② 新门只放复制必错的转场拍。
+—— 全文 → docs/nn/experiments.md §2026-12-09-opening-bc-v2-gate-rewrite
+
+## §2026-12-09-opening-bc-v2-verdict-fail
+- **决定**：① 稳态离线 0.90 在自状态上兑现不了；② 不得再加数据/epoch/换锁存写法。
+—— 全文 → docs/nn/experiments.md §2026-12-09-opening-bc-v2-verdict-fail
+
+## §2026-12-10-executor-first-curriculum（用户裁定：暂停 S4，改「执行器优先」三阶段）
+- **决定**：暂停 S4，改执行器优先三阶段（能力矩阵→PPO 目标头→NN 执行层）
+—— 全文 → docs/rule-ai-decisions.md §2026-12-10-executor-first-curriculum
+
+## §2026-12-10-executor-first-params（用户拍板 Q1–Q4；AI 定 Q5）
+- **决定**：Q1–Q5：事件触发承诺步／执行器全冻结／门槛 80%·1.5×／不用 God 轨迹／dodge 记环境动态
+—— 全文 → docs/rule-ai-decisions.md §2026-12-10-executor-first-params
+
+## §2026-12-10-executor-first-review-v2（ink 评审处置：接受 17 条，修正 3 处口径，不采纳 1 条）
+
+**裁定**：`plan/executor-first-curriculum.plan.md` 升 v2，按 `plan/executor-first.review-ink.md` 逐条处置
+（追踪表见该 plan §12）。**接受** 全部 P0-1/P0-2/P0-3/P0-4、P1-1–P1-6、P2-1–P2-6 与两处事实纠错；
+**修正** 我 v1 的三处口径；**不采纳** 评审的 Q5（dodge 记账 F3 方案）。
+
+1. **修正 1（S2 41% 的表述）**：41.2%/38.2% 是 goal_cond 低层在 **oracle 目标**下的地板读数，
+   不是「冻结 P1d 头训执行」的实验。论点（冻结件太糙 ⇒ 无处申诉）不变，来源改回 §250 原口径。
+2. **修正 2（G2 不是缺口）**：`goal-floor.ts:2028–2075` 已有 `completionOfClosed`（分母含 superseded），
+   且单列顶掉数 ⇒ G2 改「双口径并报 + 顶掉率上限」，**不得只报宽松版**（§264 的 pe=120 已证明
+   「减少顶掉 ⇒ 完成率涨 18pp 而能力不变」是幻觉放大器）。
+3. **修正 3（G1 归因）**：61/68 死不能直接归因「不会躲弹」——oracle 流（中性目标）只死 6，
+   P1d 流死 61 ⇒「无 dodge」与「目标按在火线上」是**共同必要条件、效应量未测**。
+   故 G1 改为「接入 + 双流探针（只量）」，**门阈值后置进预注册**（D1）。
+4. **口径统一**：`死亡 ≤0.5/局` **全部降级**——Stage 1 不作门（用户 Q3 已换成「被击中 ≤1.5×人类」），
+   Stage 2/3 改**同 (stage,seed) 配对差 + LCB**；§11.1 删「路线作废」，路线生死线只留 §11.2/§11.3。
+   已知死亡读数只有 0.94（纯规则）/ 0.90（P1d 流）/ 0.09（oracle 流），0.5 在未测区间。
+5. **Stage 2 拆 2a/2b**：核实「现成采集器」不成立——`export-goal-rollout.ts` 驱动的是旧
+   `GoalExecutor` + 9 维 `GOAL_INJECT`（不是 `GoalController`）；`MODE_PROFILES["goal"]` 是
+   `enabled=False/paddle_supported=False`；`worker/ppo/goal.py` 只是 676 路热图头；
+   `goal_paddle.py` 与 `src/ai/rule-policy.ts` 均不存在；`export-rl-rollout.ts` 零 goal token。
+   ⇒ 2a（基建 3–6 天）+ 2b（训练 3–5 天）分开立项，**2a 未完成不开 2b**。
+6. **D3 的 §0.3 豁免（记录并加护栏）**：允许 Stage 2 先 torch 单腿 **screening**，
+   但 **screening 不算交付**；Paddle 双生 + 逐字节 parity + GPU 双卡是 2a 收尾硬项，
+   **不得滑到 Stage 3 之后**；腿间差按上游实测预留（同 seed 可差 ~3pp）。
+7. **奖励与随机化**：删除「目标完成小额」（上游 §3.5 明文不进回报，且事件奖励已重复计账）；
+   6:3:1 的「早期 NN」在 Stage 2 时点不存在 ⇒ 改 **7:3（规则:加噪规则）**，Stage 3 出 ckpt 后补一轮。
+8. **统计与采样**：判据面板 **35×4（n≥140）**、按局量一律配对差 + LCB；G3 目标流改
+   **签名变化点 ∪ K=12 补洞**（不用 12 拍均匀网格）；`time-to-goal` 分母改 **BFS 路径拍数**。
+9. **不采纳 Q5（F3）**：`dodge-l0` 是 `(状态, 采样动作)` 的确定性函数 ⇒ 把 dodge 当环境动力学时，
+   策略梯度对采样动作仍无偏，不需要重要性修正；F3「落盘 executed 动作 + 采集 logp」在确定性
+   安全层下会让 `π_old(a')` 在覆盖点趋 0、ratio 爆炸。头注的「污染 ratio」警告针对旧接线
+   （God-AI 的 `_lastBranch==='dodge'`，执行动作来自另一条策略）。对冲：报告 `dodgeOverride` 率，
+   >10% 再评估把覆盖步 mask 出 policy loss。
+
+**证据**：`plan/executor-first-curriculum.plan.md` v2（§0/§2/§3/§4.1/§10/§12）；
+`plan/executor-first.review-ink.md`；代码核实点：`tools/sim/export-goal-rollout.ts:37-47`、
+`nn-training/biz/course_modes.py:309-316`、`nn-training/worker/ppo/`（无 goal_paddle.py）、
+`tools/sim/goal-floor.ts:2028-2075`、`src/ai/rule/index.ts:45-70`（无 GOAL_FREEZE）。
+
+## §2026-12-10-d3-exemption-revoked（用户撤销 torch 单腿 screening）
+
+**裁定**：`§2026-12-10-executor-first-review-v2` 第 6 条（torch 单腿 screening 豁免）**撤销**。
+Stage 2a 一律按 AGENTS §0.3 双框架交付：torch + Paddle 双生 + 逐字节 parity + GPU 双卡 +
+`corpus_fmt='replay'`，缺一不算完成；**不得**以「先出读数」为由先跑单腿。
+
+**理由**：单腿跑出来的读数在本仓有先例（`docs/nn/experiments.md §249`：同配置 CPU 两遍可逐字节一致，
+但 torch/paddle 两腿同 seed 权重差异幅度与权重同量级、决策一致率 96.08%）⇒ 单腿读数无法外推到另一腿，
+「先单腿快」省下的时间会在判决时以重跑的形式还回去，且会污染门阈值的来源。
+
+**落点**：`plan/executor-first-curriculum.plan.md` v2 §4.1（2a 交付清单）、§10 D3 行、§13（删除该待批项）。
+
+## §2026-12-10-probe-panel-human-seeds（G1 探针与判据面板统一用人类 121 局的 (stage, seed) 集）
+
+**裁定**（用户 2026-12-10）：「按人类录像来跑，人类录像有多少局就用同样 seed 跑多少局」。
+⇒ G1 双流探针、Stage 1 对齐、Stage 2/3 主判**统一用同一批 121 个 (stage, seed)**，
+不再另造 35×2 / 35×4 网格。
+
+**理由**：
+1. 每一局都有**同关同 seed 的人类参照**（`killCount` / `playTime` / `hitsTaken` / `time-to-goal`）⇒
+   Stage 1 的三道门与 Stage 3 的「≥ 规则 / 超越人类」全部可配对，省掉「跨面板换算」这一类口径争议。
+2. n=121 与 35×4=140 统计量级相当（按局 SE ≈ 0.05/局），且**配对差**比独立差功效更高。
+3. 少一套网格 = 少一处可能漂移的口径（AGENTS §15.3 部署模式单独评估、§15.5 不跨改动续跑）。
+
+**边界**：121 局按 stage 分布不均（个别关 9 局、多数关 1 局）⇒ 报告必须同时给「按局」与
+「按关分层」两种汇总，门用同 (stage,seed) 配对差 + LCB。Stage 2/3 另跑 35×4 扩面板只作**稳健性报告**，
+不单独判门（避免两套面板各自判门造成的选择性汇报）。
+
+**落点**：`plan/executor-first-curriculum.plan.md` v2 §2-G1、§3、§4.2、§5、§6、§7 R8、§8。
+
+## §2026-12-10-panel-versioning（语料可持续增长，判决面板必须冻结）
+- **决定**：① 换面板需新 DECISION+重跑基线+更新 golden；② 扩面板只作稳健性报告不判门。
+—— 全文 → plan/executor-first-curriculum.plan.md §2026-12-10-panel-versioning
+
+## §2026-12-10-executor-first-review-cat（cat 评审处置：接受 15 条，驳回 1 条，plan 升 v3）
+
+**裁定**：`plan/executor-first-curriculum.plan.md` 升 v3，按 `plan/executor-first.review-cat.md` 逐条处置
+（追踪表见该 plan §12 第二张表）。核心改动五条：
+
+1. **集合完成口径改名对齐代码，判门主体写死**（P0-1）：代码 `completionOfClosed` 的分母**含** superseded，
+   v2 的 `completion_closed`（说不含）语义相反。改为三口径：`completion_incl_kill`（分母=新目标总数，
+   **判门主体**）/ `completion_of_closed`（代码原义，诊断）/ `completion_excl_churn`（新名，**只报不判**）；
+   顶掉率另有独立上限（≤30%，G1 探针后定）。
+2. **防坍缩机制前置**（P0-2）：Stage 2 奖励表与 M8 事故同构（`KILL 4.0` 对所有目标同等生效，
+   当年策略熵 0.38→0.006、坍缩纯 HUNT 99.9%）。改为：势函数**直接复用** `intent-rl-reward.potential()`
+   （不新造）+ `GOAL_SHAPING_MULT[goal_type]` 类型加权（DEFEND 1.8 / 其余 1.0 / CARVE 0.6 为初值）
+   + **类型分布熵**监控（< 人类同口径熵 × 50% 连续 2 轮 ⇒ 停）+ 报告常附类型直方图。
+3. **parity 三层 + replay 线只接线**（P0-3）：`replay-corpus.plan.md` 已封口（判据 C =
+   `max(实测噪声底, 2×ulp32)`；`NN_NATIVE=0` 下 obs 逐字节相同）⇒ 2a 不再「新建 replay 语料线」，
+   只接线；parity 分三层（契约层容差 / 钉死层零容差 / 指标层 ~3pp），**禁止把跨框架逐字节当验收对象**。
+4. **噪声规格 + 评估口径**（P0-4）：训练 7:3（确定性:加噪），四参数（`p_jit/p_fire/d_react/rng`）
+   2a 定值入 manifest；**评估一律确定性**（与 Stage 1 同口径），噪声只作稳健性；P1d 基线**重测一次**。
+5. **文档级修正**：停止条件改「全部判据低于各自收敛带」（比值类用相对改善，不用 pp）；
+   Stage 0 增**人类锚**（人类自拆目标达成率；锚 <80% ⇒ 门改「≥锚−5pp」）；事件 × 最小承诺写死
+   「入队、12 拍期满合并重选，仅 done/invalid 可打断」；Stage 3 暖启加**层形状对齐表**（禁静默 reshape）；
+   §11 两条排他结论改候选诊断 + 甄别实验；§8 加「回环上限 1 次」与 GPU 卡时占位；§13 清除过期待批项。
+
+**驳回 1 条**：cat 称「§3 矩阵 `{type × stage}` 与 §7 R2 的 `7 类 × 5 archetype` 维度不一致」——
+v2 的 R2 已是「(type × stage) 定性归档」，与 §3 一致；archetype 5 分类只是 §3 里「尚未定义、暂用 2 原型」
+的备注，不构成第二套维度。不改。
+
+**证据**：`tools/sim/goal-floor.ts:2040-2070`（三口径公式）· `src/nn/intent-rl-reward.ts:30-75`
+（M8 事故记录 + `INTENT_SHAPING_MULT` + `potential()`）· `plan/replay-corpus.plan.md` 头部状态与判据 C ·
+`plan/executor-first.review-cat.md`。
+
+## §2026-12-10-executor-first-review-gemini（gemini 评审处置：G-1..G-6 全按 ★ 拍板；plan 升 v4）
+
+**裁定**：`plan/executor-first-curriculum.plan.md` 升 v4。gemini 的 P0×4 / P1×4 / P2×4 全部接受
+（12 处事实出入已逐条回代码复核），仅「13 个关卡各 1 局」实测为 **12** 关。G-1..G-6 全按评审 ★ 拍板：
+
+| # | 决定 | 落点 |
+|---|---|---|
+| G-1 | Stage 3 用 **UNet + goal_cond**，**增设 Stage 3a 基建（3–6 天）**（双框架模型 + value 头 + PPO + replay token + TS 推理） | plan §5.1 / §8 |
+| G-2 | 判决面板 **maxTicks = 12,000**（人类 p50 6,050 / max 10,855 / 68 局 > 6,000）；Stage 1 附报前 6,000 切片 | §6 |
+| G-3 | Stage 2 目标头 **单槽**（每步 1 目标）；**S5 移出前置**，改为 Stage 2 PASS 后独立消融 | §4.2 / §9 |
+| G-4 | **Stage 3 训练与部署都关闭 `dodge-l0`**；安全网只在 Stage 0–2（Q5 因此不再适用 Stage 3） | §5.2 / §10 Q5 |
+| G-5 | `FREEZE` 是**阶段**（`freezeTimer>0`）不是目标；受击主判改 `hitsPer1kAliveTicks` | §2-G3 / §3 / §4.2 |
+| G-6 | 主判 = **按局配对差 + LCB**；按关分层均值只作护栏 | §6 |
+
+**用户追加要求（冰冻期设计，写进 §4.2）**：冰期（约 10 秒敌人全定住）是零风险容错窗口 ⇒
+① `freeze_active` 作为**阶段特征**而非目标类型；② 重要度在冰期内**重估**：
+`FREEZE_MULT = {PICKUP 1.5, CARVE 1.5, SHOOT 1.2, HUNT 1.2, DEFEND 0.4}` 乘在 `GOAL_SHAPING_MULT` 上；
+③ **冰期允许并发一个副目标**（白名单 `PICKUP/CARVE`，由规则从 valid slots 挑，不进策略动作空间）
+——这是**多目标融合的唯一例外**，冰外仍严格单槽；④ `freeze_start/freeze_end` 是重选事件。
+
+**随 v4 修掉的具体 Bug/口径（评审 P0-2/P0-3/P1-3 实指）**：
+`goal-controller.ts:404-408` 的 `enteredNewCell ⇒ path.shift()` 错位（dodge 横移会丢步）·
+`goal-floor.ts:598` `replanEvery:10000` 恢复 30 · dodge 需感知 `turnCooldownMs=200` 防冷却刹车 ·
+标签 26×26 → `GoalToken.cell` 25×25 的映射与 `matchKey` 重建（禁用 `targetEnemyId`）·
+`replay-to-shard.ts:486` 的 `entities.npy` 只在 intent 分支写出 · `train_common.py:233` 硬拒 `demo_bank` ·
+`DEFEND` 脚边格触发 `goal_done` 架空 12 拍最小承诺（改为停留 ≥12 拍）· 补 `SWITCH_COST 0.05`。
+
+**证据**：`plan/executor-first-curriculum.plan.md` v4 §0/§2/§3/§4/§5/§6/§8/§12.3；
+`plan/executor-first.review-gemini.md`；复核命令：`tmp/opening-bc-artifacts/weights.json` arch kind、
+`nn-demo/human-classic35-hard-x121.ndjson` 逐局 `totalTicks`、`tmp/goal-labels-v2-x117/labels.ndjson` 首行、
+`src/ai/rule/index.ts:404-408`、`src/nn/intent-rl-reward.ts:79-100`。
+
+## §2026-12-10-freeze-multislot-correction（用户 09:12 修正：冰期副目标要学习、20 秒、多目标 ⇒ G-3 翻案）
+- **决定**：用户 09:12 修正：Stage 2 目标头多槽并发 N_max=2（覆盖 ≥98% 并发意图）；冰期副目标必须学习产生
+—— 全文 → docs/decisions/details/goalnn.md §2026-12-10-freeze-multislot-correction
+
+## §2026-12-10-human-completed-goal-replay（人类确实完成片段 → 单目标重放台；执行器能力与面板口径分离）
+- **决定**：人类确实完成片段的单目标重放台：SHOOT 33.6%/HUNT 26.9% ⇒ 面板低完成主要是口径（身份/顶掉）非能力
+—— 全文 → docs/nn/p2-executor.md §2026-12-10-human-completed-goal-replay
+
+## §2026-12-10-scenario-catalog-and-pool（人类录像 → 单目标场景目录 → 进程池跑台）
+- **决定**：人类录像→五类单目标场景目录→进程池跑台；基线 pickup 100/71.8/77.3/66.7%，shoot 43.3/34.3/45.8%
+—— 全文 → docs/nn/p2-executor.md §2026-12-10-scenario-catalog-and-pool
+
+## §2026-12-10-budget-1.5x-and-time-ratio（执行器预算 1.5× 人类；耗时比逐场景入库）
+- **决定**：执行器预算 1.5× 人类，逐场景记 humanBudget/doneTick/ratio
+—— 全文 → docs/rule-ai-decisions.md §2026-12-10-budget-1.5x-and-time-ratio
+
+## §2026-12-10-shoot-standstill-seven-arms（shoot 专项：用户指正成立，七臂全负，代码零变更）
+- **决定**：七种站定/提前量变体全负、代码零变更；缺口=无火线信息不足
+—— 全文 → docs/nn/experiments.md §2026-12-10-shoot-standstill-seven-arms
+
+## §2026-12-10-shoot-hitrate-parity（shoot 片段扩到「人类打空」，判据改命中率）
+- **决定**：shoot 片段含人类打空，判据改命中率；人类全局 58.0%
+—— 全文 → docs/nn/experiments.md §2026-12-10-shoot-hitrate-parity
+
+## §2026-12-10-shoot-episode（shoot 改成「站定对枪整段」，命中率达标、命中数未达标）
+- **决定**：整段口径：命中率达标、命中数不达标（0.9 vs 5.4 枪/段）
+—— 全文 → docs/nn/experiments.md §2026-12-10-shoot-episode
+
+## §2026-12-10-shoot-episode-v2（不设上限 + 打砖归 carve；命中率 s3plus 打平、s2 崩）
+- **决定**：不设上限+打砖归 carve：合计 59.1%<83.2%，s2 崩，两条均未达
+—— 全文 → docs/nn/experiments.md §2026-12-10-shoot-episode-v2
+
+## §2026-12-10-shoot-cadence-diag（shoot 不要求命中 + 逐拍开枪数诊断）
+- **决定**：逐拍诊断：无瞄准解 42%、就绪仅 24%、s2 物理最多两枪；压制射击撤回
+—— 全文 → docs/nn/experiments.md §2026-12-10-shoot-cadence-diag
+
+## §2026-12-10-shoot-gap-forensics（开火数最悬殊片段的逐拍取证）
+- **决定**：取证唯一原因是「必须有精确拦截解才开门」；四向无解 300 拍
+—— 全文 → docs/nn/experiments.md §2026-12-10-shoot-gap-forensics
+
+## §2026-12-10-hitrate-distribution（人类命中率更正 + 命中数差距的正确读法）
+- **决定**：① 差距在执行器开火次数而非准头；② 时序对齐前不能把「1 枪」当最终行为。 «target-adjusted»
+—— 全文 → docs/nn/experiments.md §2026-12-10-hitrate-distribution
+
+## §2026-12-10-episode-no-early-break（跑台时序分歧：第一次命中就 break）
+- **决定**：episode 不提前 break、跑满 budget；命中率升至 72.0%
+—— 全文 → docs/nn/experiments.md §2026-12-10-episode-no-early-break
+
+## §2026-12-10-blind-brick-only（盲射只挡砖；命中数 857→987）
+- **决定**：盲射只挡砖、门 0.2，命中数 857→987 «target-adjusted»
+—— 全文 → docs/nn/experiments.md §2026-12-10-blind-brick-only
+
+## §2026-12-10-fire-opportunity-audit（人类能开火的机会，执行器能不能开火）
+- **决定**：执行器能开火且几乎每拍想开；差距来自归类（约 1000 发判 carve）
+—— 全文 → docs/nn/experiments.md §2026-12-10-fire-opportunity-audit
+
+## §2026-12-10-half-cell-scene（半格切分：<8px 同一场景，≥8px 新场景）
+- **决定**：<8px 同一场景、≥8px 新场景；执行器不学微移
+—— 全文 → docs/nn/experiments.md §2026-12-10-half-cell-scene
+
+## §2026-12-10-jitter-evidence（抖动改判实证：全库仅 10 笔；缺口是 lowScore 1246 发）
+- **决定**：全库 <8px 抖动仅 10 笔，「抖动换 1000 发机会」证伪；真缺口 lowScore 1246 发
+—— 全文 → docs/nn/experiments.md §2026-12-10-jitter-evidence
+
+## §2026-12-10-no-fire-cap（拆除开火门限后的实测：开火 2323，命中仍 980）
+- **决定**：拆门限后 2323 枪/980 中；门限不是命中数缺口原因
+—— 全文 → docs/nn/experiments.md §2026-12-10-no-fire-cap
+
+## §2026-12-10-brick-gap-ownership（「人类为什么不撞砖」取证：那 1209 拍人类也没开枪）
+- **决定**：1209 个四向全砖拍里人类同拍仅开火 26 拍；800 发归属未定
+—— 全文 → docs/nn/experiments.md §2026-12-10-brick-gap-ownership
+
+## §2026-12-10-shoot-empty-shot-gate（空放枪门 0.2 恢复默认：命中率 42.7→69.0、命中数也升）
+- **决定**：BLIND_MIN_PROB=0.2 恢复默认（命中率 42.7→69.0）；后又被 0.02 取代
+—— 全文 → docs/nn/experiments.md §2026-12-10-shoot-empty-shot-gate
+
+## §2026-12-10-crossing-timing（横穿时机模型：+3 中，诚实阴性主杠杆）
+
+**用户要求**：真正到 1,871，要补 ~113 发瞄准枪，做「预测敌人横穿射线的拍、持火到该拍再开」的时机模型。
+
+**实现**（`GoalController.crossWaitFor/crossWaitBest` + `interceptTickAt(delay)`）：
+1. 对当前朝向，算敌人矩形**近边**进入射线的拍 `tEnter`（不是中心穿过；中心版 6,803 次调用仅 5 个候选）；
+2. 减子弹从炮口到近边的飞行拍 `tFly`，得应等拍 `d = tEnter − tFly`；只接受 `0.75 ≤ d ≤ 12`；
+3. 用 `interceptTickAt(..., delay=d)` 验证「等到第 d 拍再打」真有解，再用 `leadProbability` 排除先撞墙；
+4. 四向择最近交会点：当前朝向就持火，其他朝向先转过去（`setGoals` 的 `SHOOT` 无精确解分支）；
+5. 开关 `GoalControllerOptions.crossWait`（默认 true），跑台 `--cross-wait 0` 复现旧臂。
+
+**A/B**（799 段 shoot / 1× / 对齐快照窗口，尾流 120 拍）：
+
+| 臂 | 枪 | 中 | 命中率 | 通过 | 瞄准枪/中 | 空放枪/中 | 持火拍 |
+|---|---:|---:|---:|---:|---|---|---:|
+| 关（旧默认） | 2,943 | 1,721 | 58.5% | 599 | 1,502/1,211 | 1,441/510 | 0 |
+| **开（新默认）** | **2,939** | **1,724** | **58.7%** | **600** | 1,499/1,211 | 1,440/513 | 23 |
+
+全类回归：只有 shoot s2 252→253，其余类逐条不变。
+
+**诚实结论**：+3 中（噪声级），**不是 150 发的主杠杆**。原因：
+- 6,810 次触发里只有 117 个解析候选（`d` 在窗口内），30 个拦截有解，23 个概率放行 ⇒ 机会本身稀少；
+- 人类空放命中 38.6% 主要来自**当前就在射线附近**的横穿（`tmp/probe-human-aim.ts`：0.5–1 格 65.5%），
+  不是「等十几拍后的交会点」；
+- 剩余缺口是**站位/靶选择**与枪数：g56 一段 38 发全打同一条死线（0 中），人类 8 中来自另一条线；
+  这是 shoot 快照站位问题，时机模型救不了。
+
+**被否决**：① 只按中心穿过（候选太少）；② `tEnter` 上限 24 拍（漏远处交会，改 92 后候选才 117）；
+③ 等待上限 24/36 拍（1,711/1,702，等太久丢枪）；④ 把钢/基地当盲射遮挡（1,705/1,707，钢可被高火力打穿）；
+⑤ 给预测碰撞加子弹半宽（1,719，预测变乐观、实际更差）。
+
+**证据**：`tmp/scenario-report-crossfinal-{0,1}`（主 A/B）、`-cross-default`、`-steelcond`、`-bullet2`、
+`-cross-h{24,36}`；报告 §26；`docs/nn/p2-executor.md §4c`。
+
+**下一步**：不再在时机/门限上加码；要补 150 中只能改 shoot 的**站位/选靶**（允许在窗口内换火线，
+或对“所有敌人都被硬障碍挡住”的站位判无效），或接受 1,724 为当前规则执行器的射击上限。
+
+## §2026-12-10-shoot-no-dodge（SHOOT 站定不闪避：+28 中；全局关 dodge 留作未采纳备选）
+
+**发现**：64 段转向片段的 32 发缺口里，g54（−15）与 g55（−16）两段占 31。逐拍取证：
+- g55 人类 21 发中 **20 发是狂暴宣泄弹幕**（`humanFrenzy=20`），执行器没有同款弹幕 ⇒ 语料不可比；
+- g54 执行器在 t435 从站位 (80,224) 变成出生点 (128,384)：**在站位上被打死重生**，不是 dodge 带走；
+- `--no-dodge` 全局臂：shoot 1,738→**1,766**（+28，59.6%，通过 612），全类 1,570→**1,589**，两臂 0 dead。
+  +28 来自其他“dodge 离开火线”的片段，不修 g54。
+
+**实现**：`applyDodge` 在当前目标 `type === GOAL_SHOOT` 时直接返回；HUNT/PICKUP/NAVIGATE 保留保命层。
+只做 SHOOT 专属，未全局关闭（全局 +19 更好，但会把 HUNT/PICKUP 的保命层一并拿掉，超出本轮范围）。
+
+**A/B**（799 段 shoot / 1× / 对齐窗口 + 尾流）：
+
+| 臂 | 枪 | 中 | 命中率 | 通过 | 全类通过 |
+|---|---:|---:|---:|---:|---:|
+| SHOOT dodge（旧默认） | 2,921 | 1,738 | 59.5% | 604 | 1,570 |
+| **SHOOT no-dodge（新默认）** | **2,961** | **1,766** | **59.6%** | **612** | **1,577** |
+| 全局 no-dodge（未采纳） | 2,961 | 1,766 | 59.6% | 612 | 1,589 |
+
+64 段转向片段：231/154（66.7%）、换向 55、25 段零换向（旧 229/152、53、26）。全类 0 死亡；
+`bun run build` 绿，`bun run check` 仅预存在 `tests/node-upgrade.test.ts` 失败。
+
+**否决/未采纳**：全局 no-dodge（+19 但改保命层）；把 g55 当射击缺口追（狂暴弹幕不可比）。
+**下一步**：g54 类“站位上被打死”需要生存/选靶（先打威胁最大的敌人或站位掩体），不是 dodge、也不是
+多目标换向；26→25 个零换向片段仍留给选靶切换。
+
+**证据**：`tmp/scenario-report-shoot-nododge`、`-all-shootnododge`、`-nododge`；`tmp/probe-g54*.ts`；
+报告 `reports/scenario-turnfire-20261210.md §8`；`docs/nn/p2-executor.md §4d`。
+
+**受击计量（用户追问，2026-12-10）**：`tmp/measure-player-hits.ts` 对 799 段 shoot 同场景跑两臂，
+`hits = player_hit + player_damage`（前者=致死/星盾，后者=非致死扣血）：
+- SHOOT dodge 开：89 次命中（player_hit 8 / player_damage 81），damage 7,596；
+- SHOOT dodge 关：**56 次命中**（2 / 54），damage 5,106；
+- **关 dodge 少中 33 枪**（−6 致死/星盾、−27 非致死、−2,490 伤害）；22 段更少、2 段更多、775 段相同。
+- 两臂均 0 死亡；此前“0 死亡”不等于“0 受击”，本计量补齐该口径。
+
+## §2026-12-10-turnfire-rejected-and-lead-fire（转头并 hold 证伪；预判开火采纳；距离上限保留 4 格）
+
+**用户要求三条**：① 去掉顺路开火的距离限制；② 火线上没敌人时加预判开火（参考 shoot）；
+③ 先做「转头并 hold，打完转回原方向」——用户认为「这样不会换格」。
+
+### ③ 转头并 hold：证伪，未采纳
+
+引擎 v3 输入契约确实有 `hold=1 + move=d` = 转向但不前进（`SimulationPlayer.ts:94`），
+GoalController 此前 `usesHoldFire3()` 恒 false。实现临时切 v3（`fireTurn` 状态 + `isHolding()`），
+转向敌人 → 打 → 转回原路径。
+
+**A/B（全 5 类 / 2,023 场景 / 1× 预算）**：
+
+| 臂 | pickup k10 | pickup k07 | navigate | hunt n01 |
+|---|---:|---:|---:|---:|
+| 无转头（对照） | **175** | 105 | 136 | 8 |
+| v3 hold 13 拍 + 每冷却转 | 108 | 88 | 89 | 7 |
+| hold 4 拍 | 141 | 100 | 126 | 6 |
+| hold 1 拍 | 142 | 100 | 126 | 6 |
+| 每目标限 1 次 + hold 1 拍 | 151 | 100 | 130 | 6 |
+| 不 hold（转头后照常走） | 150 | 101 | 128 | — |
+| 转回时不 replan | 142 | 100 | 126 | — |
+
+**最好一档仍亏 11–15pp**，且各档亏损不随 hold 拍数单调变化 ⇒ 不是停步本身，
+而是**任何「偏离路径去开火」都会打断路径进度与 `tankBlocksStep` 顶住清路的逻辑**。
+用户「不会换格」的前提在引擎里不成立：`getMoveDirection()=null` 只能停步，不能「转头不动还保留路径」。
+**全部撤回**，不留开关。
+
+### ① 去距离限制：证伪，保留 4 格
+
+`blindShotScore` 只按横向偏移衰减，正前方 20 格敌人仍给满分 0.35。
+26 格无上限 vs 4 格：pickup k10 **177 vs 179**、总完成 **546 vs 547**、瞄敌 207 vs 163。
+加纵向软衰减 `exp(-fwd/(12*CELL))` 后读数不变 ⇒ 问题在「远敌本身不值得打」，不在门槛形状。
+**保留 `OPFIRE_MAX_CELLS = 4`**（哨兵值，非真正上限语义）。
+
+### ② 预判开火：采纳
+
+在 `opportunisticFire()` 末尾加 `futureLeadScore(player, tanks, dir, 0) > 0` —— 复用 shoot 的
+`interceptTickAt + leadProbability`，敌人横穿当前射线且子弹飞行时间内可达就提前开一枪；
+**不改 `moveDir`**，门槛同 shoot 的 `leadMinProb`。
+
+**A/B**：4 格无预判 → 4 格 + 预判：瞄敌 132→**163**、命中 152→**192**、开枪 266→337、
+完成 547 不变、接触 1.17→**1.13**。全类回归 pickup k10 175→**179**、k05 146→**149**，
+其余 11 个 class/tier 逐位不变，shoot 命中数不变。
+
+**证据**：`tmp/pickup-gap-{turn,turn3,turn4,nolimit,lead,final3}`、
+`tmp/scn-ab-{turn,turn-h1,turn-h4,turn-once,turn-move,nolimit,lead}`；
+`bun run check` 绿（2943 pass）、`bun run build` 绿。
+
+## §2026-12-10-pickup-per-tick-aim-analysis（逐拍对照：人类的命中优势买在「站立时间」上）
+- **决定**：人类命中优势 2/3 买在站立时间（静止瞄准弹 18×）；--stop-fire 否决
+—— 全文 → docs/nn/experiments.md §2026-12-10-pickup-per-tick-aim-analysis
+
+## §2026-12-21-bun-1-5-upgrade（工具链升级；增量 typecheck + AOT 仿真）
+
+**决定**：4 个 package.json 的 engines 抬到 `>=1.5.0`；`typecheck` 保持全量
+（`bun check --no-script`），另加 `typecheck:fast` = `bun check -i --no-script`（开发用，
+写 `tsconfig.bun-check.tsbuildinfo`，已在 .gitignore）。门禁/hook 不换增量：缓存跨分支
+与在途改稿会陈旧，编译器是评审（AGENTS §5/§9）。
+
+**AOT（1.5 `bun compile`）**：新增 `aot:build:bench` / `bench:aot` 与
+`aot:build:sim` / `sim:aot`；先 build 再 run，产物落 `tmp/`（gitignored），`--trim` 降体积。
+- 实测（本机 macOS / Bun 1.5.0）：`bench-sim` 热身 JIT 16.7ms → AOT 6.7–8.2ms（10,800 tick）；
+  `batch-sim` 3 stages × 10 seeds：wall 3.35s → 2.41s，CPU 6.17s → 2.37s。
+- 语义零容差：`batch-sim --stages 1 --difficulty hard --seeds 1-3 --eval --pretty` 的 JIT
+  与 AOT 输出 `cmp` 逐字节一致。AOT 只改执行方式，不碰 God-AI 行为 ⇒ 不触发新纪元三件套。
+- 否决：`--no-compile-runtime` 共享运行时 14.1ms，慢于独立二进制；`bun test --aot`
+  （测试有大量 mock）、`bun lint`（AGENTS §5 定 oxlint）、`bun build --dts`（本仓非库）。
+
+**1.5 breaking changes 审计**：无 `vitest` / `vi.mock` 导入；`.resolves` / `.rejects` 全已 await；
+`Bun.serve()` 与 `Bun.build()` 本就按 production 口径（dashboard 显式 define NODE_ENV=production），
+默认切 production 无回归；CSS 由 Vite 处理，`--css-target` 不适用；`bun fmt --check` 仍有 21 个
+历史未格式化文件 ⇒ 不入门禁、不批量重排。
+
+**已知环境限制**：本机无 `nn-training/.venv`，`bun run check` 中 `course-lint-gate` 用例红；
+`NN_PY=$(command -v python3)` 后 3/3 绿。dashboard 测试 2 例依赖 `ps` 读进程表，沙箱
+`posix_spawn 'ps' EPERM` ⇒ `exportPidState` 返回 unknown；typecheck/lint/build:ui 全绿。
+两者均与 Bun 升级无关。
+
+## §2026-12-21-bun-1-5-defaults-and-lint（用户指令：默认化 + 替换 oxlint + 清格式债）
+
+**推翻上一条的三处决定**（用户 2026-12-21 直接指令；§6.4 补记，不静默偏离）：
+① 不保留 `typecheck:fast` / AOT 可选脚本——增量 typecheck 与 AOT 直接设为默认；
+② `bun lint` 替换 oxlint——AGENTS §5 原文「只用 oxlint」作废；
+③ `bun fmt --check` 入门禁，21 个历史未格式化文件已就地格式化。
+上一条「否决 bun lint」「AOT 仅 opt-in」两段由本条 supersede，其余实测数字仍有效。
+
+**默认化**：4 个 package.json 的 `typecheck` = `bun check -i --no-script`；根 `build` =
+`bun lint --no-script --max-warnings=0 && bun check -i --no-script && vite build`；根 `check`
+= `bun check -i && bun fmt --check && …`。pre-commit 的 typecheck 走 `bun run typecheck`，
+自动跟随；hook 与 AGENTS/details/README 同步。增量缓存写 `tsconfig.bun-check.tsbuildinfo`
+（gitignored），需要绕缓存时显式 `bun check --force --no-script`，不新增 script。
+
+**AOT 默认**：`bench` / `sim-levels` 改走 `tools/aot-run.ts <entry> [args...]`；缓存键 =
+Bun 版本 + 平台 + src/tools 全量文件 mtime/size + 3 个根配置，任一变化重编译，
+产物 `tmp/aot/<name>`（gitignored）。首跑含编译 ~2.1s，命中缓存 ~0.13s；
+纯 AOT 执行 6.5–8.2ms / 10,800 tick（热身 JIT 16.7ms）。编译失败 exit 2，程序退出码原样透传。
+
+**lint 替换**：4 份 package.json 移除 oxlint devDependency，脚本换 `bun lint --no-script
+--max-warnings=0`（`--no-script` 防止 `bun lint` 又去跑同名 script；`--max-warnings=0`
+等价 oxlint `--deny-warnings`）。用户要求配置也进 bunfig：删 `.oxlintrc.json`，
+`bunfig.toml [lint.rules]` 显式列出旧口径 84 条 warn + 42 条 off。
+`[lint].plugins` 填内置插件名会切到 Bun 默认 94 规则集（428 问题），不能用；
+15 条 type-aware 规则旧配置不执行，显式 off。Bun 把 core `no-unused-vars` 映射到更严的
+`@typescript-eslint/no-unused-vars`，多出 6 条告警——用户要求不给豁免，直接删掉 6 处
+死变量（crossfire 计数、opening-corridor 列累加、两个 diag 脚本、scheduler 测试计数）。
+lint 全仓 1576 文件 0 问题 ~0.2s；pre-commit / AGENTS / details / README 同步。
+
+**格式债**：`bun fmt` 就地格式化 21 个文件（含 8 个 golden fixture），`bun fmt --check` 现全绿
+并进入根 `check` 默认门禁。golden fixture 只改空白/换行，语义未变，全量测试复核通过。
+
+## §2026-12-21-rule-sim-aot-and-hotspots（Rule AI 仿真性能：AOT 默认 + 热点清理）
+
+**背景**：用户指令「应用 Bun v1.5 新特性提高 rule ai 仿真性能；profile 发现的其它热点也一起优化」。
+
+**决定**：
+1. **AOT 成为 Rule AI 仿真的默认执行方式**。满池 / 翻转局评估走
+   `bun tools/aot-run.ts tools/sim/eval-course-ckpt.ts …`（npm script `eval:course`）；
+   `rule-pool-debug` 新增 script `sim:rule-pool`，其 `rerun` 内部改为经 AOT 调 eval
+   （独立可执行模式直接跑 `tmp/aot/eval-course-ckpt`，否则 `aot-run.ts` 现编现跑）。
+   实测（本机 Windows / 8 物理核 / jobs=7，classic35 × 2100 局）：JIT 232.3s → AOT 168.1s
+   （**−27.6%**）；`rule-ai-profile` 40 局：JIT 15.58s → AOT 13.84s。
+2. **热点清理**（纯计算/分配，零行为变更）：`core/seal.ts` 的 `laneAhead`/`sealPlate`/
+   `sealsLane`/`sealsLaneAt` 去掉死代码 `across` 数组与 `bulletStart` 对象分配，方向查表
+   由 `DIR_VECTORS[dir]` 换为扁平 `DIR_DX/DIR_DY`；`core/grid.ts` 同换表，并给
+   `tankLaneCoversCell` 加**几何必要条件否证**（副轴弹丸带不覆盖目标格、目标格整块在
+   出生点背后 ⇒ 直接 false）；`core/distance-field.ts` 的 BFS 队列改复用 `Int32Array`。
+   实测 `rule-ai-profile` 40 局：JIT 15.58s → 14.15s（**−9.2%**）、AOT 13.84s → 12.30s
+   （**−11.1%）；满池 JIT 232.3s → 178.7s、AOT 168.1s → 156.7s。
+3. **语义零容差**：改前/改后、JIT/AOT 三路 2100 局 JSONL `cmp` **逐字节一致**
+   （`tmp/perf-rule-jit-2100.jsonl` = `jit2` = `aot2`，3,988,173 字节）；`rule-pool-debug rerun`
+   重跑的 5 个翻转局结果与基线逐字段相同。AOT 只改执行方式，不碰 AI 决策 ⇒ 不触发新纪元三件套。
+
+**否决**：① 给 `DIR_VECTORS` 加 `as const` 期望 AOT 推断形状——`--explain` 的慢查找来自
+调用点索引，标常量表不能消除；② 给 `predictShotAt`/`brickClearTick` 加按帧 memo——
+需要引入以 World 为键的隐藏缓存（§2.2），且 `brickClearTick` 实测仅 ~1ms/40 局，收益不抵风险；
+③ 把 worker 池改成二进制子进程通信——AOT 已自动编译 `new Worker()` 跟随到的 worker 代码，
+无需换传输层。
+
+**工具**：`bun compile --explain` 已跑（`tools/perf/rule-ai-profile.ts`），报告里的
+`changed-shape` / `many-shapes` 多为 GodAIInput 参数展开等全局形状问题（1000+ 处），
+不在本次范围；本次只修 `--explain` 点名的热核（`DIR_VECTORS` 索引返回形状未知）。
+
+## §2026-12-21-rule-sim-aot-default-and-gate（仿真入口默认 AOT + 编译门禁 + God AI 热点）
+
+**背景**：用户指令「eval-course-ckpt 是最常用的大批量仿真入口，改为默认 AOT；God AI 热路径顺手修；
+把 explain 的 shape 诊断清掉；typescript 门禁加 `bun compile`」。
+
+**决定**：
+1. **`eval-course-ckpt.ts` 直接执行即 AOT**：文件顶层加自重入——非独立可执行且未设
+   `EVAL_CKPT_NO_AOT=1` 时，经 `tools/aot-run.ts` 编译执行（缓存键含 src/tools 指纹，改码即重编）。
+   实测 70 局：JIT 14.0s → 自重入 AOT 6.2s；输出逐字节一致。`aot-run`/`eval:course`/独立可执行
+   三条路径都天然不递归。
+2. **typecheck 门禁加 `bun compile`**：根 `typecheck` = `bun check -i --no-script &&
+   bun compile --no-script --trim --outfile tmp/aot/gate/eval-course-ckpt tools/sim/eval-course-ckpt.ts`
+   （约 1.8s，覆盖 src/game + 两个 AI + nn 推理图）。pre-commit 走 `bun run typecheck` 自动生效；
+   `src/main.ts` 因 Vite `?url` 导入**不能**作为编译入口（TS100159），故用 headless 仿真入口。
+3. **God AI 热点**：profile（chaos/stage1/30 局）第一热点是 `ai/cost-field.ts` Dijkstra
+   （`pop` 自耗时 9.7% + `buildCostField` 9.3%）。去掉 `pop` 的 `[cost, idx]` 元组分配、内联
+   `TileMap.get`（已有边界检查）。模块 self-time 19.7%→12.0%；god 350 局 5.2s→5.0s；
+   rule/god 350 局输出逐字节不变。
+4. **explain 诊断清理（有限目标）**：warn 级 51→45（`node-upgrade` JSON 复制、conv 适配器、
+   telemetry 显式拷贝等）。剩余 45 条经对照实验证明**无法靠局部改写消除**：给回调返回值加
+   `Tank | null` 注解、给类字段加初始化器（`World.state='menu'`/`score=0`）后重新出报告，
+   warn 数与对应条目都不变；官方 `fix` 要求「构造函数每条路径 / 每个对象字面量都赋值」，
+   而 World 形状还被快照恢复（`WorldSerializer` 直写字段）破坏，属固有。note 级 ~2600 条
+   是信息性的（数组元素检查、动态键、外部数据），不构成可清理目标。
+
+**否决**：① 全量清零 explain——实验证据见上，代价是跨 构造/序列化 的大重构而收益无法测量；
+② `bun run --aot <file>` 作为默认路径——实测比直接 JIT 更慢（16.1s vs 14.15s）；
+③ 用 `--no-compile-runtime` 做门禁产物——与 `--trim` 互斥且仍需 codegen。
+
+**验证**：rule/god 各 350 局（seed0=43895720）改前改后逐字节一致；`bun run check`
+3477 pass / 0 fail；`bun run build` 绿（含新编译门禁）。
+
+## §2026-12-21-explain-warn-cleanup（explain warn 清理：51 → 42，剩余固有）
+
+**背景**：用户指令「修一轮剩下的 45 条，尽可能从根源修复」。上一轮已 51→45。
+
+**本轮**：把 `src/ai/rule/predict/stance-eval.ts` 里最后 3 处 `DIR_VECTORS[...]` 读取改为
+扁平 `DIR_DX/DIR_DY + dirIdx`（与 grid/seal/distance-field 同法），warn **45→42**
+（`bun compile --explain=json tools/sim/eval-course-ckpt.ts` 重新出报告核对）。
+行为逐字节不变（rule/god 350 局对账）；墙钟在噪声内（12.50s vs 12.50s，40 局 AOT）。
+commit `0795a61`。
+
+**剩余 42 条的构成与不可修取证**：missing-field 33、other-value 4、exposed-object 2、
+builtin-result 2、changed-shape 1。逐个做了对照实验（改完重新出报告）：
+① 给回调返回值加显式注解（`const p: Tank | null = ...`）——条目不变；
+② 给类字段在声明处加初始化器（`World.state = 'menu'`）——条目不变；
+③ 给数组元素读取加注解（`const it: FreezeItemInfo = items[i]!`）——条目不变；
+④ 给 Record 累加键加 `keyof` 元组类型——类型不成立（含非字段键），回退；
+⑤ 按官方 fix 把 JSON/env 数据复制进自有对象（上一轮已做，清掉 6 条）。
+结论：剩下的都是 Bun 全程序形状分析的保守判定（如 World 形状被快照恢复直写破坏、
+动态键、外部 builtin 返回），**不存在局部根源改法**；再往下只能做跨构造/序列化重构，
+收益无法测量、风险高，本轮不做。
+
+**副产物**：`--explain` 的 note 级 ~2600 条为信息性（数组元素检查 / 动态键 / 外部数据），
+不是可清理目标；门禁只强制「可编译」（`bun compile` 退出码），不强制 explain 清零。
+
+## §2026-12-21-windows-gate-fixes（两个 Windows 门禁假红从根上修掉）
+
+**背景**：本轮两次提交都被 Windows 环境假红拦下（见 `.workbuddy/memory/2026-12-21.md`）。
+用户指令「顺手修掉」。
+
+**决定**：
+1. **sampler 导入边界门禁**：`Bun.Glob('**/*.ts').scanSync()` 在 Windows 返回**反斜杠**路径，
+   `filter(f => !f.startsWith('node_modules/'))` 永远匹配不上，`@types/node` 的 .d.ts 被当 sampler
+   源码扫出「第三方依赖」假红。修法：先 `split(path.sep).join('/')` 归一化再过滤
+   （`sampler/tests/import-boundary.test.ts::sourceFiles`）。直跑 5 pass / 0 fail。
+2. **scoped-test 把 worktree 副本当测试源**：`bun test <path>` 的参数是**路径过滤串**而非精确
+   文件列表——仓库内存在 linked worktree（`tmp/xxx`，已被 gitignore）时，同名测试会被再跑一遍
+   （实测 380 文件变双倍、6947 pass，且 worktree 副本直接假红）。修法：`tools/test-silent.ts`
+   三处 spawn 均加 `--path-ignore-patterns=tmp/**`（全量、`--changed`、失败隔离重跑）。
+   实测带 worktree 时 3477 pass / 0 fail，且不再命中 `tmp/` 副本。
+
+**验证**：sampler 边界测试直跑绿；根 `bun run check` 3477 pass / 0 fail；`bun run build` 绿。
+**副产物**：以后 Windows 上不再需要 `SKIP_SAMPLER_GATE=1`；worktree 对账期间也不会污染根测试。
+
+## §2026-12-21-explain-warn-research（联网核对官方修法：剩余 warn 属归因噪声）
+
+**背景**：用户指令「联网查询 bun 文档和 github issues，找到『剩余 42 条』的修复方法」。
+
+**查到的官方修法**（`bun.com/docs/compiler/explain`）：`missing-field` → 构造每条路径 /
+每个字面量都赋值；`other-value` → 空值用 `null`、其他值独立存放；`changed-shape` → 属性一次声明、
+逐个赋值、清空用 `undefined`（避免 `delete`/`Object.assign`/计算键）；`builtin-result` → 把 builtin
+返回复制进自有对象；`exposed-object` → 只传需要的值，spread 无效。另有 `// bun-ignore TSxxxxx`
+可消构建警告但 `--explain` 仍列出；`--explain=guards(-json)` 只看会失败的守卫。
+
+**照方实测（两处，均已回退）**：① `sampler/codehash-files.ts` 把 `readdirSync` 的 Dirent 复制成
+自有字面量 → 条目从 88 行挪到 95 行，未消除；② `src/nn/goal-mask.ts` 把
+`new Int16Array(...).fill(-1)` 改显式下标赋值 → `builtin-result` 消失但同文件新增 3 条
+`call-result`，warn 总数 42→44。结论：这些是**流不敏感归因噪声**，改一处只是换一行，不是修慢点。
+
+**上游证据（归因缺陷已在修）**：[#50437](https://github.com/oven-sh/bun/issues/50437) 依赖对象
+与本地接口**字段名相同**即误报 `exposed-object`（改名即消），[PR #50513](https://github.com/oven-sh/bun/pull/50513)
+改为按 layout 归因、23 个程序错误 warn 消失（未进 1.5 稳定版）；
+[#50431](https://github.com/oven-sh/bun/issues/50431)（confirmed bug）一个对象交给内建函数后
+同一 `Map` 里所有对象都被报 `exposed-object`——对应我们的 `GodAIInput.controlledTank`、
+`DecisionCore.orderedCandidates(overrides)`；[PR #51138](https://github.com/oven-sh/bun/pull/51138)
+说明 `--explain` 只覆盖被调用到的代码。
+
+**决定**：不为清零计数继续重构 33 处 `missing-field`（收益无法测量、回归风险大）；热路径优化
+回到 profile 驱动。剩余 warn 待上游按 layout 归因落地后再复核。
+
+**验证**：本轮无 src/tools 行为改动（两处试验已回退）；`bun check` 0 错；
+`bun run check` 3477 pass / 0 fail；`bun run build` 绿。
+
+## §2026-12-21-boat-single-tick-rescue（船期改单扣 20s + 到期水域救援；新纪元重钉）
+
+**背景**：`g182-t2500` 回放中 boat 到期时玩家仍站在水域却未被移出。根因：`boatTimer` 每拍被扣两次
+（`Simulation.tick` 玩家计时区 + `SpawnSystem.updateSpawnTimers` 全坦克区）⇒ 实际船期 10s；且只剩
+`(TICK_MS, 2×TICK_MS]` 时第一扣后 >0 不触发救援，第二扣在 `updateSpawnTimers` 静默归零（也不触发），
+玩家永久卡水。旧纪元里 5/215 人类局出现该到期态，靠卡水被击毁重生才继续打完。
+
+**决定**：① 删除 `SimulationSpawn.ts` 的 `tank.boatTimer` 扣减，玩家船期只由 `Simulation.tick`
+玩家计时区单扣（恢复 `BOAT_DURATION_MS = 20s`），`boatTimer === 0` 时 `rescueStrandedPlayer`
+移至最近无阻挡 32px 对齐格（空地/树林/冰，避开其它坦克优先）；② 回归 `tests/boat-water-rescue.test.ts`
+改为“每拍只扣一次 + 真实到期拍救援”；③ `tests/sim/export-open-window.test.ts` 不再依赖 gitignored
+`replays/` 本地语料，改为 `beforeAll` 用 `InputRecorder` 自生成 120 拍带 tickHash 的临时脚本来真跑
+两条 CLI 集成断言；④ 人类语料 `nn-demo/human-classic35-hard-x222.ndjson` 删除单扣下翻负的 7 局
+（原 1-based 行 80/156/158/188/192/203/211），剩 215 局；单扣语义重放 203 clear / 12 base_destroyed。
+
+**新纪元三件套**：60-seed 三难度基线（eval-suite v7，35×60）hard SUITE **0.5114** / win 69% ·
+classic **0.7284** / 88% · chaos **0.4692** / 64%（上一钉 0.4858/0.7183/0.4479）；golden
+`44493ac6…0191 → e963eb04…1f93`（108,433 → 109,305 签名行）。Rule AI 满池 2100 局单扣+救援
+**1840/2100**（基线 1837，+3；翻转 22 胜/19 负；`tmp/rule-hard-boat-single.jsonl`）。
+
+**被否决**：保留双扣只在第二扣补救援（船期仍 10s、根因不修）；按旧 replay 版本分流双扣（留待需要时
+再做 replay epoch 兼容）。**验证**：`bun run check` 3483 pass / 9 skip / 0 fail、`bun run build` 绿、
+`bun run freeze:check` 绿。
+
+## §2026-12-21-explain-slow-cleanup（explain 报告：slow uses 299→274、warn 42→39）
+
+**背景**：用户指令「处理 `bun compile --explain=json tools/sim/eval-course-ckpt.ts` 报告的问题，
+先 slow 再 warn 最后 note」。先清 `uses` 最多的 warn 根因，再回退无指标收益的试验。
+
+**保留的修复（行为逐字节不变）**：
+1. `tools/sim/eval-course-ckpt.ts`：`LabelAgg` 是数字字段 + `known/outcomes` 对象的混合形状，
+   `a[k]` 动态索引触发 other-value（7 slow uses）。改用 `aggMeanSum/addAggMean` 显式 switch，
+   warn 42→41、uses −7。
+2. `sampler/codehash-files.ts`：`readFileSync` 结果 `String(...)` 一次；`readdirSync` 的 Dirent
+   复制成 `{ name, isDir, isLink }` 自有字面量。去 builtin-result（15 uses），warn 41→40。
+3. `src/ai/god/DecisionCore.ts`：`orderedCandidates` 的 `base.slice().sort(...)` 改
+   push 复制 + 原地 sort（同序同结果），去 exposed-object（3 uses），warn 40→39。
+4. `src/game/TankFactory.ts`：`genId` 改从 `./ids` 导入、`World` 改 `import type`，
+   断开 World↔TankFactory 运行时循环（note −2，无行为变化）。
+
+**已试验并回退（无指标收益/反而变差）**：branchCounts 显式 switch、决策状态 capture/restore
+显式字段化、controlledTank 回调改 spec+方法（warn 仅从 GodAIInput 挪到 drive.ts）、
+obs-encoder 手动填 255、`goal-mask` 拆分 `.fill`（warn 42→44 同前轮结论）、NNInput 决策状态显式化、
+goal-runtime 去 `as unknown as` 强转——warn 总数不变，属编译器归因噪声。
+
+**剩余 39 warn 构成**：missing-field 33、other-value 3、exposed-object 1（World）、changed-shape 1
+（params spread）、builtin-result 1（goal-mask `.fill`）；note 2601 为信息性。
+**验证**：`bun run check` 3466 pass / 36 skip / 0 fail；`bun run build` 绿；定向 decision-core /
+eval-course-ckpt / godai-decision-state 17 pass；sampler codehash 2 pass。
+
+## §2026-12-22-rule-ai-drive-modes（躺赢 / 督战 / 天降神兵守卫统一改用 Rule AI）
+
+**背景**：用户口径「Rule AI 已经大幅领先于 God AI」——2100 局硬难度评测里 Rule AI
+（1421/2100 时代读数）已明显强于 God AI，但游戏内的三类自动代驾仍跑旧 God AI。
+
+**改动**：躺赢模式（coop P2）、督战单/双（P1/P2）、天降神兵守卫全部改走新增的
+`RuleAIInput`（`src/ai/RuleAIInput.ts`）。Rule AI 原本只认
+`world.player`，本次给它加 `controlledTank` 解析器（与 `GodAIInput.controlledTank` 同口径），
+并把执行器与目标层所有 self 引用（威胁图 / 寻路 / Dodge / 站位 / 目标选择）改为可注入坦克；
+缺省仍是 `world.player`，故 headless 评测口径逐字节不变。面板交付缺省收敛到
+`src/ai/rule/panel.ts`，游戏模式与评估工具共用一份。守卫不再使用 God 专属的
+§159/§160 避让覆盖，挡路避让由执行器 `allyBlockingStep` 负责；顺带修掉
+`allyBlockingStep` 不排除自身、导致 ally 驾驶坦克永远不动的问题。非玩家坦克
+（守卫）禁用超道具与地面拾取目标（库存分 P1/P2 两池，捡取只对玩家生效）。
+
+**影响面**：仅当 God AI 在评测局按下 F5 召唤守卫时轨迹才变（守卫大脑换人）。21 组合中
+4 组漂移（hard idx18 seed13 / chaos idx28 seed17 / hard idx18 seed37 / hard idx27 seed8），
+其余 17 组逐字节不变（含全部 classic 组）。新纪元 60-seed 三难度基线
+（eval-suite v7，35 关 × 60 seeds）：hard SUITE 0.5130 / win 69%（上一钉 0.5114 / 69%）·
+classic 0.7284 / 88%（持平）· chaos 0.4653 / 63%（上一钉 0.4692 / 64%）——均在噪声带内。
+golden 重钉 e963eb04 → ea7e7601（109,305 → 109,274 签名行）；freeze:check 绿。
+
+**验证**：typecheck / lint / fmt 绿；新增 tests/rule-ai-input.test.ts、
+tests/rule-ai-guard.test.ts（替换 godai-guard），更新 guard-ally / guard-replay /
+i18n-smoke；40 局 `--policy rule` 评测 JSONL 与 HEAD 逐字节一致（self 抽象零回归）。
+
+## §2026-12-23-quality-tiers（三档画质：高清 / 均衡 / 性能 + canvas FPS 角标）
+
+**背景**：用户要求把原来「非性能 / 性能」两态开关扩成三档画质（高清 | 均衡 | 性能），
+高清档要让 canvas 绘制的游戏要素 SVG 达到 Retina 视觉效果，并在 canvas 右上角实时显示 FPS。
+
+**改动**：新增 `QualityMode = 'hd' | 'balanced' | 'performance'`（`src/types.ts`）与规格表
+`QUALITY_SPECS` / `resolveRenderDpr`（`src/config/quality.ts`，数据行而非代码分支）：
+`hd` = DPR 上限 5、`balanced` = 原非性能模式（DPR≤2）、`performance` = 原性能模式
+（DPR=1 + pixelated + 渲染 30FPS 封顶 + 跳过装饰渲染）。设置字段由布尔 `performanceMode`
+换成 `quality`，`loadSettings` 用原始 saved 值做旧档迁移（true→performance /
+false→balanced，坏值兜底 balanced），并把展示开关从 Control Center 的单按钮改为 DISPLAY
+段的三选一分段选择器。FPS 读数是 HTML 角标（canvas 保持只画战场，AGENTS §3），绑定在
+game-container 右上角，仅在世界处于 playing/stageclear/recovery 或回放时显示；数值取每帧
+EMA（`Game.displayFps`），不再等整秒。
+
+**4K 模糊修复（同日二轮）**：高清档初版把渲染 DPR 只钉在设备物理比上，但 canvas backing
+= `FIELD × dpr`（逻辑 416），而 CSS 显示尺寸是窗口内最大正方形 `side`（常 ≫416），合成器
+仍按 `side/FIELD` 放大位图 —— 4K 下上采样 3×+，坦克/护罩边缘发虚（HUD 图例是 DOM/SVG 才
+清晰）。改为「显示物理像素匹配」：`resolveRenderDpr = clamp(devicePixelRatio × side/FIELD,
+1, dprCap)`，backing ≥ 实际显示物理像素即只剩降采样（锐利），超上限才允许轻微上采样。
+目标值向上取整到 1/8 网格（避免拖拽窗口时逐帧重建缓存），变化阈值 1/16；resize / 换档 /
+全屏都经 `syncRenderScale()` 同步并重建 SpriteCache / 地形缓存。
+
+**被否决**：① 把 FPS 画进 canvas 位图——违反 §2.5/§3（HUD 必须 HTML/CSS）；
+② 高清档不设 DPR 上限——4x 设备的 terrain/sprite 缓存内存与 fill-rate 不可控（初版收敛
+3×，4K 修复后抬到 5×，覆盖 4K 100%–200% 窗口所需的 ~4.3–5.0）；③ 保留 `performanceMode`
+布尔另加字段——双写状态会漂移，迁移一次到位；④ 只抬设备比、不乘 CSS 显示倍率——解决
+不了「backing 被放大显示」的根因（初版 3× 在 4K 仍糊）。
+
+**验证**：typecheck / lint / fmt / `bun run build` 绿；tests/quality-config.test.ts
+（含 cssScale 用例：hd 1.5×2.86≈4.29、balanced 封顶 2、缺省/NaN 回退）+ settings 迁移用例
+（旧存档 true/false/坏值全覆盖）；浏览器实测（DPR=1 实机 + mock dpr 2/3）：三档切换即时
+生效、`bc_settings.quality` 持久化正确；修复后 mock dpr2 高清 backing 1144（=416×2.75，
+CSS 572，backing/显示物理像素 ≈1.004，修复前为 416/ratio 0.73 上采样）、dpr1 实机 572；
+FPS 角标游戏中 60 FPS、暂停隐藏、恢复重现；中英双语文案齐全。
+
+## §2026-12-23-guard-brain-follows-player（守卫驾驶跟随玩家控制器：God 局 God AI / Rule·缺省 Rule AI）
+
+**背景**：s36 Rule AI 九条规则落地后，提交预检的 freeze 签名门（`tools/probe-det-baseline.sh --golden`）红于 `chaos idx28 seed17`。逐组消融定位：该局道具召唤的守卫（id 453）自 c7c3d5aa 起由 Rule AI 驾驶，新冰期必捡规则改变了它的决策（tick≈4074 由向右改向上开火），进而改变战场。用户拍板：「God AI 局，召唤守卫使用 God AI 控制；Rule AI 局，召唤守卫使用 Rule AI 控制。缺省使用 Rule AI。避免两者修改互相打架。」
+
+**改动**：`InputLike` 增可选 `guardControl` 与 `createGuardBrain(tank)`，并新增结构契约 `GodGuardBrain`（`scanAhead` / `shouldFireInDir`）；`GodAIInput` 实现守卫工厂（`GUARD_GOD_AI_PARAMS`、私有 RNG 种子 = frame/id、`isGuardAI=true`、事后把 aimError / suboptimalPathProb 归零）；`SimulationSystems` 增 `getPlayerInput()` live 访问器（Game 会换绑输入）；`SimulationEnemies` 按当前玩家输入选择守卫大脑，且只对 God 守卫恢复 §159/§160 避让扫射。`SimulationEnemies` 不 import `GodAIInput` —— 客户端（真人/督战=Rule 缺省）因此不装载 God AI，构建产物 758 kB（直接 import 会到 924 kB）。`tools/sim/export-eval-game.ts` 的 `OpeningOverride` 透传 `guardControl/createGuardBrain`（经 base 调用保留 `this`），否则远程 god 局守卫退回 Rule AI、与本地 `runSimulation` 不对账。
+
+**影响面**：仅 God 局且召唤守卫时轨迹变化（21 组合中 4 组）；分控后全量签名逐字节回到 e963eb04 纪元（109,305 行）。Rule AI 局 / 人类局行为逐字节不变（s36 满池读数不受影响）。新纪元 60-seed 三难度基线（eval-suite v7，35 关 × 60 seeds / maxTicks 18000）：hard SUITE 0.5114 / win 69%（上一钉 0.5130 / 69%）· classic 0.7284 / 88%（持平）· chaos 0.4692 / 64%（上一钉 0.4653 / 63%）——与 e963eb04 纪元读数一致，均在噪声带内。golden 重钉 ea7e7601 → e963eb04（109,274 → 109,305 签名行）；freeze:check 绿。
+
+**验证**：typecheck / lint / fmt / `bun run build` 绿；`tests/rule-ai-guard.test.ts` 新增「God 局 ⇒ GodAIInput / 人类缺省 ⇒ RuleAIInput」两条；`tests/godai-hub-fields.test.ts` allowlist 同步 `guardControl`。

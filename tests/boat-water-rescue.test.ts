@@ -56,6 +56,31 @@ describe('boat expiry water rescue', () => {
     expect(world.rectHitsTerrain(p.x, p.y, TANK, TANK)).toBe(false)
   })
 
+  it('counts down boatTimer once per tick and rescues on the real expiry tick in water', () => {
+    const { world, sim } = build()
+    const p = world.player!
+    const col = 8
+    const row = 8
+    for (let r = row; r < row + 2; r++) {
+      for (let c = col; c < col + 2; c++) world.tileMap.set(c, r, 'water')
+    }
+    p.x = col * CELL
+    p.y = row * CELL
+    p.vx = 0
+    p.vy = 0
+    p.spawnTimer = 0
+    p.boatTimer = 2 * TICK_MS
+    expect(overlapsWater(world, p.x, p.y)).toBe(true)
+    sim.tick()
+    // 一拍只扣一次；首拍后仍剩一拍船期，不应提前清零/弹走。
+    expect(p.boatTimer).toBeCloseTo(TICK_MS, 6)
+    expect(overlapsWater(world, p.x, p.y)).toBe(true)
+    sim.tick()
+    expect(p.boatTimer).toBe(0)
+    expect(overlapsWater(world, p.x, p.y)).toBe(false)
+    expect(world.rectHitsTerrain(p.x, p.y, TANK, TANK)).toBe(false)
+  })
+
   it('does not move a player who expires on dry land', () => {
     const { world, sim } = build()
     const p = world.player!

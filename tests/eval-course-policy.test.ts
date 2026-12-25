@@ -26,7 +26,7 @@ const runCli = (...args: string[]) =>
   })
 
 describe('eval-course-ckpt 统一 policy 白名单', () => {
-  it('覆盖全部 8 种（与 export-eval-game KNOWN_EVAL_POLICIES 同源）', () => {
+  it('覆盖全部 9 种（与 export-eval-game KNOWN_EVAL_POLICIES 同源）', () => {
     expect([...EVAL_POLICIES]).toEqual([
       'nn',
       'nn-goal',
@@ -37,16 +37,19 @@ describe('eval-course-ckpt 统一 policy 白名单', () => {
       'hier-option',
       // 2026-12-03：E1 天花板探针接回统一入口（此前只能走已删的 m1-eval）。
       'intent-oracle',
+      // 2026-12-12：Rule AI（规则目标层 + 执行器），TS 独有本机池路径。
+      'rule',
     ])
     expect(EVAL_POLICIES).toContain('god')
     expect(EVAL_POLICIES).toContain('goal')
     expect(EVAL_POLICIES).toContain('intent-exec')
     expect(EVAL_POLICIES).toContain('hier-option')
     expect(EVAL_POLICIES).toContain('intent-oracle')
+    expect(EVAL_POLICIES).toContain('rule')
   })
 
-  it('只有 god 不需要权重文件', () => {
-    expect([...NO_WEIGHT_POLICIES]).toEqual(['god'])
+  it('只有 god / rule 不需要权重文件', () => {
+    expect([...NO_WEIGHT_POLICIES]).toEqual(['god', 'rule'])
   })
 })
 

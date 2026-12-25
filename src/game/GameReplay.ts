@@ -7,6 +7,7 @@
 // ================================================================
 import { PlaybackController } from '../replay/PlaybackController'
 import type { PlaybackSpeed } from '../replay/PlaybackController'
+import { cycleReplaySpeed } from '../replay/playbackSpeed'
 import { ReplayInput } from '../replay/ReplayInput'
 import type { Replay, ReplayType } from '../replay/types'
 import { GAME_VERSION } from '../snapshot/config'
@@ -17,18 +18,27 @@ import {
   isReplayFilename,
 } from '../replay/file'
 import { REPLAY_HASH_INTERVAL } from '../replay/config'
-import { SEED_HASH } from '../constants'
 import { cloneWorld, restoreWorld } from '../snapshot/WorldSerializer'
 import { STAGES, localizedStageName } from '../config/stages'
 import { isReplayBrowserBlocked } from './uiFlowGates'
 import { t } from '../i18n'
-import { GodAIInput } from '../ai/GodAIInput'
+import { RuleAIInput } from '../ai/RuleAIInput'
 import { AutoFireInput } from './AutoFireInput'
-import { RNG } from '../utils/RNG'
 import type { Game } from './Game'
+
+/** ← / → frame-step size (in ticks) while a replay is paused. */
+const REPLAY_STEP_TICKS = 15
+/** Hold-to-repeat timing for the frame step (ms). */
+const REPLAY_STEP_REPEAT_DELAY = 350
+const REPLAY_STEP_REPEAT_INTERVAL = 120
 
 export class ReplayController {
   constructor(private g: Game) {}
+
+  /** Held-arrow repeat state (direction -1/+1, or 0 when not holding). */
+  private _stepHoldDir = 0
+  private _stepHoldNextAt = 0
+
   // ---- Replay System (plan/replay.md) ----
 
   /**
@@ -134,6 +144,10 @@ export class ReplayController {
 
   /** Wire HUD badge, canvas input, and the video-player controller callbacks. */
   private bindReplayUi(replay: Replay): void {
+    // Per-replay transport state: drop the previous session's tick pill and
+    // any held-arrow repeat.
+    this._stepHoldDir = 0
+    this.g.presentation.ui.replayController.hideTickPill()
     // Show persistent REPLAY badge in HUD + video player controller
     this.g.presentation.ui.setReplayMode(true, false, replay.metadata.difficulty)
     this.g.presentation.ui.setReplaySpeed(this.g.playback!.currentSpeed)
@@ -289,6 +303,9 @@ export class ReplayController {
    */
   stopPlayback(): void {
     if (!this.g.playback) return
+    // Leaving the replay: drop the transport extras (tick pill, held repeat).
+    this._stepHoldDir = 0
+    this.g.presentation.ui.replayController.hideTickPill()
     // Hand back the LIVE inputs, decoration included — see wireLiveInputs().
     this.g.playback.exit(this.g.simulation, this.g.liveInput, this.g.liveInput2)
     this.g.playback = null
@@ -296,9 +313,9 @@ export class ReplayController {
     this.g.audio.player2Id = null
     // 督战: a spectate replay's snapshot carries spectate=true even if the
     // LIVE session was never spectating (opened from the browser). Re-arm the
-    // God AI so the restored world stays AI-driven — otherwise the keyboard
+    // Rule AI so the restored world stays AI-driven — otherwise the keyboard
     // would silently take over player1 while the SPECTATE badge still shows.
-    this.g.rearmSpectateGodInput()
+    this.g.rearmSpectateAI()
     // Hide the persistent REPLAY badge from the HUD
     this.g.presentation.ui.setReplayMode(false)
     // Drop the HUD Take Over callback — replay mode is over.
@@ -322,29 +339,28 @@ export class ReplayController {
     // Save coop / dual-spectate state before we modify spectate flags.
     const wasCoop = this.g.world.coop
     const wasDual = this.g.world.spectateDual
-    // Disable spectate if active — the human controls P1 now, not the God AI.
+    // Disable spectate if active — the human controls P1 now, not the Rule AI.
     if (this.g.world.spectate) {
       this.g.world.spectate = false
       this.g.world.spectateDual = false
-      this.g.godInput = null
-      this.g.godInput2 = null
+      this.g.ruleInput = null
+      this.g.ruleInput2 = null
       this.g.autoFireInput = null
       this.g.audio.player2Id = null
       this.g.presentation.ui.controlCenter.setSpectateState('off')
     }
     // Stop playback — swaps replay inputs back to live inputs.
-    // rearmSpectateGodInput() inside stopPlayback is a no-op since spectate is false.
+    // rearmSpectateAI() inside stopPlayback is a no-op since spectate is false.
     this.stopPlayback()
     // Replay was coop OR dual-spectate: the human takes over P1 and player2
-    // keeps fighting as a live God AI partner (躺赢 / coop mode). For a coop
+    // keeps fighting as a live Rule AI partner (躺赢 / coop mode). For a coop
     // replay `coop` is already true; for a dual-spectate replay we flip it on
-    // so the recorded P2 becomes a live God AI instead of a frozen tank.
+    // so the recorded P2 becomes a live Rule AI instead of a frozen tank.
     if ((wasCoop || wasDual) && this.g.world.player2) {
       // §4.1: routed through the Simulation entry point.
       this.g.simulation.applyTakeover(true)
-      const rng = new RNG((this.g.world.seed ^ SEED_HASH) >>> 0)
-      this.g.godInput = new GodAIInput(this.g.world, undefined, rng, (world) => world.player2)
-      this.g.godInput.reset()
+      this.g.ruleInput = new RuleAIInput(this.g.world, undefined, (world) => world.player2)
+      this.g.ruleInput.reset()
       this.g.autoFireInput = new AutoFireInput(this.g.input)
       this.g.audio.player2Id = this.g.world.player2.id
       this.g.presentation.ui.controlCenter.setCoopState(true)
@@ -379,8 +395,8 @@ export class ReplayController {
     // 'gameover' which would otherwise stop the loop).
     this.g.playback.exit(this.g.simulation, this.g.liveInput, this.g.liveInput2)
     // 督战: same re-arm contract as stopPlayback — the ended replay's world
-    // may carry spectate=true without a live God AI.
-    this.g.rearmSpectateGodInput()
+    // may carry spectate=true without a live Rule AI.
+    this.g.rearmSpectateAI()
     // Hide the REPLAY badge but keep the controller visible (persistent mode)
     this.g.presentation.ui.setReplayMode(false)
     // Populate end overlay with replay metadata
@@ -427,12 +443,68 @@ export class ReplayController {
       this.g.resetToMenu()
       return
     }
+    // Frame-stepping: ← / → nudge ±15 ticks per press while paused; holding a
+    // direction keeps nudging (continuous rewind / fast-forward).
+    if (this.g.playback.isPaused && !this.g.playback.isEnded) {
+      const leftEdge = this.g.input.wasPressed('ArrowLeft')
+      const rightEdge = this.g.input.wasPressed('ArrowRight')
+      const dir = leftEdge && !rightEdge ? -1 : rightEdge && !leftEdge ? 1 : 0
+      const now = performance.now()
+      if (dir !== 0) {
+        // Fresh press (or direction change): step immediately, then schedule
+        // the held-repeat after a short delay.
+        this.stepReplay(dir)
+        this._stepHoldDir = dir
+        this._stepHoldNextAt = now + REPLAY_STEP_REPEAT_DELAY
+      } else if (this._stepHoldDir !== 0) {
+        const held =
+          this._stepHoldDir < 0
+            ? this.g.input.isDown('ArrowLeft')
+            : this.g.input.isDown('ArrowRight')
+        if (!held) {
+          this._stepHoldDir = 0
+        } else if (now >= this._stepHoldNextAt) {
+          this.stepReplay(this._stepHoldDir)
+          this._stepHoldNextAt = now + REPLAY_STEP_REPEAT_INTERVAL
+        }
+      }
+    } else {
+      this._stepHoldDir = 0
+    }
+    // Playback speed: ↑ faster / ↓ slower, stepped along the shared ladder.
+    if (!this.g.playback.isEnded) {
+      const speedDir = this.g.input.wasPressed('ArrowUp')
+        ? 1
+        : this.g.input.wasPressed('ArrowDown')
+          ? -1
+          : 0
+      if (speedDir !== 0) {
+        this.setPlaybackSpeed(cycleReplaySpeed(this.g.playback.currentSpeed, speedDir))
+      }
+    }
     // Theme cycle — Alt+T (configurable). Pauses the replay and advances to
     // the next theme. (Replay playback is presentation-only, so switching the
     // visual theme never disturbs the replay's determinism.)
     if (this.g.input.isThemePressed()) {
       this.g.themeCycle()
     }
+  }
+
+  /**
+   * Nudge the paused replay cursor by `dir * REPLAY_STEP_TICKS` ticks.
+   * Also pins the tick-readout pill on first use (per replay session).
+   */
+  private stepReplay(dir: number): void {
+    const pb = this.g.playback
+    if (!pb || !pb.isPaused || pb.isEnded) return
+    pb.stepTicks(this.g.world, this.g.simulation, dir * REPLAY_STEP_TICKS)
+    this.g.presentation.ui.replayController.showTickPill()
+    // Stepping can consume the last frame → the loop runs finishPlayback()
+    // and shows the end overlay; don't fight it here.
+    if (!pb.isEnded) {
+      this.g.presentation.ui.setReplayMode(true, true, pb.replay?.metadata.difficulty)
+    }
+    this.g.presentation.markNeedsRender()
   }
 
   /** Canvas click during replay → toggle play/pause and show controller. */
@@ -478,6 +550,11 @@ export class ReplayController {
       onDelete: (id) => {
         this.g.replays.delete(id)
         ui.notify(t('toast.replayDeleted'))
+      },
+      onDeleteMany: (ids) => {
+        if (ids.length === 0) return
+        for (const id of ids) this.g.replays.delete(id)
+        ui.notify(t('toast.replayDeletedMany', { n: ids.length }))
       },
       onToggleFavorite: (id) => {
         const replay = this.g.replays.get(id)

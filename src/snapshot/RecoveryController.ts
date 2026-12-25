@@ -17,11 +17,10 @@ export type RecoveryPhase = 'idle' | 'menu' | 'fading' | 'countdown'
 
 /** Recovery menu options, in display order (plan §11). */
 export const RECOVERY_OPTIONS = [
-  'continue',
   'loadLatest',
   'replayStage',
-  'restartStage',
   'chooseSnapshot',
+  'restartStage',
 ] as const
 export type RecoveryOption = (typeof RECOVERY_OPTIONS)[number]
 export const RECOVERY_OPTION_COUNT = RECOVERY_OPTIONS.length
@@ -36,9 +35,9 @@ const COUNTDOWN_STEPS = 3
 /** What Game should do after a menu selection. */
 export type RecoverySelectResult =
   | { kind: 'none' } // option unavailable — nothing happened
-  | { kind: 'continue' } // accept defeat → classic game over
   | { kind: 'browse' } // open the Snapshot Browser
-  | { kind: 'transition' } // fade → restore/restart → countdown
+  | { kind: 'menu' } // back to the start menu (no restart)
+  | { kind: 'transition' } // fade → restore snapshot → countdown
 
 export class RecoveryController {
   phase: RecoveryPhase = 'idle'
@@ -48,8 +47,6 @@ export class RecoveryController {
   private countdownTimer = 0
   private countdownValue = COUNTDOWN_STEPS
   private pendingSnap: GameSnapshot | null = null
-  /** When set, the fade ends in a fresh stage restart instead of a restore. */
-  private pendingRestart = false
 
   constructor(manager: SnapshotManager) {
     this.manager = manager
@@ -77,7 +74,6 @@ export class RecoveryController {
     const snap = this.manager.get(id)
     if (!snap) return false
     this.pendingSnap = snap
-    this.pendingRestart = false
     this.beginTransition(world)
     return true
   }
@@ -87,19 +83,10 @@ export class RecoveryController {
     if (!this.isOptionAvailable(option, world)) return { kind: 'none' }
 
     switch (option) {
-      case 'continue': {
-        // Accept defeat — hand back to the classic game-over screen.
-        this.phase = 'idle'
-        world.state = 'gameover'
-        world.ui.recoveryFading = false
-        world.ui.recoveryCountdown = 0
-        return { kind: 'continue' }
-      }
       case 'loadLatest': {
         const snap = this.manager.pickRecoverySnapshot()
         if (!snap) return { kind: 'none' }
         this.pendingSnap = snap
-        this.pendingRestart = false
         this.beginTransition(world)
         return { kind: 'transition' }
       }
@@ -107,16 +94,14 @@ export class RecoveryController {
         const snap = this.manager.latest({ type: 'stage-start', stage: world.stageIndex })
         if (!snap) return { kind: 'none' }
         this.pendingSnap = snap
-        this.pendingRestart = false
         this.beginTransition(world)
         return { kind: 'transition' }
       }
       case 'restartStage': {
-        // Fresh restart — no snapshot is loaded (plan §11).
-        this.pendingSnap = null
-        this.pendingRestart = true
-        this.beginTransition(world)
-        return { kind: 'transition' }
+        // 东山再起：不立即开局，回到开始菜单由玩家自己再开一局。
+        // 世界拆除交给 Game.resetToMenu()（表现层与输入都在那里）。
+        this.phase = 'idle'
+        return { kind: 'menu' }
       }
       case 'chooseSnapshot': {
         return { kind: 'browse' }
@@ -126,7 +111,6 @@ export class RecoveryController {
 
   isOptionAvailable(option: RecoveryOption, world: World): boolean {
     switch (option) {
-      case 'continue':
       case 'restartStage':
         return true
       case 'loadLatest':
@@ -154,7 +138,6 @@ export class RecoveryController {
     const snap = this.manager.pickRewindSnapshot(world)
     if (!snap) return false
     this.pendingSnap = snap
-    this.pendingRestart = false
     this.beginTransition(world)
     return true
   }
@@ -169,16 +152,10 @@ export class RecoveryController {
       case 'fading': {
         this.fadeTimer += dt
         if (this.fadeTimer >= FADE_DURATION_MS) {
-          if (this.pendingRestart) {
-            // Restart Without Loading — a clean stage start with a fresh seed,
-            // so the retry does not inherit the dead run's RNG stream.
-            world.rerollSeed()
-            world.startGame(world.difficultyKey, world.themeKey, world.stageIndex)
-          } else if (this.pendingSnap) {
+          if (this.pendingSnap) {
             this.manager.restore(this.pendingSnap.id, world)
           }
           this.pendingSnap = null
-          this.pendingRestart = false
           // Countdown — but keep the world suspended until it finishes.
           world.state = 'recovery'
           this.phase = 'countdown'
@@ -239,6 +216,5 @@ export class RecoveryController {
     this.countdownTimer = 0
     this.countdownValue = COUNTDOWN_STEPS
     this.pendingSnap = null
-    this.pendingRestart = false
   }
 }

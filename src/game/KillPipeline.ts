@@ -1,27 +1,37 @@
 import { CELL, GRID, POPUP_DURATION_MS } from '../constants'
 import { killScore } from '../config/score'
-import { genId } from './World'
+import { genId } from './ids'
 import type { World } from './World'
 import type { Tank } from '../types'
 
 // ================================================================
-// Kill Pipeline — shared "enemy dies → accounting" steps
-//
-// Extracted from four copy-pasted sites (plan/refactor.agy.md §2.1):
-// bulletHitsTank, updateMines, triggerSacrificeAoE, applyPowerUp('bomb').
-// Called ONLY from Simulation subsystems — One-Author invariant (AGENTS §2.1)
-// is preserved because the caller is always the Simulation.
+// KillPipeline — account one enemy death
 // ================================================================
 
-/** Options for {@link recordEnemyKill}. */
+/** How a kill should be credited. All fields optional; defaults inlined. */
 export interface KillCreditOptions {
-  /** Route the score to P2's pool (Lie-Back-Win God-AI kills). Default false. */
+  /**
+   * Credit score2 (the co-op God ally's pool) instead of score. Used for
+   * God-AI-driven P2 kills. Default false.
+   */
   toScore2?: boolean
   /**
    * Decrement `enemiesRemaining`. Extra (balance-spawn) tanks sit outside the
    * per-stage count and pass false. Default true.
    */
   countsTowardStage?: boolean
+  /**
+   * Count as a player kill for the stage duel tally + HUD icon strip.
+   * Bomb / mine item kills pass false — they are area effects, not shot
+   * kills. Default true.
+   */
+  countsForDuel?: boolean
+  /**
+   * Award score for this kill at all. Bomb / mine area-effect kills pass
+   * false (they neither show score nor feed the per-player tally). Stage
+   * accounting (killCount / enemiesRemaining) still happens. Default true.
+   */
+  awardScore?: boolean
 }
 
 /**
@@ -34,6 +44,9 @@ export interface KillCreditOptions {
  * @returns the scored points (`gained`), for callers that need them.
  */
 export function recordEnemyKill(w: World, victim: Tank, opts: KillCreditOptions = {}): number {
+  const awardScore = opts.awardScore !== false
+  // Always compute the point value: the drop-milestone mirror below must see
+  // every point the pre-rule economy counted, even when hidden from the pool.
   const gained = killScore(
     w.difficultyKey,
     victim.aiState?.level,
@@ -41,20 +54,43 @@ export function recordEnemyKill(w: World, victim: Tank, opts: KillCreditOptions 
     w.rules,
     victim.kind,
   )
-  if (opts.toScore2) {
-    w.score2 += gained
-  } else {
-    w.score += gained
+
+  if (awardScore) {
+    if (opts.toScore2) w.score2 += gained
+    else w.addPlayerScore(gained)
+  } else if (!opts.toScore2) {
+    // Hidden from the visible pool, but still part of the historical drop
+    // economy that `dropOnScoreMilestone` reads.
+    w.addMilestoneScore(gained)
   }
+
+  if (opts.countsForDuel !== false) {
+    if (opts.toScore2) {
+      w.killCountP2++
+      w.stageKillsP2.push(victim.kind)
+    } else {
+      w.killCountP1++
+      w.stageKillsP1.push(victim.kind)
+    }
+  }
+
   w.killCount++
   if (opts.countsTowardStage !== false) w.enemiesRemaining--
-  w.addPopup({
-    id: genId(),
-    x: victim.x,
-    y: victim.y,
-    text: String(gained),
-    timer: POPUP_DURATION_MS,
-  })
+
+  if (awardScore) {
+    w.addPopup({
+      id: genId(),
+      x: victim.x,
+      y: victim.y,
+      text: String(gained),
+      timer: POPUP_DURATION_MS,
+    })
+  } else {
+    // Determinism parity (freeze §272): scoreless kills used to raise a "+N"
+    // popup, consuming one entity id. Popups are presentation-only, but the
+    // AI tie-breaks on entity ids — keep the allocator sequence identical.
+    genId()
+  }
   return gained
 }
 

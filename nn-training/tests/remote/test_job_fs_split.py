@@ -122,7 +122,10 @@ def test_job_dir_keep_default_is_wired_to_the_constant() -> None:
     import inspect
 
     sig = inspect.signature(job_fs_mod.prune_job_dirs)
-    assert sig.parameters["keep"].default == job_fs_mod.JOB_DIR_KEEP == 2
+    # 2026-12-08：默认从 2 提到 4。原因是连发 6 个 P3 job 时
+    # keep=2 只留最后两个工作目录，前 4 个的 report.json 被轮转删掉、只能重跑。
+    assert sig.parameters["keep"].default == job_fs_mod.JOB_DIR_KEEP == 4
+    assert "JOB_DIR_KEEP = 4" in (ROOT / "remote" / "job_fs.py").read_text(encoding="utf-8")
     src = (ROOT / "remote" / "download.py").read_text(encoding="utf-8")
     # 2026-09-25（并入 origin）后多了一个 `bundle=`；★ 2026-10-30 又**去掉了**它——
     # prune 计数不进人读的那一行（改走 `wire.prune_dirs`），所以调用点不再带 bundle。

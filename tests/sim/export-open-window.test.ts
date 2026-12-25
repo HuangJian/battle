@@ -1,8 +1,16 @@
-import { describe, it, expect, afterAll } from 'bun:test'
-import { readFileSync, rmSync, mkdtempSync, readdirSync, existsSync } from 'node:fs'
+import { describe, it, expect, beforeAll, afterAll } from 'bun:test'
+import { readFileSync, rmSync, mkdtempSync, readdirSync, existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { shouldKeepDecision } from '../../tools/sim/export-replay-labels'
+import { World } from '../../src/game/World'
+import { Simulation } from '../../src/game/Simulation'
+import { InputRecorder } from '../../src/replay/InputRecorder'
+import { serializeReplayFile } from '../../src/replay/file'
+import { REPLAY_HASH_INTERVAL } from '../../src/replay/config'
+import type { InputLike } from '../../src/game/Input'
+import type { Direction } from '../../src/constants'
+import type { InputFrame } from '../../src/replay/types'
 
 /** §55 Opening-BC：tick 窗＋tick0 剔除（`export-replay-labels --tick-max/--drop-tick0`）。 */
 
@@ -24,30 +32,88 @@ describe('shouldKeepDecision', () => {
   })
 })
 
-describe('export CLI（集成：fixture replay）', () => {
+/** 生成一条当前引擎下自洽的小 replay（含 tickHash），集成测试不依赖未入库的 replays/。 */
+class IdleInput implements InputLike {
+  private readonly frame: InputFrame = {
+    direction: null,
+    firing: false,
+    guard: false,
+    frenzy: false,
+  }
+  getMoveDirection(): Direction | null {
+    return this.frame.direction
+  }
+  isFiring(): boolean {
+    return this.frame.firing
+  }
+  wasItemPressed(kind: 'guard' | 'frenzy'): boolean {
+    return kind === 'guard' ? this.frame.guard : this.frame.frenzy
+  }
+  endFrame(): void {}
+  reset(): void {}
+}
+
+function makeFixtureReplay(): string {
+  const ticks = 120
+  const world = new World()
+  world.seed = 4242
+  world.rng.reseed(world.seed)
+  world.startGame('hard', world.themeKey, 0)
+  const input = new IdleInput()
+  const sim = new Simulation(world, input)
+  const recorder = new InputRecorder()
+  recorder.startNew(world)
+  for (let t = 0; t < ticks; t++) {
+    sim.tick()
+    recorder.recordFrame(input)
+  }
+  const rec = recorder.finalize()
+  if (!rec) throw new Error('fixture recording empty')
+  return serializeReplayFile({
+    source: 'sim',
+    seed: world.seed,
+    sim: {
+      seed: world.seed,
+      difficulty: world.difficultyKey,
+      stageIndex: world.stageIndex,
+      stageName: 'STAGE 1',
+      outcome: 'died',
+      status: 'died',
+      maxTicks: ticks,
+    },
+    initialSnapshot: rec.snapshot,
+    frames: rec.frames,
+    totalTicks: rec.tickCount,
+    metadata: {
+      stage: world.stageIndex,
+      stageName: 'STAGE 1',
+      difficulty: world.difficultyKey,
+      lives: world.lives,
+      playerLevel: world.playerLevel,
+      score: world.score,
+      killCount: world.killCount,
+      enemiesTotal: world.enemiesSpawned,
+      playTimeMs: world.playTimeMs,
+    },
+    tickHashes: rec.tickHashes,
+    hashInterval: REPLAY_HASH_INTERVAL,
+  })
+}
+
+describe('export CLI（集成：自生成 fixture replay）', () => {
   const tmpRoots: string[] = []
+  let fixtureDir = ''
+  beforeAll(() => {
+    fixtureDir = mkdtempSync(join(tmpdir(), 'openwin-fixture-'))
+    tmpRoots.push(fixtureDir)
+    writeFileSync(join(fixtureDir, 'fixture.replay'), makeFixtureReplay())
+  })
   afterAll(() => {
     for (const d of tmpRoots) rmSync(d, { recursive: true, force: true })
   })
 
-  // `replays/` 是 gitignored 的本地语料 —— clean checkout 里根本没有这个目录，而 CLI 在
-  // 「目录不存在 / 目录里没有 .replay」时按设计**响亮退 2**（`replays 路径不存在`）。所以这里跟
-  // tests/replay-v1-compat.test.ts 同款：没有语料就没什么可导 ⇒ 跳过，而不是把「本机没录过」
-  // 判成回归。丢一个 .replay 进 replays/，下面两条集成用例自动开跑（判据见 `readdirSync`）。
-  const storedReplays = (() => {
-    try {
-      return readdirSync(join(import.meta.dir, '..', '..', 'replays')).filter((f) =>
-        f.endsWith('.replay'),
-      )
-    } catch {
-      return []
-    }
-  })()
-  //: 没有语料就没有可导的东西（"跳过而不是判红"的判据本身就是这一条）。
-  const noCorpus = storedReplays.length === 0
-
-  function readManifests(dir: string): any[] {
-    const out: any[] = []
+  function readManifests(dir: string): Record<string, unknown>[] {
+    const out: Record<string, unknown>[] = []
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       if (!e.isDirectory()) continue
       const mp = join(dir, e.name, 'manifest.json')
@@ -56,7 +122,7 @@ describe('export CLI（集成：fixture replay）', () => {
     return out
   }
 
-  it.skipIf(noCorpus)('开窗跑通：manifest 记窗口，保真不跳过 fixture 局', () => {
+  it('开窗跑通：manifest 记窗口，保真不跳过 fixture 局', () => {
     const dir = mkdtempSync(join(tmpdir(), 'openwin-'))
     tmpRoots.push(dir)
     const p = Bun.spawnSync(
@@ -64,7 +130,7 @@ describe('export CLI（集成：fixture replay）', () => {
         'bun',
         'tools/sim/export-replay-labels.ts',
         '--replays',
-        'replays',
+        fixtureDir,
         '--min-kills',
         '0',
         '--out',
@@ -78,13 +144,13 @@ describe('export CLI（集成：fixture replay）', () => {
     expect(p.exitCode).toBe(0)
     const ms = readManifests(dir)
     expect(ms.length).toBeGreaterThan(0)
-    for (const m of ms) {
+    for (const m of ms as { tickWindow: unknown; nSamples: number }[]) {
       expect(m.tickWindow).toEqual({ max: 600, dropTick0: true })
       expect(m.nSamples).toBeGreaterThan(0)
     }
   })
 
-  it.skipIf(noCorpus)('默认全量：manifest 无 tickWindow 键（与改前字节兼容）', () => {
+  it('默认全量：manifest 无 tickWindow 键（与改前字节兼容）', () => {
     const dir = mkdtempSync(join(tmpdir(), 'openwin-'))
     tmpRoots.push(dir)
     const p = Bun.spawnSync(
@@ -92,7 +158,7 @@ describe('export CLI（集成：fixture replay）', () => {
         'bun',
         'tools/sim/export-replay-labels.ts',
         '--replays',
-        'replays',
+        fixtureDir,
         '--min-kills',
         '0',
         '--out',

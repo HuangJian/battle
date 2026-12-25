@@ -263,11 +263,11 @@ describe('M6 — Snapshot restoration with coop', () => {
     const w = makeWorld()
     const snap = cloneWorld(w)
     // Remove coop fields to simulate old snapshot
-    delete (snap as any).coop
-    delete (snap as any).player2
-    delete (snap as any).lives2
-    delete (snap as any).playerLevel2
-    delete (snap as any).score2
+    delete (snap as unknown as Record<string, unknown>).coop
+    delete (snap as unknown as Record<string, unknown>).player2
+    delete (snap as unknown as Record<string, unknown>).lives2
+    delete (snap as unknown as Record<string, unknown>).playerLevel2
+    delete (snap as unknown as Record<string, unknown>).score2
 
     const w2 = makeWorld()
     restoreWorld(w2, snap)

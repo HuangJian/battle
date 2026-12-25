@@ -24,7 +24,7 @@ const CKPT_MAX_FILES = 500
  */
 export function buildEvalCkptsView(course = '', leg = ''): EvalCkptsView {
   const legs: EvalCkptsView['legs'] = []
-  let names: string[] = []
+  let names: string[]
   try {
     names = readdirSync(WEIGHTS_DIR, { withFileTypes: true })
       .filter((d) => d.isDirectory())
@@ -48,7 +48,7 @@ export function buildEvalCkptsView(course = '', leg = ''): EvalCkptsView {
   const files: EvalCkptFile[] = []
   let truncated = false
   if (target) {
-    let jsonFiles: string[] = []
+    let jsonFiles: string[]
     try {
       jsonFiles = readdirSync(path.join(WEIGHTS_DIR, target)).filter((f) => f.endsWith('.json'))
     } catch {

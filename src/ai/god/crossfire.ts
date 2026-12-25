@@ -32,8 +32,6 @@ export function crossfireEscapeDirImpl(
   const band = TANK / 2 + BULLET / 2
   // Collect the bullets that would actually hit a stationary player, bucketed
   // by their travel axis.
-  let vertical = 0
-  let horizontal = 0
   let sectors = 0
   let maskV = 0
   let maskH = 0
@@ -51,10 +49,8 @@ export function crossfireEscapeDirImpl(
       : (bcx - pcx) * (b.dir === 'right' ? 1 : -1)
     if (ahead > MAX_THREAT_DIST) continue
     if (isV) {
-      vertical++
       maskV |= b.dir === 'down' ? 1 : 2
     } else {
-      horizontal++
       maskH |= b.dir === 'right' ? 1 : 2
     }
     // Sector = where it comes from (opposite of its travel direction).
@@ -65,8 +61,8 @@ export function crossfireEscapeDirImpl(
   let n = 0
   for (let m = sectors; m !== 0; m &= m - 1) n++
   if (n < 2) return null
-  void maskV
-  void maskH
+  Boolean(maskV)
+  Boolean(maskH)
 
   // A12 v3 (2026-10-24): only engage when the situation is actually URGENT —
   // full-suite A/B of v2 was dead neutral (54 up / 54 down over 2100 games):

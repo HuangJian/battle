@@ -136,7 +136,7 @@ export class TankSpriteSlice {
     this.drawTankShadow(x, y, size)
 
     // Fast path: use pre-rasterized + pre-rotated sprite (no save/translate/rotate/restore)
-    // Skip when skipSvg is set (Classic/Neon themes use procedural fallback
+    // Skip when skipSvg is set (non-modern themes use procedural fallback
     // with theme-aware colors instead of the Modern-Retro-tuned SVGs).
     const cache = this.r.spriteCache
     if (cache?.built && !this.r.skipSvg) {
@@ -243,7 +243,7 @@ export class TankSpriteSlice {
     this.drawTankShadow(x, y, size)
 
     // Fast path: use pre-rasterized + pre-rotated sprite
-    // Skip when skipSvg is set (Classic/Neon themes use procedural fallback
+    // Skip when skipSvg is set (non-modern themes use procedural fallback
     // with theme-aware colors instead of the Modern-Retro-tuned SVGs).
     const cache = this.r.spriteCache
     if (cache?.built && !this.r.skipSvg) {
@@ -351,7 +351,7 @@ export class TankSpriteSlice {
     this.drawTankShadow(x, y, size)
 
     // Fast path: pre-rasterized + pre-rotated sprite
-    // Skip when skipSvg is set (Classic/Neon themes use procedural fallback).
+    // Skip when skipSvg is set (non-modern themes use procedural fallback).
     const cache = this.r.spriteCache
     if (cache?.built && !this.r.skipSvg) {
       const dirIdx = DIR_TO_INDEX[dir] ?? 0

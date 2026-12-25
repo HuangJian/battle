@@ -25,6 +25,11 @@ export interface PathConstraints {
    */
   breakBrick?: boolean
   /**
+   * s36（2026-12-22）：可拆钢——与 `breakBrick` 同用，钢按砖处理（可穿越、同砖代价）。
+   * 受保护钢由调用方放进 `hardBlockedCells`（硬阻断优先于可拆）。
+   */
+  breakSteel?: boolean
+  /**
    * 坦克墙（机制修复 2026-10-20）：敌车占据的格子不是「不可通行」，而是「可击破的墙」——
    * 给这些格加一份击破代价（cells），A* 就在「绕远」与「打穿」之间按 tick 比价。
    * 实测缺陷：A* 只算地形，路径穿过敌车格后顶牛 **0.43% 的 tick（24 拍/局）**。
@@ -49,6 +54,26 @@ export interface PathConstraints {
    * safety, avoiding the "divert into a dead-end" problem.
    */
   threatCosts?: Float64Array
+
+  /**
+   * 2026-12-10（用户「向人类表现看齐」）：per-cell **开火收益**，索引同 threatCosts。
+   * A* 步代价按 `-bonus` 扣减（取值须 < 1，保证步代价仍为正、启发式不被破坏太多）。
+   * 让路线「偏向沿途能交火的位置」，复刻人类「顺路打」的选路偏好。
+   */
+  bonusCosts?: Float64Array
+
+  /**
+   * 2026-12-11（R13 路线层掩体）：per-cell **掩体收益**，索引同上。A* 步代价按 `-cover`
+   * 扣减（须 < 1）。让路线偏向「敌人看不见的格」（墙后/掩体后），冷却中折扣更重。
+   */
+  coverCosts?: Float64Array
+
+  /**
+   * 启发式缩放（缺省 1）。`bonusCosts` / `coverCosts` 让步代价降到 1-b，而 Manhattan
+   * 启发式仍按 1/步估 ⇒ h 高估剩余代价、A* 不再最优（会错过多走两格但全程掩体的路线）。
+   * 调用方传入 `1 - max(折扣)`（夹在 ≥0.1），只有用到折扣图的路径规划才受影响。
+   */
+  heuristicScale?: number
 
   /**
    * §187: When set, the 2×2-block tank footprint at this cell is treated as
@@ -291,6 +316,9 @@ const _pfCooldownExpiry = new Float64Array(PF_N)
 const _pfState = new Int32Array(PF_N)
 /** 硬阻断 mask（仅 `hardBlockedCells` 提供时填充；复用，避免每次分配）。 */
 const _pfHardMask = new Uint8Array(PF_N)
+/** 上一次写入 `_pfHardMask` 的格键（清 bit 用；容量 PF_N，格键唯一）。 */
+const _pfHardCells = new Int32Array(PF_N)
+let _pfHardCount = 0
 let _pfGen = 0
 /** Wrap threshold — `2 * gen + 1` must stay inside Int32. */
 const PF_GEN_MAX = 0x3ffffffe
@@ -394,6 +422,33 @@ function pfPop(): number {
 }
 
 /**
+ * 回溯 cameFrom 重建方向序列：先数长度再一次性分配精确长度、倒序填充，
+ * 避免 `push` 扩容与 `reverse()`（x202 profile：路径重建占 findPath 自耗时约一半）。
+ * 与旧「push + reverse」语义逐位一致。
+ */
+function reconstructPath(
+  goalKey: number,
+  startKey: number,
+  cameFrom: Int32Array,
+  cameDir: Uint8Array,
+): Direction[] {
+  let len = 0
+  let ck = goalKey
+  while (ck !== startKey) {
+    len++
+    ck = cameFrom[ck]
+  }
+  const path: Direction[] = []
+  path.length = len
+  ck = goalKey
+  for (let i = len - 1; i >= 0; i--) {
+    path[i] = STEP_DIR[cameDir[ck]]
+    ck = cameFrom[ck]
+  }
+  return path
+}
+
+/**
  * A* pathfinding: returns the sequence of `Direction`s to move a 2×2-block
  * tank from `from` to `to`, or `null` if no path exists.
  *
@@ -442,8 +497,14 @@ export function findPath(
   try {
     const ignoreWater = constraints?.ignoreWater ?? false
     const breakBrick = constraints?.breakBrick ?? false
+    const breakSteel = breakBrick && (constraints?.breakSteel ?? false)
     // §69: optional per-cell threat costs. When provided, added to step cost.
     const threatCosts = constraints?.threatCosts
+    // 2026-12-10: optional per-cell fire-opportunity bonus (subtracted from step cost).
+    const bonusCosts = constraints?.bonusCosts
+    // 2026-12-11: optional per-cell cover bonus (subtracted from step cost).
+    const coverCosts = constraints?.coverCosts
+    const hScale = Math.min(1, Math.max(0.1, constraints?.heuristicScale ?? 1))
     // §nav-cost 3.2: optional per-cell base ring extra cost (brick edges only).
     const baseRingCosts = constraints?.baseRingCosts
     // §nav-cost 3.3: fire stop cost for brick edges.
@@ -468,15 +529,21 @@ export function findPath(
     const hasBlk = blkCell !== null
 
     // 硬阻断格（开局 controller）：按 2×2 footprint 重叠判定；只在该字段
-    // 提供时付 mask 填充 + 4 lookup 的成本。
+    // 提供时付 mask 填充 + 4 lookup 的成本。清 bit 只清上一次实际写过的格
+    // （_pfHardCells 记录），替代每次 676 字节 fill(0)。
     const hardCells = constraints?.hardBlockedCells
     const hasHard = !!hardCells && hardCells.length > 0
     if (hasHard) {
-      _pfHardMask.fill(0)
+      for (let hi = 0; hi < _pfHardCount; hi++) _pfHardMask[_pfHardCells[hi]!] = 0
+      _pfHardCount = 0
       for (let hi = 0; hi < hardCells!.length; hi++) {
         const hc = hardCells![hi]
         if (hc.col < 0 || hc.col >= GRID || hc.row < 0 || hc.row >= GRID) continue
-        _pfHardMask[hc.row * GRID + hc.col] = 1
+        const hk = hc.row * GRID + hc.col
+        if (_pfHardMask[hk] === 0) {
+          _pfHardMask[hk] = 1
+          _pfHardCells[_pfHardCount++] = hk
+        }
       }
     }
     const brickCost = constraints?.brickCost
@@ -488,10 +555,12 @@ export function findPath(
     const fireIntervalTicks = constraints?.fireIntervalTicks ?? 0
     const marchTicksPerCell = constraints?.marchTicksPerCell ?? 0
     const useFireControl = fireIntervalTicks > 0 && marchTicksPerCell > 0
+    const useNewCostModel =
+      brickStopCost > 0 || !!baseRingCosts || useFireControl || brickCost !== undefined
 
     // Quick reject: start or goal impassable.
-    if (!isPassable(tileMap, from.col, from.row, ignoreWater, breakBrick)) return null
-    if (!isPassable(tileMap, to.col, to.row, ignoreWater, breakBrick)) return null
+    if (!isPassable(tileMap, from.col, from.row, ignoreWater, breakBrick, breakSteel)) return null
+    if (!isPassable(tileMap, to.col, to.row, ignoreWater, breakBrick, breakSteel)) return null
     if (hasHard) {
       if (hardFootprintBlocked(from.col, from.row)) return null
       if (hardFootprintBlocked(to.col, to.row)) return null
@@ -542,7 +611,7 @@ export function findPath(
       _pfArriveTick[startKey] = 0
       _pfCooldownExpiry[startKey] = fireCooldownTicks
     }
-    pfPush(manhattan(from.col, from.row, toCol, toRow), firstSeq[startKey], startKey)
+    pfPush(hScale * manhattan(from.col, from.row, toCol, toRow), firstSeq[startKey], startKey)
 
     // Two specialized hot loops: the common case (breakBrick=false) inlines a
     // constant stepCost=1 and skips the brick-footprint scan, saving 4
@@ -554,14 +623,7 @@ export function findPath(
         if (state[currentKey] === g2c) continue // lazy deletion: skip stale entries
         if (currentKey === goalKey) {
           // Reconstruct path by walking cameFrom back to the start.
-          const path: Direction[] = []
-          let ck = currentKey
-          while (ck !== startKey) {
-            path.push(STEP_DIR[cameDir[ck]])
-            ck = cameFrom[ck]
-          }
-          path.reverse()
-          return path
+          return reconstructPath(currentKey, startKey, cameFrom, cameDir)
         }
 
         state[currentKey] = g2c
@@ -578,10 +640,12 @@ export function findPath(
           // call, the breakBrick parameter check, and half the terrain reads.
           if (nc < 0 || nc + 1 >= GRID || nr < 0 || nr + 1 >= GRID) continue
           const t0 = grid[nr + EDGE_DR0[s]][nc + EDGE_DC0[s]]
-          if (t0 === 'brick' || t0 === 'steel' || t0 === 'base') continue
+          if (t0 === 'brick' || t0 === 'base') continue
+          if (t0 === 'steel' && !breakSteel) continue
           if (t0 === 'water' && !ignoreWater) continue
           const t1 = grid[nr + EDGE_DR1[s]][nc + EDGE_DC1[s]]
-          if (t1 === 'brick' || t1 === 'steel' || t1 === 'base') continue
+          if (t1 === 'brick' || t1 === 'base') continue
+          if (t1 === 'steel' && !breakSteel) continue
           if (t1 === 'water' && !ignoreWater) continue
           if (hasHard && hardFootprintBlocked(nc, nr)) continue
           // §187: blocked cell (player) — impassable even in corridor mode.
@@ -592,7 +656,13 @@ export function findPath(
           // stepCost=1 in this branch (breakBrick=false). §69: add threat cost.
           const tankC =
             enemyCellCost > 0 && enemyCells ? enemyCostAt(enemyCells, nc, nr, enemyCellCost) : 0
-          const tentativeG = gCur + 1 + tankC + (threatCosts ? threatCosts[nk] : 0)
+          const tentativeG =
+            gCur +
+            1 +
+            tankC +
+            (threatCosts ? threatCosts[nk] : 0) -
+            (bonusCosts ? bonusCosts[nk] : 0) -
+            (coverCosts ? coverCosts[nk] : 0)
           // `fresh` == the old `gScore[nk] === Infinity` case: a cell never
           // relaxed this call always accepts the first relaxation.
           const fresh = st < g2
@@ -604,7 +674,7 @@ export function findPath(
             cameFrom[nk] = currentKey
             cameDir[nk] = s
             gScore[nk] = tentativeG
-            pfPush(tentativeG + manhattan(nc, nr, toCol, toRow), firstSeq[nk], nk)
+            pfPush(tentativeG + hScale * manhattan(nc, nr, toCol, toRow), firstSeq[nk], nk)
           }
         }
       }
@@ -615,14 +685,7 @@ export function findPath(
         if (currentKey < 0) break
         if (state[currentKey] === g2c) continue
         if (currentKey === goalKey) {
-          const path: Direction[] = []
-          let ck = currentKey
-          while (ck !== startKey) {
-            path.push(STEP_DIR[cameDir[ck]])
-            ck = cameFrom[ck]
-          }
-          path.reverse()
-          return path
+          return reconstructPath(currentKey, startKey, cameFrom, cameDir)
         }
 
         state[currentKey] = g2c
@@ -637,27 +700,27 @@ export function findPath(
           // The §130 leading-edge trick does not apply here because the cost
           // depends on all four sub-blocks, not just the new ones.
           if (nc < 0 || nc + 1 >= GRID || nr < 0 || nr + 1 >= GRID) continue
+          // Unrolled 2×2 footprint classification (same boolean outcome/order-independent).
+          const g0 = grid[nr]!
+          const g1 = grid[nr + 1]!
+          const a = g0[nc]!
+          const b = g0[nc + 1]!
+          const c = g1[nc]!
+          const d = g1[nc + 1]!
+          let hasBrick = a === 'brick' || b === 'brick' || c === 'brick' || d === 'brick'
           let blocked = false
-          let hasBrick = false
-          for (let dr = 0; dr <= 1; dr++) {
-            const grow = grid[nr + dr]
-            for (let dc = 0; dc <= 1; dc++) {
-              const type = grow[nc + dc]
-              if (type === 'brick') {
-                hasBrick = true // §3.1: passable, cost = 1 (same as empty)
-                continue
-              }
-              if (type === 'steel' || type === 'base') {
-                blocked = true
-                break
-              }
-              if (type === 'water' && !ignoreWater) {
-                blocked = true
-                break
-              }
-            }
-            if (blocked) break
+          if (a === 'steel' || b === 'steel' || c === 'steel' || d === 'steel') {
+            if (breakSteel) hasBrick = true
+            else blocked = true
           }
+          if (!blocked && (a === 'base' || b === 'base' || c === 'base' || d === 'base'))
+            blocked = true
+          if (
+            !blocked &&
+            !ignoreWater &&
+            (a === 'water' || b === 'water' || c === 'water' || d === 'water')
+          )
+            blocked = true
           if (blocked) continue
           if (hasHard && hardFootprintBlocked(nc, nr)) continue
           // §187: blocked cell (player) — impassable even in breakBrick mode.
@@ -670,8 +733,6 @@ export function findPath(
           // provided), use 3.1 (brick=1=empty) + 3.2 (base ring extra) + 3.3
           // (fire stop + turn cost). When NOT active (PathCarve calls, classic
           // mode), use the old brick=5 behavior — byte-identical to pre-change.
-          const useNewCostModel =
-            brickStopCost > 0 || !!baseRingCosts || useFireControl || brickCost !== undefined
           let cost = 1
           // §nav-cost 3.3(c): firecontrol stop ticks (computed for brick edges
           // when useFireControl is active). Also updated for non-brick edges to
@@ -706,7 +767,13 @@ export function findPath(
           // §69: add threat cost.
           const tankC2 =
             enemyCellCost > 0 && enemyCells ? enemyCostAt(enemyCells, nc, nr, enemyCellCost) : 0
-          const tentativeG = gCur + cost + tankC2 + (threatCosts ? threatCosts[nk] : 0)
+          const tentativeG =
+            gCur +
+            cost +
+            tankC2 +
+            (threatCosts ? threatCosts[nk] : 0) -
+            (bonusCosts ? bonusCosts[nk] : 0) -
+            (coverCosts ? coverCosts[nk] : 0)
           // `fresh` == the old `gScore[nk] === Infinity` case (see the
           // breakBrick=false branch).
           const fresh = st < g2
@@ -734,7 +801,7 @@ export function findPath(
             cameFrom[nk] = currentKey
             cameDir[nk] = s
             gScore[nk] = tentativeG
-            pfPush(tentativeG + manhattan(nc, nr, toCol, toRow), firstSeq[nk], nk)
+            pfPush(tentativeG + hScale * manhattan(nc, nr, toCol, toRow), firstSeq[nk], nk)
           }
         }
       }

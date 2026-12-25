@@ -131,7 +131,7 @@ export function parseOpenCheckOutput(stdout: string): OpenCheckResult {
   const w = raw.weights as Record<string, unknown> | null | undefined
   const weights =
     w && typeof w === 'object' && typeof w.path === 'string' && typeof w.ok === 'boolean'
-      ? { path: w.path, ok: w.ok, reason: String(w.reason ?? '') }
+      ? { path: w.path, ok: w.ok, reason: String((w.reason ?? '') as string) }
       : null
   return { ok: raw.ok, reason: raw.reason, weights }
 }
@@ -184,6 +184,7 @@ export function runCourseOpenCheck(course: string, weightsPath: string | null): 
     throw new Error(
       `${e instanceof Error ? e.message : String(e)}` +
         (tail ? `\nstderr（末几行）：\n${tail}` : ''),
+      { cause: e },
     )
   }
 }

@@ -25,6 +25,15 @@ export const TANK = CELL * 2 // 32
 /** Bullet pixel size */
 export const BULLET = 6
 
+/**
+ * Bullet visual diameter relative to the logical bullet cell. Bullets are
+ * gameplay-critical projectiles that must read at a glance on any field
+ * colour, so they render at 2.5× the raw cell instead of a 6px speck. Shared
+ * by the SpriteCache bitmap baker and the no-cache painter (which imports the
+ * constant from here to avoid the renderer module cycle).
+ */
+export const BULLET_VISUAL_SCALE = 2.5
+
 /** Fixed timestep for simulation (ms) */
 export const TICK_MS = 1000 / 60
 
@@ -122,7 +131,12 @@ export const FENCE_STEEL_COUNT = 12
 /** Boat power-up: amphibious movement duration (ms) */
 export const BOAT_DURATION_MS = 20000
 
-/** EMP power-up: enemy silence duration (ms) — enemies can move but not fire */
+/**
+ * EMP power-up: enemy silence duration (ms) — enemies can move but not fire
+ * TODO (2026-12-21, 用户拍板)：正确口径为 20s；当前刻意保留 8s —— 现阶段仍需用
+ * x222 人类录像逐拍诊断/优化 Rule AI，20s 会让 59/215 局终局翻转（满池虽 1840→1866）。
+ * 待 Rule AI 成熟后改 20000 并重走新纪元三件套（60-seed 基线 + golden）。
+ */
 export const EMP_DURATION_MS = 8000
 
 /** Mine power-up: arming delay (ms) before the mine becomes live */

@@ -6,13 +6,7 @@ import type { AIState } from './ai/types'
 // ============================================================
 
 export type GameState =
-  | 'menu'
-  | 'playing'
-  | 'paused'
-  | 'stageclear'
-  | 'gameover'
-  | 'victory'
-  | 'recovery'
+  'menu' | 'playing' | 'paused' | 'stageclear' | 'gameover' | 'victory' | 'recovery'
 
 export type TerrainType = 'empty' | 'brick' | 'steel' | 'water' | 'forest' | 'ice' | 'base'
 
@@ -184,6 +178,13 @@ export interface Tank extends Entity {
   /** True for a Decoy tank (诱饵). Decoys move toward enemies but never fire.
    *  Lives on the World via allies[].isDecoy for snapshot safety. */
   isDecoy?: boolean
+  /** Absolute `world.frame` when this enemy's gun last pointed east/west.
+   *  Input of the Rule-AI bottom-row threat rule c5 (`bottomRowLaneThreat`):
+   *  a bottom-row enemy that pointed along the row in the last
+   *  `BOTTOM_ROW_RECENT_TICKS` ticks still counts as a base threat after it
+   *  turns away. Written by SimulationEnemies only (One-Author); a plain
+   *  number, so it is snapshot-safe via the generic tank clone. */
+  lastHorizFrame?: number
 
   // --- Per-tank frenzy state (Lie-Back-Win-Mode Q9: God unaffected by human frenzy) ---
   /** Active 狂暴宣泄 barrage ms remaining (0 = inactive). Only used by human player tanks. */
@@ -305,9 +306,19 @@ export type GameEvent =
       byId?: number
     }
   | { type: 'bullet_fired'; bullet: Bullet }
-  | { type: 'powerup_collected'; powerUp: PowerUpType; by: 'player' }
+  | {
+      type: 'powerup_collected'
+      powerUp: PowerUpType
+      by: 'player'
+      /** 被吃掉的道具 id（additive 只读观测，2026-12-14）。工具靠它区分「窗口内掉落的道具」
+       *  与「接管时已在场的库存」——两者混在一个计数里会让拾取/掉落比失去同口径。 */
+      id?: number
+    }
   | { type: 'base_destroyed'; by: TankKind }
   | { type: 'stage_clear'; stage: number }
+  /** Stage-clear duel bonus awarded: the winner's PlayerHud plays a 3s medal
+   *  animation. Pure presentation signal (never feeds gameplay). */
+  | { type: 'duel_bonus'; winner: 1 | 2; amount: number }
   /** 玩家被击中（致死命中，或 3★ 星盾消耗——两者都由本事件记一笔）。
    *  `bulletId` = additive 只读观测（携带者弹 id，2026-10-01 aim-dodge-levers
    *  `hurtWeight` 归因键）；非弹源（炸弹/地雷）不填。
@@ -374,15 +385,26 @@ export type { DifficultyConfig, StageData, ThemeColors, ThemeDefinition } from '
 // Settings
 // ============================================================
 
+/**
+ * 游戏画质档位（三档）。单一来源的字符串联合类型 —— 规格表在
+ * `src/config/quality.ts`，设置持久化在 `src/game/settings.ts`。
+ *
+ * - `hd`         高清：渲染 DPR 拉到设备物理比（上限 3），SVG 精灵按 Retina
+ *                 密度预光栅化，保留全部装饰渲染，帧率不封顶。
+ * - `balanced`   均衡：原「非性能模式」，DPR 上限 2，保留全部装饰渲染。
+ * - `performance` 性能：原「性能模式」，DPR 锁 1 + pixelated 放大 + 渲染帧率
+ *                 封顶，跳过纯装饰渲染（暗角/坦克投影）。
+ */
+export type QualityMode = 'hd' | 'balanced' | 'performance'
+
 export interface GameSettings {
   volume: number
   difficulty: string
   theme: string
   screenScale: number
-  /** Performance Mode: cap render DPR at 1 (pixelated upscale) + cap render FPS.
-   *  Drastically cuts GPU fill-rate for weak/integrated GPUs (e.g. Intel Iris
-   *  Pro) so the fan stays off. Default ON — toggle in the start menu. */
-  performanceMode: boolean
+  /** 画质档位（高清 / 均衡 / 性能）。默认均衡。
+   *  旧的布尔 `performanceMode` 会在 loadSettings 里迁移过来。 */
+  quality: QualityMode
   keys: KeyBindings
 }
 

@@ -272,7 +272,9 @@ export class TerrainSpriteSlice {
       ctx.fill()
       return
     }
-    // Intact crystal fallback
+    // Intact crystal fallback — 剪影必须与 base.svg 对齐：顶部菱形 + 左右两条
+    // 下翼。早期只画了左翼翼面，右下象限空着，在「SVG 未就绪」的兜底帧上看起来
+    // 就是「基地右下角残缺」（初始加载 / 主题烘焙未完成时会走这条路）。
     const g = ctx.createLinearGradient(0, y, 0, y + size)
     g.addColorStop(0, '#EAFBFF')
     g.addColorStop(1, '#3E9BE0')
@@ -286,6 +288,13 @@ export class TerrainSpriteSlice {
     ctx.fill()
     ctx.beginPath()
     ctx.moveTo(x + size * 0.22, y + size * 0.45)
+    ctx.lineTo(cx, y + size * 0.55)
+    ctx.lineTo(cx, y + size * 0.9)
+    ctx.closePath()
+    ctx.fill()
+    // 右下翼（与左下翼镜像）
+    ctx.beginPath()
+    ctx.moveTo(x + size * 0.78, y + size * 0.45)
     ctx.lineTo(cx, y + size * 0.55)
     ctx.lineTo(cx, y + size * 0.9)
     ctx.closePath()

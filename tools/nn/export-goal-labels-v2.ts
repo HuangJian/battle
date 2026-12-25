@@ -4,23 +4,33 @@
  * 与 v1（export-goal-labels.ts）的区别：不再用“未来 2 秒发生了什么”反推动机，
  * 而是从人类动作/事件本身归因：
  *   PICKUP   拾取：从拾取拍往回追溯 A* 距离持续减少的 ticks（到停留/道具掉落/距离≤1）
- *   NAVIGATE 巡航：后继 >=30 拍持续移动且未开火
+ *   NAVIGATE 巡航：连续未开火的一段，长度 >=20 拍、其中未位移拍占比 <30%（HUNT 优先；含短转场）
  *   DEFEND   防守：敌人处于基地威胁区，玩家持续接近该敌或向其开火
  *   FREEZE   冰冻清场：freezeTimer>0 期间的所有 ticks
  *   CARVE    清墙：被玩家子弹破坏的砖/钢，回溯到开火拍
- *   SHOOT    狙击：同一格停留 >=60 拍、期间开火、至少一次非拆墙开火
- *   HUNT     缠斗：未拆墙/钢的玩家炮弹，回溯到开火拍，且不属于 SHOOT
+ *   SHOOT    狙击：同一格停留 >=60 拍、期间开火、至少一次非拆墙开火（与 DEFEND 同拍时归 HUNT）
+ *   HUNT     缠斗：未拆墙/钢的玩家炮弹，回溯到开火拍，且不属于 SHOOT；
+ *             DEFEND 同拍的 SHOOT 是标签错误，统一改写为 DEFEND+HUNT（用户口径 2026-12-16）；
+ *             DEFEND 必须配一个指向威胁敌人的 HUNT（用户口径 2026-12-16，v2.12），
+ *             不再产出裸 DEFEND+NAVIGATE；
+ *            两段 HUNT 相隔 <=70 拍、间隔「整段没开火 ∨ 整段没位移 ∨ 期间有破墙」⇒ 合并为一段；
+ *            合并拍的目标 = **该拍实时最近的活敌**（敌人会动、可能多个，不固定格子）
  *
  * 优先级/共存：主输出是变长集合，不截断；显示顺序 = 用户给定顺序
  *   PICKUP < NAVIGATE < DEFEND < FREEZE < CARVE < SHOOT < HUNT（数字越小越先显示）。
  * 兼容旧 4 槽视图时按该顺序取前 4，并统计截断。
+ *
+ * v2.10（2026-12-12，用户口径修正）：NAVIGATE 由「前视 74 拍」改为**段级口径**——
+ *   连续未开火、长度 >=20、未位移占比 <30%，且不属于 HUNT（短转场/威胁在旁的转场也拿标签）；
+ *   有开火的位移不再落入 NAVIGATE（本来就由 CARVE/HUNT 承载）。HUNT 新增**跨段合并**：
+ *   两段相隔 <=70 拍、中间每拍满足“未开火 ∨ 未位移 ∨ 破墙”则并成一段。
  *
  * v2.9（2026-12-07）：IDLE 移出 goal 类型（DECISIONS §2026-12-07-idle-not-goal）；
  *   7 类 = PICKUP/NAVIGATE/DEFEND/FREEZE/CARVE/SHOOT/HUNT，无目标由全零 presence 表示。
  *
  * 口径常量（写进 manifest）：
  *   A* = 2×2 车身可覆盖格的 BFS；威胁区 = 敌中心格到 BASE_POS 曼哈顿 ≤12；
- *   DEFEND 接近窗 = 10 tick；NAVIGATE = 30 tick；SHOOT 静止 = 60 tick。
+ *   DEFEND 接近窗 = 10 tick；NAVIGATE >=20 tick（未位移占比 <30%）；SHOOT 静止 = 60 tick。
  *
  * 用法：bun tools/nn/export-goal-labels-v2.ts [ndjson] --out tmp/goal-labels-v2 [--limit N] [--dump-bullets]
  *   --dump-bullets 额外写 bullets.ndjson（每发玩家子弹的出生像素状态 + 当时敌人快照 +
@@ -41,14 +51,20 @@ import { restoreWorld } from '../../src/snapshot/WorldSerializer'
 import { isPassable } from '../../src/utils/grid-search'
 import { RING_CELLS } from '../../src/utils/base-ring'
 import { writeNpy } from '../../src/nn/npy'
+import { matchKeyOf } from '../../src/ai/rule/goal-set'
 import type { Tank } from '../../src/types'
 import type { TileMap } from '../../src/game/TileMap'
 
 const DEFAULT_FILE = resolve(import.meta.dir, '../../nn-demo/human-classic35-hard-x104.ndjson')
 const DEFAULT_OUT = 'tmp/goal-labels-v2'
-const LABEL_VERSION = 'v2.9'
+const LABEL_VERSION = 'v2.12'
 const K_DECISION = 10
-const NAV_TICKS = 74
+/** NAVIGATE：连续未开火段的最短长度（拍）。 */
+const NAV_MIN_TICKS = 20
+/** NAVIGATE：段内“未发生位移”拍占比上限（严格小于）。 */
+const NAV_MAX_IDLE_FRAC = 0.3
+/** HUNT：两段之间的可合并最大间隔（拍）。 */
+const HUNT_MERGE_GAP = 70
 const HUNT_AFTER_TICKS = 74
 const SHOOT_MIN_TICKS = 60
 const THREAT_RADIUS = 12
@@ -83,16 +99,55 @@ interface Cell {
 
 interface EnemySnap extends Cell {
   id: number
+  /** G3：执行器 A1 身份锚（tier/bonus）——供 SHOOT/HUNT 标签打包 matchKey。 */
+  level: string
+  bonus: boolean
 }
 
 interface PowerUpSnap extends Cell {
   id: number
 }
 
-interface Label {
+export interface Label {
   type: number
   target: Cell
   meta: Record<string, number | string | boolean>
+}
+
+/**
+ * 修正打标错误（用户口径 2026-12-16）：同一拍已有 DEFEND 与 SHOOT ⇒ 守家开火归 HUNT。
+ * 已有 HUNT 只删 SHOOT；没有 HUNT 则把 SHOOT 改写成 HUNT（保留目标与 meta）。
+ */
+export function fixDefendShootLabels(byType: Map<number, Label>): void {
+  if (!byType.has(V2_TYPE.DEFEND) || !byType.has(V2_TYPE.SHOOT)) return
+  const shoot = byType.get(V2_TYPE.SHOOT)!
+  if (!byType.has(V2_TYPE.HUNT)) byType.set(V2_TYPE.HUNT, { ...shoot, type: V2_TYPE.HUNT })
+  byType.delete(V2_TYPE.SHOOT)
+}
+
+/**
+ * 修 DEFEND 缺 HUNT 的打标错误（用户口径 2026-12-16）：DEFEND 必须对应一个威胁基地的敌人，
+ * 并配上以该敌人为目标的 HUNT。旧版会产出裸 `DEFEND+NAVIGATE`；这里在去重后补 HUNT，
+ * 无威胁敌人则删除 DEFEND。
+ */
+export function fixDefendThreatLabels(
+  byType: Map<number, Label>,
+  threat: { id: number; col: number; row: number; level: string; bonus: boolean } | null,
+): void {
+  if (!byType.has(V2_TYPE.DEFEND)) return
+  if (!threat) {
+    byType.delete(V2_TYPE.DEFEND)
+    return
+  }
+  byType.set(V2_TYPE.HUNT, {
+    type: V2_TYPE.HUNT,
+    target: { col: threat.col, row: threat.row },
+    meta: {
+      targetEnemyId: threat.id,
+      matchKey: matchKeyOf(threat.level, threat.bonus, threat.col, threat.row),
+      defend: true,
+    },
+  })
 }
 
 interface PickupEvent {
@@ -111,6 +166,9 @@ interface SpawnEnemySnap {
   h: number
   speed: number
   dir: string
+  /** G3：执行器 A1 身份锚（tier/bonus）——与 `matchKeyOf` 同源，只在标签 meta 里用到。 */
+  level: string
+  bonus: boolean
 }
 
 interface BulletInfo {
@@ -185,6 +243,10 @@ interface GameResult {
     shootRuns: number
     shootTicks: number
     navTicks: number
+    navRuns: number
+    huntMergeTicks: number
+    huntMergeLiveTicks: number
+    huntFallbackTicks: number
     pickupEvents: number
     pickupTraceTicks: number
     wallBreaks: number
@@ -277,7 +339,13 @@ function snapEnemies(world: World, player: Tank | null): EnemySnap[] {
   for (const t of world.tanks) {
     if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
     const c = cellOf(t.x, t.y, t.w, t.h)
-    out.push({ id: t.id, col: c.col, row: c.row })
+    out.push({
+      id: t.id,
+      col: c.col,
+      row: c.row,
+      level: t.aiState?.level ?? 'none',
+      bonus: !!t.bonus,
+    })
   }
   out.sort((a, b) => {
     const ax = (a.col + 0.5) * CELL - px
@@ -562,6 +630,8 @@ interface RunState {
   bulletCellsByTick: Cell[][]
   defendRaw: number[]
   defendCandidatesRaw: number[][]
+  /** 每个 DEFEND tick 的威胁敌人 id；-1 = 无。 */
+  defendEnemyRaw: number[]
   threatTicks: number
   threatCase: string[]
 }
@@ -570,15 +640,33 @@ interface BulletTarget {
   cell: Cell
   /** 命中时=被命中敌人；未命中时=最近时刻的敌人；无敌人 null。 */
   enemyId: number | null
+  /** G3：`packMatchKey(tier, bonus, cell26)`（子弹出生时的敌人快照）；无敌人 null。 */
+  matchKey: number | null
 }
 
 /** 子弹目标：命中敌人 → 敌人格；未命中 → 飞行路径上离任意敌人最近的格；否则终点格。 */
 function bulletTarget(bi: BulletInfo, rs: RunState): BulletTarget {
+  // G3：用**该拍敌人快照**的 `(tier, bonus, 中心格 26)` 打包 matchKey（人类局真值）。
+  // 不用 targetEnemyId 当身份：重放/执行器进程的 genId 会漂移（plan §2-G3 断层 ②）。
+  const keyAt = (id: number | null, tick: number): number | null => {
+    if (id === null) return null
+    const e = rs.enemyTicks[tick]?.find((x) => x.id === id)
+    return e ? matchKeyOf(e.level, e.bonus, e.col, e.row) : null
+  }
   if (bi.hitEnemy)
-    return { cell: { col: bi.hitEnemy.col, row: bi.hitEnemy.row }, enemyId: bi.hitEnemyId }
+    return {
+      cell: { col: bi.hitEnemy.col, row: bi.hitEnemy.row },
+      enemyId: bi.hitEnemyId,
+      // 命中拍敌人已被移除时，往回调 1–2 拍（阵亡前最后一帧仍带着 tier/bonus）。
+      matchKey:
+        keyAt(bi.hitEnemyId, bi.endTick) ??
+        keyAt(bi.hitEnemyId, bi.endTick - 1) ??
+        keyAt(bi.hitEnemyId, bi.spawnTick),
+    }
   let best: Cell = { col: bi.endCell.col, row: bi.endCell.row }
   let bestD = Number.POSITIVE_INFINITY
   let bestEnemyId: number | null = null
+  let bestKey: number | null = null
   for (const rec of bi.cells) {
     const enemies = rs.enemyTicks[rec.tick]
     if (!enemies) continue
@@ -588,10 +676,11 @@ function bulletTarget(bi: BulletInfo, rs: RunState): BulletTarget {
         bestD = d
         best = { col: rec.cell.col, row: rec.cell.row }
         bestEnemyId = e.id
+        bestKey = matchKeyOf(e.level, e.bonus, e.col, e.row)
       }
     }
   }
-  return { cell: best, enemyId: bestEnemyId }
+  return { cell: best, enemyId: bestEnemyId, matchKey: bestKey }
 }
 
 function runGame(text: string, game: number): GameResult | null {
@@ -625,6 +714,7 @@ function runGame(text: string, game: number): GameResult | null {
     bulletCellsByTick: Array.from({ length: cap }, () => []),
     defendRaw: Array.from({ length: cap }, () => -1),
     defendCandidatesRaw: Array.from({ length: cap }, () => []),
+    defendEnemyRaw: Array.from({ length: cap }, () => -1),
     threatTicks: 0,
     threatCase: Array.from({ length: cap }, () => ''),
   }
@@ -670,6 +760,7 @@ function runGame(text: string, game: number): GameResult | null {
       const cands: number[] = []
       const seen = new Set<number>()
       let primary = -1
+      let primaryEnemyId = -1
       for (const hit of hits) {
         const cells =
           hit.score === 0
@@ -679,6 +770,10 @@ function runGame(text: string, game: number): GameResult | null {
         if (primary < 0) {
           const mid = interceptMidpoint(hit.enemy, hit.target, world.tileMap)
           primary = mid.row * GRID + mid.col
+          const snap = rs.enemyTicks[t].find(
+            (e) => e.col === hit.enemy.col && e.row === hit.enemy.row,
+          )
+          primaryEnemyId = snap?.id ?? -1
         }
         for (const c of list) {
           const idx = c.row * GRID + c.col
@@ -690,6 +785,7 @@ function runGame(text: string, game: number): GameResult | null {
       if (primary >= 0 && cands.length > 0) {
         rs.defendRaw[t] = primary
         rs.defendCandidatesRaw[t] = cands.slice(0, 64)
+        rs.defendEnemyRaw[t] = primaryEnemyId
         rs.threatTicks++
       }
     }
@@ -705,6 +801,7 @@ function runGame(text: string, game: number): GameResult | null {
       const list = cells.length > 0 ? cells : [{ col: nearestThreat.col, row: nearestThreat.row }]
       rs.defendRaw[t] = list[0].row * GRID + list[0].col
       rs.defendCandidatesRaw[t] = list.map((c) => c.row * GRID + c.col).slice(0, 64)
+      rs.defendEnemyRaw[t] = nearestThreat.id
       rs.threatTicks++
     }
 
@@ -780,6 +877,8 @@ function runGame(text: string, game: number): GameResult | null {
             h: e.h,
             speed: e.speed,
             dir: e.dir,
+            level: e.aiState?.level ?? 'none',
+            bonus: !!e.bonus,
           })
         }
         bi = {
@@ -938,28 +1037,7 @@ function runGame(text: string, game: number): GameResult | null {
     }
   }
 
-  // ---- NAVIGATE ----
-  let navTicks = 0
-  for (let i = 0; i + NAV_TICKS < ticks; i++) {
-    let ok = true
-    for (let j = i; j < i + NAV_TICKS; j++) {
-      const a = rs.playerPos[j]
-      const b = rs.playerPos[j + 1]
-      if (!a || !b || !pixelMoved(a, b)) {
-        ok = false
-        break
-      }
-      if (rs.fire[j]) {
-        ok = false
-        break
-      }
-    }
-    if (!ok) continue
-    const target = rs.playerCells[i + NAV_TICKS]
-    if (!target) continue
-    add(i, V2_TYPE.NAVIGATE, target, { horizon: NAV_TICKS })
-    navTicks++
-  }
+  // ---- NAVIGATE（v2.10 段级口径）：推迟到 HUNT/SHOOT/CARVE 之后统一计算（需 HUNT 优先），见文件后部 ----
 
   // ---- DEFEND：敌人可直射基地/环墙或旁一格（冰冻期也保留）；所有 tick ----
   let defendRawTicks = 0
@@ -1064,7 +1142,7 @@ function runGame(text: string, game: number): GameResult | null {
           const tgt: BulletTarget | null = chosen
             ? bulletTarget(chosen, rs)
             : rs.playerCells[start]
-              ? { cell: rs.playerCells[start] as Cell, enemyId: null }
+              ? { cell: rs.playerCells[start] as Cell, enemyId: null, matchKey: null }
               : null
           if (!tgt) continue
           add(i, V2_TYPE.SHOOT, tgt.cell, {
@@ -1072,6 +1150,7 @@ function runGame(text: string, game: number): GameResult | null {
             len,
             hitEnemy: chosen ? chosen.hitEnemy !== null : false,
             targetEnemyId: tgt.enemyId ?? -1,
+            matchKey: tgt.matchKey ?? 0,
             spawnTick: chosen?.spawnTick ?? -1,
           })
           shootTickSet.add(i)
@@ -1106,6 +1185,7 @@ function runGame(text: string, game: number): GameResult | null {
         add(i, V2_TYPE.HUNT, tgt.cell, {
           hitEnemy: bi.hitEnemy !== null,
           targetEnemyId: tgt.enemyId ?? -1,
+          matchKey: tgt.matchKey ?? 0,
           spawnTick: bi.spawnTick,
           pre: true,
         })
@@ -1121,6 +1201,7 @@ function runGame(text: string, game: number): GameResult | null {
       add(i, V2_TYPE.HUNT, tgt.cell, {
         hitEnemy: bi.hitEnemy !== null,
         targetEnemyId: tgt.enemyId ?? -1,
+        matchKey: tgt.matchKey ?? 0,
         spawnTick: bi.spawnTick,
         wallShot: bi.wallShot,
         hold: i !== bi.spawnTick,
@@ -1139,11 +1220,13 @@ function runGame(text: string, game: number): GameResult | null {
   const bulletSpawnSorted = [...bullets.values()].map((b) => b.spawnTick).sort((a, b) => a - b)
   const bySpawn = new Map<number, BulletInfo>()
   for (const bi of bullets.values()) bySpawn.set(bi.spawnTick, bi)
-  const shotClass = (bi: BulletInfo): { type: number; target: Cell } | null => {
-    if (bi.wallBreak && bi.wallCell) return { type: V2_TYPE.CARVE, target: bi.wallCell }
+  const shotClass = (bi: BulletInfo): { type: number; target: Cell; matchKey: number } | null => {
+    if (bi.wallBreak && bi.wallCell)
+      return { type: V2_TYPE.CARVE, target: bi.wallCell, matchKey: 0 }
+    const tgt = bulletTarget(bi, rs)
     if (shootTickSet.has(bi.spawnTick))
-      return { type: V2_TYPE.SHOOT, target: bulletTarget(bi, rs).cell }
-    return { type: V2_TYPE.HUNT, target: bulletTarget(bi, rs).cell }
+      return { type: V2_TYPE.SHOOT, target: tgt.cell, matchKey: tgt.matchKey ?? 0 }
+    return { type: V2_TYPE.HUNT, target: tgt.cell, matchKey: tgt.matchKey ?? 0 }
   }
   const nextSpawnAfter = (t: number): number => {
     let lo = 0
@@ -1171,7 +1254,7 @@ function runGame(text: string, game: number): GameResult | null {
         if (cls) {
           for (let i = hs; i <= he; i++) {
             if (!rs.playerCells[i]) continue
-            add(i, cls.type, cls.target, { nextShot: true })
+            add(i, cls.type, cls.target, { nextShot: true, matchKey: cls.matchKey })
             noBulletHoldTicks++
           }
         }
@@ -1197,7 +1280,7 @@ function runGame(text: string, game: number): GameResult | null {
         const tgt: BulletTarget | null = firstBi
           ? bulletTarget(firstBi, rs)
           : rs.playerCells[first]
-            ? { cell: rs.playerCells[first] as Cell, enemyId: null }
+            ? { cell: rs.playerCells[first] as Cell, enemyId: null, matchKey: null }
             : null
         if (tgt) {
           for (let i = hs; i < first; i++) {
@@ -1205,6 +1288,7 @@ function runGame(text: string, game: number): GameResult | null {
             add(i, V2_TYPE.SHOOT, tgt.cell, {
               preSpawn: true,
               targetEnemyId: tgt.enemyId ?? -1,
+              matchKey: tgt.matchKey ?? 0,
               spawnTick: firstBi?.spawnTick ?? -1,
             })
             shootPreSpawnTicks++
@@ -1213,6 +1297,169 @@ function runGame(text: string, game: number): GameResult | null {
       }
     }
     hs = he + 1
+  }
+
+  // ---- NAVIGATE（v2.10 段级口径）：连续未开火段，len>=20 且未位移占比 <0.3；HUNT 优先 ----
+  let navTicks = 0
+  let navRuns = 0
+  const hasHunt = (t: number): boolean => {
+    for (const l of labels[t]) if (l.type === V2_TYPE.HUNT) return true
+    return false
+  }
+  const idleAt = (t: number): boolean => {
+    const a = rs.playerPos[t]
+    const b = rs.playerPos[t + 1]
+    return !a || !b || !pixelMoved(a, b)
+  }
+  for (let i = 0; i < ticks;) {
+    if (rs.fire[i] || hasHunt(i)) {
+      i++
+      continue
+    }
+    // 硬边界 = 开火拍 或 HUNT 拍
+    let j = i
+    while (j + 1 < ticks && !rs.fire[j + 1] && !hasHunt(j + 1)) j++
+    // 双指针取「最早可行的最长窗口」；占比用累计 idle 数，O(len)
+    let a = i
+    let idle = 0
+    for (let b = i; b <= j; b++) {
+      if (idleAt(b)) idle++
+      while (a <= b && idle / (b - a + 1) >= NAV_MAX_IDLE_FRAC) {
+        if (idleAt(a)) idle--
+        a++
+      }
+      if (b - a + 1 >= NAV_MIN_TICKS) {
+        const target = rs.playerCells[b]
+        if (target) {
+          const len = b - a + 1
+          for (let k = a; k <= b; k++) {
+            add(k, V2_TYPE.NAVIGATE, target, { horizon: len, idleFrac: +(idle / len).toFixed(3) })
+          }
+          navTicks += len
+          navRuns++
+        }
+        a = b + 1
+        idle = 0
+      }
+    }
+    i = j + 1
+  }
+
+  // ---- 兜底（v2.10）：仍在按住开火、却未被 CARVE/SHOOT/HUNT 覆盖的拍 ⇒ 按最近子弹归 CARVE/HUNT ----
+  // 场景：站定射击（SHOOT）后继续按住开火并开始移动——子弹归属被 SHOOT 排除，按住尾段会裸奔。
+  let huntFallbackTicks = 0
+  const hasTypeAt = (t: number, type: number): boolean => {
+    for (const l of labels[t]) if (l.type === type) return true
+    return false
+  }
+  for (let i = 0; i < ticks; i++) {
+    if (!rs.fire[i]) continue
+    if (hasTypeAt(i, V2_TYPE.CARVE) || hasTypeAt(i, V2_TYPE.SHOOT) || hasTypeAt(i, V2_TYPE.HUNT))
+      continue
+    let bi: BulletInfo | null = null
+    const hs = holdStart[i]
+    if (hs >= 0) {
+      let bestD = Infinity
+      for (const b of bulletsByHold.get(hs) ?? []) {
+        const d = Math.abs(b.spawnTick - i)
+        if (d < bestD) {
+          bestD = d
+          bi = b
+        }
+      }
+    }
+    if (!bi) {
+      const ns = nextSpawnAfter(i)
+      if (ns >= 0) bi = bySpawn.get(ns) ?? null
+    }
+    if (!bi) continue
+    if (bi.wallBreak && bi.wallCell) {
+      add(i, V2_TYPE.CARVE, bi.wallCell, { fallback: true })
+    } else {
+      const tgt = bulletTarget(bi, rs)
+      if (tgt) add(i, V2_TYPE.HUNT, tgt.cell, { fallback: true, matchKey: tgt.matchKey ?? 0 })
+    }
+    huntFallbackTicks++
+  }
+
+  // ---- HUNT 合并（v2.10）：两段相隔 <=70 拍，且间隔「三选一」——整段没开过火 / 整段没位移 / 期间有破墙 ----
+  // 目标不用固定格：HUNT 打的是会动的敌人（可能同时多个），合并拍按**该拍实时最近的活敌**取格；
+  // 该拍无活敌时退化为后一段的目标格（meta.live=false）。
+  let huntMergeTicks = 0
+  let huntMergeLiveTicks = 0
+  const huntRunList: Array<[number, number]> = []
+  for (let t = 0; t < ticks;) {
+    if (!hasHunt(t)) {
+      t++
+      continue
+    }
+    let e = t
+    while (e + 1 < ticks && hasHunt(e + 1)) e++
+    huntRunList.push([t, e])
+    t = e + 1
+  }
+  /** 破墙拍的前缀计数：brickPre[i] = tick < i 的破墙次数。 */
+  const brickPre = new Uint32Array(ticks + 1)
+  for (const wb of wallBreaks) {
+    if (wb.tick >= 0 && wb.tick <= ticks) brickPre[wb.tick + 1]++
+  }
+  for (let i = 1; i <= ticks; i++) brickPre[i]! += brickPre[i - 1]!
+  /** 该拍实时最近的活敌（HUNT 的“当时在追谁”）；无则 null。 */
+  const liveEnemyAt = (t: number): { cell: Cell; matchKey: number } | null => {
+    const pc = rs.playerCells[t]
+    const es = rs.enemyTicks[t]
+    if (!pc || !es || es.length === 0) return null
+    let best = es[0]!
+    let bd = Infinity
+    for (const e of es) {
+      const d = Math.abs(e.col - pc.col) + Math.abs(e.row - pc.row)
+      if (d < bd) {
+        bd = d
+        best = e
+      }
+    }
+    return {
+      cell: { col: best.col, row: best.row },
+      matchKey: matchKeyOf(best.level, best.bonus, best.col, best.row),
+    }
+  }
+  let lastHuntEnd = -1
+  for (const [s, e] of huntRunList) {
+    if (lastHuntEnd >= 0) {
+      const gapLen = s - lastHuntEnd - 1
+      if (gapLen > 0 && gapLen <= HUNT_MERGE_GAP) {
+        let sawFire = false
+        let sawMove = false
+        for (let t = lastHuntEnd + 1; t < s; t++) {
+          if (rs.fire[t]) sawFire = true
+          const pa = rs.playerPos[t]
+          const pb = rs.playerPos[t + 1]
+          if (pa && pb && pixelMoved(pa, pb)) sawMove = true
+        }
+        const sawBrick = brickPre[s]! - brickPre[lastHuntEnd + 1]! > 0
+        if (!sawFire || !sawMove || sawBrick) {
+          let tgtCell: Cell | null = null
+          for (const l of labels[s]) if (l.type === V2_TYPE.HUNT) tgtCell = l.target
+          for (let t = lastHuntEnd + 1; t < s; t++) {
+            if (!rs.playerCells[t]) continue
+            const live = liveEnemyAt(t)
+            if (live) {
+              add(t, V2_TYPE.HUNT, live.cell, {
+                merged: true,
+                gap: gapLen,
+                live: 1,
+                matchKey: live.matchKey,
+              })
+              huntMergeLiveTicks++
+            } else if (tgtCell) {
+              add(t, V2_TYPE.HUNT, tgtCell, { merged: true, gap: gapLen, live: 0 })
+            }
+            huntMergeTicks++
+          }
+        }
+      }
+    }
+    lastHuntEnd = e
   }
 
   // ---- 去重 + 排序：同一 tick 每种类型只保留一个目标（最近/最相关） ----
@@ -1230,6 +1477,13 @@ function runGame(text: string, game: number): GameResult | null {
       const dl = Math.abs(l.target.col - pc.col) + Math.abs(l.target.row - pc.row)
       if (dl < dp) byType.set(l.type, l)
     }
+    // DEFEND 与 SHOOT 同拍是标签错误（用户口径 2026-12-16）：守家时开火打的是当前威胁，
+    // 归 HUNT；已有 HUNT 则只删 SHOOT，没有则把 SHOOT 改写成 HUNT（保留原目标/命中元数据）。
+    fixDefendShootLabels(byType)
+    // DEFEND 必须配一个指向威胁敌人的 HUNT（用户口径 2026-12-16）：消除裸 DEFEND+NAVIGATE。
+    const defId = rs.defendEnemyRaw[i] ?? -1
+    const defThreat = defId >= 0 ? (rs.enemyTicks[i]?.find((e) => e.id === defId) ?? null) : null
+    fixDefendThreatLabels(byType, defThreat)
     const out = [...byType.values()]
     out.sort((a, b) => (DISPLAY_RANK.get(a.type) ?? 99) - (DISPLAY_RANK.get(b.type) ?? 99))
     labels[i] = out
@@ -1465,6 +1719,10 @@ function runGame(text: string, game: number): GameResult | null {
       shootRuns,
       shootTicks,
       navTicks,
+      navRuns,
+      huntMergeTicks,
+      huntMergeLiveTicks,
+      huntFallbackTicks,
       pickupEvents: pickupEvents.length,
       pickupTraceTicks,
       wallBreaks: wallBreaks.length,
@@ -1696,13 +1954,13 @@ function main(): void {
     decisions: totalDecisions,
     rules: {
       pickup: '从拾取拍回溯：A* 距离非增（至少一次严格下降）、像素未停留、不早于道具出现拍',
-      navigate: '后继 74 拍（一个开火 cooldown 周期）每拍都有像素位移且未开火',
+      navigate: '连续未开火段：len>=20 且未位移占比 <0.3；HUNT 优先（v2.10）',
       defend:
         '敌人处于可直射基地/环墙的位置或其 4 邻格（冰冻期也保留）；目标=敌人与基地之间的中间可站立格；所有 tick',
       freeze: 'freezeTimer>0 的所有 tick（与 DEFEND 可共存）',
       carve: '砖/钢被玩家子弹破坏 → 该子弹开火拍所在按住连续期的起点→破坏拍',
       shoot: '像素停留 ≥60 拍、期间开火、至少一发非拆墙',
-      hunt: '未拆墙（含打墙不破）的玩家炮弹 → 移动开火前74拍 + 开火拍→max(按住结束, 开火+74拍)；不属于 SHOOT',
+      hunt: '未拆墙（含打墙不破）的玩家炮弹 → 移动开火前74拍 + 开火拍→max(按住结束, 开火+74拍)；不属于 SHOOT；两段相隔<=70且间隔「整段没开火∨没位移∨有破墙」⇒ 合并（目标取该拍实时最近活敌）',
       idle: '（v2.9 起移出 goal；无目标由全零 presence 表示）',
       set: '变长集合，不截断；显示顺序 PICKUP/DEFEND/NAVIGATE/FREEZE/CARVE/SHOOT/HUNT',
     },
@@ -1745,6 +2003,10 @@ function main(): void {
       shootRuns: gameStats.reduce((s, x) => s + x.shootRuns, 0),
       shootTicks: gameStats.reduce((s, x) => s + x.shootTicks, 0),
       navTicks: gameStats.reduce((s, x) => s + x.navTicks, 0),
+      navRuns: gameStats.reduce((s, x) => s + x.navRuns, 0),
+      huntMergeTicks: gameStats.reduce((s, x) => s + x.huntMergeTicks, 0),
+      huntMergeLiveTicks: gameStats.reduce((s, x) => s + x.huntMergeLiveTicks, 0),
+      huntFallbackTicks: gameStats.reduce((s, x) => s + x.huntFallbackTicks, 0),
       pickupEvents: gameStats.reduce((s, x) => s + x.pickupEvents, 0),
       pickupTraceTicks: gameStats.reduce((s, x) => s + x.pickupTraceTicks, 0),
       wallBreaks: gameStats.reduce((s, x) => s + x.wallBreaks, 0),
@@ -1775,7 +2037,15 @@ function main(): void {
         games: gameStats.length,
         ticks: totalTicks,
         decisions: totalDecisions,
-        constants: { K_DECISION, NAV_TICKS, HUNT_AFTER_TICKS, SHOOT_MIN_TICKS, THREAT_RADIUS },
+        constants: {
+          K_DECISION,
+          NAV_MIN_TICKS,
+          NAV_MAX_IDLE_FRAC,
+          HUNT_MERGE_GAP,
+          HUNT_AFTER_TICKS,
+          SHOOT_MIN_TICKS,
+          THREAT_RADIUS,
+        },
         types: V2_NAMES,
         displayOrder: DISPLAY_ORDER.map((t) => V2_NAMES[t]),
       },
@@ -1842,4 +2112,4 @@ function main(): void {
   console.log(md.join('\n'))
 }
 
-main()
+if (import.meta.main) main()

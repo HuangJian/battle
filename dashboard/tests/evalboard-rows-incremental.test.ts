@@ -116,7 +116,7 @@ describe('loadRowsCached（账本行增量读）', () => {
     bumpMtime(path.join(gamesDir(ROOT), '2026-09.jsonl')) // 否则同格 mtime ⇒ 判据不可判（flaky）
     const after = loadRowsCached(ROOT)
     expect(after.length).toBe(2)
-    expect(after.map((r) => r.seed).sort()).toEqual([2, 7])
+    expect(after.map((r) => r.seed).sort((a, b) => a - b)).toEqual([2, 7])
     expect(loadRowsCached(ROOT)).toBe(after)
   })
 

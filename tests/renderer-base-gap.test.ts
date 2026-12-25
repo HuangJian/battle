@@ -1,3 +1,5 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- lint suppression: renderer test mocks of heterogeneous APIs */
+import type { AnimationSystem } from '../src/presentation/AnimationSystem'
 /**
  * Regression test for the "base loses a piece" rendering bug.
  *
@@ -25,7 +27,7 @@ const FAKE_BASE_IMG = { __base: true } as unknown as CanvasImageSource
 interface Recorder {
   baseDraws: Array<{ x: number; y: number; w: number; h: number }>
 }
-function makeFakeCtx(rec: Recorder): any {
+function makeFakeCtx(rec: Recorder): unknown {
   const noop = () => {}
   return {
     // properties (writable, ignored)
@@ -80,9 +82,9 @@ const canvasModulePath = path.resolve(
   'utils',
   'canvas',
 )
-mock.module(canvasModulePath, () => ({
+void mock.module(canvasModulePath, () => ({
   createOffscreenCanvas: (_w: number, _h: number, _s?: number) => ({
-    canvas: {} as any,
+    canvas: {} as unknown as Record<string, unknown>,
     ctx: fakeCtx,
   }),
 }))
@@ -148,7 +150,7 @@ describe('base crystal integrity during incremental redraw', () => {
     const renderer = new GameRenderer(
       fakeCanvas,
       { getOffset: () => ({ x: 0, y: 0 }) } as any,
-      {} as any,
+      {} as unknown as AnimationSystem,
       { pool: [], activeCount: 0 } as any,
       { getFlash: () => null } as any,
       1,

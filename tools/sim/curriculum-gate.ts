@@ -358,8 +358,7 @@ export async function main(): Promise<void> {
   // 卡门周期计数（escalate 判据）：从台账读上一轮，本轮 verdict 回写。
   // 多写方共用同一 entry —— 只读 gateAttempts 一个字段，不整条覆盖。
   const priorEntry = (loadLedger().levels as Record<string, unknown> | undefined)?.[level] as
-    | Record<string, unknown>
-    | undefined
+    Record<string, unknown> | undefined
   const priorStays =
     typeof priorEntry?.gateAttempts === 'number' ? (priorEntry.gateAttempts as number) : 0
 

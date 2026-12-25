@@ -143,10 +143,10 @@ function poolOf(a: Args): GameRef[] {
       .filter(Boolean)
       .map((l) => JSON.parse(l) as Record<string, unknown>)
   const d = new Map<string, Record<string, unknown>>()
-  for (const r of read(a.defRows)) d.set(`${r.stageId}:${r.seed}`, r)
+  for (const r of read(a.defRows)) d.set(`${r.stageId as string}:${r.seed as unknown as string}`, r)
   const pool: GameRef[] = []
   for (const g of read(a.godRows)) {
-    const key = `${g.stageId}:${g.seed}`
+    const key = `${g.stageId as string}:${g.seed as unknown as string}`
     const ours = d.get(key)
     if (g.win === true && ours && ours.win === false) {
       pool.push({ stageId: Number(g.stageId), seed: Number(g.seed) })

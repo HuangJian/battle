@@ -120,7 +120,7 @@ export async function smokeComponent(key: Component, ctx: StartCtx): Promise<Act
       detail,
     )
   } catch (e) {
-    return done(false, `冒烟失败: ${e instanceof Error ? e.message : e}`)
+    return done(false, `冒烟失败: ${e instanceof Error ? e.message : (e as string)}`)
   } finally {
     release(bk)
   }

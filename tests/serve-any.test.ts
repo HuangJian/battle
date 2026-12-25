@@ -201,7 +201,7 @@ describe('serve-any --serve（同进程交替跑两种 mode）', () => {
       }
     }
     const send = (mode: string, argv: string[]): void => {
-      proc.stdin.write(`${JSON.stringify([mode, ...argv])}\n`)
+      void proc.stdin.write(`${JSON.stringify([mode, ...argv])}\n`)
     }
     try {
       expect(await nextMarker()).toBe('__SERVE_READY__')

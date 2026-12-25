@@ -1,0 +1,600 @@
+# Rule AI 决策归档（DECISIONS.md 条目迁移）
+
+> **定位**：本文档承接 2026-12-11 ～ 2026-12-19 Rule AI 时代散落在 `DECISIONS.md` 里的 175 条成篇正文
+> （原 `§2026-12-11-*` ～ `§2026-12-19-rule-ai-*`，行 15858–20886）。清理后 `DECISIONS.md` 不再收录 Rule AI 条目。
+>
+> **三类去向**：① 已被单元测试固化的机制 → 直接删除，知识载体是 `tests/nn/*.test.ts`；
+> ② 可测但当时缺测试的 → 补回归测试后删除；③ 无法单测的用户口径 / 验收基线 / 否决清单 / 诊断结论 /
+> 工具口径 → 去芜存菁收敛到本文档。
+>
+> **维护规则（2026-12-19 用户裁定）**：Rule AI 的新决策**不再写入 `DECISIONS.md`**。
+> 能落成单元测试的落测试；不能落测试的（口径、禁令、验收基线、否决清单、诊断结论）追加到本文档；
+> 纯 A/B 读数 / 参数调优 / 探针结论进 `docs/*.progress.md` 或报告，禁止双写。
+
+---
+
+## 1. 用户口径与验收基线（硬约束，优先级最高）
+
+这些是用户在录像/接管场景中逐字给出的口径，后续任何 Rule AI 改动不得违背。
+
+| 口径 | 内容 | 来源 |
+|---|---|---|
+| SHOOT 定位 | 「shoot 的目标是据守位置！不是敌人！也不能因为击杀敌人而结束」；安全位置 + 基地无威胁 + 无特定目标（谁进火线打谁）；结束只有四种变化：敌车打基地→DEFEND+HUNT / 被炮口覆盖→HUNT / 高价值道具可达→PICKUP / 预期不足→转场 | §2026-12-13-rule-ai-shoot-position（§42） |
+| HUNT 定义 | 「hunt 的定义是与敌人追逐厮杀……hunt 没有位置目标，所以没有走到位的说法」；五条 goal/target 切换见 `docs/rule-ai.md §HUNT 的定义与切换` | §2026-12-12-rule-ai-hunt-definition（§46） |
+| DEFEND 定位 | 「defend 用于表征基地处于威胁中的游戏片段；所有正在威胁基地的敌人都是 defend target……defend 没有 target 格子；defend 期间必须叠加 hunt goal」 | §2026-12-13-rule-ai-defend-marker（§50） |
+| 全局启用 SHOOT | 「要全局启用 shoot 目标」；整局面板新旧缺省统计不可分（McNemar p≈0.38），裁决以用户口径 + 接管臂 84→104 为依据；`--no-shoot` 保留旧链路 | §2026-12-12-rule-ai-shoot-default（§40） |
+| 统一参数、禁止分流 | 禁止「按面板 / 窗口 / 上下文用开关或参数分流」应对不同接管场景；`huntFaceEta`/`huntWoundW` 保持 opt-in | §2026-12-16-rule-ai-defend-shoot-label-and-faceeta-wound-rejected（§113） |
+| 验收门槛 | `last100-cmp --games 202 --jobs 8 --tail 1000` = **197/202** 是唯一验收门槛；从头接管 147/202 明确「不作替代门槛」；不得用降 last1000 换对齐 | §2026-12-15-rule-ai-shoot-restore-legacy-defaults（§110） |
+| 危险段预算 | 人类**没赢**的局，规则臂预算 = 接管时剩余敌数 × 300 拍；人类赢了的局维持 `frames + 2400` | §2026-12-14-rule-ai-tail700（§72） |
+| 残局判据 | 不能用剩余敌数，要用**基地受威胁压力**（`basePressure` 是因果判据，剩余敌数只是代理） | §2026-12-13-shoot-endgame-off（§49） |
+| 回防触发 | 「挨打之后回防」，不是「已经能打基地就插队」（`urgent` 臂 −3 胜/+6 拆，已删） | §2026-12-13-rule-ai-base-alert（§61） |
+| 机制类 bug 处置 | 「机制类bug，严格论证确认后，就算胜率微降也要修。如果满池胜率降低超过 1%，就要深入分析原因，修复bug后还要重新优化 Rule AI把胜率找补回来。」 | 2026-12-24 用户裁定（详见同日机制补齐条目） |
+| 限制条件数量 | 用户曾要求 hold-fire「只留不朝基地 + 还在冷却两条」，实测放开用 43 局完成率换命中总数（受击 2.4×）⇒ 维持全 5 条件。这是「用户要求 vs 数据」冲突的裁决先例 | §2026-12-11-hold-fire-limits-price（E2） |
+| Stage 1 工作点 | 用户裁定接受执行器缺省工作点（速度买枪数不买命中率）；重开须新 `--out` + 预注册兑换率 + 建掩体模型后重跑五臂 | §2026-12-11-stage1-operating-point（E13） |
+| 直击基地在飞弹拦截 | 「player 不能躲闪直击基地的炮弹，也不要提前规避；应提前移动到这些炮弹的前进路线上开枪对消，来不及就用身体硬扛」；地形上真能命中 base 的在飞敌弹免除全部避弹/提前规避路径，改走 priority 45 的 `baseIntercept` 提案（对齐弹带 3px 内即转向开枪对消；否则移入弹道车身压线；命中拍严格早于基地命中拍）。回归 `tests/nn/rule-ai-g89-fixes.test.ts`；验收：g89 接管 `gameover k=1134 base=0` → `stageclear k=2905 base=84 kills=20/20`，2100 局 **1699/2100**（基线 1691，+8） | 2026-12-19 g89 反馈 |
+| 底行背向基地威胁 | 「底行敌车背向基地时，如果它与基地/环墙间没有钢铁阻隔，也应视为 defend target，优先击杀」；`bottomRowLaneThreat` 水平朝向左右双向扫描（背向也算），钢隔离为假；回归 `tests/nn/rule-ai-g106-bottom-row-defend.test.ts` | 2026-12-19 g106 反馈 |
+| 南下转直击提前防守与途中挡弹 | 「南下转直击的敌车距底行 ≤4 格 ⇒ 不考虑背/侧击，立即赶往敌人底行落位列与基地之间的封路格；玩家尚在赶往底行、所在列处于底行敌车列与基地列之间 ⇒ 能算出对消拍就择机开火，否则持续开火压制」；`south-lane.ts` 提供 `southBottomApproachThreat` / `southApproachBlockCell` / `southLaneShotWait`，站位层在满血基地也提前走封路格；底行推进后 `bottomRowInterceptCell` 允许环墙已空侧的贴基地格（如 col10,row24）；途中朝下的压制/对消开火只在目标朝基地方向推进时触发。回归 `tests/nn/rule-ai-g17-fixes.test.ts`；验收：g17 接管 `gameover k=1958 base=0 kills=17/20` → `stageclear k=2947 base=120 kills=20/20`，2100 局 **1741/2100**（基线 1701，+40；翻转 165 胜 / 125 负，gameover 399→358） | 2026-12-19 g17 反馈 |
+| SHOOT 期间近距安全拾取 | 「SHOOT 期间，如果当前 tick 开火不是必中，则优先捡取 ≤4 格安全可达的道具（包括低价值的）；捡好道具后如果还符合 shoot 判决，则回到原位或者就近择位 shoot」；`safeShootPickup` 按玩家中心到道具中心欧氏 ≤4 格（≈64px）、真实走格 ≤4、最短路无敌人炮口覆盖筛选，不依赖中心格曼哈顿距离；`goal-planner` 在 SHOOT 无当前火线（`!anyInLine`）时合并 `PICKUP priority=1` + 原 `SHOOT` 位；回归 `tests/nn/rule-ai-g17-fixes.test.ts` | 2026-12-19 g17 反馈 |
+| g36 三问题（开火/转弯顺序、死胡同回头、底行对枪落点） | ① 0:17 同拍既开火又转弯：开火方向 == 当前朝向 ⇒ 先打再转（冷却就绪才原地开火并推迟转向），否则先转再打；已行列对齐、间隙 ≤3 格且被敌车炮口对着 ⇒ 优先转向开火对枪，不做横向脱离（`closeAlignedDuelEnemy`，`evadeProposal`/`dodgeProposal` 豁免；旧 `huntEvadeMuzzle` 单测几何改到 4 格外）。② 0:13 敌车直行至死胡同 ⇒ 预测回头方向；仅 DEFEND 期、无其它 defend target、间隙 2–5 格、敌车下半区、玩家正朝它、对齐线路无阻挡时锁位：先像素对齐其行/列，再对枪压制。③ 0:08 底行对枪落点：仅当站位策略已连续处于 `south-intercept` 抖动 ≥24 拍且朝向翻转 ≥1 次、玩家在底行、能比南下转直击敌车快进其底行落点、无其它 defend target 时接管；切入段（距落点 ≤3 格）不提前开火/不闪避，进入落点前用未来 10 拍安全拍择时，到位像素对齐后向北对枪。**逐项隔离验收（2100 局，基线全关 1741）**：仅开火/转弯 **1754（+13）**；仅死胡同回头 **1743（+2，0 胜转负）**；仅底行落点 **1742（+1，0 胜转负）**；三机制全开 **1754（+13）**。回归 `tests/nn/rule-ai-g36-fixes.test.ts` 18 条；g36 回放 `stageclear k=3153 base=70 kills=20/20 lives=3` | 2026-12-19 g36 反馈 |
+| g5 两问题（南下转直击立即回防 + 底行背向直击位封路） | ① 0:15 有「南下转直击」敌车（`southStrikeThreat`，含剂量门）且玩家距底行 ≥ 2× 敌车距底行 ⇒ 立即回防：不绕路捡道具/不进 SHOOT；`trySouthRushBlock` 直接去靠近基地一侧的底行封路格（`southRushBlockCell`，`dBase*2+walk`），只跑路径不转头打途中敌人（`southDash`：禁 `tryDirectFire` 转向，只允许沿行进方向的完整弹道前向枪）。② 0:20 底行左侧背向基地的直击位敌车：`tryBottomRowLane` 去掉护盾期豁免，`bottomRowInterceptCell` 传 `maxWalk=24` + `preferBase=true`（仅底行封路调用），玩家护盾期/远距离也继续赶往敌车与基地之间的底行格。回归 `tests/nn/rule-ai-g5-fixes.test.ts` 5 条；g5 回放 `gameover k=1459 base=0 kills=17/20` → `stageclear k=2937 base=77 kills=20/20 lives=5`；2100 局 **1757/2100**（基线 1754，+3；翻转 169 胜/172 负，gameover 346→343）。**满池隔离否决**：`southDash` 以 ed=0（底行目标）也接管或全局禁用开火，700 局子集 557–576/700（基线 585）；收紧为「仅南下途中 ed>0 的当前目标 + 无其它 defend target + 仅禁转向、保留前向枪」后 584/700、2100 局 1757 | 2026-12-19 g5 反馈 |
+| g11 0:26（两辆南下转直击侧后方：立即回防 + 入列追击开火） | 基地受损且同场有 ≥2 辆南下转直击威胁、玩家在其侧后方 3–8 行、横向 ≤2 格且同列向下射线无砖/钢/基地阻挡 ⇒ `southCanChaseColumn`/`southQuickColumnEnemy`：① 目标层 `quickReturn` 禁 SHOOT 并把拾取收口到安全高防守价值道具（不绕路捡盾/星）；② 同列（或封路位同列）走 `south-rush-block` 基地侧封路格（`southReturnBlockCell` 扫同场威胁取靠近基地候选，如当前 col10 无夹缝格时取 col8 armor 的 col10,row24）；跨列改走 `south-column-chase`（敌车列、其上方 2 行）并启用 `southChase`：跳过 `tryDirectFire` 转向、只打当前目标的前向枪（`forwardShotHitsTarget`）且不沿任意方向压制。**满池隔离**：首版把 `southDashActive` 扩展到 quick 列/全局禁转向 2100 局仅 1606（−148）；最终保持 g5 southDash 路径不变，g11 收口到「基地受损 + 多辆南下 + 可入列」后 2100 局 **1754/2100**（基线 1754 持平；翻转 171/171，gameover 346；g11 回放 `gameover k=1955 base=0 kills=18/20` → 当前执行器 `stageclear k=3297 base=120 kills=20/20 lives=3`） | 2026-12-19 g11 反馈 |
+| g151 两问题（0:34 可击杀背击并道优先 + 0:37 回防摇摆） | ① 0:34 有南下转直击敌车（**不要求基地受损**；仅要求敌车在玩家近邻列 ≤2、同列时玩家须在敌车北侧后方、玩家未上底行）：`southLane.ts::southBackstabPlan` 枚举并道路线（目标行上/下错开身位、原地等敌车前行错开、先横移敌车列 ±2 再并道），校验地形、与敌车逐段碰撞、射击射线、玩家开火冷却/攻击间隔（`ceil(nextFireInterval/TICK_MS)`）/所需命中数/子弹飞行拍数，取在敌车落位底行前可完成击杀且耗时最少的并道格；`stance-selector.ts::trySouthBackstab` 位于 `trySouthApproachBlock` 之后、`tryDefendHold`/`tryBottomRowPriority`/`trySouthIntercept` 之前（优先于底行中间拦截，不抢既有列追击/封路/底行对枪）；`drive.ts` 对 `south-backstab` 只走 `tryDirectFire`（不走机会开火/压制），`controller.ts` 关闭该策略的 `southLaneShotWait` 任意方向压制。② 0:37 摇摆根因：`trySouthColumnChase` 缺少 `southQuickChaseActive` 已有的 `southReturnUrgent` 门，敌车距底行 ≤4 格仍切到 `south-column-chase` 把玩家拉去 (6,18)，随后 `safeStep`/转向门/策略切换造成 up→left→down；且 `trySouthRushBlock` 的 quick 分支在 urgent 下与 `southApproachBlockCell` 的底行格 (9,24)/(8,24) 来回切。修：`trySouthColumnChase` 加 urgent 直接让位；`trySouthRushBlock` quick 加 `!southReturnUrgent`，urgent 统一由 `south-approach-block` 走稳定底行封路格；背击不依赖基地受损（满血基地也生效），玩家已上底行时不接管；执行按最优路线分阶段引导：先到错开/对齐格等待，敌车过安全线后再并入敌车列（需先横移错身位则先到安全列），避免 A* 直走最终格提前横切被挡/来回切策略。回归 `tests/nn/rule-ai-g151-fixes.test.ts` 5 条。验收：g151 录像从初始快照 k=2000 接管 `gameover k=2326 base=0 kills=17/20` → `stageclear abs=4782 base=20 kills=20/20`（abs2015 进 `south-backstab` 并击杀 23979）；0:37 单独 k=2235 接管无北/西摇摆（2247–2308 策略稳定 `south-approach-block` 一路向南），`stageclear` base=20 kills=20/20；满池 2100 局 **1776/2100**（基线 1775，+1；`tmp/rule-hard-g151d.jsonl`） | 2026-12-20 g151 反馈 |
+| g62 三问题（近弹切出/对消、互卡死锁、护盾空站） | ① 0:09 近距在飞弹：新增 `core/bullet-intercept.ts::planPlayerBulletIntercept`——只认**会命中玩家车身**的在飞弹（`bulletBaseImpactTicks` 同口径地形推进），先算**横向切出是否来得及**（车体半宽+弹半宽 19px、真实步速与转向提交），来得及返回 null 交 evade；来不及则给「朝来袭弹反向 + 同横带可对撞」的对消计划。执行器 `applyPlayerBulletIntercept` 接管条件：非护盾、计划存在、**执行器本拍已有可提交方向**、该方向不已是此弹的横向规避（垂直弹轴）、且不绕过在飞弹门（原地也中弹或该步不被命中）。② 0:29 视频画面 = **回放播放轨迹**：玩家在底边 `(304,384)` 持续请求 `down` 零位移到结束，周围守卫 9.5 格、敌车 12–18 格（无任何碰撞）。录制帧回放在 `tickHash` 上从 1400–1500 窗口起 DESYNC（`verify-replay`: mismatch@t1500，终局 playing 而非录制的 gameover）。**DESYNC 根因**：`SimulationPlayer.updatePlayerTank` 旧顺序先读 `wasItemPressed('guard'/'frenzy')` 再读 `getMoveDirection()`；`GoalController` 惰性 refresh ⇒ 道具键消费的是**上一拍** refresh 的值，而 `InputRecorder` tick 后 peek 的是**本拍**值 ⇒ 回放把守卫提前一拍触发（g62 录制帧里唯一一次 `guard=true` 在 k=1403，回放 tick 1403 生效 vs 实跑 tick 1404）。修：`SimulationPlayer` 先 `getMoveDirection()/isFiring()`（refresh 落定）再读道具键；录制→回放 roundtrip 2006 拍 `tickHash` 全对（bad=none）。**实跑世界**（接管,tickHash 500–2000 与录制链一致）里 0:29 的 `down` 来自 `corner-overlap`：己方守卫 `allegiance='ally'` 被 `tankBlockingStep`（只看 enemy）当空气，贴上 7px 后守卫转向 snap 进玩家车身 6–8px 成 AABB 互卡。修：`core/grid.ts::allyBlockingStep`（snap 足迹、提前一格；诱饵不算）+ `drive.ts` ⓪-a 不顶守卫、`sidestepAround`/`freezeDrive` 避让；`applyOverlapDeadlock` 仅对敌车生效。③ 0:15 护盾空站：`goal-planner` 新增 `shieldCamp = isShielded && !anyInLine` ⇒ 护盾期火线无人时不新起/不续 SHOOT（有当前火线照旧站定射击）。④ 零进展自救（录像 0:29 可见形态：方向被底边/地形挡死仍持续输出）：`controller.ts::applyZeroProgressEscape` —— 有移动请求且连续 24 拍像素未动、该方向下一像素被地形挡死 ⇒ 清方向 + 强制重规划；连续 3 次仍无进展 ⇒ 判不可达并弹槽。回归 `tests/nn/rule-ai-g62-fixes.test.ts` 7 条（含守卫同拍刷新、贴边零进展自救）；g62 接管 `gameover k=2006 base=0 kills=17/20` → `stageclear k=1760 base=120 kills=20/20 lives=2`；2100 局 **1767/2100**（基线 1754，+13；beHit 2054，dmg 676826，gameover 334；`tmp/rule-hard-g62-fix3.jsonl`） | 2026-12-19 g62 反馈 |
+| g24 0:34（南下转直击：开火后应立即直冲底行，消除「先南再北再南」摇摆） | ① 机制：nearLead 把更近的南下车 unshift 为主 HUNT（defend=true）后，`tryDefendHold` 三条件成立时 `holdDefendShotCell` 返回玩家自身格 ⇒ `standingAtGoal` 空路径 ⇒ **原地冻结 23 拍**；随后 nearLead 硬门 `top.dBase≥18` 在敌车 dBase 18→17 时失效，主目标翻回远车、玩家北上——即「先南再北再南」。② 修：目标层 `target-priority.ts::TargetContext.nearLeadStickyId` 滞回（由 `goal-planner.ts` 传入上一份计划的主 HUNT trackId；dBase 跨阈值回落时若仍存活、比 top 更近且 `southLanePriorityThreat` 或 d≤12 则保持队首）；执行层 `stance-selector.ts::tryDefendHold` 加守卫：基地残血（baseHp≤70 且 <max）、追踪的正是南下车、玩家尚未到底行 ⇒ 交回 `tryBottomRowPriority` 封路/对消，不再原地站立等敌进底行弹道。回归 `tests/nn/rule-ai-g24b-fixes.test.ts` 4 条（几何：brick+steel 切断本列使 far `threatensBase=false`）；验收：g24 接管 `gameover k=2220 base=0 kills=14/20 lives=1` → `stageclear k=3941 base=20 kills=20/20 lives=2`（k=2077 起 ST=bottom-row-priority 直下、k=2103 到底行、k=2107 击杀 3171），2100 局 **1775/2100**（基线 1767，+8；beHit 2052，dmg 678132，gameover 326；`tmp/rule-hard-g24b-fix1.jsonl`） | 2026-12-20 g24 反馈 |
+| g101 0:02（东边 freeze 赛跑优先）+ g41 0:04（不把横行车顶进直击位） | ① 「地图上有高优先级道具时，只要赶路捡道具时间 < 敌人可能击毁基地时间，都应优先捡该道具」：`goal-pickup.ts::enemyBaseKillTicks`（按炮口已直击基地/环墙/普通逼近三档估 ETA）+ `highPriorityPickupBeforeBaseBreak`（限 `DEFEND_VALUE_PICKUPS`=freeze/bomb/fence/emp，真实走格拍数 < 拆家拍数）；`goal-planner` 在基地受压（defend/南下转直击/quickReturn/rushDash/baseThreat）时允许赛跑 PICKUP priority=1 先于 DEFEND（不受拾取半径/火线路径拦）。② 「对齐目标前预判敌人被卡住的位置是否直击基地/环墙；是直击位则放它前行，原位等侧击或绕行对枪」：`predict/stance-eval.ts::cellFiresBaseOrRing`（口径同 `cellShootsBase`，环墙砖也算）+ `blocksEnemyIntoBaseLine`（**仅「挡住后才 newly 形成直击位」才触发**——敌车当前中心格已能直射基地/环墙时身体阻挡仍是有效防守）；`exec/stance-selector.ts` 仅在玩家与敌车已进入侧击距离（横向间距 ≤6 格、纵向重叠 ≤3.5 格）时介入：原位可侧击 ⇒ `pin-wait` 驻留至敌车越过 player 中心线，否则用带避位谓词的 `pickStance` 换不卡直击位的格。回归 `tests/nn/rule-ai-g101-fixes.test.ts` 3 条 + `tests/nn/rule-ai-g41-fixes.test.ts` 3 条。验收：g101 接管 `gameover k=443 base=0 kills=11/20` → `stageclear k=1917 base=120 kills=20/20`（0:02 起东向 `PICKUP@21,12 p1` 捡 freeze）；g41 接管 `gameover k=413 base=0 kills=13/20` → `stageclear k=1768 base=70 kills=20/20`；2100 局 **1788/2100**（基线 1776，+12；相对仅 g101 的 1791 对照为 3 胜/0 负，残余在噪声带内；`tmp/rule-hard-g41final.jsonl`）。收窄记录：g41 首版全量门 1780（相对仅 g101 的 1791 为 -11），逐局复现（g67/g71/g912）定位到「假想阻挡改站位」过宽 ⇒ 加「新造直击位」+「已可侧击」两道门后 1788 | 2026-12-20 g101/g41 反馈 |
+| g20 0:05（冰期对齐不开火/发呆）+ 0:39（活跃直击位被 edge-intercept 抢走） | ① 冰冻期「能打到就不换位」的 HOLD 分支必须真的开火：`exec/drive.ts::freezeDrive` 对齐即停时若 `fireReady` 则置 `firing`/`fireAimDir`（旧版只 `setMove(null)`；叠加 `southDash` 赶路门压掉 `tryDirectFire`，玩家站在目标列里 300+ 拍零输出）。② `exec/stance-selector.ts::edgeInterceptCell` 增活跃直击优先门：tracked 自身 `laneAhead ∈ {base,ring}` 时不得「发现远处预威胁」改去截击别人（g20：tracked 3489 沿底行打穿环墙，玩家却被拉到 col20 截击下行 armor，基地被拆）。回归 `tests/nn/rule-ai-g20-fixes.test.ts` 2 条（先红后绿）。验收：g20 接管 `gameover k=2452 base=0 kills=17/20` → `stageclear k=1710 base=34 kills=20/20`；2100 局 **1793/2100**（基线 1788，+5；翻转 16 胜/11 负；`tmp/rule-hard-g20fix.jsonl`） | 2026-12-20 g20 反馈 |
+| g100 0:27（基地列横穿车抢 defend）+ 0:31（来不及躲/对消仍无效躲弹） | ① 0:27：`defend-threat.ts::isHorizontalBaseColumnPasser` —— 横车、中心列在基地两列 ±1、朝基地列行驶（尚未横穿过去）、`isDefendThreat` 成立、不在底行 c5、未贴近 A*≤6 环墙，沿行进方向到基地列窗口边缘的 2×2 足迹无砖/钢/水/基地阻挡 ⇒ 排除出 DEFEND **目标队列**（保留 DEFEND 状态标记与守家态）。`target-priority.ts` 新增 `passer` tier（south_lane 之下、close 之上），`goal-planner.ts` 把排除车追加为**无 defend 标记的低优先级 HUNT 副目标**（不删 HUNT 槽）。② 0:31：`survival/evade.ts::evadeProposal` 在 HUNT 且非 DEFEND 时，若 `planPlayerBulletIntercept` 判定原地会中弹、横向切不出来且开火对消也来不及（`fireTick≤0` 或冷却未就绪/转向不可提交），压掉这次无效躲避、继续走位追击；枪口预判分支仍可独立处理其它威胁。回归 `tests/nn/rule-ai-g100-fixes.test.ts` 5 条。**翻转归因/真实 bug**：首版宽实现 1770/2100（−23）；逐局与满池配对发现四处实现 bug —— 把 passer 压到 close/general 导致 unrelated 车抢主目标；把已横穿/远离基地列的车也当 passer；列窗口 ±2 过宽；从 `defendThreats` 直接删车导致 DEFEND 标记消失、守家策略失效；再从 HUNT 队列删掉副目标、提前拦截 early 入列后 `defending` 仍只看 `allDefendList` 导致 DEFEND 标记丢失。逐一修正后 **1804/2100**（基线 1793，+11，翻转 102/113；单臂：仅 passer 修正 **1811**、仅 evade 1791；`tmp/rule-hard-g100-final3.jsonl`）。未再采纳「baseHp≤70 / 同场 southLanePriorityThreat / 正在移动且反向」等结果型窄门。验收：g100 接管 `gameover abs=6847 base=0 kills=17/20` → `stageclear abs=7761 base=70 kills=20/20 lives=3`；`bun run check` 3443 pass/9 skip/0 fail、`bun run build` 绿；**未 commit/push** | 2026-12-20 g100 反馈 |
+| g174 0:35（清场非 DEFEND 安全无伤清场/背侧击 + 冰面移动惯性） | ① 冰面惯性预测：`predict/threat.ts` 新增 `fillIceTrack`（scratch 数组零分配），按引擎 `SimulationCombat.integrateVelocity` 的冰面加速 0.35 / 减速 0.05 + 轴锁 + 垂直轴 snap + 地形/边界阻挡逐拍外推；`stepWouldBeHit` / `existingBulletWouldHitStep` / `existingBulletWouldHitStay` 在玩家中心位于冰面时改用真实滑行轨迹（`simulatedHit` 可读轨迹，在飞弹与敌车下一发共用），使转向前就能识别「旧轴继续滑行 + 轴翻 snap 滑入横穿弹道」。② 清场（敌数≤3）非 DEFEND 冰面安全切场：`predict/threat.ts::stepEntersEnemyFireLane` 检查沿迈步方向的冰面轨迹是否进入任何敌车当前前进炮口射线（已在火线内返回 false 允许脱离）；`exec/drive.ts::safetyMove` 在 `endgameFlankActive && !inDefendPeriod && isTankOnIce` 时把该谓词并入主方向与 `pickSafeEntryDir` 备选（`pickSafeEntryDir` 增可选 `extraUnsafe`，经 `step-guards` / `controller-delegates` 透传）。③ 背/侧击：`predict/stance-eval.ts::flankBackCrossesFireLane`（玩家在敌车前进方向一侧且横向偏轴 ≤2.5 格）；`predict/aim.ts::pickStance` 增 `skipBack` 跳过背击候选，`exec/stance-selector.ts` 在清场非 DEFEND 冰面且前方近火线时传 `skipBack`，并让背击粘滞位失效（改选侧击位）。回归 `tests/nn/rule-ai-g174-fixes.test.ts` 3 条（先红后绿）。**满池归因/收窄**：首版对普通地面也启用火线门/背击跳过 → 2100 局 1799（−5，翻转 31/26）；仅火线门收窄到冰面 1800（−4）；再收窄背击跳过到冰面 **1805/2100**（基线 1804，+1；翻转 13 胜/14 负，beHit 1999，dmg 674796；`tmp/rule-hard-g174-v3.jsonl`）；普通地面一步即可停/转且已有在飞弹/下一发 28 拍检查，不额外拦火线/侧位，避免清场期无谓停走。验收：g174 接管 `gameover k=2328 base=0 kills=19/20 lives=1` → `stageclear k=2421 base=70 kills=20/20 lives=2`（0:35 起冰面上提前向左脱离并切侧击位，无受击；仅 k=1201 早段一次受击）。**非清场期冰面惯性追加（同日用户口径「非清场期的移动，也需要考虑冰面的滑动惯性」；禁止用噪声带接受净负）**：`predict/safe-entry.ts::safeStep` 冰面改用真实弹道轨迹判断（`stepWouldBeHit`，覆盖 PICKUP/NAVIGATE/DEFEND 等空间目标），不再按未开火的推测火线门额外绕行；`exec/drive.ts::safetyMove` 冰面安全切入扩展到非清场 DEFEND（含多敌/强敌，保留 `soloDuelAdvantage` 单非 power 对枪豁免；非 DEFEND 侧/背站位保持既有战术路径），`iceLaneGuard` 冰面全阶段生效；`controller-state.ts`/`controller.ts` 增 `safeEntryStep`，仅冰面避险改向绕开反步护栏（非冰保持原护栏）。回归 `tests/nn/rule-ai-g174-fixes.test.ts` 增至 5 条（④非清场空间目标冰面在飞弹、⑤非清场 DEFEND HUNT 火线，先红后绿）。**负局归因**：初版全阶段 1799/2100（−6，翻转 63/57）；分析 v2 的 48 个 WL 负局逐项隔离出四个机制并修复：① DEFEND 单非 power 对枪（soloDuelAdvantage=true）被冰面安全切入拉走并停火 → 加规则 4 豁免；② 非 DEFEND 侧/背站位（stanceFace>1）被推测火线/轨迹门改向，打断追击/守家 → 非清场扩展收窄到 DEFEND（前方切入由既有 `stanceFace<=1` 门覆盖）；③ 非冰面也放开了反步护栏，打断连续开火节奏 → 仅冰面生效；④ `safeStep` 冰面推测火线门让空间目标反复绕行 → 删除该门，仅留真实弹道 `stepWouldBeHit`。修复后原 48 个 WL 负局复跑全部转胜；满池 **1808/2100**（基线 1805，+3；翻转 8 胜/11 负，base 7/8；`tmp/rule-hard-g174-nonclear-v3.jsonl`）；g174 回放接管仍 `stageclear k=2421 base=70 kills=20/20 lives=2` | 2026-12-20 g174 反馈 |
+| g185 0:13（freeze≥60 不按炮口提前规避 + 冰面移动开火惯性） | ① 「freeze 延续期 ≥60 ticks 时不用考虑敌人炮口朝向提前规避」：`survival/evade.ts::evadeProposal` 增 `freezeFarFromThaw = world.freezeTimer >= 60 * TICK_MS`，同时门控规则 5 多炮口脱离（`multiLaneEscapeDir`）、规则 4 单非 power 炮口对齐（`duelAlignDir`）与 `readyMuzzleDir` 枪口预判；已有在飞弹 `evadeDir` 与 <60 拍预判保留。**诊断**：0:13 真凶是规则 4——玩家冰面站定时 `duelAlignDir` 每拍试图把 y 对齐到敌车行，滑过格线 + 顶边挡步后退化成 `away=down`，与 `tryDirectFire` 转向开火互烧转向冷却（旧版整段 freeze 零子弹、上下抖动；只门控 `readyMuzzleDir` 不足）。② 「冰面移动开火加入惯性」：冰面旧轴仍在滑行时转向不会先 snap 垂直轴，且引擎先开火（`SimulationPlayer`）后移动（`updateMovement`），炮弹从当前实际像素位置射出；`exec/fire-control.ts::tryDirectFire` 与 `predict/stance-eval.ts::freezeShotDir` 在 `world.isTankOnIce(player)` 时不再用 snap 假想位，按实际滑行位置判命中，避免幻影枪（普通地面保留原 snap 口径）。回归 `tests/nn/rule-ai-g185-fixes.test.ts` 7 条（规则 4/5/枪口预判门控 + 阈值 60/59 + 冰面 tryDirectFire/freezeShotDir 实位判定，先红后绿）。验收：g185 接管 `gameover k=1412 base=0 kills=17/20 lives=4` → `stageclear k=1510 base=50 kills=20/20 lives=4`（freeze 内 k=450/494/541/589/635/679/725/770/817/863 每发命中，无抖动/无幻影枪）；2100 局 **1816/2100**（基线 1808，+8；翻转 23 胜/15 负，gameover 293→284，baseAlive0 229→224，avgTicks 5102.6→5005.5，dmg 320.9→314.2；`tmp/rule-hard-g185.jsonl`） | 2026-12-20 g185 反馈 |
+| g14 0:12（中路无钢关卡，中路环墙击穿后敌车纵向直击基地，player 却在东侧徘徊） | 用户口径：「中路无钢关卡，player 必须要守好中路。特别是中路砖墙都被击穿后，一旦有中路敌人纵向开火的可能，player 必须驻扎中路对枪/挡枪。」实现 `src/ai/rule/goals/mid-lane.ts`：① `midLaneNoSteel` —— 基地两列（`BASE_POS.col..col+1`，classic35 仅 4 关：Riverbed/Steel Web/Checkers/Battlement）row 0..`BASE_POS.row-1` 无钢；② `midLaneDirectThreat` —— 遍历全部存活敌车（含出生闪烁期），朝下且 `laneAhead(world,t)==='base'`（环墙顶砖已穿），取中心行最大（最逼近基地，平局小 id）；③ `midLaneGuardCell` —— 固定 `col=BASE_POS.col`（2×2 足迹覆盖基地两列 12/13），行在敌车足迹下方 2 格..`BASE_POS.row-2`，`isPassable` 且 `walkDistField` 可达；优先 `cellCanHit`（向上对枪），无则退化为同列可通行挡枪格；步数最少，平局靠基地。站位层 `stance-selector.ts::tryMidLaneGuard` 位于 `trySouthBackstab` 之后、`soloDuel`/`tryDefendHold` 之前，不享护盾豁免（旧链条护盾期 `finalizeStance` 跳过 DEFEND 守位、`pickGeneralStance` 把玩家拉去北侧 `(12,5)`），`baseFlatFace>0` 与 `resolveStanceTarget` 同门不换目标，`lastStrategy='mid-lane-guard'`。回归 `tests/nn/rule-ai-g14-fixes.test.ts` 6 条（先红后绿）。验收：g14 接管 `gameover k=883 base=0 kills=16/20 lives=3` → `stageclear k=1485 base=77 kills=20/20 lives=4`；2100 局 **1823/2100**（基线 1818，+5；翻转 8 胜/3 负；仅无钢三关变化：Riverbed +3 / Checkers +1 / Battlement +1；gameover 282→278、baseAlive0 223→219；`tmp/rule-hard-g14.jsonl`） | 2026-12-21 g14 反馈 |
+| g196 两问题（0:02 贴底边对齐发呆 + 0:10 南下回防振荡） | ① 0:02 发呆：玩家贴底边 `y=367.2` 朝上站在站位格 `(8,22)` 足迹里 43 拍打不出去——`driveImpl` 像素对齐只认「目标基本静止」（`alignTargetStill`），且 `alignedShotExists` 用对齐**前**玩家位置判 `baseInLine`（`right` 被误判成打自家基地）。修：移动目标放宽对齐必须同时满足 `coversStanceA`（2×2 足迹已覆盖站位格）+ `noSolRun>=20` + `sameLaneCell`（目标与站位格同行或同列）+ `clearsOwnBaseLine`（对齐后某方向 `baseInLine` 由真转假），且 `alignedShotExists` 的假想对齐车体（`alignedGhost=true`）只在该移动目标路径启用、静止目标保持旧口径；上移 1–2px 后 `tryDirectFire` 从实位开出 `right` 命中 27039。② 0:10 振荡：`southNoTurn` 拆为 `southChaseNoTurn`（远距 ≥`SOUTH_CHASE_MIN_DIST`：任何方向不为其它无基地威胁车转头，g0 契约原样保留）+ `southReturnNoTurn`（回防策略 `bottom-row-priority`/`south-approach-block`/`south-rush-block`/`south-column-chase`/`south-backstab` 且基地已受损 `baseHp<=70`：只禁 `frozen` 兜底枪（0.3，无匀速解）为其它车转头；真实提前量/当面解仍可顺手开火）；旧版 `dir !== player.dir` 门挂在 dir 循环顶部（既没覆盖 frozen 兜底，又误杀 live 解），现只在 `frozen>=0` 兜底分支按 `noTurn` 门控。回归 `tests/nn/rule-ai-g196-fixes.test.ts` 9 条（先红后绿）。**满池归因/收窄**：移动目标对齐放宽首版 `coversStanceA` 全量 1798（−18）、加 `noSolRun>=20` 1795（−21）、加 `standingAtGoal` 1795、加 `path.length===0` 1799；仅 `clearsOwnBaseLine` 组合 1811；再加 `sameLaneCell` 1815；ghost 全量启用 1816（0 翻转）但与南下门组合多 1 局翻负 ⇒ ghost 只开移动目标路径；南下门不限基地血量 1815（−1，翻转 12/11），加 `baseHp<=70` 后 1816（7/7 翻转）；最终组合 **1818/2100**（+2，翻转 6 胜/8 负；`tmp/rule-hard-g196-v5.jsonl`）。验收：g196 接管 `gameover k=804 base=0 kills=15/20 lives=5` → `stageclear k=2206 base=34 kills=20/20 lives=5`（0:02 k=100–101 对齐上移、k=102 右转开火命中 27039；0:10 k=633 不再 up 转头振荡）；g185 接管仍 `stageclear k=1510 base=50 kills=20/20 lives=4`；`bun run check` 3463 pass/10 skip/0 fail、`bun run build` 绿；**未 commit/push** | 2026-12-20 g196 反馈 |
+| g24-t2500 0:15/0:34（低价值道具 + 下半区全拾取） | 用户口径：「低价值道具也是有用的道具，当基地无威胁时，不算太远的道具应捡尽捡。特别地，如果敌人都在北半区，中路未被打穿，则下半区出现的道具都应该捡掉，这时 pickup 优先级高于 shoot 和 hunt。」实现：`goal-pickup.ts` 新增 `LOWER_HALF_ROW=13` / `allEnemiesNorthHalf` / `midLaneIntact`（基地两列 12/13 row13..base.row-1 每列有砖/钢且无敌车 `laneAhead==='base'`）/ `southHalfPickupWindow` / `nearestLowerHalfPickup(maxDist)`；`bestPickup` 新增 `lowNoDetour`，`goal-planner` 在基地无威胁且非 DEFEND/南下紧迫且不在 SHOOT 段时低价值 5 格内免除顺路门（`lowFree`），常规分支无拾取目标时用下半区最近道具兜底并置 `priority=1`（基地基本完好 ≥70%、玩家在下半区、距离 `min(pickupRadius,6)`、全敌北半区+中路未打穿）。**满池收紧**：初版无距离上限 1804（−19）→ player 下半区 + `baseSafe` 1818 → `maxDist=6` 1819 → 仅无目标兜底 1820 → 加基地完好 ≥70% 后 **1824/2100**（基线 1823，+1；翻转 0 胜 / 1 负（Oasis i161）；`tmp/rule-hard-g24t8.jsonl`）。回归 `tests/nn/rule-ai-g24-t2500-pickup-fixes.test.ts` 7 条 + `rule-ai-drive-contracts` idx72 更新；g24-t2500 接管 `gameover k=2818 base=0 kills=16/20 lives=2` → `stageclear k=4998 base=41 kills=20/20 lives=4`（k=936 拾取 0:15 mine）。**未 commit/push** | 2026-12-21 g24-t2500 反馈 |
+| g5-t2500 0:07（南下转直击：纵坐标 ≥ 玩家 2 倍纳入最高 HUNT + 回防优先南向 + 绕障转弯数门） | 用户口径：「南下转直击敌车的 hunt 优先级高于任何其它非 defend target。如果有敌车纵坐标 ≥ player 纵坐标 x2，将其纳入 hunt 目标及时回防，回防路线优先选南向路线。」实现：① `south-lane.ts::southDoubleBelow`（`threat.y > player.y && threat.y >= player.y * 2`）；`southDeepStrikeThreat` 只补原有 `southStrikeThreat` 的盲区（原判据命中时保持旧口径），`downwardStrikeColumn` 允许当前行 ±2 列绕障下到底行且底行向基地/环墙无钢，排除 `dir up` 与当前列下方无阻的横移；② 用户追加口径（2026-12-21 负局发现）：「该敌人如果需要 ≥3 次转弯才进入直击基地/环墙位置，则不对其提升 hunt 优先级」⇒ `baseRingFiringMask`（按 `TileMap.revision` 缓存直击基地/环墙的站位）＋ `reachFiringWithinTwoTurns`（0-1 BFS 按 2×2 足迹变向计转弯，≤2 次才提升；独立回归覆盖 ≥3 次拒绝）；玩家中心列与敌车中心列距 <3 时不升 `south_lane` 优先级（交给普通近身 HUNT，避免把玩家从正上方拉到基地底行）；仅 target-priority 经 `southDeepPriorityThreat` 门控，回防/冲刺链仍用原始 `southDeepStrikeThreat`；③ `southReturnWorthy` / `southUrgentStrikeTarget` / `southDashActive` / `southBlockCellCore` / `attemptSouthRushBlock` 接入 deep；`southBlockCellCore` 仅 `deepStrike`（`maxWarnRows > SOUTH_BOTTOM_WARN_ROWS && southDeepStrikeThreat`）放开 `walkDistField` 全图上限，非 deep 保持旧 24 上限；④ `target-priority.ts` deep 候选归 `south_lane` tier、不被 passer 抢先、`threatensBase` 包含 deep；`goal-planner.ts` southUrgent 包含 deep；`stance-selector.ts::trySouthRushBlock` 增 `deepDash` 触发；回防走 `southRushBlockCell` 基地侧底行封路格（路径优先南向）。回归 `tests/nn/rule-ai-g5t2500-fixes.test.ts` 5 条（含列距门）；验收：g5 回放 `gameover k=940 base=0 kills=8/20` → `stageclear k=3784 base=56 kills=20/20 lives=2`；相关 5 个测试文件 29 pass；满池 2100 局 **1837/2100**（基线 1824，+13；翻转 73 胜/60 负；`tmp/rule-hard-g5t2500o.jsonl`）。收窄记录：无转弯门 1816（−8）→ cellOnly ≤2 转弯 1822（−2，`tmp/rule-hard-g5t2500m.jsonl`）→ 列距门仅作用 target-priority（`southDeepPriorityThreat`）**1837（+13）**；列距门放回回防/冲刺链 1823（−1）、全局 1811（−13）、旁钢条款 1818（−6）均弃用；按到达朝向的转弯门 1816（−8，弃用）。**未 commit/push** | 2026-12-21 g5-t2500 反馈 |
+| g23-t2500（北向 SHOOT 选位：基地无威胁 + 敌人多数上半区 ⇒ 选北向通顶火线/出生走廊位） | 用户口径：26-12-21「player 常常龟缩在打不到敌人的位置 shoot，杀伤太少导致游戏超时。当基地无威胁、且敌人大多聚集在上半区时，player 应找到合理位置切入 shoot 状态；最佳选点通常能打通北向到头的火线通道，该火线应覆盖至少一个敌人出生点，或敌人出生后横向移动会进入火线。可参考人类录像集北向 SHOOT 选点，但不得机械记忆关卡地图位置，规则须泛化到所有地图。」实现：① `core/goal-geom.ts::northLaneKind/northLaneClear` 按真实 6px 弹带查 col/col+1 两列（返回 clear/brick/steel；旧单列口径会把相邻列钢墙 3px 误判通路）；② `predict/stance-eval.ts`：`laneWalkDist/futureCoverageAt` 改弹带两列/两行口径；新增 `spawnTopReachCols`（出生点顶部 rows0..3 横向走廊可达列，砖可通/钢水挡），`stanceCandidateScore` 新增 `shootPickNorthLaneW/shootPickSpawnCoverW`（北向 clear=1/brick=0.45/steel=0 + 出生走廊覆盖），权重>0 时钢墙北向格硬淘汰；③ `goals/shoot-stance.ts::pickStanceCell` 尾参接两权重，硬门无解时回落普通口径；`goals/goal-planner.ts` 仅在「基地满血 + 无敌人 dBase≤16 + 敌人多数(≥60%)中心行≤12」时启用北向修复选位：普通选位器已给出可用北向位则保持原轨迹（收紧触发，避免 220 局接管面板翻转）；普通位北向被钢挡死时才用加权选位器寻找 walk≤`shootPickUpperWalk`(=1) 的修复位，且修复位须在出生顶部走廊内，并标 `exactCell:true`；postDef 近位 SHOOT 在同样条件下拒绝北向钢墙位；④ `contracts/goal.ts` 增 `GoalTokenLike.exactCell`；`nav/navigation.ts::chooseAim` 支持 `exactCell`（只保留 `to` 候选，不邻格早停）；`exec/drive.ts`：exact NAVIGATE 在覆盖目标格时先按北向弹带（x 对齐 col*16、δ∈[-2,2]）/像素对齐再完成，避免格内偏移导致同格 NAVIGATE↔HUNT 12 拍振荡；exact SHOOT 仅对 x 对齐（不动无关 y，避免 g9 满池翻转）；`goals/goal-planner.ts::atStanceCell` 用弹带实际覆盖 col c/c+1 + 目标行判定到位（x=c*16-1 几何等价也算到位）；⑤ `defaultGameTask`/`goalOptionsOf` 设 `shootPickNorthLaneW=2.5 / shootPickSpawnCoverW=3.0 / shootPickUpperWalk=1`，`DEFAULT_GOAL_OPTIONS` 新键缺省 0（API 旧行为不变）。回归 `tests/nn/rule-ai-g23-north-shoot.test.ts` 6 条（钢墙 3px 弹带阻挡、顶部走廊分段、多数上半区边界、选位器避开钢墙格、exact NAVIGATE/SHOOT 落位、chooseAim 精确路径），并更新 `auto-goal.test.ts` 朝北射界用例留 col10/11 两列、`rule-ai-edge-quality.test.ts` off-ray 用例敌车改 col5（6px 弹带真实几何）。验收：g23-t2500 接管 `gameover/timeout k=6271 kills=13/16 余3` → **`stageclear k=4783 kills=16/20 base=120 hp=177 deaths=1`**（SHOOT 16 段 1114 拍 16 发 4 杀；无长空转）；x222 `last100-cmp --tail 2500` 220 局面板 209 vs 基线 210（3 胜/4 负，噪声级；g23/g100/g215 增胜，g8/g165/g183/g188 回归中 g165/g183 为弹带口径修正副作用；未继续追）；满池 2100 局 `--seed0 43895720`：**1840/2100** vs 基线 1840（翻转 0/0，`tmp/rule-hard-g23n.jsonl`）；`bun run check` 3500 pass/9 skip/0 fail。注意：北向选位当前仅接管上下文（shootEntryPick/alignFallback 对齐参数）启用，非接管池保留原 shootMode enemy；**未 commit/push** | 2026-12-21 g23-t2500 反馈 |
+| g165 0:36（多辆南下转直击 → 最南端优先 + 赶路顺手开火） | 用户口径（2026-12-22）：「地图上同时有多辆南下转直击敌车时，应优先处理最南端的敌车；赶往该目标途中，如果能顺手开火命中其它南下转直击敌车，就顺便打一下」，更正：「赶路途中任何敌车都可以顺手前向枪；其它南下转直击敌车若有转头命中解，就转头打一下、继续赶路」。实现：① `goals/south-lane.ts::southMultiStrikeSouthmost`（≥2 辆 `southStrikeThreat` 才返回最南端；`southRowsToBottom` 最小，平局取 y 大/小 id；深南补盲区 `southDeepStrikeThreat` 不计入，保住 g5-t2500 的深南优先级）；`target-priority.ts` 在 R1/nearLead 之后把最南端提到队首，但要求它比其它 south_lane 候选**至少南 2 行**，且当前第一不是 `base_now` / `laneAhead ∈ {wall,base}`（g217 两处宽实现翻负的收口）。② `exec/drive.ts` 的 `southDash`/`southChase` 前向枪统一用 `committedShotCanHit`：不转头、不停步，前方**任何敌车**命中即开火；`exec/fire-control.ts::otherEnemy`/`forwardOnly` 放行其它南下转直击敌车，有真实命中解时允许转头打一枪后继续赶路，普通无威胁车仍只走前向枪。回归 `tests/nn/rule-ai-g165-southmost.test.ts` 7 条。验收：g165 接管 `gameover k=2256 base=0 kills=15` → **`stageclear k=2620 base=120 kills=20/20`**；g217 负翻转单局 `gameover k=1375` → `stageclear k=7675 kills=20/20 baseAlive=true`；满池 2100 局 `--seed0 43895720`：**1840/2100**，与基线 `dfe1d680`/`2a1037b3` 持平（WL 50 / LW 50，净 0；`tmp/rule-hard-g165-final3.jsonl`）；`bun run check` 3524 pass / 9 skip / 0 fail、`bun run build` 绿；**未 commit/push**。 | 2026-12-22 g165 反馈 |
+
+### g165 南端优先级：翻转归因与收窄记录
+
+- 首版「无条件把最南端南下车提到队首」满池 **1830/2100（−10）**；`flips` 选 id=140（Outpost）逐 tick 定位：`southDeepStrikeThreat` 的深南补盲车也被计入，压过 g5-t2500 深南 HUNT 优先级 ⇒ 收窄为只认 `southStrikeThreat`，并把规则放在 R1/nearLead 之后（`tmp/rule-hard-g165a.jsonl`）。
+- 第二轮翻转 id=217（Riverbed）：最南端只比当前第一南 1 行，且北车 lane='wall' 已压有效弹道 ⇒ 加「≥2 行」+「top lane≠wall/base」门；id=1665（同局另一处）最南端落在 general 层（剂量门漏标）才需要接管 ⇒ 加 general 例外。
+- 第三轮翻转 id=1898（Twin Towers）两车都在 DEFEND 队列且 lane='ring'，旧威胁分更优 ⇒ DEFEND×DEFEND 不放行；id=1283（Labyrinth）北车一发即死、南车 lane='wall' ⇒ 加 one-shot 与 southmost lane≠wall 门（`tmp/rule-hard-g165-final2.jsonl` 仍 −4）。
+- 第四轮翻转 id=1310（Crossroads）南车距底行 14 行、北车已直射环墙 ⇒ 中段南车不接管；g165 自身 k=1665 靠 general 例外保留。最终满池 **1840/2100（净 0）**，翻转 50/50 在噪声带内；不再继续叠窄门。
+- 工具坑（已修）：`rule-pool-debug rerun` 曾在 AOT 独立可执行模式下直接复用 `tmp/aot/eval-course-ckpt.exe`，改 `src/` 后仍跑旧代码（本轮出现过一次「rerun 净 +20、满池 −13」的假阳性）。2026-12-22 起 `tools/lib/aot-default.ts::aotBinaryFresh` 在 spawn 前校验源码指纹，失活时自动经 `tools/aot-run.ts` 重编译；`NO_AOT=1` 逃生口保留。回归 `tests/aot-binary-freshness.test.ts`。
+
+
+### hard-s19 回放三问题行为口径（2026-12-22，最终版）
+
+- **用户口径**（`reports/replays/hard-s19-base-l3-t38-seed43895733.replay`）：① 所有敌人在上半区、基地无威胁时道具捡尽捡；DEFEND 期 8 格内高价值 pickup 优先级高于 defend（除非 defend 目标拆毁基地耗时 < 玩家拣到该道具耗时）。② `southStrikeThreat` 的 HUNT 优先级高于其它非 defend 目标。③ 紧急回防（底行 defend target 或距底行 ≤3 行 `southStrikeThreat`）时，对非 defend / 非近底 `southStrikeThreat` 不转弯开火；其它转弯开火必须按弹速+敌速确认能命中；赶路途中向非捷径转弯开火后停住，等转向冷却结束再转回原方向。
+- **实现（最终）**：
+  - `goals/goal-pickup.ts`：`nearestLowerHalfPickup` 增 `types` 过滤；`enemyBaseKillTicks(world, only?, accurate=false)` 增可选目标列表 + `accurate` 模式（计入 `freezeTimer`；`wall` 分支仅当炮口轴线与基地对齐——纵向车道在基地列 `BASE_POS.col±1`、横向车道在基地行 `BASE_POS.row..+1`——才按「一发破墙直击」，否则按曼哈顿接近估时；默认模式保持既有 `highPriorityPickupBeforeBaseBreak` 口径，改默认会让赛跑拾取过度触发，满池 −2）；新增 `pickupReachTicks`（4 个 2×2 顶点取最小：`breakBrick` A* 路径长度×CELL/速度 + 连续砖段×装填拍）。
+  - `goals/goal-planner.ts`：`southWindow` 增 `!southDirectThreat && !quickReturn && !rushDash`；`southPick` 高价值（`HIGH_VALUE_PICKUPS_ALERT`）宽半径 `pickupWide`（16 格），其余仍 `min(pickupRadius,6)`；DEFEND/南下紧迫期 8 格内 `DEFEND_VALUE_PICKUPS` 与 defend 目标竞速：`enemyBaseKillTicks(world, raceTanks, true)` vs `pickupReachTicks`，竞速对象 = `defendList` → `allDefendList` → `rushThreat/quickTarget/best`；带迟滞门 `margin = max(4, ceil(pickTicks*5%))`（防边界逐拍 p1↔p-1 抖动：#509 kill=111 vs pick=112 来回折返）；**仅基地已实际受损（`baseHp < baseMaxHp`）才覆盖既有优先级**（满血 DEFEND 多属预防性标记，实测满血强推/强降净 −6，#81/#44 均满血）；守家更快时 `pickup.priority=-1`（排在 DEFEND/HUNT 后），拾取更快时 `priority=1`。
+  - `goals/target-priority.ts`：`south_lane` tier 增 `southStrikeThreat && centerCell.row >= SOUTH_STRIKE_MIN_ROW(=9)`；不加 SHOOT 抑制、不改 `hunt.defend`。剂量门 9 vs 10：row9 走廊车偶抢主目标（#688），但 row10 整体更差（1838 vs 1848），取 9。
+  - `exec/fire-control.ts`：`urgentReturn = defendTravel || trackedNearSouth`（`trackedNearSouth` 需 HUNT、南威胁 ≤3 行、尚未到站且守位在南侧）；`urgentAllowedTurn = isDefendThreat || (southStrikeThreat && 距底行 ≤3)`；紧急回防时非允许目标只准行进方向前向枪；其它转弯枪（exact frozen 兜底、loose）要求 live 预测命中（`strictTurnFire = urgentReturn || spatialGoal || inDefendPeriod`，普通 HUNT 对枪保留 frozen 兜底）；`committedShotCanHit` 仅收紧转弯（直行前向枪保留 g165 旧口径）；赶路非捷径转弯枪触发 `travelTurnFireDir/ReturnDir` 停住，用 `turnWillCommit` 等转向冷却真实结束后交还 drive，`travelTurnFireCd` 冷却期禁所有转弯枪；状态字段在 `controller-state.ts`/`controller.ts`/`goal-runtime.ts` 清理。
+- **否决/回退记录**（本轮实测，不再重犯）：`southPick` 全类型去 6 格上限 1829（2093：22 格外 fence 拖走 30+ 秒）；`bestSouthStrike`/禁 SHOOT 1810（丢掉 SHOOT 站位秒杀）；`hunt.defend = isDefendThreat` 1836（非 defend 主目标丢守家语义）；G2 无满血门 1843；G2 无迟滞门 1843（#509 抖动）；`SOUTH_STRIKE_MIN_ROW=10` 1838；全局收紧转弯枪 −36。
+- **验收**：新回归 `tests/nn/rule-ai-s19-replay-fixes.test.ts` 9 条 + 既有 5 个 Rule AI 测试文件共 121 条通过；回放 `--stage 18 --seed 43895733`：`stage_clear tick=5390 kills=20 lives=3 baseAlive=true damage=158 powerUps=6`（胜）。满池 2100 局 `--seed0 43895720`：**1848/2100**（基线 g165 1840，净 +8；翻转 负150/正158）；分项：仅规则3 执行层 `tmp/rule-hard-s19-exec-only.jsonl` = 1844（+4 vs 基线），规则1+2+3（G2 关）`tmp/rule-hard-s19-final4.jsonl` = 1849（+5 vs 规则3），G2 开/关 1848 vs 1849（负2/正1，−1 在噪声带内）；`tmp/rule-hard-s19-final7.jsonl` 为最终口径（与 final6 同分 1848）。`bun run check` 3556 pass / 10 skip / 5 fail（5 条均为并行 UI 改动遗留的 `new-powerups`/`guard-ally`/`super-powerups` 既有失败，Rule AI 相关 0 fail，`rule-ai 模块边界` 哨兵通过）；`bun run build` 绿（lint + typecheck + vite build）；未 commit/push。
+
+### hard-s34 回放两问题行为口径（2026-12-22）
+
+- **用户口径**（`reports/replays/hard-s34-base-l3-t43-seed43895764.replay`，Battlement / local=33 / seed=43895764）：
+  ① s34 是中路无钢图，player 没有据守中路，被敌人从中路涌入。中路无钢图没有 DEFEND 或 PICKUP 目标时，player 应该在中路附近 SHOOT 或 HUNT，防止敌车凿穿中路。
+  ② 0:21 时刻 player hunt 底行目标时从地图顶部绕行，后面回防中路路线复杂、回防不及时基地被毁。中路无钢图 player hunt 下半区两边的敌人时，需要在下半区寻路；没有现成通路就开墙清路，便于击杀该目标后及时回防中路。
+- **实现**：
+  - `goals/mid-lane.ts`：新增 `LOWER_HALF_HUNT_ROW=13`、`midLaneApproachThreat`（中心列 11..14 的最逼近基地敌车，不要求已朝下/已打穿环墙）、`midLanePostCell`、`midLaneLowerHalfHunt`。`midLanePostCell` 先要求全图有 ≥4 块砖（空场/测试 arena 不触发）且可走候选里最长向上弹道 ≥3 格（Steel Web 初始中路被砖封死最长 1 格 ⇒ 返回 null，交给普通 hunt/凿墙）；有中路逼近敌车时在中路肩带（top-left col 11..13）选「能打到它、尽量位于它与基地之间」的最近格，否则选正上方弹道最空的格（同分取更近玩家/更靠下/中列），复用 `walkDistField` 可走距离。
+  - `exec/stance-selector.ts`：新增 `tryMidLanePost`（排在 g14 `tryMidLaneGuard` 之后、`soloDuel`/通用站位之前），仅在 `midLaneNoSteel` + 目标集无 DEFEND/PICKUP + **场上无敌车进入下半区** 时返回 `lastStrategy='mid-lane-post'`；结果按 6 拍 / 地形 revision 缓存避免每拍 `walkDistField`。有下半区敌车时让位给下半区 hunt（由规则②走下半区路线）。
+  - `nav/navigation.ts`：`ReplanRequest` 增 `lowerHalfRoute?: boolean`；启用时把 top-left row < 12（中心行 <13）的格子加 `LOWER_HALF_ROUTE_PENALTY=4096` 并入威胁成本（复用缓冲），A* 会尽快进入下半区、之后只在下半区绕行/凿砖（`breakBrick` 沿既有 carve 链）。
+  - `exec/drive.ts::replan`：HUNT/ATTACK 目标在下半区且 `midLaneNoSteel`（且非 detour）时置 `lowerHalfRoute:true`。
+- **满池与分项评估**（基线 `tmp/rule-hard-s19-final7.jsonl` = 1848/2100，`--seed0 43895720`）：
+  - 回放 id=1573：`gameover t=2593 k=5 base=0` → **`stage_clear t=5409 kills=20/20 lives=3 base=120`**（damage 216, powerUps 7）。
+  - 首版满池（无 Steel Web 向上火线门）`tmp/rule-hard-s34.jsonl` = **1851/2100**（+3）；240 局分项：Rule2-only 187、Rule1-only 185、both 194（Steel Web Rule1 单独 −3，初始中路被砖封死却把玩家钉在墙下）。
+  - 最终版（加 ≥3 格向上火线门）满池 `tmp/rule-hard-s34-v2.jsonl` = **1855/2100**（vs 基线 net +7，翻转 33 胜 / 26 负；其他 31 关逐局 ticks/outcome 0 差异），分关：Battlement 38→42、Steel Web 56→58、Riverbed 41→42、Checkers 56→56。
+  - 被否决/收紧：Rule1 不检查下半区敌车/无砖/Steel Web 火线门时 1851 且 Steel Web −5（`tmp/rule-hard-s34.jsonl`）；只做 Rule2 240 局 187（Battlement −3）、只做 Rule1 240 局 185；两规则在 Battlement/Checkers 有 interplay，必须同时启用。
+- **回归**：`tests/nn/rule-ai-s34-fixes.test.ts` 7 条（中路驻守格/带外拉回/DEFEND·PICKUP 让位/下半区让位/Steel Web 无火线门/`midLaneLowerHalfHunt`/Navigation+GoalController 下半区路径不绕顶）。**未 commit/push**。
+
+### hard-s28-t69 回放三问题行为口径（2026-12-22）
+
+- **用户口径**（`reports/replays/hard-s28-base-l2-t69-seed43895761.replay`，Thicket / local=27 / seed=43895761，eval pool id=1462）：
+  ① 0:08 追击 `southStrikeThreat` 敌车：如身位落后于目标且横向距离 ≤2 格，应并道后背击。
+  ② 0:41 freeze 期间对 hunt 目标比较行对齐 vs 列对齐耗时，选最快能打击到敌人的路线；仅隔 1–2 块普通砖墙时可先对齐再拆砖清出火线。
+  ③ 任何时刻 player 都不应向自家环墙/基地开火。
+- **实现**：
+  - `goals/south-lane.ts::southBackstabPlan`：左列差门放宽到 `colDiff<=3`（2×2 车体横向 footprint 间隔 ≤2），但仅限**基地满血**且玩家中心在敌车中心北侧（落后）；基地已受损时 3 列背击让位底行回防，同列/≤2 列旧口径不变。
+  - `predict/stance-eval.ts::freezeCarveShotFrom`：逐方向模拟 6px 弹带，忽略 1–2 层普通砖并记录拆砖层数；钢/基地/自家环墙砖直接阻断；`cost = bricks * shotIntervalTicks + hitTick`。`exec/stance-selector.ts::freezeStanceCell` 统一按 `walkDist*ticksPerCell + cost` 比较行/列对齐并排除与敌车车身重叠候选；`exec/drive.ts::freezeDrive` 到位后朝砖开火拆线，转向同拍开火避免原地抖动。
+  - `core/grid.ts::ownBaseBlocked`：移动中的敌车仅在**沿弹道同轴移动**时才可阻挡朝环墙/基地的弹道；垂直/横向穿过弹带（s28-t69 1:00 仅 0.8px 擦过向下的 6px 弹带）不再算豁免。
+- **回归归因（防重开）**：
+  - 首版「所有移动敌车都不算挡弹」满池 1781/2100（−75），负翻转 id103/id1993 为底行追射同轴移动敌车被误禁；收紧为仅排除非同轴移动后恢复。
+  - 3 列背击无基地满血门：Thicket id552（baseHp=20）在 1424 拍被背击抢走底行回防优先级导致 base_destroyed；加 `baseHp < baseMaxHp` 让位门后 552 恢复 stage_clear。
+  - 试过把 3 列「落后」收紧为至少半格（8px），但延迟了 id1462 0:08 背击启动，目标局从 stage_clear 变 gameover，已否决。
+- **验收**（基线 `tmp/rule-hard-s34-t98.jsonl` = **1856/2100**，`--seed0 43895720`）：
+  - 目标局 id1462：`gameover t=4133 kills=11 lives=2 baseAlive=0` → **`stage_clear t=4538 kills=20 lives=3 baseAlive=1 damage=200 powerUps=5`**。
+  - 翻转局 `rerun`（`tmp/rule-flips-s28-v5.jsonl`）：`fixed=100 still_lost=33 held_gain=42 regressed=16`，**net_vs_ref=+9**（newWins 142 vs refWins 133）。
+  - 满池 2100 带 `--reuse-jsonl tmp/rule-flips-s28-v5.jsonl`：**1863/2100**（vs 基线净 +7；逐局翻转 +48 / −41；gameover 236（基线 243）；`tmp/rule-hard-s28-final.jsonl`）。
+  - 回归 `tests/nn/rule-ai-s28-t69-fixes.test.ts` 7 条；15 个相关 Rule AI 测试文件 183 pass；`bun run build` 绿；`bun run check` 3580 pass / 9 skip / 6 fail（6 条为既有无关失败：5 条 super-item/guard + 5000 分掉落里程碑，来自工作树并行未提交改动）。**未 commit/push**。
+
+---
+
+## 2. 承重默认值及其理由
+
+> **以代码为准**：`src/ai/rule/contracts/options.ts` 的 `DEFAULT_GOAL_OPTIONS` / `DEFAULT_GOAL_CONTROLLER_OPTIONS`
+> 与 `tools/sim/human-replay/*-run.ts` 的 `defaultGameTask` 存在口径差，且多处缺省在后续条目里被反复调整
+> （同一面板常出现 src 缺省与面板缺省不同档）。改动前先读代码，不要相信本表或旧条目的数值。
+> 下表只列「改错会静默掉胜率」的承重项及其理由。
+
+| 项 | 承重理由 / 反例 | 来源 |
+|---|---|---|
+| `shootStaleTicks` | 必须「有开枪证据」才续 SHOOT，否则目标层自锁（g77 1694 拍 1 发）；取值按「3 秒整 + 另两面板无回归」，不按单局最优（120/150 非单调说明时序混沌） | §67 |
+| `shootEntryMinHp` / `shootPostDefMinHp` | 入口血量门是 last1000 197 的承重门；<200 回退到 191–194（低血 SHOOT 站桩被拆家），尾 2000 准入臂又把它改 0 | §111、§117 |
+| `shootPickGateW` | 当前同线才开段；回 0.2 掉到 123–129 | §109 |
+| `huntBlockBase` | 全局 12/4 均负；DEFEND 内按方向门控也负 | §117 |
+| `baseShooterFirst` | 必须放在 `defending` 覆盖之后，否则防守段永不生效 | §117 |
+| `pickupValueBonus` | 炸弹/EMP/冻结按 `d-bonus` 计分；4 优于 8（137 vs 136） | §68 |
+| `lowHpRetreat` | 残血回撤对保局面有价值；收太紧掉胜率 | §76 |
+| `multiHunt` / `multiHuntBand` | 无界多槽负收益（弹槽 +28%）；只给「真正要拆家」车（dBase≤6）才有 +5 | §46、§47 |
+| `shootExitDrainHorizon` / `shootExitPreBase` | 设为缺省会让 last1000 掉到 188–194，故历史上只作 opt-in | §109、§110 |
+| `baseFlatFace` | >0 时躲弹层直接 return、站位不换目标（defend1 门控） | §24 |
+| `huntStanceStick` | 贴位≤2 或敌车≤3 才粘；粘滞位下一拍挨实弹则不粘 | §76 |
+| `threatStepWindow` | 入口门无损点；缺省曾是 5，`--entry-gate` 用 7 | E30 |
+
+---
+
+## 3. 已否决机制清单（防重开旋钮）
+
+以下机制都做过确定性 A/B 且为负或不可分，**不要重新引入**；如要重做，必须先答「当初为什么负」。
+
+| 机制 | 结论 | 一句话原因 | 来源 |
+|---|---|---|---|
+| ETA / 预测选位（`pickStanceEta`、`pickStanceByPath`） | 否决 | ETA 是瞬时量、抖动成本吃掉收益；预测与决策自激（反馈回路不稳定） | §21、§89 |
+| `huntHoldCell`（原地等目标进列） | 否决 | 「目标轨迹会经过我的列」≠「那时我打得到」；上限 140 拍 hunt1 59.5% | §19 |
+| `huntLocalCover` 深版（覆盖分代理） | 否决 | 只看「有解」不看「这一枪后还能维持几拍」；属策略层重写 | §16、§17 |
+| `baseRescue`（队首插队） | 否决 | 打断清场节奏，完成率掉 1.7pp；必须做成主 HUNT+副 DEFEND 并发 | §17 |
+| 无界 `multiHunt` | 否决 | 队列次要目标也要 setGoals 清路径，弹槽 +28% | §46 |
+| `faceEta` + `wound` 加权 | 否决 | 打断站位换命中面，整局长程必亏（147→131–139） | §113 |
+| 中心格对齐缺省（`cellOfTank`→`centerCell`） | 否决 | 规则守位几何按左上角标定，全局改中心格整局 −15~20 胜；口径对齐只用于离线分析 | §109 |
+| `urgent`「不等掉血就插队」 | 否决并删除 | 路过射界抢主目标 ⇒ −3 胜、拆 +6 | §61 |
+| `shootRoutePredict` / `shootRouteFace` | 否决 | 有解桶两臂已持平；缺口不在「不知道它会拐」 | §49 |
+| `huntSpray`（就绪即扣扳机） | 否决 | 多出的 738 发全打在空走廊，击敌率 74.5%→45.9% | §67 |
+| `defendFarFallback` | 否决 | 远回退改变站位但末 500 胜/拆不变、mean +56；救 g178 的是 SHOOT 不自锁 | §67 |
+| 底行拦截位强插 `defendStanceCell` | 三轮否决 | 只修到个别局；主因是早期漂移/追远车离开基地带，强插造成 ±10 局重排；应走目标层 leash | §117 |
+| `shootEntryClearBase` / `shootEntryDefendHold` | 否决 | 简单入口门会连带掐掉人类长 SHOOT 起手（召回 35%→1.4%） | §110 |
+| `RULE_HUNT_LOOSE` / `RULE_DEF_HOLDNOW` / `huntLoose` / `defHoldNow` | 否决 | 整局阵亡 14→15~29 | §114 |
+| `pickup breakBrick:false` | 否决 | PICKUP 规划穿墙属实，但改规划器整局 120→114；应本地放弃/重规划 | §58 |
+| 「少打空枪」族（shootFireTiming/shootSpray 等） | 否决 | SHOOT 第一价值是持续有弹在空中 | §48 |
+| `huntWalkStance` / `huntIntercept` / `huntLaneGate` / `muzzleAim` / `baseThreatLock` / `huntSideSwitch` 等 | 已退伍删除 | 2100 未开 + 缺省未开 + 不在架构清单 + 无专属单测 | §141 |
+
+---
+
+## 4. 诊断结论（缺口归因，避免重开已否证方向）
+
+- **拾取数由击杀→掉落供应决定，不是拾取策略**：两臂「拾取/掉落」转化率相同（1.54 vs 1.60），防止把击杀差误读成「不去捡」（§69）。
+- **HUNT 差距是机动不是瞄准**：距离分布完全相同，差别在跨格里程 2.13×、dirFlips 3.66×；站位旋钮已到边际（§16）。
+- **命中序列差距是接敌几何**，不是选目标/开火优先级（§70、§71）。
+- **丢线主因是「自己在动 / 换向」**（82.3%，换向率 3 倍于人类），敌车转向仅 0.9%（§71）。
+- **翻转局共因运动层/击杀转化**（错位格开枪、伤害撒在多车），不是目标层；判决看两面板联合条件，不要为一帧过拟合（§75）。
+- **终局基地被拆缺口在情境选择**（HUNT↔DEFEND 抖、守位不可达），规则层 10 个新臂全负（§25）。
+- **SHOOT 占比低的瓶颈在「站多久、站哪」**，不是站着打得准不准（拍内质量已与人类一致）（§42）。
+- **观测口径陷阱**：`stats.shots` 与引擎 `fireDone` 脱钩，不能据此断言「没开枪」（§88）。
+- **2×2 体型「一步横移脱离火线」物理不成立**（仍压原火线）；开阔地等窗口反而挨打，复刻人类等待需可见性 / 掩体模型（§E8、§E9、§E10）。
+- **车身挡弹是开火的副作用**，不是可主动利用的守家手段；守家半径调整无效，缺口在目标选择层（§E21、§E22、§E24）。（2026-12-19 更新：直击基地的在飞弹按 §1 用户口径必须主动拦截——先开枪对消，来不及则车身硬扛；本条旧结论仅指一般守家站位。）
+- **受击额外伤害来自入口侧暴露**（aimed=0，移动中 12.2×），`huntEvade` 只治出口侧；入口门才是无损点（§E29、§E30）。
+- **g106 底行威胁未切换是看门狗误弹槽，不是目标层漏标**：k=483 起 `inferGoals` 已把 16105 标为 defend；k=479 执行器把 HUNT:16105 误判 `unreachable` 是进展看门狗 240 拍窗口跨过了 k=461 兜底目标集切换，拿 k=239 旧采样格 (7,24) 与当前同格比较（期间有移动并回位）。修：`watchEpoch` 在 `setGoals`/`advanceGoal` 自增，看门狗按纪元重置；验收 g106 接管 `gameover k=622 base=0 kills=16/20` → `stageclear k=2297 clearK=1994 base=20 kills=20/20`，2100 局 **1701/2100**（基线 1699，+2；gameover 400→399，max_ticks 1→0）。
+
+---
+
+## 5. 工具与口径纪律
+
+- **CLI 缺省必须与 `defaultGameTask` 同步**，否则整局读数静默错档（§98）。
+- **跑台开关必须真实转发**：`score*` 臂漏传 `mode`、`hunt-gap` 漏传门控都曾静默空转；修后缺省臂应逐字节相同（§8、§12）。
+- **逐帧工具必须逐项照抄配对跑台的构造参数**并用 `blockedShots` 对账（§18）。
+- **`danger:check` 必须跑完整 174 段**，只跑 9 段会掩盖新增拆家（§25）。
+- **标签口径**：v2.10 取代宽口径补丁；`NAV_MIN_TICKS=20` / `NAV_MAX_IDLE_FRAC=0.3` / `HUNT_MERGE_GAP=70`；HUNT 合并拍取**该拍实时最近活敌**（§11、§13、§14）。
+- **人类目标回放 ≠ 策略**：跨面板相减会重复踩坑；整局参照只能是人类原始输入 175/185，标签注入臂 0/185、目标 oracle 108/185（§39）。
+- **`--every` 是目标重算间隔不是 trace 粒度**；`|Δ|≤1 局`视为噪声（同一语义跨版本出现 133/134/135/136 读数）（§91）。
+- **快照口径与闭环口径不可偷换**：`shoot-stance-eval` 的 95.5% 是快照口径，不是 back=200/20 的闭环同格率；back / `shootPickStay` 缺省变动必须连带更新面板读数（§103、§104）。
+- **模块边界**：`contracts → core → predict → nav/survival → goals → exec` 单向；`planGoals`/`rankTargets`/`findPath`/`moveDir` 唯一入口（§140，已由 `tests/nn/rule-ai-module-boundaries.test.ts` 固化）。
+- **退伍开关四条件**（物理删除判据）：① 2100 跑台未开 ② 现役缺省未开 ③ 不在架构保留清单 ④ 无专属单测；先产出受影响清单再统一过门禁（§141）。
+
+---
+
+## 6. 来源索引与检索
+
+**迁移边界**：`DECISIONS.md` 行 15858–20886（2026-12-11 ～ 2026-12-19 的 `§2026-12-11-*` ～ `§2026-12-19-rule-ai-*`，共 175 条）
+已整体迁出。2026-12-10 及更早的 goal-NN 训练 / 采样 / 面板条目不属于 Rule AI，未纳入本次清理。
+
+**三类去向统计**：约 81 条由既有单元测试固化后删除；25 条本次补测后删除；约 69 条无法单测的口径 / 否决 /
+诊断结论收敛到本文档 §1–§5。
+
+**本次补测新增文件**（覆盖原先缺测试的条目）：
+
+| 测试文件 | 覆盖的原条目 |
+|---|---|
+| `tests/nn/rule-ai-hunt-defaults.test.ts` | label-taxonomy-v210、hunt-solo-tune-default、hunt-pixel-align、stance-score-missed-weights |
+| `tests/nn/rule-ai-hunt-gates.test.ts` | hunt-muzzle-evade-default、hunt-multi-cover-default、defend-hunt-shared-gate、goal-replay-verify（huntIceCommit） |
+| `tests/nn/rule-ai-fire-contracts.test.ts` | hunt-definition（replan）、multihunt-band、opfire-hunt（firingCommit）、opfire-lateral、bullet-order（leadReachCheck / HOLD_REINJECT） |
+| `tests/nn/rule-ai-drive-contracts.test.ts` | tail700（drive 反步护栏 / 拾取分档）、stance-stick-lowhp、unlock-step、hold-reinject |
+| `tests/nn/rule-ai-edge-quality.test.ts` | edge-intercept、shoot-quality-gate、hunt-bandfire |
+| `tests/nn/rule-ai-early-executor.test.ts` | turn-defer、tick-aligned-fire-step、hunt-parity-push、long-hunt（unblockStep）、entry-gate |
+
+**如何查某条旧条目**：`DECISIONS.md` 里已无该条目；用 `git log -S '<条目 ID>' -- DECISIONS.md` 找到迁入前的提交，
+或按机制名在 `tests/nn/` 检索（测试名直接对应机制/问题编号）。
+
+<!-- cleanup-archive 2026-12-19 -->
+
+## §90
+
+## §178
+
+## §223
+
+## §2026-09-24-goalnn-halt-crash-vs-conservative
+x20 闪避系列的熔断分两类：① **崩溃类**（`mean < 6.19` / `timeout > 5%` / `kl` 连 3 轮 ≥ 0.075）走
+`gate-halt-mode=notify`（**只记录不自动停**）+ 人工盯盘；② **保守陷阱类**（`cellsVisited`/`move%`/`pass` ……
+
+—— 全文（背景 / 备选与否决 / 代价 / 回收条件）→ `docs/nn/engineering.md` §20「决策正文归档」· 锚 `### §2026-09-24-goalnn-halt-crash-vs-conservative`
+
+## §2026-12-10-executor-first-curriculum
+**裁定**：暂停 `spatial-goal-set-policy` 的 S4（执行层 PPO on 冻结 P1d 头），改走
+`plan/executor-first-curriculum.plan.md`（v1 待审查）：
+
+0. **前置缺口**：① `dodge-l0` 接进 `GoalController`（现在**零调用**，61/68 死的直接原因）；
+   ② 集合完成口径去 churn（顶掉单列，现 62% 目标被下次注入顶掉）；③ 人类目标回放器
+   （121 局 tick 级 goal 标签 → 决策点目标流 + 失配判定）。
+1. **Stage 1（规则，零训练）**：规则执行器在人类拆出的目标上对齐人类，产出**能力矩阵**
+   `{goal_type × stage_archetype} → completion / mean_time / survival / failure_class`。
+2. **Stage 2（PPO）**：规则执行器当环境训**目标头**（semi-MDP 承诺步 + `export-goal-rollout.ts`），
+   rollout 在「规则 / 加噪规则 / 早期 NN（6:3:1）」上随机化，防过拟合执行器怪癖。
+3. **Stage 3**：冻结 Stage 2 的目标头训 NN 执行层，主判 **≥ 规则执行器**（完成率/time-to-goal/
+   死亡 ≤0.5/局），过此才谈超越人类（人类只报数，不进 DoD，AGENTS §0.2）。
+
+**理由**（`docs/nn/experiments.md §264`，68 局 35×2×1×6000 带敌，同执行器只换目标来源）：
+oracle 可达格 **88.2% / 203 拍 / 死 6**；P1d 预测 **77.9% / 3,307 拍 / 死 61**；不可达 6.2–10.7%；
+62% 目标被顶掉；slot0 完成 9.9% / slot1 **3.2%** / slot2 0。⇒ **目标可达性不差（−10pp），
+差在「内容 + 时序」；死亡 61/68 是执行层的账**。故：单目标执行可规则化，长局存活与多目标整合不可；
+选择层当前**不可测**（churn 污染 + token 无代价/紧迫特征）。
+
+**被否决**：① 继续 S4（冻结 41% 头训执行，等于把 41% 天花板焊死）；
+② 直接开目标层 PPO 而不先修执行器与口径（奖励会被规则怪癖 hack，读数不可归因）；
+③ 再跑逐拍 BC / DAgger / head-split 变体（§263 已判死）。
+
+**证据**：`plan/executor-first-curriculum.plan.md`、`docs/nn/experiments.md §264`、
+`tmp/goal-{oracle-real,layer-real,layer-pe12,layer-pe120}/floor.json`。
+
+## §2026-12-22-hard-s34-t98-freeze-and-defend-priority
+**来源**：`reports/replays/hard-s34-base-l3-t98-seed43895751.replay`（stage 33 Battlement / seed 43895751，eval pool id=1118）两处用户指认。
+
+**问题①（0:33，战略道具 freeze 不捡）**：freeze 掉落在 player 北边 10+ 格外，基地无威胁、无 DEFEND 目标，player 却没捡。
+**问题②（0:43，底行横向敌车 vs 上半区游荡敌车）**：底行有敌车横向移动，player 却向北边上半区横向移动的敌车开火。
+
+**用户口径**：
+1. **无 DEFEND 目标时 freeze 必须要捡**；有 DEFEND 目标时，只要「捡 freeze 耗时 < 敌人拆基地耗时」也必须要捡。
+2. **DEFEND 目标的 HUNT 优先级远大于上半区游荡敌车**。
+
+**实现**：
+1. `goal-pickup.ts` 新增 `mandatoryFreezePickup(world, player, defendTanks, defending)`（并把 `pickupReachTicks` 的顶点/路径估算抽为内部 `bestPickupRoute`）：
+   - `defending=false`：任何能赶在消失前拿到的 `freeze` 都必捡（不限 `pickupWide` / `pickupFirstRadius` / 基地安静门 / `rushDash`，不受火线路径安全拦）；
+   - `defending=true`：只用真正的 defend 目标（`defendList`，空则 `allDefendList`）的 `enemyBaseKillTicks(..., accurate=true)` 做严格竞速（`pickupReachTicks < kill`，无迟滞 margin）；拆家更快则返回 `null` 让位守家。
+   - `goal-planner.ts` 在拾取分支前计算 `freezeOverride`：绕过 `criticalBaseDuel` / `rushDash` / 常规守家/价值分支，强制 `PICKUP priority=1`（先于 DEFEND/HUNT/SHOOT）；无活敌/无 `best` 早退路径同样先查 freeze（`pickupRadius: 0` 仍关闭全部战斗期拾取，不破坏 A/B 开关）。
+2. `target-priority.ts` 在所有排序后特例（R1/nearLead/southmost）之后加守卫：若队首是「非 defend、非 base_now、不威胁基地、上半区（中心行 < 13）」的游荡敌车，且队列中存在 defend 目标，则把第一个 defend 目标提回队首；下半区南下直击/底行横向（g165 0:36）仍保留最南端接管口径。
+
+**回放诊断（重要）**：录像播放使用 `parseReplayFile` → `reconcileSnapshotStage` 把 `initialSnapshot.stageIndex` 设为 33（eval 录制实跑是 `loadStageData(stage, 0)`），分数缩放 `1.05^stageIndex` 改变 5000 分掉落里程碑，播放世界 0:33 掉的是 `freeze@25,1`，录制实跑同拍掉的是 `decoy@24,11`；0:43 播放世界底行 `#127 fast@18,25right` 是 defend 目标，而录制实跑世界 `#127@25,18up` 是普通目标。
+- 回放是 open-loop 录制输入，Rule AI 改动无法改变看录像时的已录输入；闭环 eval `trace --id 1118` 改前/改后逐字节相同（`gameover ticks=5906 kills=15`）。
+- 在播放世界接管验证：T1980 起 `goals=[PICKUP freeze p1 cell=49, SHOOT]`，player 一路北上，T2180 捡到 freeze（`frz=20000`）；T2570 起 `goals=[DEFEND, HUNT #127 defend]`、策略 `bottom-row-lane`，先向左移动/向左开火（不向北开火），T2670 击杀 `#127` 后按无 defend 规则转捡 freeze。
+
+**验收**：
+- 新回归 `tests/nn/rule-ai-s34-t98-fixes.test.ts` 6 条（0:33 实景/18 格外 freeze/defend 竞速胜/defend 竞速负/0:43 实景/rankTargets 上半区游荡车不得压 defend）；其中无 defend 强制 freeze 与 rankTargets 守卫先红后绿。
+- 修订旧契约 `tests/nn/rule-ai-fire-contracts.test.ts` §46 规则 4：基地受威胁且无 DEFEND 目标时 freeze 由旧 `priority=0` 改为新口径 `priority=1`（并在测试名注明 2026-12-22 修订）。
+- 相关 12 个 Rule AI 测试文件共 171 条全通过；`bun run build` 绿（lint + typecheck + vite build）。
+- 满池 2100 局（`--seed0 43895720`，基线 `tmp/rule-hard-s34-v2.jsonl` 1855/2100）：**1856/2100**（净 +1；翻转 +17/-16；Battlement 42→43，Riverbed 42→44，Thicket 43→41 等；`tmp/rule-hard-s34-t98.jsonl`）；`rule-pool-debug rerun` 复核翻转：`fixed=0 still_lost=16 held_gain=17 regressed=0`。
+- `bun run check`：格式/lint/typecheck 绿；测试 3569 pass / 9 skip / 6 fail，6 条均为既有无关失败（5 条 super-item/guard UI 用例 + `tests/simulation.test.ts` 5000 分掉落里程碑用例，不涉及 Rule AI；工作树仅有本任务 5 个文件变更）。
+- **未 commit/push**。
+
+## §2026-12-21-g183-freeze-blank-fire-and-defend-priority
+**来源**：`reports/replays/g183-t2500-rule-takeoff.replay`（x222 第 183 局、tail=2500 接管）两处用户指认。
+
+**问题①（0:36，冰冻期放空枪）**：玩家斜顶在敌车右上角（子弹从敌车顶缘上方 0.1px 擦过），
+`drive.ts` 挡路分支的「朝路径方向盲开」每冷却一发，整个冰冻期 13 发全空、原地卡 591 拍
+（`hasShotSolution=false`、侧向是砖，旧链既不开墙也不后撤）。
+**问题②（1:23，DEFEND 期北行捡低价值 decoy）**：底行西侧两辆敌车处于直击位（DEFEND），
+玩家却去 8 格外拿低价值 `decoy`；根因是 `bestPickup` 的通用近半径 `d <= near(8)` 兜底
+对**任何类型**放行，`lowTypes` 只负责「添加」不负责「收口」。
+
+**裁定（用户口径）**：
+1. **瞄敌连续未中 ⇒ 更改对齐站位/目标**：新增 `tracking.trackAimMisses` 账本（纯函数、可单测）：
+   真实开火（`world.fireDone` 增长）后若全场敌车命中计数没涨即记一发未中；
+   **冰冻期**（`freezeTimer>0`）或**站定空放**（`!player.moving`）累计 `FREEZE_AIM_MISS_LIMIT=2` 发
+   ⇒ 清空 `stanceCell/path` 并强制重规划（不弹槽换目标）。命中任意敌车即清零。
+   回归 `tests/nn/rule-ai-g183-fixes.test.ts`（含纯函数用例）。
+2. **顶死脱困**：`drive.ts` 挡路分支在「无射击解 + 侧移不可用 + 零进展 ≥ `TANK_PIN_STALL_TICKS=60`」
+   时朝反方向后撤 `TANK_PIN_ESCAPE_TICKS=12` 拍再强制重规划；反方向也不可用且侧向紧邻砖
+   ⇒ 朝侧墙开火开墙（`frontIsBrick` + 不朝基地 + 冷却就绪）。后撤锁存于 `ControllerState.tankPinDir/Run`。
+3. **DEFEND 期低价值拾取收口**：`bestPickup` 中 `o.defending && LOW_VALUE && !HIGH_VALUE` 时，
+   仅「贴身 ≤ `lowRadius`」或「落点在基地带 ≤8 格」才允许；其余（**含满血基地**）一律不捡。
+   这收紧了 g61 的旧口径（旧测试 `pickup-crit-base-gate.test.ts` 的「满血 + DEFEND 同位置照旧可捡」
+   一并更新为不捡并在该测试注明新口径来源）。
+
+**验收（基线 `dfe1d680` = 1840/2100）**：
+- g183 接管转胜：`timeout k=6098 base=56 kills=16` → **`stageclear` kills=19/20 base=120 lives=4**
+  （`last100-cmp --tail 2500 --trace-game 183`）。
+- 满池 2100（`--seed0 43895720`）：**1840/2100，净 0（6 负 / 6 胜）不倒退**；
+  结果 `tmp/rule-hard-final2.jsonl`。
+- `bun run check` 绿（3504 pass / 9 skip / 0 fail）、`bun run build` 绿。
+
+**被否决（防重开）**：
+- **直接抑制「打不中的挡路盲开火」**（命中预测门 / 仅擦边空枪门 / 加对消·崩砖豁免门都试过）：
+  g183 能转胜，但满池分别 −28 ～ −48（被压掉的子弹含穿车命中、崩砖开线、对消敌弹等隐形价值；
+  且 `firing` 意图参与走位耦合，简单置 false 会翻转 evade/转向语义）。用户口径本身允许
+  「连续两发未中才换」，故改用机制①（两发未中 ⇒ 换对齐站位）达成同一目标，不再抑制开火。
+- **脱困阈值 30/20（拍）**：可用但比 60/12 多 ~5 胜负；满池取 60/12（1840）。
+
+## §2026-12-10-executor-first-params
+**裁定**（接 `§2026-12-10-executor-first-curriculum`）：
+
+| # | 问题 | 决定 |
+|---|---|---|
+| Q1 | Stage 2 目标承诺步 | **事件触发**（goal_done / goal_invalid / powerup_spawn / player_hit / base_threat / idle_timeout=60）；加事件走新预注册 |
+| Q2 | Stage 2 是否动执行器 | **全冻结**，只做观测噪声/动作抖动；不引入改变能力上限的变体 |
+| Q3 | Stage 1「接近人类」门槛 | **完成率 ≥80% · 耗时 ≤1.5×人类 · 被击中数 ≤1.5×人类**；失配率只报不判 |
+| Q4 | Stage 3 用 God-AI 轨迹 | **完全不用**（无蒸馏、无数据增广、无奖励塑形） |
+| Q5 | dodge 覆盖记账 | AI 定（AGENTS §6.2）：**视为环境动态**——策略只对覆盖前动作负责，采样记 `dodgeOverride=1`，不丢样本、不做重要性修正 |
+
+**派生硬前置（G4 受击计量）**：Q3 的“被击中数”**当前不存在**——`Tank.hitCount` 是渲染装饰
+（`SimulationCombat.ts:653` `Math.min(...,4)` 封顶），真实伤害走事件总线
+（`player_hit` / `player_damage{damage}`）。必须在 Stage 0 增：面板侧计 `hitsTaken`/`damageTaken`
+（跨复活累计），人类侧用 `tickHashes` 校验的确定性重放数同一指标。Stage 0 由 1–2 天改 **2–3 天**。
+
+**风险记录**：Q2 全冻结 ⇒ 目标头过拟合规则执行器的不迁移风险上升（原计划用 6:3:1 执行器随机化缓解，
+现改为纯噪声扰动）。缓解押在 Stage 3 主判「NN 执行层 ≥ 规则执行层」——回退即停，不进 P4。
+
+**证据**：`plan/executor-first-curriculum.plan.md` v1.1 §10；`src/game/SimulationCombat.ts:648-653`；
+`src/types.ts:311-317`。
+
+## §2026-12-10-budget-1.5x-and-time-ratio
+**口径**（用户 2026-12-10）：执行器允许比人类慢，默认 `--budget-mult 1.5`（人类 20 拍 → 执行器 30 拍内
+完成算完成）。**耗时变化必须记录**：每个场景写 `humanBudget` / `doneTick` / `ratio=doneTick/humanBudget` /
+`withinHuman`（严格 ≤ 人类预算）。报告同时给 `ok@1x`、`≤人类%`、`mean ratio`、ratio 分桶
+（≤1 / 1–1.25 / 1.25–1.5 / >1.5）；`--budget-mult 1` 可回到严格口径。跑台上限 `--max-budget` 提到 3000
+（人类预算封顶 1500 ⇒ 1.5× = 2250）。
+
+**1.5× 基线**（x121，1,656 场景，8 workers ≈ 2s）：
+| class | tier | ok@1.5x | ok@1x | ≤人类% | mean ratio |
+|---|---|---:|---:|---:|---:|
+| pickup | k03/k05/k07/k10 | 100 / 87.2 / 81.8 / 81.5% | 100 / 82.1 / 81.8 / 77.8% | 100 / 94.1 / 100 / 95.5 | 0.32 / 0.60 / 0.58 / 0.75 |
+| navigate | d-near | 98.0% | 94.0% | 95.9 | 0.77 |
+| carve | m01/m03/m06 | 93.4 / 76.5 / 62.5% | 87.6 / 58.8 / 43.8% | 93.8 / 76.9 / 70.0 | 0.60 / 0.89 / 0.97 |
+| shoot | t012/t030/t090 | 49.5 / **53.8** / 60.0% | 43.3 / 39.5 / 51.4% | 87.4 / 73.5 / 85.7 | 0.83 / 0.96 / 0.70 |
+| hunt | n01/n02/n03 | 58.3 / 33.3 / 10.6% | 41.7 / 26.7 / 3.5% | 71.4 / 80.0 / 33.3 | 0.78 / 0.93 / 0.98 |
+
+**读法**：大多数成功局其实**不比人类慢**（mean ratio 0.6–0.97，`≤人类%` 73–100%）；1.5× 主要救回
+「预算卡死」的档：SHOOT t030 +14.3pp、t090 +8.6pp、CARVE m03 +17.7pp / m06 +18.7pp。
+HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露更久，再次指向 DEFEND/HUNT 仲裁缺失。
+
+---
+
+### s36 九条规则行为口径（2026-12-22）
+
+- **用户口径**：
+  1. 多次 star 增益后可拆钢（`player.bulletPower >= 2`，即 3★/穿钢）时，钢铁与砖墙同等对待，可拆钢开路；例外：
+     - 边路（地图东西两侧纵向路：西 cols 0..1 / 东 cols 24..25）与中路（基地两列 cols 12..13）最南端的钢铁不能拆：该纵向路从南（row 25）向北扫，第一行遇到的 steel 格受保护；不做连通性扩张（2026-12-23 用户澄清）；
+     - 中路无钢图（基地两列 12/13 从顶到基地行之前无钢）时，中路（基地两列）下半区（row ≥ 13）的砖墙不能拆。
+  2. 当 player 满血（`hp >= maxHp`）时，不捡 repair 道具（不主动绕路；最短路径 detour ≤ 0 的顺路经过保留）。
+  3. 寻路时把 guard 道具召唤的己方守卫（`allegiance='ally'`、非诱饵、非自身）2×2 足迹当硬障碍（普通/冰期/noBrick A*）。
+  4. 冰期必捡：任意地点 `freeze`；玩家中心 10 格内 `tank` / `star`；冰期最后 3 秒（`freezeTimer <= 3000ms`）地图上 `bomb/fence/emp/shield/tank/star/guard/frenzy/rewind/sacrifice` 都需要立即捡；去捡时可顺路开火（PICKUP 不哑火）。
+  5. 清场 bonus time（`enemiesRemaining <= 0 && pickupWindowEntered`）拾取优先级：`tank ≥ star > guard ≥ frenzy > rewind > sacrifice > others`；同级取近。
+- **实现**：
+  - `core/breakable.ts`：`canBreakSteel`、`isProtectedSteelCell`（边路/中路最南第一行 steel，字面列范围、不做连通性扩张）、`isProtectedBrickCell`（中路无钢图 + 基地两列下半区，仅在可拆钢模式下生效）、`isCarveableCell`、`appendProtectedBreakCells`。
+  - `utils/grid-search.ts` / `utils/pathfind.ts`：`isPassable` / `findPath` 增 `breakSteel`（与砖同代价穿越，受保护格由 `hardBlockedCells` 硬阻断）。
+  - `core/grid.ts` / `nav/motion.ts` / `exec/drive.ts` / `predict/lead.ts` / `predict/stance-eval.ts` / `exec/fire-control.ts`：`stepStatus`、`frontIsBrick`、carve、`shootClassAt`、`firstFireBandBlock`、`breachWorthwhile`、`laneUse/laneWalkDist/stanceCandidateScore/freezeCarveShotFrom` 全链路统一「可拆钢 = 砖，受保护砖/钢 = 硬墙」。
+  - `nav/navigation.ts`：`appendAllyGuardCells` 将己方守卫足迹并入 `hardBlockedCells`；普通 / freeze / noBrick 三条路径都避开守卫，诱饵不算。
+  - `goals/pickup-policy.ts`：`pickupAllowedForTank`（满血 repair）、`BONUS_PICKUP_RANK/bonusPickupRank`、`enemyBaseKillTicks` 迁入（`goal-pickup.ts` 再导出保持旧 import）；`goals/goal-pickup.ts` 各拾取入口过滤满血 repair + `bonusPickup`。
+  - `goals/freeze-goals.ts`：`isFreezeMandatoryPickup`（10 格内 tank/star、最后 3 秒列表）；`planFreezeGoals` 与 `freezeAllHuntGoals` 两条冰期编排均接入必捡，沿用 s34-t98 基地竞速安全门（`route * ROUTE_TICKS_PER_CELL >= enemyBaseKillTicks` 则让位守家，freeze 本身不受限）；`goal-planner.ts` bonus 分支改用 `bonusPickup`（bonus 档位优先于 freeze 强制拾取）。
+  - `exec/fire-control.ts`：`opportunisticFire` 补冰期冻结目标精确命中解顺路枪（不改向、不停步）。
+- **回归**：`tests/nn/rule-ai-s36-rules.test.ts` 11 条（9 条规则 + 顺路开火 + 2026-12-23 字面边路/最南钢口径）；更新旧契约测试：`tests/nn/goal-freeze.test.ts`（freeze 必捡覆盖旧开关；star 10 格内必捡，combat/detour 契约改用非必捡 `shield`）、`tests/nn/auto-goal.test.ts`（满血 repair off-path 不捡；顺路门用例改残血）、`tests/pickup-crit-base-gate.test.ts`（repair 用例改残血）。`tests/nn/rule-ai` 53 文件 374 pass；`bun run build` 绿；`bun run check` 3604 pass / 9 skip / 6 fail（6 条均为既有无关失败：5 条 super-item/guard UI + 1 条 5000 分掉落）。
+- **满池与归因**（2100 局 `--seed0 43895720`，基线 `tmp/rule-hard-s28-final.jsonl` 1863）：
+  - 最终口径 `tmp/rule-hard-s36m.jsonl`（与 `s36i`/`s36e` 同分 1858）= **1858/2100**（翻转 29 负 / 24 胜，净 −5；gameover 242，avgTicks 5103，clean600 1486）；commit 前用当前工作区复跑前 70 局与 `s36m` **逐字节一致**，确认读数对应本代码。**未达到「至少不倒退」**（用户已明确接受临时胜率倒退）。
+  - 分项消融：关闭规则④（`tmp/rule-hard-s36g.jsonl`）**1864**（+1 vs 基线）；关闭规则⑦/⑧（`tmp/rule-hard-s36j.jsonl`）1859；关闭规则⑤ / ①②③ 均 1858；关闭 frozen 顺路枪 / 加 freeze-remaining 门均 1858（逐字节同）。⇒ −5 全部来自规则④「满血不绕路捡 repair」移除旧 `nearestPickup` 8 格 repair 绕路后的确定性轨迹漂移；on-path detour≤0 例外已把 strict 1855 拉回 +3。已试否决：on-way detour≤6 1854、基地竞速 ×2 1856、纯规则⑦/⑧（无竞速门）1851、freeze-remaining 门 1858、frozen 顺路枪 1858。
+  - 结论：按用户口径保留规则④；若必须满池 ≥1863，需放宽规则④（允许满血 repair 作主拾取目标）或另做独立 Rule AI 调优，不混入本次规则实现。
+- **freeze 门禁与守卫分控（2026-12-23 补充）**：提交预检发现 freeze gate 红于 `chaos idx28 seed17`——该局道具召唤的守卫（id 453）由 Rule AI 驾驶（c7c3d5aa 起），被本批规则（尤其冰期必捡）改变决策。逐组消融定位到 `goals/freeze-goals.ts`+`pickup-policy` 组合，并确认守卫大脑随玩家控制器分流后签名逐字节回到 `e963eb04` 纪元。按用户口径「God AI 局，召唤守卫使用 God AI 控制；Rule AI 局……缺省使用 Rule AI」实现分控（详见 DECISIONS §2026-12-23-guard-brain-follows-player），随后走新纪元三件套重钉 golden。
+- **edge-steel-broken.replay 修复（2026-12-23，用户澄清字面口径）**：不用连通性！「边路」= 地图东西两侧纵向路（西 cols0..1 / 东 cols24..25），「中路」= 基地两列（cols12..13），「最南端」= 该纵向路从南（row25）向北扫到的第一行 steel；仅保护这一行 steel 格（同块上方格、对角钢块都不并入）。旧实现把车道按三等分（左 cols0..7）并保护最南 4 连通组件，漏掉 Checkers 西边路 `(0..1,20..21)`（用户报第 189 tick 被拆）。修：`core/breakable.ts` 三条纵向路改为字面列范围（0..1 / 12..13 / 24..25），`isProtectedSteelCell`/`appendProtectedBreakCells` 只取各 lane 最南一行，删除 BFS/连通逻辑；中路无钢图下半区砖保护不变。回归 `tests/nn/rule-ai-s36-rules.test.ts` 更新 2 条（三车道最南一行且不扩张；Checkers 左下阶梯只保护西边路 row21、对角块 cols2..3 与同块 row20 均不保护），对旧实现红。回放快照接管（`RuleAIInput` 闭环）：旧代码 t=180/220 拆 `(0..1,21)/(0..1,20)`；改后不碰西边路，拆非边路可拆钢 `(3,23)/(3,22)`，`stageclear t=5156 kills=60/60 base=120 lives=7`（原回放 `gameover`）。满池 2100：1858/2100（与 s36m 基线 1858 持平，flips 0 负/0 正；`tmp/rule-hard-s36-literal.jsonl`）；`bun run build` 绿；`bun run check` 3609 pass / 9 skip / 6 fail（6 条既有无关失败）。
+
+### hard-s34 replay 三问题 = 回放 DESYNC（2026-12-23）
+
+**来源**：`reports/replays/hard-s34-clear-l2-t108-seed43895740.replay`（stage 33 Battlement / hard / seed 43895740 / 录制 `stage_clear` 6501 ticks kills=20）。用户指认三处：t3317 敌车贴基地且玩家两格内却不追杀；t3452 旁一格有 EMP 却不捡；t3606 后乱开火不打敌车。
+
+**结论**：三处都是 **replay 播放失步**（播放世界 ≠ 录制世界），不是 Rule AI 的 hunt/pickup/fire 缺陷。不据此改 Rule AI 优先级（方法论 §2：只对真实世界状态调参）。
+
+**根因①（播放改写计分 stageIndex）**：`src/replay/file.ts::reconcileSnapshotStage` 把 `initialSnapshot.stageIndex` 从 0 改成 `metadata.stage`（33）。`--course` 导出故意用 `loadStageData(stage, 0)`（避免 `killScore` 的 `1.05^(stageIndex+1)` 缩放），改写后播放世界在 t700 起 hash 失步（`verify-replay`: `hash mismatch@t700 window [600,700)`，播放终局 gameover@4500 vs 录制 clear@6501）；t2570 播放世界多出 `decoy id454@17,15`，t3317 播放世界出现 `fast@11,21` 贴基地、玩家 `(13,19)`，t3452 存在 `emp@21,18`——对应用户看到的三处场景。
+- 修：有 `tickHashes` 的回放 **永不改写** snapshot（哈希链是确定性契约）；legacy 无哈希回放保留原 reconcile 兼容。HUD/侧栏改在播放期显示 `metadata.stage`（`GameLoop.syncUI` → `PresentationLayer.updateUI` → `UIManager.update` → `HudView.syncWorld`/`ControlCenter.update` 增可选 `stageIndexOverride`），`world.stageIndex` 继续承载计分口径。
+
+**根因②（录制器扰动 Rule AI 轨迹）**：`tools/sim/export-eval-game.ts::OpeningOverride` 未暴露 `peekMoveDirection/peekFiring`，`InputRecorder.recordFrame` 回退调用 `getMoveDirection()/isFiring()`，在 Simulation 不读输入的拍（死亡/出生保护）触发 `RuleAIInput`/`GoalController` 提前 refresh，改变后续决策：同一局带 `--replay` 得 `stage_clear@6501 kills=20 lives=2`，不带 replay 真实规则局为 `gameover@6241 kills=15 lives=0`（与满池 id733 基线一致）。
+- 修：`OpeningOverride` 增加只读 `peekMoveDirection/peekFiring`（委托基座 peek，缺省回退旧行为；opening/moveOnly 分支与 get 同语义）。
+
+**验收**：
+- `verify-replay` 用户原录像：`OK`，`stageclear @6501/6501`，`hash=ok`；新 `export-eval-game --replay` 录像：`gameover @6241`，`hash=ok`，与无 replay 运行一致。
+- 有效播放世界：t3317 `player(13,17)` / `armor@23,14`（不在基地旁、不在两格内）；t3452 场上无道具；t3606 `firing=false`。真实无 replay 规则局：t3317 `player(14,12)` / 敌 `(25,16),(23,17)`；t3452 道具仅 `fence@23,5`、`repair@9,19`（无 EMP）；t3606 `firing=false`。
+- 回归：`tests/replay-file.test.ts` 新增「哈希链回放不改写 stageIndex」（先红后绿）；`tests/export-eval-game-replay.test.ts` 新增「rule 策略录制不改变轨迹」（修复前 kills 7 vs 6 红，修复后绿）与「course 导出 rule replay：端到端回放 tickHashes 全对且终局一致」。回放相关 7 文件 65 pass；`bun run build` 绿；`bun run check` 3611 pass / 9 skip / 6 fail（6 条既有无关失败：super-item/guard/rewind/5000 分掉落）。**未修改任何 Rule AI 文件，未 commit/push**。
+- **防重犯入口（2026-12-23 追加）**：`docs/rule-ai-debugging-methodology.md §0.5` 新增回放可信度硬门（先 `verify-replay`，DESYNC 禁止据此调 AI）；`AGENTS.md §7` 加一行强制入口；`docs/agents.details.md §7.4` 记录完整预防规程。
+
+### hard-s34-base-l4-t87 四问题与 snap 兜底转向收窄（2026-12-23）
+
+**来源**：`reports/replays/hard-s34-base-l4-t87-seed43895766.replay`（stage 33 Battlement / hard / seed 43895766）。`verify-replay` 先验 `OK`（gameover @5201/5201，kills=14 lives=4 baseAlive=false，hash=ok，非 DESYNC）。
+
+**根因与修复**：
+- t4839 中路防守：`mid-lane-guard` 选位后在 col12 右缘（x=207.3）站定，向上炮口压 col14 砖 ⇒ `exec/drive.ts` 的像素对齐 `allowAlign` 增 `guardStance`（`mid-lane-guard` 豁免），对齐到守位格左上角 x=192 后对枪。
+- t4780 东侧 armor：守家站定、对齐单辆非 power 敌车、来袭弹不躲会继续飞进环墙/基地 ⇒ `core/seal.ts::bulletAheadRingOrBase` + `predict/threat.ts::alignedDuelShotEnemy` + `survival/evade.ts::defendDuelHold`（冷却赶得及则站定对枪/对消，不横向闪避）。
+- t2298 / t2476 无用转向：frozen 0.3 兜底转向枪会被 controller `committedShotCanHit` 取消开火（只剩预瞄），且转向/移动会把垂直轴 snap 到 16 倍数，snap 后 6px 弹带跨进相邻格砖墙（t2298 y307→304 被 row19 砖挡；t2476 x339→336 被 col21 砖挡）⇒ `exec/fire-control.ts` 在 `tryDirectFire` frozen 兜底分支收窄拦截：仅 `GOAL_HUNT` + `sticky`/`mid-lane-post` + 远距（frozen≥20 拍）fast + snap 后 frozen 解不存在且 `shootClassAt` 确为地形挡死（砖/钢/基地）时跳过该转向；其它预瞄转向保留（池子实测常是走位起点）。
+- t2440 北向火线被砖挡：上述门只拦 snap 后无火线的转向；t2476 起不再转北卡住，继续向东对齐半格后 col22 有完整背击线。
+
+**满池与消融（2100 局，`--seed0 43895720`，对比 commit 基线 `tmp/rule-hard-s36m.jsonl` 1858）**：
+- 最终 `tmp/rule-hard-s34-final.jsonl`：**1859/2100**（翻转 12 负 / 13 胜，净 +1；相对仅 guard 版 `tmp/rule-hard-s34-guard.jsonl` 1858：10 负 / 11 胜，净 +1）。目标局 id1643：`stage_clear @4778 kills=20 lives=4`（原回放 gameover@5201；guard 版 stage_clear@6882）。
+- 否决读数：frozen 回退转向全禁 1842（−16）；+拆墙例外 1827（−31）；fast-only 34 局子集净 −2；snap 后 frozen<0 全拦 1841（−17）；仅地形挡死全拦 1840（−18）；仅 sticky + hp≤damage（漏 t2298 hp150 且目标局输）1855（−3）；HUNT sticky/mid-lane-post 不加 far/fast 门 1845（−13）。最终加 `fast + frozen≥20` 后收窄到净 +1。
+- 回归：`tests/nn/rule-ai-s34-t87-fixes.test.ts` 7 pass（四问题 + 对照保预瞄）；相关 6 文件 129 pass。
+- 顺带修 `bun run check` 既有 6 条失败：提交 `81d74c71` 已把超级道具库存扣减移到调用方 `consumeSuperItem`、并新增 `dropMilestoneScore` 镜像，但 4 个旧测试仍按旧接口直接调 `activateGuard/activateFrenzy/activateRewind` / 只设 `world.score` ⇒ 更新 `tests/guard-ally.test.ts`、`tests/new-powerups.test.ts`、`tests/super-powerups.test.ts`、`tests/simulation.test.ts` 至现行契约。
+- 门禁：`bun run check` 3635 pass / 9 skip / 0 fail；`bun run build` 绿。未 commit/push。
+
+### hard-s34-base-l4-t58 t2161 底行错位侧射 → 先对齐弹道（2026-12-23）
+
+**来源**：`reports/replays/hard-s34-base-l4-t58-seed43895748.replay`（stage 33 Battlement / hard / seed 43895748）。`verify-replay` 先验 `OK`（gameover @tick 3462/3462，score=1347 kills=8 lives=4 baseAlive=false，hash=ok，非 DESYNC）；满池 id1013（`stageLocal=33` / `seed=43895748`）。
+**根因**：t2158 `bottom-row-lane` 站位移到封路格 (9,24)，玩家在 y=371.2（row23），敌 fast#206 在底行 y=384（row24）朝右直击基地。`tryDirectFire` 用转向前的错位 y 找到左向 frozen 命中解并 `forceMove(left)`（锁 13 拍），把车留在错位行；t2169 敌车开火，t2170 玩家被枪口/在飞弹规避拉向北，t2199 敌弹命中环墙砖 (11,25)。对齐窗口内松枪 / 顺路枪也会把冷却耗在无关方向。
+**修复**：`goals/defend-threat.ts::bottomLaneAlignPending`（窄判据：HUNT 跟踪目标；敌车 `fast`、底行横车、`laneAhead` 为 `ring|base`、朝基地一侧推进、距边墙 ≤1 格；玩家卡在敌车与基地之间；敌车下一发还剩 1..12 拍；`laneAlignDir` 非空且玩家与敌车错开 ≤1 格）。窗口内：
+- `exec/fire-control.ts::tryDirectFire` 禁非当前方向/非对齐方向的转向侧射；loose 枪门跳过松枪；
+- `exec/controller.ts` 在无在飞直击基地横向敌弹时跳过 `southLaneShotWait` 顺路枪，保留用于对消的冷却（有真实在飞来袭弹仍照常走原逻辑）。
+目标局不再从错位行转左开火；t2158 起下移对齐，后续敌弹打在玩家车身/被护住，未再拆环墙，最终 `stage_clear @6064 kills=20 lives=2 baseAlive=1 baseWallIntact=8/8`（原 gameover@3462 kills=8 lives=4 baseAlive=false）。
+**满池与消融（2100 局，`--seed0 43895720`，对比 `tmp/rule-hard-s34-final.jsonl` 1859）**：
+- 最终 `tmp/rule-hard-s34-t58-edge.jsonl`：**1860/2100**（净 +1：1 胜 / 0 负；唯一翻转 id1013 gameover@3462 k=8 → stage_clear@6064 k=20，其余 2099 局胜负不变）。
+- 否决读数：初版全底行直击对齐（含 evade 豁免/松枪/顺路枪/南下压制）`1838/2100`（−21，27 胜 / 48 负）；逐步收窄到冷却窗 / `laneAhead` / 仅 `fast` / 仅贴边后子集与满池才转为仅目标 1 胜（中间 `tmp/rule-hard-s34-t58-rem.jsonl` 1858，−1；加 `fast` 子集净 0；加贴边收窄最终 +1）。
+**回归/门禁**：新增 `tests/nn/rule-ai-s34-t58-fixes.test.ts` 3 条（错位先下移对齐不左射；对照离边墙 >1 格保留错位侧射；已对齐 y=384 照常左向开火）；相关 5 文件 43 pass；本任务文件 `bun fmt` 完成；`bun run build` 绿；根测试 `3652 pass / 9 skip / 0 fail`；`check-decisions`、`check-agents-budget` 绿。整树 `bun run check` 目前被工作区无关未跟踪文件 `src/game/AttractController.ts`（TS6133/TS2339）和 `src/game/attractPolicy.ts`（fmt）挡住（非本任务）。未 commit/push。
+
+### hard-s19 Frozen Field 粘滞位装填期弹道安全门（2026-12-23）
+
+**来源**：Frozen Field（stageId 2018，第 19 关）11 个命尽局录像 `reports/replays/frozen-field-lives/*.replay`（全部 `verify-replay hash=ok`）+ 逐拍 trace `tmp/ff-traces/trace-*.jsonl`。60 局中 45 clear / 11 lives0 / 4 baseDead；命尽率 18.3% vs 池均 2.6%，hits/1k 0.339（全 35 关最高）。
+**共同缺陷**：① 33 死中 25 死发生在 `sticky` 站位对枪；78 次受击中 30 次（38%）处于 `closeAlignedDuelEnemy` 豁免态，该态受击率 19.9/1k vs 其它 1.27/1k。② 70/73 可归因受击在敌开火后 ≤30 拍、中位 6 拍命中（近距弹看到再躲已来不及）。③ `StanceSelector.trySticky` 粘滞位安全门只看 arrive+12 拍：玩家刚开过火、冷却还剩几十拍时，敌车下一发/第三方补枪在冷却期内落到粘滞格也判安全 ⇒ 站在炮口线上等枪。地形与兵种放大了问题：8 armor（350HP 非 power 全触发豁免）+ 4 power（128 伤 2 发带走）+ forest 124 格不挡子弹 + 中央开放长廊（全宽 row5/row16-17）。
+**修复**：`exec/stance-selector.ts::trySticky` 在玩家装填期（`reloadTicks > 12`）把粘滞位 `cellWouldBeHit` 预测窗口从 arrive+12 扩到 `arrive + min(reloadTicks, STICKY_RELOAD_HAZARD_MAX_TICKS=20)`；期内会挨打就放弃粘滞位、重选站位。20 拍封顶是核心：覆盖近距对枪实弹到达窗口而不扰动守家/封路粘滞位。
+**满池与消融（2100 局，`--seed0 43895720`，对比 `tmp/rule-hard-s34-t58-edge.jsonl` 1860）**：
+- 最终 `tmp/rule-hard-s19-v18c20.jsonl`：**1861/2100**（净 +1：5 负 / 6 胜；Frozen Field 48/60，WL `[893,1173,1488]`、LW `[]`）。
+- 否决读数：`evade.ts` 放宽 `closeAlignedDuelEnemy` 的多版（cand2 1829/cand3 1827/cand5 1824/v4 1838/v5 1847/v12 1850）虽改善 Frozen Field 但普遍破坏守家节奏，负翻转多为 `baseDead`；`stance-selector.ts` 装填期不封顶 V15 `1859/2100`（Frozen Field 49/60 +4，但满池 19 负 / 18 胜）；cap36 `1859`（13 负 / 12 胜）、cap28 `1859`（13 负 / 12 胜）、`dEnemy<=4` 窄门 V17 `1856`（18 负 / 14 胜）。仅 cap20 满池净 +1 且 Frozen Field +3 零负翻转。
+**回归/门禁**：新增 `tests/nn/rule-ai-s19-frozen-fixes.test.ts` 3 条（冷却中+15 拍来袭弹放弃粘滞、枪就绪保留、20 拍封顶外不过早放弃；首条在 HEAD 基线为红）；相关 5 文件 75 pass；根测试 3670 pass / 10 skip / 0 fail；`bun lint` 0 问题、`bun fmt --check` 全绿、`check-decisions`/`check-agents-budget` 绿。整树 `bun check`/`build` 被工作区无关未跟踪 `tests/base-fallback-art.test.ts`（TS2741）挡住（非本任务）。未 commit/push。
+
+### hard-s19 Frozen Field 最后一命保守间距（远距 armor 改走背/侧中距位，2026-12-23，未 commit）
+
+**来源与方向**：延续上一条 dPlayerEnemy 双向环境（A 让位 1862 / B 最后一命保留粘滞 1862 / 组合 1863）。用户指出「最后一命偏保守」方向对，但**不应落在粘滞位上**；更好的应用是减少贴身缠斗、追求背/侧击、中远距离开火，给躲弹留时间。
+**实现**：`src/ai/rule/exec/stance-selector.ts::selectStance` 新增 `lastLifeSpacing`：仅当 `world.lives <= 1`、`enemy.kind === 'armor'`、玩家与敌车起点格曼哈顿距离 ≥10、非 `inDefendPeriod`、非 `currentGoalDefend`、基地满血（`baseHp>=baseMaxHp`）、非护盾时启用。进入 `pickGeneralStance(..., spacingSafe)`：`nearPick=false`、`avoidThreat=true`、`flatFace=false`、`faceScale=max(huntFaceWeight,20)`、候选 3..6 格（`stanceMinDist=3`/`stanceMaxDist=6`）、`distWeight=8`、`duelAlign=false`、安全切入门覆盖背/侧位。`src/ai/rule/predict/aim.ts::pickStance` 新增可选 `minDist`（0=旧缺省）。不改 `trySticky` 保留逻辑；A 向低血远程粘滞让位保持 `lives>1` 门。
+**满池与消融（2100 局，`--seed0 43895720`，基线 `721ed783` / `tmp/rule-hard-s19-v18c20.jsonl` 1861）**：
+- 最终 `tmp/rule-hard-s19-armor-space.jsonl`：**1866/2100**（WL 47 / LW 52，净 **+5**；WL 30 baseDead / 17 playerDead）。
+- Frozen Field 48→**53/60**：lives0 **11→7**（救回 `53`、`1348`、`1418`、`1558`），原 baseDead `2013` 转胜；Frozen Field 负翻转 **0**。剩余 lives0：`158,403,928,1033,1768,1873,1978`。
+- 上一候选对照：全局 dPlayerEnemy 1818（−43，WL232/LW189）；A-only 1817（−44）；B-only 1853（−8）；comb2（A lowHP+B lives≤1）1863（+2，FF 52，lives0 8）；H1（A lowHP 单臂）1862（+1，FF 51，lives0 9）。
+- 间距方向消融（FF60 口径）：最后一命全兵种/近距离放开会引入 FF 负翻转（`full_face` FF50，丢 123/1733；`life_min4max6_stick` FF52 救 7 个 lives0 但丢 123/263/333/2048；f20d8avoid 无 armor/距离门 FF52 多救 158/1348/1418/1978 但丢 123/263/1733）。只对 armor 且距离门筛选：D≥8 FF51（LW 53/403/1348/1418/2013，WL 1733/2048）；**D≥10 FF53（LW 53/1348/1418/1558/2013，WL 0）**；D≥12/15 FF52（LW 53/1348/1418/2013，WL 0）。另：hp<hurt 启动的 face-only 在 H1 上无额外救局（FF51 与 H1 同分），四分之一血阈值、lane 触发、sticky 关闭等均未过门。按用户提议试「需要≥2发击毙（`enemy.hp > player.damage`）替代 armor 类型」：FF60 52（救 53/1348/1418 + baseDead 2013，丢 1558 救局），满池 **1861（净 0，较 armor 版 −5，17 局相对翻转）**，否决；残血 armor 仍走背/侧正是 1558 保留的关键。按 kind 拆（只 basic/armor、排除 power/fast、armor+power）FF60 均 51–52 仍丢 1558。
+**回归/门禁**：`tests/nn/rule-ai-s19-frozen-fixes.test.ts` 共 10 条（A 让位 3 条 + 最后一命远距 armor 4 条：背/侧选位、非最后命对照、非 armor 对照、<10 格对照；相关新断言在 HEAD 上为红，修复后全绿）；`bun lint --no-script --max-warnings=0` 0 问题、`bun fmt --check` 全绿、`bun tools/typecheck-gate.ts` 0 错、`check-decisions`/`check-agents-budget` 绿；根测试 `bun tools/run-root-tests.ts` 3689 pass / 9 skip / 0 fail。
+**状态**：未 commit / 未 push；待用户确认后仅提交本任务文件（stance-selector.ts / aim.ts / 测试 / 本文档），并在提交后生成正式 `reports/html/rule-pool-<commit>.html`。
+
+### x222 尾 2500 拍接管：道具拾取率对齐（2026-12-24）
+
+**来源**：用户口径「对比 x222 人类录像集尾 2500 拍接管数据，Rule AI 的道具拾取率相比人类低了十几个百分点；参照方法论优化，让拾取率向人类看齐，进而提高满池胜率」。复现命令：`bun tools/sim/human-replay/last100-cmp.ts --games 222 --jobs 8 --tail 2500 --out tmp/last2500`；基线 220 局窗口内掉落 789 / 拾取 579 = **73.4%**（人类 960/825 = 85.9%），规则胜 206 / 人类胜 210。
+
+**逐道具诊断**（`tmp/pickup-diag.ts` 复用面板快照逐道具追踪；与报告同口径核对：掉落 789、rWin 206 完全对齐）：未拾取的 151 个窗口内道具里，**从不选 65（平均掉落距离 15.1 格）**、**选了没主动 1**、**主动但没拿到 85**；0–2 格转化 100%、3–5 格 92%、6–8 格 88%，>12 格仅 ~54%。PICKUP active ticks 中 16.1% 零位移（最长连续 187 拍），其中「被车体挡住」44%、「无移动请求（hold/躲弹/等出生）」48%——长停滞是时间浪费但不是转化率主因。
+
+**改动（`goals/goal-planner.ts` + `goals/goal-pickup.ts`）**：
+1. 低价值（boat/repair/mine/decoy）基地安全且非 DEFEND/SHOOT/南下紧迫时的半径 **5→8**（`lowRadius: lowFree ? 8 : 4`）；
+2. 中价值（star/tank/shield/frenzy/guard/rewind/sacrifice）半径 **10→12**（`mediumRadius: 12`）；
+3. **tank 计入高价值**（新增 planner 局部 `HIGH_VALUE_PICKUPS_TANK` / `..._ALERT_TANK`，享受 `valueBonus` 距离折扣与 `highRadius` 放宽）；
+4. 修 `bestPickup` 高/中价值重叠口径：`med` 绕路门只对**非高价值**生效（`med = mediumTypes.has(t) && !high`），否则同时属于两集的 tank 会被中价值绕路门提前 `continue` 踢掉，高价值分支永远轮不到。
+
+**验收（面板 + 满池）**：
+- x222 尾 2500 面板：窗口内 **73.4% → 75.2%（+1.8pp）**，tank 转化 **70%→83%**、boat 58%→72%、mine 53%→66%、repair 71%→76%；规则胜场 206→203（面板子集噪声，非验收门槛）。
+- 满池 2100 局 `--seed0 43895720`：**1866/2100**，与基线 `9f2c4be5`（`tmp/rule-hard-s19-armor-space.jsonl` 1866）**逐局 0 翻转**（`tmp/rule-hard-pickpkg2.jsonl`）。
+- 消融：单独 mediumRadius 12 或 lowRadius 8 均 1866 / 0 翻转；更激进的 low12+medium14 面板 −5 胜（否决）；wide18、mediumDetour 4、pickupFirstRadius 8 均为负/无增益（否决）。
+- 回归：新增 `tests/nn/rule-ai-pickup-radius.test.ts` 3 条（先红后绿）；更新 `rule-ai-g24-t2500-pickup-fixes.test.ts` / `rule-ai-drive-contracts.test.ts` idx72 的旧 5/10 格口径断言；相关契约测试全绿。
+**状态**：未 commit / 未 push（用户明确禁止自行 commit）。剩余差距主要是**掉落供给几何**（规则远距击杀更多 ⇒ 远距掉落占比更高）与窗口口径，不是近距选择/执行问题。
+
+**续（2026-12-24，x222 尾 2500 拍「边打边捡」+ 锁存 + 终局保留）**：基线沿用上一轮 `tmp/last2500`（同口径：窗口内掉落 789 / 拾 579 → 73.4%，面板胜 203）。本轮机制：
+1. `goal-pickup.ts`：低/中价值超出自身半径/绕路门时不再 `continue`，改走**顺路宽半径兜底**（`far=16`、绕路 `≤pickupDetour(6)`）——人类会边打边向道具靠拢，远掉落不代表战斗移动后仍远；修复后该分支不再被提前 `continue` 变成死代码。
+2. `goal-planner.ts`：常规分支**PICKUP 锁存**上一拍 PICKUP 目标（道具仍存活、允许拾取、基地危险时只保留 8 格内/守家价值门），不再随 HUNT 目标移动逐拍丢弃；`endgameGoals` 对 `prev` 同 cell 的 PICKUP 与 `priority===1` PICKUP 不被严格顺路门剥掉（修 g94 shield 483 拍振荡）。
+3. `nav/navigation.ts`：冰冻期 PICKUP 路径启用 `mergeBodyCosts`、冻结/出生闪烁敌车纳入 2×2 车体代价，车体占位按像素偏移扩为 4×4 顶点邻域（修 g108 freeze 墙角绕不过静止敌车）。
+4. 其余：`tank` 计入高价值集的修正（上一轮遗留）、`mediumRadius=12`、低价值 `lowFree ? 8 : 4`。
+
+**验收**：x222 尾 2500 面板 `tmp/last2500-final`：窗口拾取率 **75.19% → 76.17%**（拾取-库存 601/789；原始 83.52%），同窗口人类 85.94%（825/960，其库存 56）；规则胜 **203 → 205**。满池 2100 局 `--seed0 43895720`：**1867/2100**（基线 `tmp/rule-hard-pickpkg2.jsonl` 1866；WL 10 / LW 9，胜负翻转在噪声带内，无倒退；`tmp/rule-hard-pickfinal.jsonl`）。回放面板 `reports/replays` 导出 14 条 worse。
+**被否决/回退**：`safeStep` 对已有在飞弹一律等弹不后撤（wait）：面板胜 204 / 拾 651，且 g189 由 3 拾取+胜变为 0 拾取+负（−7 拾取、−1 胜）；仅对 freeze 目标启用等弹仍为 204/653 且 g189 崩塌；已整体回退。另：`goal-pickup` 低/中价值宽半径对 `star/tank` 等提升有限，剩余主要差距是掉落供给 RNG（规则 789 drops vs 人类 960）与长距离 PICKUP 被评测 harness 150 拍切 token 后的执行损耗。
+**回归**：`rule-ai-pickup-radius.test.ts`（3）、`rule-ai-pickup-latch.test.ts`（4，含终局 prev/priority1）、`rule-ai-freeze-pickup-route.test.ts`（3）、`rule-ai-drive-contracts.test.ts` idx72 契约更新、`goal-threat-step` 既有；相关 54 条全绿。限制：未运行浏览器/未看 UI；未 commit/push。
+
+
+### 满池命尽局三类问题接手修复（2026-12-24，未 commit）
+
+**背景**：上一版 v1 `tmp/rule-hard-lives-v1.jsonl` **1852/2100**（基线 `tmp/rule-hard-pickfinal.jsonl` 1867），翻转 166 负 / 151 胜（net −15）。按 317 翻转局重跑 + 满池消融逐条定位 v1 的逻辑问题：
+1. **问题1（入口门/移动脱离）**：入口门放在 `firingCommit` 返回之前，射击提交拍也会被改向；且不分敌车是否即将开火，冷线也绕路；移动多火线强制脱离在满池单独 1861（−6，受击 1889→1891）无收益。入口门单独满池 1867（净 0）。
+2. **问题2（背/侧对火线）**：v1 三处改动满池全部为负：rule4 仅面朝才对枪对齐（I2A）单独满池 **1819（−48，受击 1889→1930）**；`wrongFacingCover` 无站定限制绕过 firingCommit；枪口豁免加面朝/守家门。对枪对齐与单非 power 豁免本身在满池是正收益，不能一刀切取消。
+3. **问题3（snap 飞弹门）**：snap 模拟单独满池 **1869（+2，受击 1889→1770）**，正向，保留。
+
+**最终改动**：`predict/threat.ts` + `survival/evade.ts`
+- 问题3：`existingBulletWouldHitStep` 传 `snapPerp=true`，已有敌弹按引擎垂直轴 snap 外推落点。
+- 问题1：入口门移到 `firingCommit` 之后；只在非 DEFEND HUNT 移动且目标格会切入 **≥2 辆 24 拍内即将开火**敌车覆盖时改道（`stepEntersMultiLaneHot`），冷线不绕路；删除移动中多火线强制脱离。
+- 问题2：只保留窄保命例外：非 DEFEND 站定、背/侧对唯一敌车火线、`hp<=100`（再中一发即死）、原地会被已有在飞弹命中时，不被 firingCommit 提前返回压掉躲弹；不改对枪对齐与枪口豁免。
+
+**满池结果（2100 局，`--seed0 43895720`，`tmp/full-final.jsonl`）**：**1867/2100**（与基线持平，较 v1 +15；翻转 61 负 / 61 胜）。受击 1889→**1737**（−152）、玩家伤害 650812→619754、命尽负局（lives0）54→**44**（−10）、baseDead 178→188（+10）、gameover 233→232。消融否决：snap+无热入口 1866、hot32 1866（小翻转集 union3 显示 +7 但满池 −1，不按小集选参）、snap+entry+i2a 1842、snap+entry+i2b（广版）1864、move 1861、i2a 1819。
+
+**回归/门禁**：`tests/nn/rule-ai-lives-fixes.test.ts` 3 条通过（问题1 热窗口、问题2 残血+在飞弹+侧对 firingCommit、问题3 snap）；`bun run check` 3701 pass / 9 skip / 0 fail；`bun run build` 绿；未 commit / 未 push。工作区并行改动（ControlCenter.ts/main.css 等）未触碰。
+
+### 前 800 拍受击三处规则逻辑修复（含砖像素切出 + 不朝弹心回退 + 站定对消，2026-12-24，未 commit）
+
+**口径与干净基线锚点**：`classic35` hard、lives 3、level 0、max_ticks 36000，games 2100、`seed0=43895720`（stageId=2000+id%35）。满池干净基线 `tmp/earlyfix/base-clean.jsonl`：**1867** 胜、`gameover` 232、`max_ticks` 1、全程受击 **1737**、承伤 **619754**、命尽 `lives<=0` **44**、拆家 `baseAlive=0` **188**。前 800 拍基线 `tmp/earlyfix/clean-base-ec.jsonl`：受击 **1421**、死亡 **105**、承伤 **128232**、有受击局 **937**（`s.tick<=800` 的 `player_hit`）。注意旧 `tmp/earlyfix/base-ec.jsonl`（1422）是 Arm 3 代码残留期产物，**不是基线**；JSONL 的 `baseAlive` 是数值 0/1，判拆家须用 `!r.baseAlive`。
+
+**归因结论**：基线前 800 拍 1421 次受击中 **1390（97.8%）在敌弹开火时玩家已在弹带内**，92% 从进带到受击从未离开；1118 个可追踪样本中 887 个横向净位移 `<2px`，**0 个**曾达到 `|off|>=19px` 后再被拉回（大量峰值卡在 `off≈16–17`，差 1–2px 清出弹带）。主因不是「振荡后回带」，而是**进带后长期横移几乎为零或沿弹轴平行移动**。`stayHit` 且 `evDir=null` 的高频门因：16px `stepStatus` 判砖/障碍挡掉横移、`turnWillCommit`/`firingCommit`/`closeAligned` 早退，以及 `noInward` 前 `offAxisStep` 回退朝弹心侧找补。
+
+**保留的三处最小修复**（`pixelStepBlocked`、`blocksTank` 既有契约不动）：
+1. **含砖像素可走判定 `pixelMoveBlocked`**（`core/grid.ts` 纯新增导出，砖也挡车、带 `snapPerp`）：`survival/evade.ts` 在飞弹横移 `canStep` 与 `core/bullet-intercept.ts::lateralEscapeFeasible` 改用 `!pixelMoveBlocked(..., px)` + `turnWillCommit`（后者 `px=max(2, speed)`），不再用 16px `stepStatus` 整格探测。**契约边界**：`pixelStepBlocked` 走 `blocksTank`（只挡 steel/base/无船 water，故意不含砖供砖后微调），躲避切出弹带必须用含砖的 `pixelMoveBlocked`，否则会把车开向砖墙原地不动。
+2. **不朝弹心回退 `noInward`**（`predict/threat.ts::evadeDir` 可选参数，**缺省 false**，保留 `goal-evade.test.ts` ② 底层 `offAxisStep` 回退旧契约）：`evade.ts` 在飞弹躲避传 `noInward: true`——远离弹心侧不可走即返回 `null`，不回退横穿弹心方向；`readyMuzzleDir` 仍走旧回退。
+3. **站定对消窄接管**（`exec/controller.ts::applyPlayerBulletIntercept`）：`committedMoveDir === null` 时，仅当原地会被已有在飞弹命中（`existingBulletWouldHitStay`）且 `fireReady` 与 `turnWillCommit(plan.faceDir)` 均成立才继续对消流程（后段 `perpA/perpB` 不抢方向盘与 `stayHit` 门不变），不再一刀切 `return false`。
+
+**验收（满池 2100 + 前 800 拍）**：前 800 拍受击 **1421→1346**（−75，−5.3%）、死亡 **105→94**（−11）、承伤 **128232→121904**、有受击局 **937→904**（改善 93 / 恶化 36 / 不变 1971）；满池胜率 **1867→1868**（W→L 84 / L→W 85，McNemar 精确双侧 p=1.0），`gameover` **232→232**，`max_ticks` 1→0，全程受击 **1737→1644**（−93）、全程承伤 **619754→589064**（−5.0%）。失败结构：命尽 **44→38**（−6）、拆家 **188→194**（+6），两者抵消使 `gameover` 总数持平。读数文件：`tmp/earlyfix/{full-pixM.jsonl,pixM-ec.jsonl}`。
+
+**被满池否决的方向（机制教训，勿重试广豁免）**：去 `turnWillCommit`、放宽 `minTicks`/`needTicks` 一刀切（`b2` 单臂满池 1834，拆家 188→226）、取消或放宽 `closeAligned`/`firingCommit` 豁免（Arm 3 满池 1859；`combo-a` 1828、拆家 246；`combo-b` 1824、拆家 251）、砖盲 `pixelStepBlocked` 横移（`pixT` 1860、砖盲 `final-cand` 1865）。共性机制：**压低玩家受击/命尽的同时把玩家拉出射击与守家弹线或取消本拍开火**（`refresh` 尾段垂直改向使 `moveDir !== fireAimDir` 令 `firing=false`），推高 `baseDead`。基线失败主渠道是拆家（188）而非命尽（44），凡是显著增加 `baseDead` 的「玩家少挨打」改动均不可收。
+
+**回归/门禁**：`tests/nn/rule-ai-early-hit-fixes.test.ts` 5 条（①–④ 在基线源码上确认红，⑤ 为冷却未好的负向护栏基线即绿，修复后 5 绿）；`bun run check` 退出码 0（3705 pass / 10 skip / 0 fail，typecheck/fmt/check-decisions 全过；其中一次运行曾遇 Bun worker `0xC0000005` 偶发原生崩溃假红，干净重跑全绿）、`bun run build` 绿。未 commit / 未 push；并行 UI 改动未触碰。
+
+## 2026-12-24 S34 Battlement 拆家取证、midLaneNoSteel 尾部顺手凿砖修复与否决清单（未 commit）
+
+**验收锚点与结果**：干净基线 = HEAD `c0525375` 满池 **1868/2100**（`baseDead` 194、`gameover` 232、S34 **38/60** 且 22 局败局全为拆家、命尽 0，`tmp/earlyfix/full-pixM.jsonl`）。本改动满池 AOT 2100（`tmp/s34-leashfix/gated-precarve-full-2100.jsonl`）= **1872/2100（+4，WL 23 / LW 27）**、`baseDead` **191（−3）**、`gameover` **227（−5）**；**S34 = 44/60（+6）**、`S34 baseDead` **16（−6）**、S34 击杀 **16.05→17.62**。逐关翻转：`midLaneNoSteel` 四关之外 **31 关 0 翻转**（`midLaneNoSteel` 只检 `steel`，砖不会变钢，故非命中关恒 false 逐字节不变）；命中关中 S34 WL6/LW12、S8 WL11/LW10（41→40，命尽 3→2 但拆家 16→18）、S21 WL4/LW3（55→54，含 id=1945 变 `max_ticks` 超时但基地满血/命 3）、S14 WL2/LW2（58→58 净 0）。
+
+**保留的两处改动与机制**：
+1. `exec/drive.ts`：`driveImpl` 末尾「顺手凿砖」只在 `!midLaneNoSteel(world)` 生效。**机制**：`step === 'brick'` 已先交给 `carvePlan` 清真正挡路砖；末尾这段多落在 `step === 'free'` 或路径方向 `dir` 与提交方向 `committed` 不一致的拍上，沿旧朝向/非挡路砖开枪白耗 ~50 拍玩家射速冷却。S34 W1（主凶手进威胁位→首发中基地）52 发里 **31 发来自 `tryDirectFire` 之外且 0 发中敌**（`drive:1316` 11 发全撞墙、南下压制 10 发全撞墙、`carvePlan` 8 发），而 `tryDirectFire` 21 发中 18 敌（86%）。单支半关（只关 `free` 步或只关旧朝向）在 S34 都无效（37/36），两支同关在 `midLaneNoSteel` 才净胜；全局关会让非 `midLaneNoSteel` 的 31 关合计 −16、全池 1864（−4）拆家 +10，故按 `midLaneNoSteel` 几何类收窄。凿砖仍完整保留给 `step === 'brick'` 的 `carvePlan`。
+2. `exec/super-items.ts`：F5 守卫回防距离 `walkDistField` 索引改为 `*25`（25×25 步长 25，原误用 `GRID=26`）并夹 `0..24`。单独满池 **0/2100 翻转**（classic35 该分支不影响这些局），修「玩家 7 格可达却误按 F5」的逻辑错。
+
+**诊断结论（Q1–Q3 口径，详见 `reports/html/s34-base-defense-20261224.html`）**：22 败局敌弹中基地 68 发：向左飞（敌在右）31、向右飞（敌在左）23、向下飞（敌在上）14（横向 79.4%）；首块环墙破口 20/22 在左右侧墙，破口到拆家中位 ~685 拍。识别层非瓶颈（W1 `defGoal` 99.6%、跟踪主凶手 76.1%）；玩家与凶手最近均值停在 ~8.6 格、`noTarget` 占就绪不开枪的 63.6%、`bodyOnLane` 仅 ~9.4%。打基地的 51 辆敌车在命中前窗口内平均只被玩家命中 **0.08 发/车**（对照组 197 辆未命中者 77.7% 在 120 拍内自行离开威胁位）——共性缺陷是守家站位重几何封路/粘滞，轻对持续停线射手的清剿与冷却保存。`bottom-row-lane` 本身强正收益（消融关掉满池 1840、S34 34），**禁全局拆**；`southLaneShotWait===0` 无弹压制属 g17 用户硬口径，**不得关闭**（`southNoBrickSuppress` S34 37）。
+
+**已否决清单（满池读数，防重开）**：
+- 底部顺手凿砖全局全关（不按 `midLaneNoSteel` 收窄）：1864（−4，WL95/LW91，拆家 204）。
+- `bottomRowInterceptCell` 错侧过滤 / BFS 上限放宽（F1 1867、F1+F2 1868 净 0、F1b 1865）；`walkStance` DEFEND 步行距离替代曼哈顿：1855（−13）；去 `HUNT.defend` 保 `GOAL_DEFEND` token：快照接管 8/22 vs 3/22 但闭环 **1802（−66，拆家 255）**——**快照接管增益不得直接当满池结论**。
+- `leashHold` 守位 NAVIGATE 自覆盖弹槽循环：旧基线 `c0525375` 上 L1/V2 两臂均 1866（−2）曾暂缓；按 2026-12-24 机制类 bug 新口径，已在 `14ff7307` 上以最小 L1 修复合入（单独满池 1872 净 0），详见同日机制补齐条目。
+- `walkDistField` stride 另外两处（`stance-selector.ts`）：旧基线 `c0525375` 上 `edgeInterceptCell` 单独修 1866（−2）、`defend-fallback` 单独修 1862（−6，因裸修 stride 让只过 `isPassable` 不过 `cellCanHit` 的 `defendCell` 格覆盖 `pickStance` 射击格）、三处一起修 1859（−9）曾暂缓；按 2026-12-24 机制类 bug 新口径，在 `14ff7307` 上给 `defend-fallback` 同步加 `cellCanHit || sealsLaneAt` 门后两处一并修复，单独满池 **1887（+15）**，详见同日机制补齐条目。
+- 砖代价/无砖路线：全局 `BRICK_ROUTE_COST=3` 满池 **1834（−34，拆家 +29）**（S34 单关 39 是陷阱）；`brickRouteCost` 1/2/8/12/20/40 在 S34 均 ≤38（bc1 24 灾难）；非冰期 HUNT 无砖绕行 `huntNoBrickDetourMax` 2/4/3/6 在 S34 得 37/33/38/34 全负。调高或调低砖代价均否。
+- 其它 S34 筛查无正收益：`huntAnyTarget:false`（22 灾难）、`huntBaseFallback:false`（34）、`briShootW`（0 翻转）、`carvePlan` 末支假枪单关关（S34 0 翻转，因 HUNT 少走进末支）、`defNoColdHold`（37）。
+
+**门禁与产物**：`tests/nn/rule-ai-s34-base-defense.test.ts` 3 条（C1、W3 基线确认红，C2 负对照基线即绿）；`bun run check` 3709 pass / 9 skip / 0 fail，`bun run build` 绿；报告 `reports/html/rule-pool-c0525375-s34-precarve.html` 与 `reports/html/s34-base-defense-20261224.html`；已提交 `14ff7307`（详见下条机制补齐）；并行 UI 4 文件未触碰。
+
+## 2026-12-24 机制类 bug 补齐（leashHold 自弹空 + stance-selector 两处 stride）：用户新口径下全部修复，未 commit
+
+**口径触发**：用户裁定「机制类 bug 严格论证确认后，就算胜率微降也要修；若满池降幅 >1%，深入分析原因并重新优化找补」。先在高红线 `14ff7307`（1872/2100）上写 `tests/nn/rule-ai-mechanism-fixes.test.ts` 5 条确定性测试（M1/M2/M4/M5 在修复前源码上确认红，M3 正例对照基线即绿），再逐条落地：
+
+1. **`goals/goal-planner.ts::leashHold`**：跳过「守位格已被玩家当前 2×2 覆盖」的 `GOAL_NAVIGATE`（原仅冰冻期跳过）。修复后注入当拍不再 `completeGoal` 弹空槽、不进 23/24 拍 `goalCell=null` `runDodgeOnly` 停摆；玩家离开守位覆盖即恢复 NAVIGATE 拉回（M3 正例对照钉死）。S34 原实证 id=2098 连续停摆 132 拍、id=1258 连续 117 拍，M2 闭环 72/72 拍 `goalCell=null` → 修复后 ≤18。
+2. **`exec/stance-selector.ts::edgeInterceptCell`**：`walkDistField` 25×25 行步长 `row * 25 + ec`（原误用 `GRID=26`）+ `ec` 0..24 边界守卫。
+3. **`exec/stance-selector.ts::finalizeStance` `defend-fallback`**：`wf[alt.row * 25 + alt.col]` + `alt` 0..24 边界 + **`cellCanHit || sealsLaneAt` 门**（与 `defendStanceCell` 契约一致：兜底 `defendCell` 格必须能打到威胁或封住基地弹道，否则不覆盖 `pickStance` 已验证有射线的射击格；这正是旧基线裸修 stride 净 −6 的机制根因）。
+4. **`tests/nn/auto-goal.test.ts`**：「基地带 leash」用例夹具从 `(10,20)` 改 `(7,20)`——旧夹具的 `bottomRowInterceptCell` 返回 `(11,20)` 已被 `(10,20)` 2×2 覆盖，意外钉死了自弹空 NAVIGATE 而非「赶去守位」，测试标题语义未变。
+
+**满池 2100 验证（官方 AOT，seed0=43895720，对照 `14ff7307` 的 1872，并附对照最初 c0525375 的 1868）**：
+
+| 臂 | 满池胜局 | WL/LW vs 1872 | baseDead | gameover | S34 | S34 拆家 |
+|---|---|---|---|---|---|---|
+| `14ff7307` 基线 | 1872 | — | 191 | 227 | 44/60 | 16 |
+| 仅 `leashHold` 修复（消融 1） | 1872 | 4 / 4（净 0） | 191 | 227 | 44/60 | 16 |
+| 仅 `stance-selector` 两处修复 + 门（消融 2） | **1887** | 58 / 73（净 +15） | 182 | 211 | **47/60** | **13** |
+| **三处全收（最终工作树）** | **1886** | 58 / 72（净 **+14**） | **182（−9）** | **212（−15）** | **47/60** | **13（−3）** |
+
+对照最早干净基线 `c0525375`（1868，S34 38/60、拆家 22、baseDead 194、gameover 232）：最终 **1886/2100（+18，WL 74 / LW 92）**、**S34 47/60（+9）**、S34 拆家 **13（−9）**、全池拆家 **182（−12）**、`gameover` **212（−20）**。S34 相对 `14ff7307` 为 WL 0 / LW 3（768、1223、1258——1258 正是原 leashHold 停摆受害者之一），**零新增 S34 负翻转**。诚实负项：`max_ticks` 从 1 增至 2（id=1741、1945，均基地存活、命 2/3、击杀 18/19，末敌未清超时非拆家）。
+
+**机制结论**：旧基线 `c0525375` 上三处机制修复分别 −2/−6/−9 是与「尾部顺手凿砖」共存时的协同漂移，不是机制本身有害；`14ff7307` 移除尾部假枪后，`defend-fallback` 同步补上 `cellCanHit || sealsLaneAt` 门，使 stride 修复变成主正收益（+15）。新口径下无需 >1% 找补流程（实为净 +14/+18）。
+
+**门禁与产物**：`tests/nn/rule-ai-mechanism-fixes.test.ts` 5 条（4 红 1 绿 → 5 绿）、`tests/nn/rule-ai-s34-base-defense.test.ts` 3 绿、`auto-goal.test.ts` 全绿；`bun run check` **3714 pass / 9 skip / 0 fail**、`bun run build` 绿；最终读数 `tmp/s34-mechanism/final-full-2100.jsonl`；工作树未 commit / 未 push，并行 UI 4 文件未触碰。
+
+
+## 2026-12-24 位置型 SHOOT 自跑恢复（N11 版）：机制修复口径、否决清单与验收基线（用户指示先提交）
+
+**任务与纪律**：x222 人类录像对齐口径下，SHOOT 目标 = 据守位置（`targetKind:1` 位置格），不是敌人，也不因击杀结束；切出只有四种：① 基地威胁 → DEFEND/HUNT，② 被炮口覆盖无对枪优势，③ 高价值道具（freeze/bomb/fence）安全可达，④ 预期枯竭/超时转场。机制类 bug 严格论证确认后必收；满池降幅 ≤1% 可直接收机制修复，>1% 必须找补。用户 2026-12-24 明确指示：N11 达到 ≤1% 后不继续在这一版等收敛，**先提交一版 N11，再继续做人类对齐寻求胜率突破**。
+
+**自跑与守卫隔离口径（不变式）**：
+- 玩家自跑（满池评估与游戏内玩家代驾）统一走 `src/ai/rule/exec/goal-feed.ts` 的 `GoalFeed`：节拍、`baseFallbackActive` 硬门、签名不变不注入与基线满池 runner 同构；为避免污染非 SHOOT 分支（`nearLeadStickyId` HUNT 粘滞、`prevPickup` 锁存），对 planner 传 `prev: undefined`，SHOOT 状态专用 `shootPrev` 回传；`lastShotFrame` / `lastHitFrame` 从开局帧起跟踪，命中用纯读 `enemyHitTotal` 统计，绝不 `consumeEvents`。
+- 守卫（God 非玩家）走 legacy `planGoals` + `prev` + `PANEL_GUARD_GOAL_OPTIONS`（改前 `PANEL_GOAL_OPTIONS` 原样快照）。God `freeze:check` golden 必须保持 `e963eb044b72a7c275add0e635a409be86d6336964a934d6c601a62dc31d1f93`。
+
+**本次确认的机制 bug 与修复口径**：
+1. PANEL 旧缺省漏写 `shootStand`（落 false）且 `shootMode:'enemy'`、`shootAlignTakeoverOnly:true` 使自跑从不产生位置据守 SHOOT；位置型 `GOAL_SHOOT` 无行走路径且 240 拍零位移看门狗误弹站定位。现 PANEL 自跑走位置据守（`shootStand:true`、`shootMode:'spot'`、`shootAlignTakeoverOnly:false`），执行器位置 SHOOT 在途走 A* 到格并在站定时豁免零位移看门狗弹槽。
+2. 选位与守位预期改用**真实可发射模型**（`pickLosStance` / `evalStanceLosAt`：候选格像素位的 `frozenSafe` 与匀速提前量解），不用 `expectAtCell` 的无限射线+BFS 纸面预期；预筛 `alignClear` 必须带方位对齐与砖墙遮挡检查。
+3. 据守计时与反抖动：`stanceSince` 记本位段起点；`shootGraceTicks` 纯宽限与无开火 `shootStaleTicks`（自跑 `shootStaleByHit:false` 按开火帧，凿砖算活跃）解耦；`shootLowConfirmTicks` 预期低谷连续确认、`shootMuzzleExitTicks` 炮口连续确认（宽限未满不写冷却，只在 `muzzleExitNow` 真退出时由 `exitShoot` 写冷却）；`shootCooldownRadius` 封退出死位邻格防挪一格爬格重开；`pressureMax` 不杀在途/站定中的位置段（只拦开新段，且 `prevShootGate` 读 `shootPrev ?? prev`）。
+4. Q1/Q2/Q3 契约：入口不强制 `anyInLine`（人类 48% SHOOT 起始无当前火线），`shootNoSouthPull` 防止往南拉去蹲点；Q3 内部 `shootRelocateWalk` 换到更高预期格并排除当前 2×2 与上一死位，找不到再交回 HUNT；高价值切出（`pickupFirstSafe` 或 `freezeOverride`）真切 `PICKUP(priority=1)` 主槽 + 原 SHOOT 位副槽并记 `coolCell` 回家位，**不写 SHOOT 退出冷却**；`postDef` 分支不抢已有 `prevShoot` 锁存；护盾期不因暂无火线退出（`shootShieldCampExit:false`）。
+5. 执行器 `posShoot` 在途也调 `tryDirectFire`（有实弹解才截停赶路，`crossWait` 干等不截停）；站定无精确解时朝向走廊主向安静持火（北向隔砖且非基地/环墙方向凿砖），不走 `blindScoreFor` 四向低门槛盲射泼水；`posShoot` 隔离 HUNT 专属 `dead-end-reverse-duel` / `southLandingDuel`。
+6. **前置预警退场（防 `HUNT_def` 基地掉血）**：`shootExitPreBase:24` 在敌车进入基地外圈进攻几何时提前退出 SHOOT 交回普通 HUNT 截杀（`shootQuietBase:16`），不等 `defend`/`baseThreatTank` 触发后让敌车架上炮位。
+
+**否决清单（满池 2100 或机制实证否决，后续不得重踩）**：
+- 用 `expectAtCell` 数值直接选位（`laneWalkDist` 种子为整条无穷射线，砖后/绕路车计入 0.5 权重 → 选出的鬼位站定仅 17.5% 拍有敌进直弹道，人类 46.7%）。
+- `shootReentry` 裸发脚下 `pcIdx` token（不带 `stanceSince`/`exactCell`）绕过选位器；自跑 PANEL 中关闭（`shootReentry:false`）。
+- `pickupFirstSafe` 推 `HUNT` 而不推 `PICKUP`（道具放跑 + 白写冷却）；炮口单拍 `spotMuzzled` 预写 `cooldownUntil`（架空炮口宽限并打断在途锁）。
+- 全局 `shootStaleTicks` 从开局帧起算导致到位即超时爬格；`shootIdleExitTicks` 同时充当宽限期与 idle 超时阈值（一身二职导致宽限形同虚设）。
+
+**验收基线与满池读数（classic35 hard 全池 2100，`seed0=43895720`，`--policy rule`，官方 AOT 本地池）**：
+- 基线 HEAD `938a7420`：`1886/2100`（`gameover` 212、`baseDead` 182、`max_ticks` 2；基线位置 SHOOT 拍占比 **0.00%**，仅 `SHOOT_ent` 5.93%）。
+- **N11 版**：满池 **1873/2100**（相对基线 **−13 局 / −0.62%**，≤1% 机制修复硬门内；位置 SHOOT 拍占比 **18.07%**、站定杀率 **0.34 杀/百拍**、位置 SHOOT 期间基地掉血 0）。将 N11 参数固化为默认 `PANEL_GOAL_OPTIONS` 直跑复测 **1872/2100**（与原 JSON 覆盖臂 2093/2100 逐局 outcome/ticks/kills 一致），相对基线 −14 局（−0.67%）。
+- 后续人类对齐目标：**在 N11 基础上突破并超过 1886 基线**，不以「≤1% 微降」作为最终交付上限。

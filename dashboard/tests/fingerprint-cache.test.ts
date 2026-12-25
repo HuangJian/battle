@@ -70,7 +70,7 @@ describe('createFingerprintCache', () => {
 
   it('重算后**重新取指纹**：compute 自己改了输入 → 下一次立即命中（入账就是这样）', () => {
     let sig = 'a'
-    let clock = 0
+    const clock = 0
     let n = 0
     const cache = createFingerprintCache<number>({
       backstopMs: 600_000,

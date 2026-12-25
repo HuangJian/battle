@@ -75,3 +75,9 @@ export function killScore(
 export function stageClearScore(stageIndex: number, rules: GameplayRules = DEFAULT_RULES): number {
   return Math.round(1000 * Math.pow(rules.scoreStageFactor, stageIndex + STAGE_INDEX_OFFSET))
 }
+
+/**
+ * Stage-clear duel bonus: when both players fought the stage, the one with
+ * more kills this stage receives this amount in its OWN score pool.
+ */
+export const STAGE_KILL_DUEL_BONUS = 1000

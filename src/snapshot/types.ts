@@ -1,4 +1,4 @@
-import type { Tank, Bullet, PowerUp, Mine, PowerUpType, TerrainType } from '../types'
+import type { Tank, Bullet, PowerUp, Mine, PowerUpType, TerrainType, TankKind } from '../types'
 import type { Direction } from '../constants'
 import type { SpawnEntry } from '../game/World'
 
@@ -96,10 +96,22 @@ export interface WorldSnapshot {
 
   // Game state
   score: number
+  /** Drop-milestone mirror (see World.dropMilestoneScore). */
+  dropMilestoneScore: number
   lives: number
   playerLevel: number
   highScore: number
   killCount: number
+  /** Per-player stage kill counts for the clear-time duel bonus. Optional so
+   *  pre-bonus snapshots stay loadable (restored as 0). */
+  killCountP1?: number
+  killCountP2?: number
+  /** Killed-enemy kinds per player this stage (icon strip). Optional so
+   *  pre-strip snapshots stay loadable (restored as []). */
+  stageKillsP1?: TankKind[]
+  stageKillsP2?: TankKind[]
+  /** Duel bonus awaiting its medal animation (settled by the host). */
+  pendingDuelBonus?: { winner: 1 | 2; amount: number } | null
   playTimeMs: number
 
   // Run profile — active difficulty/theme keys. Persisted so a loaded save
@@ -158,17 +170,17 @@ export interface WorldSnapshot {
   // ---- Lie-Back-Win-Mode (coop) fields ----
   /** Whether cooperative mode was active at snapshot time. */
   coop?: boolean
-  /** 督战 (supervise) mode: God AI as player1, no human input. */
+  /** 督战 (supervise) mode: Rule AI as player1, no human input. */
   spectate?: boolean
-  /** 督战双玩家 (dual spectate): both P1 and P2 controlled by God AI. */
+  /** 督战双玩家 (dual spectate): both P1 and P2 controlled by Rule AI. */
   spectateDual?: boolean
   /** Player2 tank snapshot (null when coop is off, absent in old snapshots). */
   player2?: Tank | null
-  /** God AI lives at snapshot time. */
+  /** Rule AI lives at snapshot time. */
   lives2?: number
-  /** God AI star level at snapshot time. */
+  /** Rule AI star level at snapshot time. */
   playerLevel2?: number
-  /** God AI score at snapshot time. */
+  /** Rule AI score at snapshot time. */
   score2?: number
   /** Player2 spawn point (col/row in sub-block coords). */
   player2SpawnPoint?: { col: number; row: number }
@@ -197,6 +209,13 @@ export interface WorldSnapshot {
   empTimer: number // 电磁静默: enemy silence timer
   rewindStock: number // 时光宝盒: inventory count
   mines: Mine[] // 地雷: active mines
+
+  /** P2's own super-item inventory (per-player stocks). Optional so
+   *  pre-split snapshots stay loadable (restored as 0). */
+  guardStock2?: number
+  frenzyStock2?: number
+  sacrificeStock2?: number
+  rewindStock2?: number
 }
 
 /**

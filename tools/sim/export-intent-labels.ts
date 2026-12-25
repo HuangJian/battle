@@ -86,7 +86,7 @@ async function main(): Promise<void> {
 
   const t0 = Date.now()
   const pool = new WorkerPool<TaggerPayload, TaggerAggregate>(
-    new URL('./export-intent-labels-worker.ts', import.meta.url).href,
+    () => new Worker(new URL('./export-intent-labels-worker.ts', import.meta.url).href),
     workers,
     'intent-tagger',
   )

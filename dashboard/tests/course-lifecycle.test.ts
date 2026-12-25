@@ -105,7 +105,7 @@ let hub: 'ok' | 'unknown' | 'throw' = 'ok'
 let unknownFirst = 0
 
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-  const url = String(input)
+  const url = String(input as string)
   calls.push({ url, method: String(init?.method ?? 'GET') })
   if (hub === 'throw') throw new Error('ECONNREFUSED 127.0.0.1:18787')
   if (hub === 'unknown' || unknownFirst > 0) {
@@ -228,10 +228,12 @@ describe('openCourse：把「这门课存在且可被调度」写到盘上', () 
   })
 
   it('课程名不存在 ⇒ 可捕获的 ActionError（**不是** process.exit：控制台不能被一次误点杀掉）', async () => {
+    // eslint-disable-next-line @typescript-eslint/await-thenable -- Bun async matcher is thenable at runtime
     await expect(open('no-such-course-xyz')).rejects.toThrow(/不存在/)
   })
 
   it('空课程 ⇒ 拒绝（开课是按课程记的）', async () => {
+    // eslint-disable-next-line @typescript-eslint/await-thenable -- Bun async matcher is thenable at runtime
     await expect(open('')).rejects.toThrow(/需要课程/)
   })
 
@@ -294,6 +296,7 @@ describe('封存起点（G4-①）', () => {
   })
 
   it('seedFrom 解析不到 ⇒ 开课前响亮拒绝、零副作用', async () => {
+    // eslint-disable-next-line @typescript-eslint/await-thenable -- Bun async matcher is thenable at runtime
     await expect(
       open(COURSE, { seedFrom: { sourceCourse: 'no-such-arch', it: 3 } }),
     ).rejects.toThrow(/起点不可用/)
@@ -482,6 +485,7 @@ describe('stopCourse：非破坏停课（暂停意图 + 删开课标记；★M4 
   })
 
   it('空课程 ⇒ 拒绝（停课是按课程记的）', async () => {
+    // eslint-disable-next-line @typescript-eslint/await-thenable -- Bun async matcher is thenable at runtime
     await expect(stopCourse('')).rejects.toThrow(/需要课程/)
   })
 })
@@ -691,6 +695,7 @@ describe('开课的写序：被拒 = 零副作用', () => {
     const real = process.env.BCITY_RL_CONFIG!
     process.env.BCITY_RL_CONFIG = DIR
     try {
+      // eslint-disable-next-line @typescript-eslint/await-thenable -- Bun async matcher is thenable at runtime
       await expect(open(COURSE)).rejects.toThrow()
     } finally {
       process.env.BCITY_RL_CONFIG = real

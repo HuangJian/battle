@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- lint suppression: toy-arm configs are dynamic Record shapes */
 /**
  * ab-arm-compare.ts — 新臂 vs 旧臂 A/B 对照（plan/dodge-item-reward-v2.md Step 10）。
  *
@@ -99,13 +100,9 @@ async function main() {
         ],
         { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], shell: true },
       )
-      let out = ''
-      proc.stdout.on('data', (d: Buffer) => {
-        out += d.toString()
-      })
-      proc.stderr.on('data', (_d: Buffer) => {
-        /* ignore */
-      })
+      // drain stdout/stderr：子进程输出不消费会撑满管道、把 child 卡住。
+      proc.stdout.on('data', () => {})
+      proc.stderr.on('data', () => {})
       proc.on('close', (code) => {
         if (code !== 0) {
           console.error(`[ab-arm] FAIL s${task.stage} seed${task.seed} exit=${code}`)
@@ -143,7 +140,7 @@ async function main() {
         try {
           // 检查是否已完成
           await Promise.race([pool[i], new Promise((_, r) => setTimeout(() => r('pending'), 0))])
-          pool.splice(i, 1)
+          void pool.splice(i, 1)
         } catch {
           /* still pending */
         }

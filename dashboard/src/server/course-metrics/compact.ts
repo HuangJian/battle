@@ -54,7 +54,7 @@ async function runTar(
 /** 库内已有冷存包（当前世代 + 旧世代）的最新 mtime。 */
 export function newestArchiveMtime(course: string): number | null {
   let newest: number | null = null
-  let names: string[] = []
+  let names: string[]
   try {
     names = readdirSync(libraryRoot())
   } catch {
@@ -81,7 +81,7 @@ export interface PackCandidate {
 /** 可打包的课（tmp 无同名目录、>days、无等价包）。 */
 export function packCandidates(now = Date.now(), days = packDays()): PackCandidate[] {
   const root = libraryRoot()
-  let names: string[] = []
+  let names: string[]
   try {
     names = readdirSync(root, { withFileTypes: true })
       .filter((d) => d.isDirectory() && isCourseName(d.name))
@@ -116,7 +116,7 @@ function uniqueGeneration(course: string, now: number): string {
 }
 
 function pruneGenerations(course: string): void {
-  let names: string[] = []
+  let names: string[]
   try {
     names = readdirSync(libraryRoot())
   } catch {

@@ -138,7 +138,7 @@ export const POLICY_EXTRA_NAMES = [
   'leadHitRight', // 56
 ] as const
 if (POLICY_EXTRA_NAMES.length !== POLICY_EXTRA_DIM) {
-  throw new Error(`POLICY_EXTRA_NAMES must have ${POLICY_EXTRA_DIM} entries`)
+  throw new Error(`POLICY_EXTRA_NAMES must have ${POLICY_EXTRA_DIM as string} entries`)
 }
 
 /**

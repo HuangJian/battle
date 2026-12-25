@@ -196,6 +196,8 @@ describe('Super power-up — 狂暴宣泄 (frenzy) barrage (DECISIONS.md §31)',
     p.spawnTimer = 0
     world.frenzyStock = 1
 
+    // 实际调用方（SimulationPlayer）先消耗库存，再触发 activateFrenzy。
+    expect(world.consumeSuperItem('frenzy')).toBe(true)
     const activate = sim.systems.player.activateFrenzy.bind(sim.systems.player)
     activate(p)
 
@@ -455,7 +457,9 @@ describe('Super power-up — 栅栏 (fence) 20s steel ring reverts to brick (DEC
     const rsim = new Simulation(restored, new Input())
 
     expect(restored.fenceRevertAll).toBe(false)
-    expect(restored.fenceCells.slice().sort()).toEqual(world.fenceCells.slice().sort())
+    expect(restored.fenceCells.slice().sort((a, b) => a - b)).toEqual(
+      world.fenceCells.slice().sort((a, b) => a - b),
+    )
 
     restored.frame = restored.fenceExpireFrame!
     rsim.systems.powerUps.updateFence()

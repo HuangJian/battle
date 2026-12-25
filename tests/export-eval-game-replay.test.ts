@@ -9,6 +9,7 @@ import path from 'path'
 import { STAGES } from '../src/config/stages'
 import { parseReplayFile } from '../src/replay/file'
 import { runEvalOne } from '../tools/sim/export-eval-game'
+import { verifyReplayText } from '../tools/replay/verify-replay'
 
 const dirs: string[] = []
 afterAll(() => {
@@ -87,6 +88,96 @@ describe('export-eval-game --replay', () => {
     const res = runGod()
     expect(replayFiles(out).length).toBe(0)
     expect(res.ticks).toBe(120)
+    expect(res.outcome).toBe('max_ticks')
+  })
+
+  it('rule 策略：录制被动采样，不改变轨迹（与不传 replayDir 同结果）', () => {
+    // Regression: OpeningOverride must expose the read-only peek methods too,
+    // otherwise InputRecorder falls back to getMoveDirection()/isFiring() and
+    // triggers an extra GoalController refresh on ticks Simulation skipped
+    // the input (dead / spawn shield) — the recorded run diverges from the
+    // real one (S34 seed 43895740: recorder clear@6501 vs real gameover@6241).
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'eval-replay-rule-'))
+    dirs.push(dir)
+    const run = (replayDir: string) =>
+      runEvalOne(
+        0,
+        STAGES[33],
+        43895740,
+        'hard',
+        2600,
+        '',
+        'rule',
+        '',
+        '',
+        0,
+        0,
+        null,
+        null,
+        replayDir,
+        33,
+      )
+    const real = run('')
+    const recorded = run(dir)
+    expect(replayFiles(dir).length).toBe(1)
+    expect({
+      outcome: recorded.outcome,
+      ticks: recorded.ticks,
+      kills: recorded.kills,
+      lives: recorded.lives,
+    }).toEqual({
+      outcome: real.outcome,
+      ticks: real.ticks,
+      kills: real.kills,
+      lives: real.lives,
+    })
+  })
+
+  it('course 导出 rule replay：端到端回放 tickHashes 全对且终局一致', () => {
+    // Regression: --course exports run with loadIndex 0 (initial snapshot
+    // stageIndex 0) while metadata.stage is the real stage id. Rewriting the
+    // snapshot in parseReplayFile breaks the hash chain at the first scoring
+    // checkpoint (S34 seed 43895740: mismatch at t700). This end-to-end test
+    // locks parse -> replay -> hash chain -> terminal parity.
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'eval-replay-course-'))
+    dirs.push(dir)
+    const res = runEvalOne(
+      0,
+      STAGES[33],
+      43895740,
+      'hard',
+      2600,
+      '',
+      'rule',
+      '',
+      '',
+      0,
+      0,
+      null,
+      null,
+      dir,
+      33,
+    )
+    const files = replayFiles(dir)
+    expect(files.length).toBe(1)
+    const text = readFileSync(path.join(dir, files[0]!), 'utf8')
+    const parsed = parseReplayFile(text)
+    if ('error' in parsed) throw new Error(`parse failed: ${parsed.error}`)
+    expect(parsed.replay.metadata.stage).toBe(33)
+    expect(parsed.replay.initialSnapshot.stageIndex).toBe(0)
+    expect(parsed.replay.tickHashes?.length).toBeGreaterThan(0)
+
+    const verified = verifyReplayText(text, files[0]!)
+    expect(verified.verdict).toBe('OK')
+    expect(verified.hashVerified).toBe(true)
+    const { ticks, kills, lives } = res
+    if (ticks === undefined || kills === undefined || lives === undefined) {
+      throw new Error('run result missing ticks/kills/lives')
+    }
+    expect(verified.endedAtTick).toBe(ticks)
+    expect(verified.killCount).toBe(kills)
+    expect(verified.lives).toBe(lives)
+    expect(verified.finalState).toBe('playing')
     expect(res.outcome).toBe('max_ticks')
   })
 })

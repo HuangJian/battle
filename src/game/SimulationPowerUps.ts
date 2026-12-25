@@ -354,8 +354,8 @@ export class PowerUpSystem {
         pu.alive = false
         w._needsCleanup = true
         this.applyPowerUp(pu.type, p1)
-        w.score += w.rules.itemScore
-        w.pushEvent({ type: 'powerup_collected', powerUp: pu.type, by: 'player' })
+        w.addPlayerScore(w.rules.itemScore)
+        w.pushEvent({ type: 'powerup_collected', powerUp: pu.type, by: 'player', id: pu.id })
         continue
       }
       // Check player2 pickup (Lie-Back-Win-Mode §3.1)
@@ -365,7 +365,7 @@ export class PowerUpSystem {
         w._needsCleanup = true
         this.applyPowerUp(pu.type, p2)
         w.score2 += w.rules.itemScore
-        w.pushEvent({ type: 'powerup_collected', powerUp: pu.type, by: 'player' })
+        w.pushEvent({ type: 'powerup_collected', powerUp: pu.type, by: 'player', id: pu.id })
       }
     }
   }
@@ -388,7 +388,9 @@ export class PowerUpSystem {
           tank.alive = false
           w._needsCleanup = true
           this.d.effects.createExplosion(tank.x + tank.w / 2, tank.y + tank.h / 2, 'big')
-          recordEnemyKill(w, tank)
+          // Bomb kills: area-effect item damage — no score, no duel credit,
+          // but they still count for stage progress.
+          recordEnemyKill(w, tank, { countsForDuel: false, awardScore: false })
         }
         break
 
@@ -433,7 +435,7 @@ export class PowerUpSystem {
 
       case 'rewind':
         // Add one rewind stock (accumulated); activated with F7
-        w.rewindStock++
+        w.addSuperStock('rewind', !isP1, 1)
         break
 
       case 'decoy':
@@ -447,18 +449,19 @@ export class PowerUpSystem {
         break
 
       // ---- Super power-ups (强力道具, DECISIONS.md §31) ----
-      // Picked up into an inventory (accumulated), not applied instantly.
+      // Picked up into the COLLECTOR's own inventory (accumulated), not applied
+      // instantly. Each player tracks their own stock; see World.consumeSuperItem.
       case 'guard':
         // 天降神兵 — accumulate; released actively with F5 (Phase 2 summon).
-        w.guardStock++
+        w.addSuperStock('guard', !isP1, 1)
         break
       case 'frenzy':
         // 狂暴宣泄 — accumulate; released actively with F6.
-        w.frenzyStock++
+        w.addSuperStock('frenzy', !isP1, 1)
         break
       case 'sacrifice':
         // 同归于尽 — accumulate; released passively when a life is lost.
-        w.sacrificeStock++
+        w.addSuperStock('sacrifice', !isP1, 1)
         break
     }
   }

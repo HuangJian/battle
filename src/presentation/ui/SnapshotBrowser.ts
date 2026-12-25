@@ -165,7 +165,7 @@ export class SnapshotBrowser {
 
     // Update storage size header.
     if (this.storageEl && this.callbacks.getStorageBytes) {
-      this.callbacks.getStorageBytes().then((bytes) => {
+      void this.callbacks.getStorageBytes().then((bytes) => {
         if (!this.storageEl) return
         this.storageEl.textContent = formatBytes(bytes)
       })

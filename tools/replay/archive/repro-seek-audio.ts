@@ -1,3 +1,4 @@
+import type { InputLike } from '../../../src/game/Input'
 /**
  * repro-seek-audio.ts — reproduce the "drag the seek bar → harsh audio burst" bug.
  *
@@ -35,7 +36,7 @@ function buildWorld(replay: Replay): { world: World; sim: Simulation } {
   world.rules = RULES[dkey] ?? DEFAULT_RULES
   const stage = STAGES[meta.stage] ?? STAGES[0]
   world.loadStageData(stage, 0)
-  const sim = new Simulation(world, null as any)
+  const sim = new Simulation(world, null as unknown as InputLike)
   return { world, sim }
 }
 
@@ -47,7 +48,11 @@ function pendingAfterSeek(text: string, frac: number): number {
   const { world, sim } = buildWorld(replay)
   const playback = new PlaybackController(replay)
   playback.start(world, sim)
-  playback.seekTo(world, (playback as any).simulation as Simulation, frac)
+  playback.seekTo(
+    world,
+    (playback as unknown as Record<string, unknown>).simulation as Simulation,
+    frac,
+  )
   return world.events.items.length
 }
 

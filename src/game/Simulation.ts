@@ -72,6 +72,8 @@ export class Simulation {
   constructor(world: World, input: InputLike) {
     const s = {} as SimulationSystems
     s.world = world
+    // Live accessor, not a snapshot — wireLiveInputs() may swap input later.
+    s.getPlayerInput = () => this.input
     s.spawn = new SpawnSystem(s)
     s.player = new PlayerSystem(s)
     s.enemies = new EnemiesSystem(s)

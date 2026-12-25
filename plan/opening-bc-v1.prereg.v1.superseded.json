@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "date": "2026-12-09",
+  "status": "PREGISTERED — 冻结",
+  "card": "opening-BC-v1",
+  "plan": "plan/spatial-goal-set-policy.plan.md §5.3.7 B",
+  "purpose": "S3′ 全线 FAIL 后转开局专门 BC：人类开局 1200 拍里 26–51% 的时间在持续移动（move≠0 且 hold=0），但方向不换（变更率<2%）；§257–§262 的『只在变更拍算 CE』让这些持续移动拍无监督 ⇒ NN 开局不动。本轮用逐拍 CE 学开局，**不是 DAgger**（无真人逐态标注）。",
+  "immutability": "值/门/判据跑前冻结；不许挑 best epoch/seed/hidden knob。改动=新 v2+日期+DECISIONS。",
+  "task": {
+    "level": "classic35",
+    "difficulty": "hard (0★)",
+    "lives": 3,
+    "enemies": 20,
+    "maxTicks": 6000
+  },
+  "pipeline": {
+    "note": "replay 上云；云机上导逐拍语料 + 切开局 + 训练；本机不导语料。",
+    "wrapper": "probes/p2_goal_corpus_from_replay.py（torch）/ _paddle.py",
+    "corpusFlags": "--stream --limit 0",
+    "openTicks": 1200,
+    "openingSlice": "wrapper 的 _slice_opening：每局 tick<1200 的所有数组 + manifest.shards.samples 重写",
+    "expectedSamples": 145200
+  },
+  "training": {
+    "script": "probes/p2_goal_corpus_from_replay.py",
+    "scriptPaddle": "probes/p2_goal_corpus_from_replay_paddle.py",
+    "probe": "p1c_v2_goal_action.py / _paddle.py",
+    "arm": "unet",
+    "modes": ["flat"],
+    "headSplit": false,
+    "perTickCE": true,
+    "loss": "原 action_loss = CE(move4)+CE(fire3)+CE(hold2) 逐拍全监督（不开关 head-split，不只在变更拍）",
+    "epochs": 6,
+    "folds": 5,
+    "splitSeed": 20261207,
+    "seed": 20261206,
+    "pairRng": true,
+    "device": "auto",
+    "dualBackend": "manifest.scripts 双生"
+  },
+  "rationale": {
+    "smoke": "2局×1200拍×3epoch 本机纯CPU：act_exact 0.368 vs copy 0.149（+22pp，fold0 +0.316 / fold1 +0.122），3epoch 仍在涨 ⇒ 开局段有可逐拍监督的信号。",
+    "whyNoHeadSplit": "§262 证明 head-split 的『非变更拍无监督』使 act_exact 掉到 0.0034；开局 26–51% 在持续移动但方向不换，正是被漏掉的拍。",
+    "goal": "学人类开局的持续 move + hold 节奏（移动到狙击位后停在那里开火），不是鼓励乱动。"
+  },
+  "gates": {
+    "offline": [
+      "开局段 act_exact − copy_exact ≥ +0.10（小验证已达 +0.22）",
+      "move/fire/hold 分项准确率各自 > 对应常量基线（报告，不作硬门）"
+    ],
+    "closedLoop": {
+      "panel": "35 关 × 2 seed × 6000 拍，决策间隔 12（新默认）；权重来自本 job fold0",
+      "primary": [
+        "均值探索格子 ≥ 10（基线 plain 1 格 / focal 10 格）",
+        "按关归一化 coverage ≥ 0.10（基线 1.8%）",
+        "均值击杀 ≥ 4.0（站桩基线 4.00；focal 只走不打 0.00）",
+        "墙前开火率 > 0（focal 0/7476）"
+      ],
+      "reportOnly": ["胜率（6000 拍内 0 胜不作能力否证）", "carve 事件", "掉命"]
+    },
+    "decisionRule": "离线过 + 闭环四条全过 ⇒ opening-BC PASS，作为 S4 PPO 暖启权重候选；任一不过 ⇒ 停，结论写『开局专门 BC 也不够 ⇒ 状态表征/在线交互问题』，转 S4 PPO。不动任务侧。"
+  },
+  "artifactContract": {
+    "MANDATORY": "argv 必须带 --export-weights tmp/opening-bc-s20261206/weights.json；--artifact 声明 report.json + weights.json。只回传 report = job 未完成。",
+    "verifyAfterRun": [
+      "hub artifacts 含 weights.json 且解压 >100KB",
+      "arch.head_split=false（逐拍 CE 口径）",
+      "report.manifest 记 openingSlice.ticks=1200"
+    ]
+  },
+  "jobLedger": {},
+  "caveats": [
+    "本项目历史 DAgger 已判死刑（§57 人工成本 / §244 hold 被压到 0.5%）；本轮不是 DAgger，无真人逐态标注，只用人类开局录像做逐拍 BC。",
+    "小验证 2 局/3ep 不是判决依据；门只在全量 121 局 × 5 折 × 6 ep 上算。",
+    "开局 1200 拍切分在云上完成（wrapper _slice_opening），不传 npy 语料。"
+  ]
+}

@@ -505,10 +505,8 @@ describe('可重试失败：窗口内保留任务，再试到成功', () => {
   })
 
   it('等待期间刷新页面（writer 变、页标签不变）⇒ 新页面接管重试，不丢任务', async () => {
-    let attempt = 0
     const first = harness({
       run: async (t) => {
-        attempt += 1
         first.runs.push(t)
         return { ok: false, retry: true, reason: '笔记本未就绪' }
       },

@@ -1,0 +1,5 @@
+/**
+ * goal-pickup.ts — 兼容门面（实现已归位到 `goals/goal-pickup.ts`，plan/rule-ai-module-refactor P6）。
+ * 导出保持兼容：`export * from './goals/goal-pickup'`。
+ */
+export * from './goals/goal-pickup'

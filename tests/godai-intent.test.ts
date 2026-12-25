@@ -113,7 +113,7 @@ describe('intentMode wiring (Phase 2 §6.3)', () => {
     expect(t1!.col).toBe(ai.tankCell(a).col)
     expect(t1!.row).toBe(ai.tankCell(a).row)
     const c = addEnemy(w, 15, 18) // NEW closer (dist 4), harmless
-    void c
+    Boolean(c)
     refresh(ai, w)
     const t2 = ai.selectTarget(pc)
     expect(t2!.col).toBe(ai.tankCell(a).col) // intent still holds
@@ -135,7 +135,7 @@ describe('intentMode wiring (Phase 2 §6.3)', () => {
     expect(t).not.toBeNull()
     expect(t!.col).toBe(ai.tankCell(c).col) // nearest-first (no intent)
     expect(t!.row).toBe(ai.tankCell(c).row)
-    void a
+    Boolean(a)
   })
 
   it('releases on lease expiry and re-picks', () => {
@@ -188,8 +188,8 @@ describe('intentMode wiring (Phase 2 §6.3)', () => {
     expect(t1!.col).toBe(ai.tankCell(a).col)
     const b = addEnemy(w, 12, 17) // imminent breacher — deadline ≪ A's
     const c = addEnemy(w, 15, 18) // closer harmless — the release re-picks it
-    void b
-    void c
+    Boolean(b)
+    Boolean(c)
     refresh(ai, w)
     const t2 = ai.selectTarget(pc)
     expect(t2).not.toBeNull()

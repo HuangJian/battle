@@ -1429,7 +1429,6 @@ export function resolveStandableDefenseCellImpl(self: GodAIInput, def: Cell): Ce
           bestD = d
           outCol = c
           outRow = r
-          found = true
         }
       }
     }
@@ -1739,7 +1738,7 @@ function noBaseNearestTarget(
     const t = enemies[ti]
     const tc = self.tankCell(t)
     const d = manhattan(tc.col, tc.row, playerCell.col, playerCell.row)
-    let adjustedDist = coopAdjustDist(d - (t.bonus ? 2 : 0), d, tc, coopActive, partnerCell)
+    const adjustedDist = coopAdjustDist(d - (t.bonus ? 2 : 0), d, tc, coopActive, partnerCell)
     if (adjustedDist < bestDist) {
       bestDist = adjustedDist
       best = t
@@ -1897,7 +1896,7 @@ function huntModeTarget(
       const t = enemies[ti]
       const tc = self.tankCell(t)
       const d = manhattan(tc.col, tc.row, playerCell.col, playerCell.row)
-      let adjustedDist = coopAdjustDist(d - (t.bonus ? 2 : 0), d, tc, coopActive, partnerCell)
+      const adjustedDist = coopAdjustDist(d - (t.bonus ? 2 : 0), d, tc, coopActive, partnerCell)
       const v = targetValue(self.world, p, t)
       if (
         v > bestV + TARGET_VALUE_TIE_EPS ||
@@ -1931,7 +1930,7 @@ function huntModeTarget(
     // 因此被判「机制空转」）。惩罚必须按「还需几发」缩放，才真的把 4 发装甲排到
     // 1 发残兵之后。
     const armorPen = armorChasePen(self, t)
-    let adjustedDist = coopAdjustDist(
+    const adjustedDist = coopAdjustDist(
       d - (t.bonus ? 2 : 0) + armorPen,
       d,
       tc,
@@ -2099,7 +2098,7 @@ function normalSelectionTarget(
       const d = manhattan(tc.col, tc.row, playerCell.col, playerCell.row)
       // §172: bonus preference is the bonusHuntBias knob (default 2 =
       // the historical constant, byte-identical).
-      let adjustedDist = coopAdjustDist(
+      const adjustedDist = coopAdjustDist(
         d - (t.bonus ? self.params.bonusHuntBias : 0) + armorChasePen(self, t),
         d,
         tc,

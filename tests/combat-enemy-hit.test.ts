@@ -1,3 +1,4 @@
+import type { TankKind } from '../src/types'
 /**
  * combat-enemy-hit.test.ts — enemy_hit 事件验证（plan/dodge-item-reward-v2.md §9.1）。
  *
@@ -45,7 +46,7 @@ describe('enemy_hit 事件', () => {
   }
 
   function spawnEnemy(world: World, kind: string, hp: number, shield = false): void {
-    const enemy = world.createTank(kind as any, 8 * CELL, 2 * CELL, 'down')
+    const enemy = world.createTank(kind as TankKind, 8 * CELL, 2 * CELL, 'down')
     enemy.spawnTimer = 0
     enemy.hp = hp
     enemy.maxHp = hp

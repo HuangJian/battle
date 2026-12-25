@@ -168,7 +168,7 @@ export function computeChokepointImpl(self: GodAIInput, threatPoints: Cell[]): C
       if (nearest > maxDist) continue
     }
     // Nearest-N by Manhattan (selection-sort style, no allocation).
-    let best: { tp: Cell; d: number }[] = []
+    const best: { tp: Cell; d: number }[] = []
     const N = Math.max(1, p.chokepointPathsPerEnemy)
     for (let ti = 0; ti < threatPoints.length; ti++) {
       const tp = threatPoints[ti]

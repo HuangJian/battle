@@ -34,6 +34,11 @@ export function tempPillTone(state: TempJobState): 'g' | 'y' | 'r' | 'gray' {
   return 'gray'
 }
 
+/** 只有终态任务能归档：排队/运行中的任务从总览消失会掩盖正在发生的事。 */
+export function tempPillArchivable(state: TempJobState): boolean {
+  return state === 'done' || state === 'failed' || state === 'cancelled'
+}
+
 /** 显示名：优先 `--out` 末段（探针输出目录通常自带 seed/arm），否则脚本名去 `.py`。 */
 export function tempPillLabel(row: TempJobRow): string {
   const i = row.argv.lastIndexOf('--out')

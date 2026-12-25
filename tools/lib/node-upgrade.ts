@@ -118,9 +118,9 @@ export function parseUpgradeOutput(stdout: string): {
     results: doc.results.map((r) => {
       const o = r as { id?: unknown; ok?: unknown; reason?: unknown; pingHash?: unknown }
       return {
-        id: String(o.id ?? '?'),
+        id: String((o.id ?? '?') as string),
         ok: o.ok === true,
-        reason: String(o.reason ?? ''),
+        reason: String((o.reason ?? '') as string),
         pingHash: typeof o.pingHash === 'string' ? o.pingHash : '',
       }
     }),
@@ -144,8 +144,14 @@ export interface UpgradeMemo {
 
 export function loadMemo(memoPath: string): UpgradeMemo {
   try {
-    const doc = JSON.parse(readFileSync(memoPath, 'utf-8')) as UpgradeMemo
-    return doc && typeof doc === 'object' ? doc : {}
+    const doc: unknown = JSON.parse(readFileSync(memoPath, 'utf-8'))
+    if (!doc || typeof doc !== 'object') return {}
+    // 外部数据复制进自有对象（AOT 无法信任 JSON.parse 的直接产物形状）。
+    const memo: UpgradeMemo = {}
+    for (const [k, v] of Object.entries(doc)) {
+      if (typeof v === 'string') memo[k] = v
+    }
+    return memo
   } catch {
     return {}
   }
@@ -190,7 +196,7 @@ export function latestSeenEntries(
  * 这里**不做去重判断**（判据只在 common.distribution，单一实现），只负责把时刻送达。
  */
 export function memoAtSec(at: unknown): number {
-  const s = String(at ?? '').trim()
+  const s = String((at ?? '') as string).trim()
   if (!s) return 0
   // 纯数字（可带符号）= epoch 秒。必须**先**判数字：`Date.parse('1758300000')` 在
   // 宽松解析下会给出一个与输入毫无关系的日期（实测 2001-05-01），静默把新鲜 memo

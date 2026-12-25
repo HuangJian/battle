@@ -123,7 +123,7 @@ async function runGame(
     let off = 0
     while (off < buf.length && buf[off] === 0x20) off++
     buf = buf.subarray(off)
-    let manifest: Record<string, unknown> | null = null
+    let manifest: Record<string, unknown> | null
     try {
       manifest = unpackContainer(buf).manifest as Record<string, unknown>
     } catch {
@@ -135,8 +135,8 @@ async function runGame(
 
 const before = await status()
 console.log(
-  `[${label}] agent: cpus=${before.cpus} workers=${before.workers} persist=${before.persist} ` +
-    `engine=${before.rolloutEngine} codeHash=${String(before.codeHash).slice(0, 12)}… version=${before.agentVersion}`,
+  `[${label}] agent: cpus=${before.cpus as string} workers=${before.workers as string} persist=${before.persist as unknown as string} ` +
+    `engine=${before.rolloutEngine as string} codeHash=${String(before.codeHash).slice(0, 12) as string}… version=${before.agentVersion as unknown as string}`,
 )
 const wver = weightsPath ? await pushWeights(weightsPath) : opt('--wver', '')
 if (!wver) throw new Error('need --weights or --wver')
@@ -189,5 +189,5 @@ console.log(
 )
 console.log(`unpack 失败=${fails} ｜ 503 重试=${retries}`)
 console.log(
-  `agent gamesDoneTotal: ${before.gamesDoneTotal} → ${after.gamesDoneTotal} ｜ cacheHits: ${before.cacheHits} → ${after.cacheHits}`,
+  `agent gamesDoneTotal: ${before.gamesDoneTotal as string} → ${after.gamesDoneTotal as string} ｜ cacheHits: ${before.cacheHits as string} → ${after.cacheHits as unknown as string}`,
 )

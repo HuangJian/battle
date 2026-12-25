@@ -290,7 +290,6 @@ export function exportGame(
   let prevFrenzy = false
   let t = 0
   let outcome: GameResult['outcome'] = 'timeout'
-  let phiFinal = 0
 
   /** 最近一次非 null 朝向（v6 STOP → hold=1 + 保持朝向 需要它）。 */
   let lastHeldDir: Direction | null = null
@@ -384,14 +383,14 @@ export function exportGame(
     let collectedThisTick = 0
     for (const e of world.consumeEvents()) {
       if (e.type === 'tank_destroyed') {
-        if ((e as any).by === 'player' && tel.firstKillTick === undefined) tel.firstKillTick = t - 1
-        if ((e as any).tank?.isPlayer) tel.playerDeaths++
-      } else if (e.type === 'bullet_fired' && (e as any).bullet?.isPlayer) {
+        if (e.by === 'player' && tel.firstKillTick === undefined) tel.firstKillTick = t - 1
+        if (e.tank?.isPlayer) tel.playerDeaths++
+      } else if (e.type === 'bullet_fired' && e.bullet?.isPlayer) {
         tel.playerShots++
       } else if (e.type === 'powerup_collected') {
         collectedThisTick++
         tel.powerUpsCollected++
-        if ((e as any).powerUp === 'star') tel.starsCollected++
+        if ((e as unknown as Record<string, unknown>).powerUp === 'star') tel.starsCollected++
       }
     }
     {
@@ -470,10 +469,10 @@ export function exportGame(
       cellsVisited: tel.cellsVisited.size,
       deaths: [],
     } satisfies Omit<RunTelemetry, 'deaths'> & { deaths: never[] },
-  } as any
-  const scored = scoreRun(scorable, RL_SCORE_CONFIG as any)
+  } as unknown as Parameters<typeof scoreRun>[0]
+  const scored = scoreRun(scorable, RL_SCORE_CONFIG as unknown as Parameters<typeof scoreRun>[1])
   const gatedScore = outcome === 'base_destroyed' ? scored.score * 0.1 : scored.score
-  phiFinal = phiNow(makeCounters(tel, world, t, baseAliveFinal))
+  const phiFinal = phiNow(makeCounters(tel, world, t, baseAliveFinal))
 
   // near-miss 超采样：样本与 Φ 同步扩增（dup 帧相同状态 → 帧间 reward=0）。
   const rawNearMiss = samples.filter((s) => s.nearMiss).length // 覆盖统计（扩张前）

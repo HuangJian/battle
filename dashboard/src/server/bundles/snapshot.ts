@@ -95,7 +95,7 @@ export function readClusterSnapshot(root?: string): ClusterSnapshot | null {
   return {
     zip,
     sha256: sha,
-    anchorKind: String(anchor.kind ?? ''),
+    anchorKind: String((anchor.kind ?? '') as string),
     anchorPid,
     packedAtEpoch: Number(meta.packed_at_epoch ?? 0) || 0,
     anchorAlive: pidAlive(anchorPid),

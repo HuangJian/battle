@@ -117,7 +117,7 @@ World → 感知 → 态势分析 → 目标评估 → 决策 → 行动规划 �
 
 ### 4.1 God AI —— 会替你开车的队友
 
-`src/ai/god/` 是仓库里最大的子系统（~40 文件）：一套给 **P1/P2 玩家坦克代驾**的决策层。菜单里可开启"躺赢"模式让 God AI 打完整关；双打督战局里空出的座位也能交给它接管。
+`src/ai/god/` 是仓库里最大的子系统（~40 文件）：一套给 **P1/P2 玩家坦克代驾**的决策层。**2026-12-22 起，菜单里的躺赢 / 督战（含双玩家）与天降神兵守卫统一改用 Rule AI（`src/ai/rule/`）驾驶**；God AI 继续作为并列的评估对照臂与调优基座存在。
 
 - **管线**：`think.ts` 编排候选生成（`candidates/`，Hunt/Engage/Dodge/PickupHigh 等约 20 个评估器）→ `DecisionCore` 按权重契约择优 → `Navigator`/`PathCarve`/`pathfind.ts` 寻路 → `FireControl`/`ThreatAssessor` 火控与威胁规避 → `StrategyPlanner`/`CoveragePlanner` 战略层。
 - **参数面**：218 个调优参数分三表（`params.ts` / `params.interface.ts` / `params.tables.ts`）+ 关卡自适应（`stage-adapt.ts`），全部走 `world.rng`，完全确定。
@@ -162,7 +162,11 @@ Modern Retro 风格：暖奶油底色、圆角、柔和投影。阵营识别是�
 
 ### 6.3 渲染架构
 
-Canvas 只画 416×416 战场（离屏缓冲 + DPR 缩放，视网膜屏像素锐利）；HUD、菜单、覆盖层全部是 HTML/CSS（`UIManager`），主题色通过 CSS 变量实时注入。三套主题：Classic / Neon / Modern Retro——换主题 = 换一组颜色数据，玩法零变化。
+Canvas 只画 416×416 战场（离屏缓冲 + DPR 缩放，视网膜屏像素锐利）；HUD、菜单、覆盖层全部是 HTML/CSS（`UIManager`），主题色通过 CSS 变量实时注入。三套主题：Modern Retro（暖奶油）、Glacial（冰蓝）、Dusk（暮紫）——换主题 = 换一组颜色数据 + 一套精灵重着色，玩法零变化。
+
+主题是两层数据：`ThemeColors`（约 50 个语义色，驱动 Canvas/HUD/程序化绘制）与可选的 `SpritePalette`（15 个精灵角色色）。SVG 素材本身按 Modern Retro 调色板绘制；声明了 `SpritePalette` 的主题会在切换时由 `src/assets/sprites/theming.ts` 运行时重写整套 SVG（`spriteRoles.ts` 维护「源 hex → 角色」映射），生成专属精灵库并重建 SpriteCache，因此坦克、地形、道具、装饰都随主题改变，而不是退回程序化简笔画。切换瞬间先走程序化兜底，重着色完成后再换入（异步、按主题缓存）。未声明 `SpritePalette` 的历史主题键仍走程序化绘制。
+
+炮弹是纯 Canvas 绘制的主题色光弹（`paintBullet`：主题色光晕 + 深色描边 + 白热弹芯，2.5× 逻辑尺寸，浅色战场上也清晰）。重型 power 敌人按双炮管设定渲染为**平行双弹**（间距取自 `enemy_power.svg` 两炮管中心距，约 0.71×BULLET）——只改表现层，弹道 / 命中 / 伤害仍由单个子弹实体决定，平衡与回放不受影响。
 
 配套系统：池化粒子系统（预分配零 GC）、相机震屏（指数衰减）、时间基准动画系统（帧率无关）、屏闪特效。事件驱动：`Simulation` 发 `GameEvent`，音频和表现层各自消费同一条事件流。
 
@@ -181,7 +185,7 @@ Canvas 只画 416×416 战场（离屏缓冲 + DPR 缩放，视网膜屏像素�
 
 ## 8. 质量防线 —— 测试是弹药库
 
-Bun + TypeScript strict 全家桶。**`bun run check` = `bun check --no-script` + 全量 `bun test --parallel --timeout=50000`**，是"绿灯"的唯一定义（lint 在 `bun run build` 的 oxlint 里，format = `bun run format` → `bun fmt`）。127 个测试文件、~1400 个用例，专打要害，代表性岗哨：
+Bun + TypeScript strict 全家桶。**`bun run check` = `bun check -i --no-script` + `bun fmt --check` + 全量 `bun test --parallel --timeout=50000`**，是"绿灯"的唯一定义（lint 在 `bun run build` 的 `bun lint` 里，format = `bun run format` → `bun fmt`）。127 个测试文件、~1400 个用例，专打要害，代表性岗哨：
 
 | 测试 | 守护什么 |
 |---|---|

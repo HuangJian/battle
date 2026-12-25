@@ -5,6 +5,8 @@
  * Features: play/pause, draggable progress bar, speed dropdown,
  * thumbnail preview on hover, auto-hide during idle playback.
  */
+import { REPLAY_SPEEDS } from '../../replay/playbackSpeed'
+
 export interface ReplayControllerCallbacks {
   onPlayPause: () => void
   onSeek: (progress: number) => void
@@ -17,8 +19,6 @@ export interface ReplayControllerCallbacks {
   onBackToMenu: () => void
   onExport: () => void
 }
-
-const SPEEDS = [0.5, 1, 1.5, 2, 4]
 
 /** Auto-hide delay (ms) — controller fades out after this idle period. */
 const AUTO_HIDE_DELAY = 3000
@@ -43,6 +43,12 @@ export class ReplayController {
   private replayAgainBtn: HTMLElement
   private backToMenuBtn: HTMLElement
 
+  // Tick-readout pill (bottom-right, persistent once pinned by ← / →)
+  private tickPill: HTMLElement
+  private tickIcon: HTMLElement
+  private tickValue: HTMLElement
+  private _tickPillVisible = false
+
   // State
   private _isPaused = false
   private _currentSpeed = 1
@@ -64,35 +70,41 @@ export class ReplayController {
     this.el = document.createElement('div')
     this.el.className = 'replay-controller'
     this.el.innerHTML = `
-      <div class="rc-inner">
-        <button class="rc-btn rc-play-pause" type="button" aria-label="Play/Pause">
-          <span class="rc-icon-pause">⏸</span>
-          <span class="rc-icon-play" style="display:none">▶</span>
-        </button>
+      <div class="rc-fade">
+        <div class="rc-inner">
+          <button class="rc-btn rc-play-pause" type="button" aria-label="Play/Pause">
+            <span class="rc-icon-pause">⏸</span>
+            <span class="rc-icon-play" style="display:none">▶</span>
+          </button>
 
-        <div class="rc-progress-wrapper">
-          <div class="rc-progress-track">
-            <div class="rc-progress-fill"></div>
-            <div class="rc-progress-handle"></div>
+          <div class="rc-progress-wrapper">
+            <div class="rc-progress-track">
+              <div class="rc-progress-fill"></div>
+              <div class="rc-progress-handle"></div>
+            </div>
+            <div class="rc-thumbnail" style="display:none">
+              <canvas class="rc-thumbnail-canvas" width="160" height="160"></canvas>
+              <span class="rc-thumbnail-time"></span>
+            </div>
           </div>
-          <div class="rc-thumbnail" style="display:none">
-            <canvas class="rc-thumbnail-canvas" width="160" height="160"></canvas>
-            <span class="rc-thumbnail-time"></span>
+
+          <span class="rc-time">0:00 / 0:00</span>
+
+          <div class="rc-speed-wrapper">
+            <button class="rc-btn rc-speed" type="button" aria-label="Speed">1×</button>
+            <div class="rc-speed-dropdown" style="display:none">
+              ${REPLAY_SPEEDS.map((s) => `<button class="rc-speed-option" data-speed="${s}" type="button">${s}×</button>`).join('')}
+            </div>
           </div>
+
+          <button class="rc-btn rc-export" type="button" aria-label="Export replay" title="Export .replay file">⤓</button>
+
+          <button class="rc-btn rc-exit" type="button" aria-label="Exit replay">✕</button>
         </div>
-
-        <span class="rc-time">0:00 / 0:00</span>
-
-        <div class="rc-speed-wrapper">
-          <button class="rc-btn rc-speed" type="button" aria-label="Speed">1×</button>
-          <div class="rc-speed-dropdown" style="display:none">
-            ${SPEEDS.map((s) => `<button class="rc-speed-option" data-speed="${s}" type="button">${s}×</button>`).join('')}
-          </div>
-        </div>
-
-        <button class="rc-btn rc-export" type="button" aria-label="Export replay" title="Export .replay file">⤓</button>
-
-        <button class="rc-btn rc-exit" type="button" aria-label="Exit replay">✕</button>
+      </div>
+      <div class="rc-tick-pill" style="display:none" aria-hidden="true">
+        <span class="rc-tick-icon">▶</span>
+        <span class="rc-tick-value">000000</span>
       </div>
     `
 
@@ -135,6 +147,12 @@ export class ReplayController {
     this.replayAgainBtn = this.endOverlay.querySelector('.rc-end-replay')!
     this.backToMenuBtn = this.endOverlay.querySelector('.rc-end-menu')!
 
+    // Tick pill lives inside the controller (so it aligns with the transport
+    // strip) but outside `.rc-fade`, so auto-hide never fades it away.
+    this.tickPill = this.el.querySelector('.rc-tick-pill')!
+    this.tickIcon = this.el.querySelector('.rc-tick-icon')!
+    this.tickValue = this.el.querySelector('.rc-tick-value')!
+
     this.setupEventListeners()
   }
 
@@ -148,28 +166,18 @@ export class ReplayController {
       this.callbacks?.onPlayPause()
     })
 
-    // Progress bar click — seek to position
-    // Guard against click events fired after a drag (mouseup triggers click)
-    let _draggedSinceLastClick = false
-    this.progressTrack.addEventListener('click', (e) => {
-      if (this._isDragging || _draggedSinceLastClick) {
-        _draggedSinceLastClick = false
-        return
-      }
-      const rect = this.progressTrack.getBoundingClientRect()
-      const progress = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
-      this.callbacks?.onSeek(progress)
-    })
-    // Track drag starts so the subsequent click is suppressed
-    this.progressHandle.addEventListener('mousedown', () => {
-      _draggedSinceLastClick = true
-    })
-
-    // Progress bar drag — seek on mouse up
-    this.progressHandle.addEventListener('mousedown', (e) => {
+    // Progress bar interaction — click seeks, drag scrubs. Both start from
+    // the TRACK itself (not just the handle) so the whole bar — including
+    // the invisible ±2px hit band around it (see CSS) — responds uniformly.
+    //
+    // A plain mousedown+mouseup is a zero-length drag that seeks on mouseup;
+    // the `draggedSinceLastClick` flag suppresses the duplicate click event
+    // browsers fire right after mouseup on the same element.
+    let draggedSinceLastClick = false
+    this.progressTrack.addEventListener('mousedown', (e) => {
       e.preventDefault()
-      e.stopPropagation()
       this._isDragging = true
+      draggedSinceLastClick = true
       const onMove = (ev: MouseEvent) => {
         const rect = this.progressTrack.getBoundingClientRect()
         const progress = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width))
@@ -185,6 +193,15 @@ export class ReplayController {
       }
       window.addEventListener('mousemove', onMove)
       window.addEventListener('mouseup', onUp)
+    })
+    this.progressTrack.addEventListener('click', (e) => {
+      if (this._isDragging || draggedSinceLastClick) {
+        draggedSinceLastClick = false
+        return
+      }
+      const rect = this.progressTrack.getBoundingClientRect()
+      const progress = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
+      this.callbacks?.onSeek(progress)
     })
 
     // Touch support for progress bar
@@ -286,6 +303,9 @@ export class ReplayController {
     this.el.classList.remove('rc-fading')
     this.endOverlay.style.display = 'none'
     this._lastHoverProgress = -1
+    // The compact bar lives in the footer strip: hide the hint line while
+    // it is on screen so the two never overlap.
+    document.body.classList.add('replay-bar-active')
     this._resetHideTimer()
   }
 
@@ -293,6 +313,7 @@ export class ReplayController {
     this._isActive = false
     this.el.hidden = true
     this.endOverlay.style.display = 'none'
+    document.body.classList.remove('replay-bar-active')
     this._clearHideTimer()
   }
 
@@ -302,6 +323,7 @@ export class ReplayController {
     this._isEnded = true
     this.el.hidden = false
     this.el.classList.remove('rc-fading')
+    document.body.classList.add('replay-bar-active')
     this._clearHideTimer()
     this.endOverlay.style.display = 'flex'
   }
@@ -356,6 +378,40 @@ export class ReplayController {
   updateTime(currentMs: number, totalMs: number): void {
     this._duration = totalMs
     this.timeDisplay.textContent = `${formatTime(currentMs)} / ${formatTime(totalMs)}`
+  }
+
+  // ---- Tick-readout pill (pinned by ← / → frame-stepping) ----
+
+  /** Pin the pill for the current replay session (first arrow adjustment). */
+  showTickPill(): void {
+    if (this._tickPillVisible) return
+    this._tickPillVisible = true
+    this.tickPill.style.display = 'flex'
+    // Keep the transport controls clear of the pill's corner slot.
+    this.el.classList.add('rc-has-tick-pill')
+  }
+
+  /** Remove the pill (leaving the replay / starting another one). */
+  hideTickPill(): void {
+    if (!this._tickPillVisible) return
+    this._tickPillVisible = false
+    this.tickPill.style.display = 'none'
+    this.el.classList.remove('rc-has-tick-pill')
+  }
+
+  /** Whether the tick pill is pinned for this replay. */
+  get tickPillVisible(): boolean {
+    return this._tickPillVisible
+  }
+
+  /**
+   * Refresh the pill readout. `stopped` covers both paused and ended states
+   * (nothing is advancing in either).
+   */
+  setTickState(tick: number, total: number, stopped: boolean): void {
+    this.tickIcon.textContent = stopped ? '⏸' : '▶'
+    const clamped = Math.max(0, Math.min(Math.round(tick), Math.max(0, total)))
+    this.tickValue.textContent = String(clamped).padStart(6, '0')
   }
 
   /** Update thumbnail canvas with rendered frame data. */

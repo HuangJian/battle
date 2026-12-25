@@ -75,7 +75,7 @@ function generate(n: number): void {
     writeRlShard(dir, res.shard, { stage, seed }, res.replay, 'replay')
     dirs.push(dir)
     console.log(
-      `[gen] s${stage}/seed${seed} samples=${res.shard.n} ticks=${res.replay.meta.ticks} ` +
+      `[gen] s${stage}/seed${seed} samples=${res.shard.n} ticks=${res.replay.meta.ticks as string} ` +
         `wall=${(performance.now() - t0).toFixed(0)}ms`,
     )
   }
@@ -190,7 +190,7 @@ function ablate(rounds: number): void {
       markAt('setup')
 
       // tick only
-      let i = 0
+      const i = 0
       const total = replay.totalTicks
       for (let t = 0; t < total; t++) {
         sim.tick()
@@ -277,7 +277,7 @@ function ablate(rounds: number): void {
       ticksTotal += total
       samplesTotal += N
       for (const p of phases) roundTotals[p] += T[p]
-      void i
+      Boolean(i)
     }
     for (const p of phases) best[p] = Math.min(best[p] ?? Infinity, roundTotals[p])
   }

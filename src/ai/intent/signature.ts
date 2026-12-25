@@ -117,6 +117,6 @@ function dirTowardEnemy(c: SigContext): boolean {
 function littleMovement(c: SigContext): boolean {
   // 签名器为逐帧纯函数；"小幅"由重放层在相邻帧间判定后以 `moveDir` 为 null
   // 表达（站桩）。此分支仅保留语义占位。
-  void c
+  Boolean(c)
   return false
 }

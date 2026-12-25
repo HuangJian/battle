@@ -146,7 +146,7 @@ export class IntentOptionProbe implements InputLike {
   restoreDecisionState(state: IntentOptionProbeState): void {
     if (!state || state.version !== 1) {
       throw new Error(
-        `IntentOptionProbeState: unsupported version ${(state as { version?: unknown })?.version}`,
+        `IntentOptionProbeState: unsupported version ${(state as { version?: unknown })?.version as string}`,
       )
     }
     this.oracle.restoreDecisionState(state.oracle)

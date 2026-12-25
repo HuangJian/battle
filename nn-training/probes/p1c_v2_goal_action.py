@@ -22,11 +22,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import os
-import random
 import time
-from bisect import bisect_right
 from pathlib import Path
 from typing import Any
 
@@ -34,140 +31,37 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from _common import dump_report, make_loader, resolve_device, resolve_workers
+from _common import make_loader, resolve_device, resolve_workers
 
 # p1_goal_head.py 是随脚本同目录分发的伴生模块；运行时由脚本目录解析
 # （云机按 job code.zip 与脚本同层展开，见 remote/script_job.py）。
-from p1_goal_head import (
-    GapTrunk,
-    UNetTrunk,
-    average_precision,
-    set_seed,
+from p1_goal_head import GapTrunk, UNetTrunk, set_seed
+from p1c_common import (
+    BOARD,
+    ENEMY_SLOT_START,
+    ENEMY_SLOTS,
+    ENTITY_FEAT_DIM,
+    HUNT_IDX,
+    SHOOT_IDX,
+    TYPE_DIM,
+    TYPE_NAMES,
+    ShardSet,
+    build_parser,
+    compute_metrics,
+    dump_report,
+    make_folds,
+    spawn_drop_indices,
+    summarize,
 )
 from torch.utils.data import DataLoader, Dataset
 
-# 必须与 labels.ndjson 的 type id 对齐（label_valid 列 = type id）：
-# 1 PICKUP / 2 NAVIGATE / 3 DEFEND / 4 FREEZE / 5 CARVE / 6 SHOOT / 7 HUNT
-# 8 IDLE 仍是语料列（诊断用），但不进 goal 类型/heat/target 门。
-TYPE_NAMES = ["PICKUP", "NAVIGATE", "DEFEND", "FREEZE", "CARVE", "SHOOT", "HUNT"]
-TYPE_DIM = len(TYPE_NAMES)
+# 常量/分折/指标住在 `p1c_common.py`（numpy-only，Paddle 双生共用同一份算术）；
+# 这里只留 torch 专属的张量算子与训练循环。
 DEFEND_IDX = TYPE_NAMES.index("DEFEND")
-DEFEND_K = 64
-EMPTY_CELL = 0xFFFF
-OBS_CHANNELS = 17
-BOARD = 26
-SCALAR_DIM = 46
-ENTITY_TOKENS = 17
-ENTITY_FEAT_DIM = 16
-ENEMY_SLOT_START = 1
-ENEMY_SLOTS = 4
-SHOOT_IDX = TYPE_NAMES.index("SHOOT")
-HUNT_IDX = TYPE_NAMES.index("HUNT")
 
 
 def parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser()
-    p.add_argument("--corpus", default="tmp/goal-corpus-v2")
-    p.add_argument("--out", default="tmp/p1c")
-    p.add_argument("--folds", type=int, default=5)
-    p.add_argument("--fold-start", type=int, default=0)
-    p.add_argument("--fold-limit", type=int, default=0)
-    p.add_argument("--epochs", type=int, default=2)
-    p.add_argument("--batch", type=int, default=256)
-    p.add_argument("--lr", type=float, default=1e-3)
-    p.add_argument("--weight-decay", type=float, default=1e-4)
-    p.add_argument("--dropout", type=float, default=0.1)
-    p.add_argument("--arms", default="unet")
-    p.add_argument("--modes", default="goal,flat")
-    p.add_argument("--sigma", type=float, default=0.8)
-    p.add_argument("--heat-pos-weight", type=float, default=5.0)
-    p.add_argument("--slot-weight", type=float, default=1.0)
-    p.add_argument("--aux-type-weight", type=float, default=1.0)
-    p.add_argument("--aux-heat-weight", type=float, default=1.0)
-    p.add_argument("--detach-aux", action="store_true", help="辅助头不回传 trunk（消融）")
-    p.add_argument("--action-goal", action="store_true", help="action head 直接吃 goal 特征")
-    p.add_argument("--pair-rng", action="store_true", help="固定 sampler/dropout RNG，跨臂配对")
-    p.add_argument("--limit", type=int, default=0)
-    p.add_argument(
-        "--workers",
-        type=int,
-        default=-1,
-        help="DataLoader worker 数：-1=auto（CUDA 留 1 核给主进程，CPU=0 旧行为）· 0=主进程加载",
-    )
-    p.add_argument("--device", default="auto",
-                   help="auto（多卡自动 DataParallel / 单卡 CUDA / 否则 CPU）· cpu · cuda · cuda-dp（强制多卡）")
-    p.add_argument("--seed", type=int, default=20261206)
-    p.add_argument(
-        "--split-seed",
-        type=int,
-        default=None,
-        help="折划分 RNG 种子（缺省 = --seed，保持旧行为）；多训练 seed 复验时固定它",
-    )
-    p.add_argument("--dry-run", action="store_true", help="only print fold sizes")
-    return p.parse_args()
-
-
-class ShardSet:
-    def __init__(self, corpus: Path, games: list[int]) -> None:
-        self.games = games
-        self.obs: dict[int, np.ndarray] = {}
-        self.scalars: dict[int, np.ndarray] = {}
-        self.valid: dict[int, np.ndarray] = {}
-        self.cell: dict[int, np.ndarray] = {}
-        self.action: dict[int, np.ndarray] = {}
-        self.defend_count: dict[int, np.ndarray] = {}
-        self.defend_cell: dict[int, np.ndarray] = {}
-        self.entities: dict[int, np.ndarray] = {}
-        self.entity_mask: dict[int, np.ndarray] = {}
-        self.shoot_hit: dict[int, np.ndarray] = {}
-        self.shoot_slot: dict[int, np.ndarray] = {}
-        self.shoot_intercept: dict[int, np.ndarray] = {}
-        self.shoot_spawn: dict[int, np.ndarray] = {}
-        self.sizes: dict[int, int] = {}
-        for g in games:
-            tag = f"game{g:02d}"
-            self.obs[g] = np.load(corpus / "obs" / f"{tag}.npy", mmap_mode="r")
-            self.sizes[g] = int(self.obs[g].shape[0])
-            self.scalars[g] = np.load(corpus / "scalars" / f"{tag}.npy", mmap_mode="r")
-            self.valid[g] = np.load(corpus / "label_valid" / f"{tag}.npy")
-            self.cell[g] = np.load(corpus / "label_cell" / f"{tag}.npy")
-            self.action[g] = np.load(corpus / "action" / f"{tag}.npy")
-            dc_path = corpus / "defend_count" / f"{tag}.npy"
-            if dc_path.exists():
-                self.defend_count[g] = np.load(dc_path)
-                self.defend_cell[g] = np.load(corpus / "defend_cell" / f"{tag}.npy")
-            else:
-                self.defend_count[g] = np.zeros(self.sizes[g], dtype=np.uint8)
-                self.defend_cell[g] = np.full((self.sizes[g], DEFEND_K), EMPTY_CELL, dtype=np.uint16)
-            ent_path = corpus / "entities" / f"{tag}.npy"
-            if ent_path.exists():
-                self.entities[g] = np.load(ent_path, mmap_mode="r")
-                self.entity_mask[g] = np.load(corpus / "entity_mask" / f"{tag}.npy")
-                self.shoot_hit[g] = np.load(corpus / "shoot_hit" / f"{tag}.npy")
-                self.shoot_slot[g] = np.load(corpus / "shoot_slot" / f"{tag}.npy")
-                self.shoot_intercept[g] = np.load(corpus / "shoot_intercept" / f"{tag}.npy")
-                spawn_path = corpus / "shoot_spawn" / f"{tag}.npy"
-                self.shoot_spawn[g] = (
-                    np.load(spawn_path) if spawn_path.exists() else np.ones(self.sizes[g], dtype=np.uint8)
-                )
-            else:
-                self.entities[g] = np.zeros((self.sizes[g], ENTITY_TOKENS, ENTITY_FEAT_DIM), dtype=np.float32)
-                self.entity_mask[g] = np.zeros((self.sizes[g], ENTITY_TOKENS), dtype=np.uint8)
-                self.shoot_hit[g] = np.zeros(self.sizes[g], dtype=np.uint8)
-                self.shoot_slot[g] = np.full(self.sizes[g], 255, dtype=np.uint8)
-                self.shoot_intercept[g] = np.full((self.sizes[g], ENEMY_SLOTS), EMPTY_CELL, dtype=np.uint16)
-                self.shoot_spawn[g] = np.ones(self.sizes[g], dtype=np.uint8)
-        self.order = games
-        self.prefix: list[int] = []
-        total = 0
-        for g in games:
-            self.prefix.append(total)
-            total += self.sizes[g]
-        self.total = total
-
-    def locate(self, i: int) -> tuple[int, int]:
-        k = bisect_right(self.prefix, i) - 1
-        return self.order[k], i - self.prefix[k]
+    return build_parser().parse_args()
 
 
 class ShardDataset(Dataset):
@@ -193,6 +87,11 @@ class ShardDataset(Dataset):
         slot = torch.tensor(int(self.shards.shoot_slot[g][j]), dtype=torch.long)
         inter = torch.from_numpy(self.shards.shoot_intercept[g][j].astype(np.int64))
         spawn = torch.tensor(int(self.shards.shoot_spawn[g][j]), dtype=torch.long)
+        gt = torch.from_numpy(self.shards.goal_type[g][j].astype(np.int64))
+        gf = torch.from_numpy(
+            np.array(self.shards.goal_feat[g][j], dtype=np.float32, copy=True)
+        )
+        gm = torch.from_numpy(self.shards.goal_valid[g][j].astype(np.int64))
         return (
             x,
             s,
@@ -207,7 +106,11 @@ class ShardDataset(Dataset):
             slot,
             inter,
             spawn,
+            gt,
+            gf,
+            gm,
             torch.tensor(index, dtype=torch.long),
+            torch.from_numpy(self.shards.prev_action[g][j].astype(np.int64)),
         )
 
 
@@ -219,20 +122,39 @@ class P1cNet(nn.Module):
         use_goals: bool,
         action_goal: bool = False,
         detach_aux: bool = False,
+        goal_cond: bool = False,
+        head_split: bool = False,
+        three_switch: bool = False,
     ) -> None:
         super().__init__()
         self.trunk = UNetTrunk(dropout) if arm == "unet" else GapTrunk(dropout)
         self.use_goals = use_goals
         self.action_goal = bool(action_goal and use_goals)
         self.detach_aux = bool(detach_aux and use_goals)
+        self.goal_cond = bool(goal_cond)
+        self.head_split = bool(head_split)
+        self.three_switch = bool(three_switch)
+        if self.goal_cond and use_goals:
+            raise ValueError("goal_cond 是纯动作臂：不要再开 use_goals/action_goal")
         ctx = self.trunk.out
-        action_in = ctx + (32 if self.action_goal else 0)
+        action_in = ctx + (32 if self.action_goal else 0) + (32 if self.goal_cond else 0)
         self.action_head = nn.Sequential(
             nn.Linear(action_in, 128),
             nn.ReLU(inplace=True),
             nn.Dropout(dropout),
-            nn.Linear(128, 9),  # move4(4)+fire3(3)+hold(2)
+            # move4(4)+fire3(3)+hold(2)；head_split=+1 列（整体 switch）；
+            # three_switch=+3 列（move/fire/hold 各自 switch，S3′ III）。
+            nn.Linear(128, 12 if self.three_switch else (10 if self.head_split else 9)),
         )
+        if self.goal_cond:
+            # 外部 goal token：type embedding + 8 维连续特征（dx/dy/dist/slot/kind/los/remaining/valid）。
+            self.goal_type_emb = nn.Embedding(8, 8)
+            self.goal_mlp = nn.Sequential(
+                nn.Linear(8 + 8, 32),
+                nn.ReLU(inplace=True),
+                nn.Linear(32, 32),
+                nn.ReLU(inplace=True),
+            )
         if use_goals:
             self.type_head = nn.Linear(ctx, TYPE_DIM)
             self.heat_head = nn.Conv2d(self.trunk.spatial_ch, TYPE_DIM, 1)
@@ -251,9 +173,24 @@ class P1cNet(nn.Module):
                 )
 
     def forward(
-        self, obs: torch.Tensor, scalars: torch.Tensor, ent: torch.Tensor, ent_mask: torch.Tensor
+        self,
+        obs: torch.Tensor,
+        scalars: torch.Tensor,
+        ent: torch.Tensor,
+        ent_mask: torch.Tensor,
+        goal_type: torch.Tensor | None = None,
+        goal_feat: torch.Tensor | None = None,
+        goal_mask: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor | None, torch.Tensor | None, torch.Tensor, torch.Tensor | None]:
         ctx, spatial = self.trunk(obs, scalars)
+        if self.goal_cond:
+            if goal_type is None or goal_feat is None or goal_mask is None:
+                raise ValueError("goal_cond forward 需要 goal_type/goal_feat/goal_mask")
+            e = self.goal_type_emb(goal_type.clamp(0, 7))
+            h = self.goal_mlp(torch.cat([e, goal_feat], dim=-1))
+            m = goal_mask.unsqueeze(-1).float()
+            pooled = (h * m).sum(dim=1) / m.sum(dim=1).clamp_min(1.0)
+            return None, None, self.action_head(torch.cat([ctx, pooled], dim=-1)), None
         if not self.use_goals:
             return None, None, self.action_head(ctx), None
         ctx_aux = ctx.detach() if self.detach_aux else ctx
@@ -289,9 +226,18 @@ class _DPWrap(nn.Module):
         self.inner = inner
 
     def forward(
-        self, obs: torch.Tensor, scalars: torch.Tensor, ent: torch.Tensor, ent_mask: torch.Tensor
+        self,
+        obs: torch.Tensor,
+        scalars: torch.Tensor,
+        ent: torch.Tensor,
+        ent_mask: torch.Tensor,
+        goal_type: torch.Tensor | None = None,
+        goal_feat: torch.Tensor | None = None,
+        goal_mask: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        tl, heat, action, slot = self.inner(obs, scalars, ent, ent_mask)
+        tl, heat, action, slot = self.inner(
+            obs, scalars, ent, ent_mask, goal_type, goal_feat, goal_mask
+        )
         empty = obs.new_zeros((0,))
         return (
             empty if tl is None else tl,
@@ -343,66 +289,79 @@ def action_loss(action_logits: torch.Tensor, action: torch.Tensor) -> torch.Tens
     return move + fire + hold
 
 
-def compute_set_metrics(
-    true_type: np.ndarray,
-    true_cell: np.ndarray,
-    pred_type: np.ndarray,
-    pred_cell: np.ndarray,
-    defend_count: np.ndarray,
-    defend_cell: np.ndarray,
-    shoot_spawn: np.ndarray,
-    *,
-    spawn_only_shoot_hunt: bool,
-    prefix: str,
-) -> dict[str, float]:
-    """按 (type, cell) 元素算 set P/R。
+def action_loss_split(
+    action_logits: torch.Tensor,
+    action: torch.Tensor,
+    prev: torch.Tensor,
+    switch_weight: float = 1.0,
+    pos_weight: float = 1.0,
+    focal_gamma: float = 0.0,
+) -> torch.Tensor:
+    """copy(prev) + switch 分解（S3′ ② + §259 后的预注册旋钮）。
 
-    `spawn_only_shoot_hunt=True` 是 P1d-1 口径：SHOOT/HUNT 只在 `shoot_spawn=1` 的拍
-    入集合（与 heat 监督 / target 门对齐）；False 是旧全 tick 口径，只作历史对照。
+    - `switch`：二分类「这一拍要不要变」，正例 = 动作与上一拍不同；
+    - `action`：9 路只在**决策点**上算 CE（照抄上一拍的那部分由 copy 免费负责）；
+    - `pos_weight`：BCE 正例权重（`pos_weight=1` 是 §257/§259 的原口径，已判 FAIL）；
+    - `focal_gamma`：focal 降易例权重（`0` = 普通 BCE）。两者都由**预注册**固定，
+      不得跑完再挑（DECISIONS §2026-12-09-s3-prime-verdict-fail）。
     """
-    tp = fp = fn = 0
-    exact = 0
-    exact_n = 0
-    for i in range(pred_type.shape[0]):
-        ts: set[tuple[int, int]] = set()
-        ps: set[tuple[int, int]] = set()
-        for t in range(TYPE_DIM):
-            if spawn_only_shoot_hunt and t in (SHOOT_IDX, HUNT_IDX) and not shoot_spawn[i]:
-                continue
-            if true_type[i, t] and t != DEFEND_IDX:
-                ts.add((t, int(true_cell[i, t])))
-            if pred_type[i, t]:
-                ps.add((t, int(pred_cell[i, t])))
-        ps_other = {(t, cell) for (t, cell) in ps if t != DEFEND_IDX}
-        ps_def = [cell for (t, cell) in ps if t == DEFEND_IDX]
-        has_defend = bool(true_type[i, DEFEND_IDX])
-        if has_defend:
-            cnt = int(defend_count[i])
-            cand = set(
-                int(x)
-                for x in (defend_cell[i, :cnt] if cnt > 0 else [true_cell[i, DEFEND_IDX]])
-            )
-            matched = sum(1 for cell in ps_def if cell in cand)
-            tp += matched
-            fp += len(ps_def) - matched
-            fn += 0 if matched > 0 else 1
-            ok_def = matched > 0
+    changed = (action != prev).any(dim=1)
+    target = changed.float()
+    if focal_gamma > 0:
+        logits = action_logits[:, 9]
+        bce = F.binary_cross_entropy_with_logits(logits, target, reduction="none",
+                                                  pos_weight=torch.tensor(pos_weight, device=logits.device))
+        p = torch.sigmoid(logits)
+        pt = p * target + (1 - p) * (1 - target)
+        switch = ((1 - pt).pow(focal_gamma) * bce).mean()
+    else:
+        switch = F.binary_cross_entropy_with_logits(
+            action_logits[:, 9], target,
+            pos_weight=torch.tensor(pos_weight, device=action_logits.device),
+        )
+    if changed.any():
+        sub = action_logits[changed]
+        ce = (
+            F.cross_entropy(sub[:, :4], action[changed, 0])
+            + F.cross_entropy(sub[:, 4:7], action[changed, 1])
+            + F.cross_entropy(sub[:, 7:9], action[changed, 2])
+        )
+    else:
+        ce = action_logits.sum() * 0.0
+    return switch_weight * switch + ce
+
+
+def action_loss_three_switch(
+    action_logits: torch.Tensor,
+    action: torch.Tensor,
+    prev: torch.Tensor,
+    switch_weight: float = 1.0,
+    pos_weight: float = 1.0,
+    focal_gamma: float = 0.0,
+) -> torch.Tensor:
+    """S3′ III：move/fire/hold 三个独立 switch，各自 BCE + 各自动作 CE（只在变更拍）。"""
+    slices = [(0, 4, 0, 9), (4, 7, 1, 10), (7, 9, 2, 11)]
+    total = action_logits.sum() * 0.0
+    for lo, hi, axis, sw_col in slices:
+        changed = action[:, axis] != prev[:, axis]
+        target = changed.float()
+        logits = action_logits[:, sw_col]
+        if focal_gamma > 0:
+            bce = F.binary_cross_entropy_with_logits(
+                logits, target, reduction="none",
+                pos_weight=torch.tensor(pos_weight, device=logits.device))
+            p = torch.sigmoid(logits)
+            pt = p * target + (1 - p) * (1 - target)
+            sw = ((1 - pt).pow(focal_gamma) * bce).mean()
         else:
-            fp += len(ps_def)
-            ok_def = len(ps_def) == 0
-        tp += len(ts & ps_other)
-        fp += len(ps_other - ts)
-        fn += len(ts - ps_other)
-        if len(ts) + (1 if has_defend else 0) >= 1:
-            exact_n += 1
-            if ok_def and ts == ps_other:
-                exact += 1
-    return {
-        f"{prefix}_precision": float(tp / max(1, tp + fp)),
-        f"{prefix}_recall": float(tp / max(1, tp + fn)),
-        f"{prefix}_exact": float(exact / max(1, exact_n)),
-        f"{prefix}_n": float(tp + fn),
-    }
+            sw = F.binary_cross_entropy_with_logits(
+                logits, target, pos_weight=torch.tensor(pos_weight, device=logits.device))
+        if changed.any():
+            ce = F.cross_entropy(action_logits[changed, lo:hi], action[changed, axis])
+        else:
+            ce = action_logits.sum() * 0.0
+        total = total + switch_weight * sw + ce
+    return total
 
 
 @torch.no_grad()
@@ -412,6 +371,7 @@ def evaluate(
     type_pos_weight: torch.Tensor,
     args: argparse.Namespace,
     device: torch.device,
+    goal_cond: bool = False,
 ) -> dict[str, Any]:
     model.eval()
     probs_all: list[np.ndarray] = []
@@ -419,6 +379,9 @@ def evaluate(
     valid_all: list[np.ndarray] = []
     cell_all: list[np.ndarray] = []
     act_all: list[np.ndarray] = []
+    prev_act_all: list[np.ndarray] = []
+    switch_prob_all: list[np.ndarray] = []
+    three_prob_all: list[np.ndarray] = []
     pred_act_all: list[np.ndarray] = []
     dc_all: list[np.ndarray] = []
     df_all: list[np.ndarray] = []
@@ -427,12 +390,18 @@ def evaluate(
     shoot_slot_all: list[np.ndarray] = []
     shoot_inter_all: list[np.ndarray] = []
     shoot_spawn_all: list[np.ndarray] = []
-    for x, s, v, c, a, dc, df, ent, em, hit, slot, inter, spawn, _idx in loader:
+    for x, s, v, c, a, dc, df, ent, em, hit, slot, inter, spawn, gt, gf, gm, _idx, prev in loader:
         x = x.to(device)
         s = s.to(device)
         ent = ent.to(device)
         em = em.to(device)
-        tl, heat, al, slot_logits = model(x, s, ent, em)
+        gt = gt.to(device)
+        gf = gf.to(device)
+        gm = gm.to(device)
+        if goal_cond:
+            tl, heat, al, slot_logits = model(x, s, ent, em, gt, gf, gm)
+        else:
+            tl, heat, al, slot_logits = model(x, s, ent, em)
         pred_act_all.append(
             np.stack(
                 [
@@ -444,6 +413,13 @@ def evaluate(
             )
         )
         act_all.append(a.numpy())
+        prev_act_all.append(prev.numpy())
+        if getattr(args, "head_split", False) and not getattr(args, "three_switch", False):
+            switch_prob_all.append(torch.sigmoid(al[:, 9]).float().cpu().numpy())
+        if getattr(args, "three_switch", False):
+            three_prob_all.append(
+                torch.sigmoid(al[:, 9:12]).float().cpu().numpy()
+            )
         valid_all.append(v.numpy())
         cell_all.append(c.numpy())
         dc_all.append(dc.numpy())
@@ -460,7 +436,18 @@ def evaluate(
     valid = np.concatenate(valid_all, axis=0)  # [N,9]
     cells = np.concatenate(cell_all, axis=0)  # [N,9]
     acts = np.concatenate(act_all, axis=0)  # [N,3]
+    prev_acts = np.concatenate(prev_act_all, axis=0) if prev_act_all else None  # [N,3]
     pred_acts = np.concatenate(pred_act_all, axis=0)  # [N,9]
+    pred_acts_split = None
+    if getattr(args, "head_split", False) and prev_acts is not None:
+        if getattr(args, "three_switch", False) and three_prob_all:
+            # S3′ III：每轴独立判定「切 or 复制上一拍」。
+            probs3 = np.concatenate(three_prob_all, axis=0)
+            sw3 = probs3 >= float(args.switch_threshold)
+            pred_acts_split = np.where(sw3, pred_acts, prev_acts)
+        elif switch_prob_all:
+            sw = np.concatenate(switch_prob_all, axis=0) >= float(args.switch_threshold)
+            pred_acts_split = np.where(sw[:, None], pred_acts, prev_acts)
     defend_count = np.concatenate(dc_all, axis=0)  # [N]
     defend_cell = np.concatenate(df_all, axis=0)  # [N,64]
     shoot_hit = np.concatenate(shoot_hit_all, axis=0)  # [N]
@@ -468,235 +455,29 @@ def evaluate(
     shoot_inter = np.concatenate(shoot_inter_all, axis=0)  # [N,4]
     shoot_spawn = np.concatenate(shoot_spawn_all, axis=0)  # [N]
     slot_pred = np.concatenate(slot_pred_all, axis=0) if slot_pred_all else None  # [N]
-    metrics: dict[str, Any] = {}
-    # action accuracy
-    for k, name in enumerate(["move", "fire", "hold"]):
-        metrics[f"act_{name}_acc"] = float(np.mean(pred_acts[:, k] == acts[:, k]))
-    metrics["act_exact"] = float(np.mean(np.all(pred_acts[:, :3] == acts, axis=1)))
-    # 按标签类拆动作准确率：一个 sample 可属于多个类，各类独立统计。
-    valid_types = valid[:, 1 : 1 + TYPE_DIM].astype(np.int64)
-    for t, name in enumerate(TYPE_NAMES):
-        m = valid_types[:, t] == 1
-        if not m.any():
-            continue
-        metrics[f"act_move_acc_{name}"] = float(np.mean(pred_acts[m, 0] == acts[m, 0]))
-        metrics[f"act_fire_acc_{name}"] = float(np.mean(pred_acts[m, 1] == acts[m, 1]))
-        metrics[f"act_hold_acc_{name}"] = float(np.mean(pred_acts[m, 2] == acts[m, 2]))
-        metrics[f"act_n_{name}"] = int(m.sum())
-    if not probs_all:
-        return metrics
-    probs = np.concatenate(probs_all, axis=0)  # [N,7]
-    heat_cell = np.concatenate(heat_all, axis=0)  # [N,7] predicted cell 0..675
-    true_type = valid[:, 1 : 1 + TYPE_DIM].astype(np.int64)  # [N,7]
-    true_cell = cells[:, 1 : 1 + TYPE_DIM].astype(np.int64)  # [N,7]
-    for t in range(TYPE_DIM):
-        metrics[f"AP_{TYPE_NAMES[t]}"] = average_precision(probs[:, t], true_type[:, t])
-    # target hit / distance per true type
-    hit_num = 0
-    dist_sum = 0.0
-    dists: list[int] = []
-    for t in range(TYPE_DIM):
-        m = true_type[:, t] == 1
-        if not m.any():
-            metrics[f"hit_{TYPE_NAMES[t]}"] = float("nan")
-            metrics[f"dist_{TYPE_NAMES[t]}"] = float("nan")
-            continue
-        pr = heat_cell[m, t]
-        if t == DEFEND_IDX:
-            # 任一候选命中即 hit；距离取到最近候选的曼哈顿距离。
-            cnt = defend_count[m]
-            cand = np.where(cnt[:, None] > 0, defend_cell[m], true_cell[m, t][:, None])
-            dd = np.abs((pr // BOARD)[:, None] - cand // BOARD) + np.abs(
-                (pr % BOARD)[:, None] - cand % BOARD
-            )
-            hit = (dd == 0).any(axis=1)
-            d = dd.min(axis=1)
-        else:
-            tr = true_cell[m, t]
-            hit = pr == tr
-            d = np.abs(pr // BOARD - tr // BOARD) + np.abs(pr % BOARD - tr % BOARD)
-        hit_num += int(hit.sum())
-        dist_sum += float(d.sum())
-        dists.extend(d.tolist())
-        metrics[f"hit_{TYPE_NAMES[t]}"] = float(hit.mean())
-        metrics[f"dist_{TYPE_NAMES[t]}"] = float(d.mean())
-    metrics["target_hit1"] = float(hit_num / max(1, int(true_type.sum())))
-    metrics["target_dist_mean"] = float(dist_sum / max(1, int(true_type.sum())))
-    metrics["target_dist_median"] = float(np.median(dists)) if dists else float("nan")
-    # ---- SHOOT/HUNT 实体选择 + 规则拦截点解码（新目标头）----
-    if slot_pred is not None:
-        vs = shoot_slot < ENEMY_SLOTS
-        has_shoot = true_type[:, SHOOT_IDX] == 1
-        has_hunt = true_type[:, HUNT_IDX] == 1
-        has_target = has_shoot | has_hunt
-        label_cell = np.where(has_shoot, true_cell[:, SHOOT_IDX], true_cell[:, HUNT_IDX])
-        pred_slot = np.clip(slot_pred, 0, ENEMY_SLOTS - 1)
-        decoded = shoot_inter[np.arange(len(shoot_slot)), pred_slot]
-        # 组合目标：有拦截点用 slot 解码，否则回退 heat 头（可比 heat 全量口径）。
-        heat_pick = heat_cell[np.arange(len(shoot_slot)), np.where(has_shoot, SHOOT_IDX, HUNT_IDX)]
-        combined = np.where(decoded != EMPTY_CELL, decoded, heat_pick)
-        if vs.any():
-            metrics["slot_acc"] = float((slot_pred[vs] == shoot_slot[vs]).mean())
-            metrics["slot_n"] = int(vs.sum())
-            for flag, tag in ((1, "hit"), (0, "fallback")):
-                m_acc = vs & (shoot_hit == flag)
-                if m_acc.any():
-                    metrics[f"slot_acc_{tag}"] = float(
-                        (slot_pred[m_acc] == shoot_slot[m_acc]).mean()
-                    )
-                    metrics[f"slot_n_{tag}"] = int(m_acc.sum())
-            ok = vs & (decoded != EMPTY_CELL) & has_target
-            if ok.any():
-                dd = np.abs(decoded[ok] // BOARD - label_cell[ok] // BOARD) + np.abs(
-                    decoded[ok] % BOARD - label_cell[ok] % BOARD
-                )
-                metrics["slot_decode_hit1"] = float((dd == 0).mean())
-                metrics["slot_decode_near1"] = float((dd <= 1).mean())
-                metrics["slot_decode_dist"] = float(dd.mean())
-                metrics["slot_decode_n"] = int(ok.sum())
-        for flag, tag in ((1, "hit"), (0, "fallback")):
-            m2 = has_target & (shoot_hit == flag)
-            if m2.any():
-                d2 = np.abs(combined[m2] // BOARD - label_cell[m2] // BOARD) + np.abs(
-                    combined[m2] % BOARD - label_cell[m2] % BOARD
-                )
-                metrics[f"slot_combined_hit1_{tag}"] = float((d2 == 0).mean())
-                metrics[f"slot_combined_near1_{tag}"] = float((d2 <= 1).mean())
-                metrics[f"slot_combined_n_{tag}"] = int(m2.sum())
-        if has_target.any():
-            d3 = np.abs(combined[has_target] // BOARD - label_cell[has_target] // BOARD) + np.abs(
-                combined[has_target] % BOARD - label_cell[has_target] % BOARD
-            )
-            metrics["slot_combined_hit1"] = float((d3 == 0).mean())
-        # ---- 开火帧（子弹出生拍）专用指标 ----
-        sp = shoot_spawn == 1
-        for t, name in ((SHOOT_IDX, "SHOOT"), (HUNT_IDX, "HUNT")):
-            base_m = (true_type[:, t] == 1) & sp
-            if base_m.any():
-                pr = heat_cell[base_m, t]
-                tr = true_cell[base_m, t]
-                d = np.abs(pr // BOARD - tr // BOARD) + np.abs(pr % BOARD - tr % BOARD)
-                metrics[f"spawn_hit_{name}"] = float((d == 0).mean())
-                metrics[f"spawn_dist_{name}"] = float(d.mean())
-                metrics[f"spawn_n_{name}"] = int(base_m.sum())
-            for flag, tag in ((1, "hit"), (0, "fallback")):
-                m3 = base_m & (shoot_hit == flag)
-                if m3.any():
-                    pr = heat_cell[m3, t]
-                    tr = true_cell[m3, t]
-                    d = np.abs(pr // BOARD - tr // BOARD) + np.abs(pr % BOARD - tr % BOARD)
-                    metrics[f"spawn_hit_{name}_{tag}"] = float((d == 0).mean())
-                    metrics[f"spawn_n_{name}_{tag}"] = int(m3.sum())
-        sp_slot = sp & vs
-        if sp_slot.any():
-            metrics["spawn_slot_acc"] = float((slot_pred[sp_slot] == shoot_slot[sp_slot]).mean())
-            metrics["spawn_slot_n"] = int(sp_slot.sum())
-            for flag, tag in ((1, "hit"), (0, "fallback")):
-                m4 = sp_slot & (shoot_hit == flag)
-                if m4.any():
-                    metrics[f"spawn_slot_acc_{tag}"] = float(
-                        (slot_pred[m4] == shoot_slot[m4]).mean()
-                    )
-                    metrics[f"spawn_slot_n_{tag}"] = int(m4.sum())
-            ok_sp = sp_slot & (decoded != EMPTY_CELL) & has_target
-            if ok_sp.any():
-                d5 = np.abs(decoded[ok_sp] // BOARD - label_cell[ok_sp] // BOARD) + np.abs(
-                    decoded[ok_sp] % BOARD - label_cell[ok_sp] % BOARD
-                )
-                metrics["spawn_slot_decode_hit1"] = float((d5 == 0).mean())
-                metrics["spawn_slot_decode_near1"] = float((d5 <= 1).mean())
-                metrics["spawn_slot_decode_dist"] = float(d5.mean())
-                metrics["spawn_slot_decode_n"] = int(ok_sp.sum())
-                for flag, tag in ((1, "hit"), (0, "fallback")):
-                    m6 = ok_sp & (shoot_hit == flag)
-                    if m6.any():
-                        d6 = np.abs(decoded[m6] // BOARD - label_cell[m6] // BOARD) + np.abs(
-                            decoded[m6] % BOARD - label_cell[m6] % BOARD
-                        )
-                        metrics[f"spawn_slot_decode_hit1_{tag}"] = float((d6 == 0).mean())
-            ok_comb = sp & has_target
-            if ok_comb.any():
-                d7 = np.abs(combined[ok_comb] // BOARD - label_cell[ok_comb] // BOARD) + np.abs(
-                    combined[ok_comb] % BOARD - label_cell[ok_comb] % BOARD
-                )
-                metrics["spawn_combined_hit1"] = float((d7 == 0).mean())
-                for flag, tag in ((1, "hit"), (0, "fallback")):
-                    m8 = ok_comb & (shoot_hit == flag)
-                    if m8.any():
-                        d8 = np.abs(combined[m8] // BOARD - label_cell[m8] // BOARD) + np.abs(
-                            combined[m8] % BOARD - label_cell[m8] % BOARD
-                        )
-                        metrics[f"spawn_combined_hit1_{tag}"] = float((d8 == 0).mean())
-                        metrics[f"spawn_combined_n_{tag}"] = int(m8.sum())
-            # 预注册门用：按 SHOOT/HUNT 分开的开火帧 slot-combined 命中。
-            for t, name in ((SHOOT_IDX, "SHOOT"), (HUNT_IDX, "HUNT")):
-                mc = sp & (true_type[:, t] == 1)
-                if mc.any():
-                    dc = np.abs(combined[mc] // BOARD - true_cell[mc, t] // BOARD) + np.abs(
-                        combined[mc] % BOARD - true_cell[mc, t] % BOARD
-                    )
-                    metrics[f"spawn_combined_hit1_{name}"] = float((dc == 0).mean())
-                    metrics[f"spawn_combined_dist_{name}"] = float(dc.mean())
-                    metrics[f"spawn_combined_dist_median_{name}"] = float(np.median(dc))
-                    metrics[f"spawn_combined_n_{name}"] = int(mc.sum())
-                    for flag, tag in ((1, "hit"), (0, "fallback")):
-                        m9 = mc & (shoot_hit == flag)
-                        if m9.any():
-                            d9 = np.abs(combined[m9] // BOARD - true_cell[m9, t] // BOARD) + np.abs(
-                                combined[m9] % BOARD - true_cell[m9, t] % BOARD
-                            )
-                            metrics[f"spawn_combined_hit1_{name}_{tag}"] = float((d9 == 0).mean())
-                            metrics[f"spawn_combined_n_{name}_{tag}"] = int(m9.sum())
-    # ---- 真命中 vs 未命中回退：heat 指标拆分 ----
-    for t, name in ((SHOOT_IDX, "SHOOT"), (HUNT_IDX, "HUNT")):
-        base_m = true_type[:, t] == 1
-        for flag, tag in ((1, "hit"), (0, "fallback")):
-            m = base_m & (shoot_hit == flag)
-            if not m.any():
-                continue
-            pr = heat_cell[m, t]
-            tr = true_cell[m, t]
-            d = np.abs(pr // BOARD - tr // BOARD) + np.abs(pr % BOARD - tr % BOARD)
-            metrics[f"hit_{name}_{tag}"] = float((d == 0).mean())
-            metrics[f"dist_{name}_{tag}"] = float(d.mean())
-            metrics[f"n_{name}_{tag}"] = int(m.sum())
-    # set P/R：旧全 tick 口径保留作历史；P1d-1 口径让 SHOOT/HUNT 只在开火帧入集合，
-    # 预测格用 slot-combined（与 target 门同口径）。
-    pred_type = (probs > 0.5).astype(np.int64)
-    metrics.update(
-        compute_set_metrics(
-            true_type,
-            true_cell,
-            pred_type,
-            heat_cell,
-            defend_count,
-            defend_cell,
-            shoot_spawn,
-            spawn_only_shoot_hunt=False,
-            prefix="set",
-        )
+    probs = np.concatenate(probs_all, axis=0) if probs_all else None  # [N,7]
+    heat_cell = np.concatenate(heat_all, axis=0) if heat_all else None  # [N,7] cell 0..675
+    # 指标算术全部在 `p1c_common.compute_metrics`（numpy-only）——Paddle 双生跑同一份，
+    # 否则「两腿读数相近」只是两个各自漂移的实现碰巧接近。
+    return compute_metrics(
+        valid=valid,
+        cells=cells,
+        acts=acts,
+        pred_acts=pred_acts,
+        defend_count=defend_count,
+        defend_cell=defend_cell,
+        shoot_hit=shoot_hit,
+        shoot_slot=shoot_slot,
+        shoot_inter=shoot_inter,
+        shoot_spawn=shoot_spawn,
+        probs=probs,
+        heat_cell=heat_cell,
+        slot_pred=slot_pred,
+        prev_acts=prev_acts,
+        pred_acts_split=pred_acts_split,
+        pred_switches=(np.concatenate(three_prob_all, axis=0)
+                       if getattr(args, "three_switch", False) and three_prob_all else None),
     )
-    pred_cell_p1d = heat_cell.copy()
-    if slot_pred is not None:
-        slot_cell = shoot_inter[
-            np.arange(shoot_spawn.shape[0]), np.clip(slot_pred, 0, ENEMY_SLOTS - 1)
-        ]
-        for t in (SHOOT_IDX, HUNT_IDX):
-            pred_cell_p1d[:, t] = np.where(slot_cell != EMPTY_CELL, slot_cell, heat_cell[:, t])
-    metrics.update(
-        compute_set_metrics(
-            true_type,
-            true_cell,
-            pred_type,
-            pred_cell_p1d,
-            defend_count,
-            defend_cell,
-            shoot_spawn,
-            spawn_only_shoot_hunt=True,
-            prefix="set_p1d",
-        )
-    )
-    return metrics
 
 
 def train_fold(
@@ -710,8 +491,23 @@ def train_fold(
     use_dp: bool = False,
 ) -> dict[str, Any]:
     torch.manual_seed(args.seed + fold)
+    goal_cond = mode == "goal_cond"
+    if goal_cond and not train_shards.has_goal_tokens:
+        raise ValueError(
+            "--modes goal_cond 需要 --stream 语料的 goal_type/goal_feat/goal_valid；"
+            "当前 corpus 没有这些文件"
+        )
     train_ds = ShardDataset(train_shards)
     val_ds = ShardDataset(val_shards)
+    if args.drop_spawn_decisions > 0:
+        # 出生段全是「等」样本（hold=1）——闭环自锁的根因，剔除它们再训（2026-12-08）。
+        keep = spawn_drop_indices(train_shards, args.drop_spawn_decisions)
+        train_ds = torch.utils.data.Subset(train_ds, keep)
+        print(
+            f"[{arm}/{mode} fold{fold}] drop-spawn K={args.drop_spawn_decisions} "
+            f"⇒ 训练样本 {len(keep)}/{train_shards.total}",
+            flush=True,
+        )
     train_gen = None
     if args.pair_rng:
         train_gen = torch.Generator()
@@ -737,6 +533,9 @@ def train_fold(
         mode == "goal",
         action_goal=args.action_goal,
         detach_aux=args.detach_aux,
+        goal_cond=goal_cond,
+        head_split=bool(getattr(args, "head_split", False)),
+        three_switch=bool(getattr(args, "three_switch", False)),
     ).to(device)
     # 多卡：DataParallel 把 batch 切到各卡，梯度在 device0 归约（归约顺序与单卡不同，
     # 数值不可逐位比——报告里 device_actual 会记 cuda-dp）。
@@ -764,7 +563,7 @@ def train_fold(
         total_loss = 0.0
         comp_action = comp_type = comp_heat = comp_slot = 0.0
         n = 0
-        for x, s, v, c, a, dc, df, ent, em, _hit, slot, _inter, spawn, _idx in train_loader:
+        for x, s, v, c, a, dc, df, ent, em, _hit, slot, _inter, spawn, gt, gf, gm, _idx, prev in train_loader:
             x = x.to(device)
             s = s.to(device)
             v = v.to(device)
@@ -776,8 +575,26 @@ def train_fold(
             em = em.to(device)
             slot = slot.to(device)
             spawn = spawn.to(device)
-            tl, heat, al, slot_logits = model(x, s, ent, em)
-            action_l = action_loss(al, a)
+            gt = gt.to(device)
+            gf = gf.to(device)
+            gm = gm.to(device)
+            if goal_cond:
+                tl, heat, al, slot_logits = model(x, s, ent, em, gt, gf, gm)
+            else:
+                tl, heat, al, slot_logits = model(x, s, ent, em)
+            prev = prev.to(device)
+            if getattr(args, "three_switch", False):
+                action_l = action_loss_three_switch(
+                    al, a, prev, float(args.switch_weight),
+                    float(args.switch_pos_weight), float(args.switch_focal_gamma),
+                )
+            elif getattr(args, "head_split", False):
+                action_l = action_loss_split(
+                    al, a, prev, float(args.switch_weight),
+                    float(args.switch_pos_weight), float(args.switch_focal_gamma),
+                )
+            else:
+                action_l = action_loss(al, a)
             loss = action_l
             comp_action += float(action_l.item()) * x.shape[0]
             if mode == "goal" and tl is not None and heat is not None:
@@ -821,7 +638,7 @@ def train_fold(
             opt.step()
             total_loss += float(loss.item()) * x.shape[0]
             n += x.shape[0]
-        val = evaluate(model, val_loader, type_pos_weight, args, device)
+        val = evaluate(model, val_loader, type_pos_weight, args, device, goal_cond=goal_cond)
         m = max(1, n)
         history.append(
             {
@@ -849,44 +666,46 @@ def train_fold(
             f"spd={val.get('spawn_slot_decode_hit1', float('nan')):.3f} "
             f"setP={val.get('set_precision', float('nan')):.3f} "
             f"setR={val.get('set_recall', float('nan')):.3f} "
-            f"setP1d={val.get('set_precision_p1d', float('nan')):.3f} "
-            f"setR1d={val.get('set_recall_p1d', float('nan')):.3f}",
+            f"setP1d={val.get('set_p1d_precision', float('nan')):.3f} "
+            f"setR1d={val.get('set_p1d_recall', float('nan')):.3f} "
+            f"c5P={val.get('set_p1d_core_precision', float('nan')):.3f} "
+            f"c5R={val.get('set_p1d_core_recall', float('nan')):.3f}",
             flush=True,
         )
+    # P2 预测臂：把 fold0 的权重导出成 TS/Python 共用的 base64-f32 JSON。
+    # 只导 fold0（验证折的读数不影响导出），路径相对仓库根。
+    export = getattr(args, "export_weights", "")
+    if export and fold == 0 and mode in ("goal", "flat", "goal_cond"):
+        import base64
+
+        root = Path(__file__).resolve().parents[2]
+        dest = Path(export)
+        if not dest.is_absolute():
+            dest = root / dest
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        raw = model.state_dict()
+        payload = {
+            "arch": {
+                "kind": f"p1c-{arm}",
+                "mode": mode,
+                "use_goals": mode == "goal",
+                "action_goal": bool(args.action_goal and mode == "goal"),
+                "goal_cond": bool(goal_cond),
+                "head_split": bool(getattr(args, "head_split", False)),
+                "three_switch": bool(getattr(args, "three_switch", False)),
+                "goal_feat_dim": 8,
+            },
+            "params": {
+                k: {
+                    "shape": list(v.shape),
+                    "data": base64.b64encode(np.ascontiguousarray(v.detach().cpu().numpy(), dtype=np.float32).tobytes()).decode("ascii"),
+                }
+                for k, v in raw.items()
+            },
+        }
+        dest.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        print(f"[p1c] exported weights -> {dest} ({len(raw)} params)", flush=True)
     return {"arm": arm, "mode": mode, "fold": fold, "history": history, "val": history[-1]["val"]}
-
-
-def make_folds(
-    stages: dict[int, int],
-    sizes: dict[int, int],
-    n_folds: int,
-    seed: int,
-    seed_of: dict[int, int] | None = None,
-) -> list[list[int]]:
-    """按关分散 + 按样本量贪心平衡：每关的局依次放进当前样本量最小的折。
-
-    seed_of 存在时，同一 replay seed 的多局视为一个不可拆单元（同折），
-    避免同初始局跨折泄漏（plan §5.2c 数据审计）。
-    """
-    rng = random.Random(seed)
-    by_stage: dict[int, list[int]] = {}
-    for g in sorted(stages):
-        by_stage.setdefault(stages[g], []).append(g)
-    folds: list[list[int]] = [[] for _ in range(n_folds)]
-    load = [0] * n_folds
-    for s in sorted(by_stage):
-        groups: dict[int, list[int]] = {}
-        for g in by_stage[s]:
-            key = seed_of[g] if seed_of is not None and g in seed_of else g
-            groups.setdefault(key, []).append(g)
-        units = list(groups.values())
-        rng.shuffle(units)
-        units.sort(key=lambda gs: -sum(sizes[g] for g in gs))
-        for gs in units:
-            k = min(range(n_folds), key=lambda f: (load[f], len(folds[f])))
-            folds[k].extend(gs)
-            load[k] += sum(sizes[g] for g in gs)
-    return folds
 
 
 def main() -> None:
@@ -956,13 +775,7 @@ def main() -> None:
                 )
                 results.append(res)
                 report["results"].setdefault(f"{arm}/{mode}", []).append(res)
-            keys = [k for k in results[0]["val"] if not (isinstance(results[0]["val"][k], float) and math.isnan(results[0]["val"][k]))]
-            summary = {}
-            for key in keys:
-                vals = [r["val"][key] for r in results if not (isinstance(r["val"][key], float) and math.isnan(r["val"][key]))]
-                if vals:
-                    summary[key] = float(np.mean(vals))
-                    summary[f"{key}_std"] = float(np.std(vals))
+            summary = summarize(results)
             report["results"].setdefault("summary", {})[f"{arm}/{mode}"] = summary
             print(f"[{arm}/{mode}] summary {json.dumps(summary, ensure_ascii=False)}", flush=True)
     dump_report(out, report)

@@ -287,8 +287,8 @@ export function readEvalSummaries(): Map<number, EvalSummary> {
     }
     out.set(r.iter, {
       iter: r.iter,
-      wver: String(r.wver ?? ''),
-      time: String(r.time ?? ''),
+      wver: String((r.wver ?? '') as string),
+      time: String((r.time ?? '') as string),
       sec: typeof r.sec === 'number' ? r.sec : null,
       games: typeof r.games === 'number' ? r.games : 0,
       wins: typeof r.wins === 'number' ? r.wins : 0,
@@ -594,7 +594,7 @@ function readAgentMeta(): {
       continue
     }
     const isEval = r.mode === 'eval'
-    const node = normNode(String(r.node ?? '?'))
+    const node = normNode(String((r.node ?? '?') as string))
     const a = ensure(node)
     a.attempts++
     // 逐局明细收集（回填索引源；eval 行不入回填——目录扫描只覆盖 rollout 账本，

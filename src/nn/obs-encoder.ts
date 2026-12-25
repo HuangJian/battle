@@ -279,7 +279,9 @@ export const SCALAR_NAMES = [
   'nearestEnemyBeyond',
 ] as const
 if (SCALAR_NAMES.length !== SCALAR_DIM) {
-  throw new Error(`SCALAR_NAMES must have ${SCALAR_DIM} entries, got ${SCALAR_NAMES.length}`)
+  throw new Error(
+    `SCALAR_NAMES must have ${SCALAR_DIM as string} entries, got ${SCALAR_NAMES.length as unknown as string}`,
+  )
 }
 
 // ---- v3 ch11 弹速档（C10）：live bulletSpeed（px/tick）→ 4 序数档 ----
@@ -617,7 +619,8 @@ export class ObsEncoder {
     if (tail === 0) return // 无激活敌 ⇒ 通道保持 encode() 的清零（缺席 0）
     // 有敌 ⇒ 先铺不可达哨兵 255（native `fill`，比 676 次 JS 循环快一个量级），
     // 源格与可达格随后直接写入 obs —— 不再维护 dist 数组，也没有最后的汇写循环。
-    obs.fill(255, base, base + N)
+    const dst: Uint8Array = obs
+    dst.fill(255, base, base + N)
     for (let q = 0; q < tail; q++) obs[base + queue[q]] = lut[0]
     const nb = this.bfsNeighbors(world.tileMap)
     // 逐层推进：层号即路距，发现即写 `lut[level]`。层序与旧「队列 + dist 数组」

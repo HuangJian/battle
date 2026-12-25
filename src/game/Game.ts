@@ -1,5 +1,4 @@
 import { World } from './World'
-import { RNG } from '../utils/RNG'
 import { Simulation } from './Simulation'
 import { Input } from './Input'
 import type { InputLike } from './Input'
@@ -10,16 +9,17 @@ import { PresentationLayer } from '../presentation/PresentationLayer'
 import { AudioManager } from '../audio/AudioManager'
 import { DIFFICULTY_KEYS } from '../config/difficulty'
 import { THEME_KEYS } from '../config/theme'
-import { PERF_MODE_RENDER_FPS, SEED_HASH, P2_SEED_OFFSET } from '../constants'
-import type { GameSettings } from '../types'
+import { QUALITY_SPECS } from '../config/quality'
+import type { GameSettings, QualityMode } from '../types'
 import type { GameSnapshot } from '../snapshot/types'
 import { InputRecorder } from '../replay/InputRecorder'
 import { ReplayManager } from '../replay/ReplayManager'
 import type { PlaybackController, PlaybackSpeed } from '../replay/PlaybackController'
-import { GodAIInput } from '../ai/GodAIInput'
+import { RuleAIInput } from '../ai/RuleAIInput'
 import { AutoFireInput } from './AutoFireInput'
 import { canToggleCoop, canToggleSpectate } from './uiFlowGates'
 import { cycleBattleSpeed } from './battleSpeed'
+import { defaultMenuCursor } from './UIState'
 import type { BattleSpeed } from './battleSpeed'
 import { createReplayStorage } from '../replay/storage'
 import { t } from '../i18n'
@@ -29,6 +29,8 @@ import { LoopController } from './GameLoop'
 import { MenuController } from './GameMenu'
 import { SnapshotController } from './GameSnapshot'
 import { ReplayController } from './GameReplay'
+import { AttractController } from './AttractController'
+import { ensureDualSpectate as armDualSpectate } from './spectateArming'
 import { ProbeController, ProbeBootError } from './ProbeController'
 import { ProbeVerdictError, type ProbeBand } from '../probe/verdict'
 import { ProbeManifestError, parseProbeManifestText } from '../probe/manifest'
@@ -41,6 +43,13 @@ import {
 } from '../probe/index'
 import { requestedProbeCourse } from '../probe/query'
 import type { ProbeCourseLinks } from '../presentation/ui/ControlCenter'
+
+/** 用户前台战斗模式快照（督战 / 躺赢）；后台演示让位时原样恢复。 */
+export interface UserBattleModes {
+  spectate: boolean
+  dual: boolean
+  coop: boolean
+}
 
 /**
  * Game — top-level orchestrator. Owns the game loop, wires all systems.
@@ -107,10 +116,10 @@ export class Game {
   resumeSnapshot: GameSnapshot | null = null
 
   // ---- Lie-Back-Win-Mode (coop) ----
-  /** God AI input for player2 — created on demand when coop is toggled. */
-  godInput: GodAIInput | null = null
-  /** 督战双玩家: second God AI input for player1 in dual spectate mode. */
-  godInput2: GodAIInput | null = null
+  /** Rule AI 输入 for player2 — created on demand when coop is toggled. */
+  ruleInput: RuleAIInput | null = null
+  /** 督战双玩家: second Rule AI input for player1 in dual spectate mode. */
+  ruleInput2: RuleAIInput | null = null
   /** Auto-fire wrapper around the human input — re-armed each stage. */
   autoFireInput: AutoFireInput | null = null
 
@@ -121,25 +130,25 @@ export class Game {
    * what the recorder taps (DECISIONS #75).
    */
   get liveInput(): InputLike {
-    // 督战 (supervise) mode: God AI drives player1; the human keyboard is
+    // 督战 (supervise) mode: Rule AI drives player1; the human keyboard is
     // disconnected entirely — nobody is at the controls.
-    if (this.world.spectate && this.godInput) return this.godInput
+    if (this.world.spectate && this.ruleInput) return this.ruleInput
     return this.autoFireInput ?? this.input
   }
 
   /** The player-2 input the LIVE simulation must consume — null unless coop. */
   get liveInput2(): InputLike | null {
-    // 督战双玩家 (dual spectate): God AI also drives player2.
-    if (this.world.spectateDual && this.godInput2) return this.godInput2
-    // Spectate is strictly single-player (God AI as P1) — never a second tank.
+    // 督战双玩家 (dual spectate): Rule AI also drives player2.
+    if (this.world.spectateDual && this.ruleInput2) return this.ruleInput2
+    // Spectate is strictly single-player (Rule AI as P1) — never a second tank.
     if (this.world.spectate) return null
-    return this.godInput
+    return this.ruleInput
   }
 
   /**
    * Point the simulation back at the live inputs. Single source of truth for
    * the wiring, so no exit path can restore only half of it (DECISIONS #76).
-   * Call AFTER `godInput` / `autoFireInput` have been set to their new values.
+   * Call AFTER `ruleInput` / `autoFireInput` have been set to their new values.
    */
   wireLiveInputs(): void {
     this.simulation.input = this.liveInput
@@ -148,6 +157,14 @@ export class Game {
 
   /** Rolling FPS (updated once per second) — cheap regression signal. */
   fps = 0
+  /**
+   * Smoothed per-frame FPS (EMA, updated every loop frame) — drives the live
+   * FPS badge at the canvas top-right. Unlike {@link fps} this does not wait a
+   * full second, so the readout tracks mode switches / hiccups immediately.
+   */
+  displayFps = 0
+  /** Raw (uncapped) wall-clock ms between the last two rAF ticks. */
+  rawFrameDt = 0
   _frameCount = 0
   _fpsLastTime = 0
   _slowSeconds = 0
@@ -161,6 +178,8 @@ export class Game {
   private readonly menuCtl: MenuController
   private readonly snapCtl: SnapshotController
   private readonly replayCtl: ReplayController
+  /** 后台演示（attract mode）：菜单空闲 20s 自动开 督战×2 局，详见类头。 */
+  readonly attract: AttractController
 
   constructor(root: HTMLElement) {
     // Controllers take a back-reference; their bodies never run during
@@ -169,11 +188,12 @@ export class Game {
     this.menuCtl = new MenuController(this)
     this.snapCtl = new SnapshotController(this)
     this.replayCtl = new ReplayController(this)
+    this.attract = new AttractController(this)
     this.settings = loadSettings()
     this.world = new World()
     this.input = new Input(this.settings.keys)
     this.simulation = new Simulation(this.world, this.input)
-    this.presentation = new PresentationLayer(root, this.settings.performanceMode)
+    this.presentation = new PresentationLayer(root, this.settings.quality)
     // Wire the live key-bindings object + persistence into the controls panel.
     this.presentation.ui.initControls(this.settings.keys, () => this.saveSettings())
 
@@ -196,12 +216,28 @@ export class Game {
     // §190: Wire the spectate takeover button — the user clicks "Take Over"
     // while paused in spectate mode to take control of player1.
     this.presentation.ui.onSpectateTakeover = () => this.takeOverFromSpectate()
+    // HUD "P Resume" keychip — mouse equivalent of the keyboard pause toggle.
+    this.presentation.ui.onResumeClick = () => this.resumeFromPause()
+    // End-screen key-cap hints (Alt+R / Enter) — same action as the keys,
+    // guarded to the two states where those hints are shown.
+    this.presentation.ui.onEndScreenConfirm = () => {
+      if (this.world.state === 'gameover' || this.world.state === 'victory') {
+        this.resetToMenu()
+        // 结算界面是 0-loop 事件驱动：改完状态必须手动重绘一次静态界面，
+        // 否则面板还停在 VICTORY / GAME OVER（键盘路径由 onStaticKey 兜底）。
+        this.refreshStaticScreen()
+      }
+    }
+    // MISSION FAILED recovery rows are clickable — same confirm path as Enter.
+    this.presentation.ui.onRecoveryOptionSelect = (i) => this.snapCtl.selectRecoveryOption(i)
+    // Duel bonus settles only once its medal animation has finished.
+    this.presentation.ui.onDuelBonusSettled = () => this.world.settleDuelBonus()
 
-    // Reflect the persisted Performance Mode in the UI (DPR is already applied
-    // via the PresentationLayer constructor; here we set the render-FPS cap
-    // and the Control Center button state).
-    this.renderFpsCap = this.settings.performanceMode ? PERF_MODE_RENDER_FPS : 0
-    this.presentation.ui.controlCenter.setPerfModeState(this.settings.performanceMode)
+    // Reflect the persisted quality tier in the UI (DPR is already applied via
+    // the PresentationLayer constructor; here we set the render-FPS cap and the
+    // Control Center selector state).
+    this.renderFpsCap = QUALITY_SPECS[this.settings.quality].renderFpsCap
+    this.presentation.ui.controlCenter.setQualityState(this.settings.quality)
 
     this.audio = new AudioManager()
 
@@ -255,11 +291,16 @@ export class Game {
 
   /**
    * Toggle coop mode on/off. Available from both menu and paused states.
-   * When enabled: spawns God AI as player2 with initial difficulty stats.
-   * When disabled: removes God AI (no life donation per Q5).
+   * When enabled: spawns Rule AI as player2 with initial difficulty stats.
+   * When disabled: removes Rule AI (no life donation per Q5).
    */
   requestCoopToggle(): void {
     const w = this.world
+    // 演示占用前台时，用户点「躺赢」改的是他自己的配置（userModes），不碰驻留世界。
+    if (this.attract.isActive) {
+      this.attract.handleCoopToggle()
+      return
+    }
     // Available from the menu, a paused game, and the MISSION FAILED (recovery)
     // screen so co-op can be armed before retrying. (A live 'playing' game and
     // terminal 'gameover'/'victory' states intentionally fall through to no-op.)
@@ -272,30 +313,29 @@ export class Game {
       w.coop = false
       w.disablePlayer2()
       // Wire AI inputs
-      this.godInput = null
+      this.ruleInput = null
       this.autoFireInput = null
       this.wireLiveInputs()
       this.presentation.ui.notify(t('toast.coopOff'), 'info')
     } else {
       // Enable coop: World mutation deferred to Simulation (One-Author).
       this.simulation.requestCoopToggle(true)
-      // 督战 (God AI as P1) and co-op (God AI as P2) are mutually exclusive —
+      // 督战 (Rule AI as P1) and co-op (Rule AI as P2) are mutually exclusive —
       // enabling co-op turns supervise off so the two never fight over input.
       if (w.spectate) {
         this.simulation.requestSpectateToggle(false)
         w.spectate = false
         w.spectateDual = false
-        this.godInput2 = null
+        this.ruleInput2 = null
         this.presentation.ui.controlCenter.setSpectateState('off')
       }
       // Apply immediately since we are paused/menu (no tick will fire).
       // §4.1: routed through the Simulation entry point.
       this.simulation.applyTakeover(true)
       w.enablePlayer2()
-      // Wire AI inputs
-      const rng = new RNG((w.seed ^ SEED_HASH) >>> 0)
-      this.godInput = new GodAIInput(w, undefined, rng, (world) => world.player2)
-      this.godInput.reset()
+      // Wire AI inputs（Rule AI 驾驶 P2）
+      this.ruleInput = new RuleAIInput(w, undefined, (world) => world.player2)
+      this.ruleInput.reset()
       this.autoFireInput = new AutoFireInput(this.input)
       this.wireLiveInputs()
       this.presentation.ui.notify(t('toast.coopOn'), 'info')
@@ -304,9 +344,11 @@ export class Game {
     this.presentation.ui.controlCenter.setCoopState(w.coop)
     this.presentation.updateUI(w)
     this.presentation.markNeedsRender()
+    // 正常路径下世界就是用户配置的载体：同步到 attract 的独立配置存放处。
+    this.attract.recordUserModesFromWorld()
   }
 
-  // ---- 督战 (supervise) mode: God AI fights as player1, no human input ----
+  // ---- 督战 (supervise) mode: Rule AI fights as player1, no human input ----
 
   /** Derive the current 督战 UI mode from world state. */
   private spectateMode(): 'off' | 'single' | 'dual' {
@@ -320,6 +362,12 @@ export class Game {
    * (menu / paused / recovery) is enforced by the underlying toggle.
    */
   cycleSpectate(): void {
+    // 演示占用前台时，用户点「督战」改的是他自己的配置（userModes），
+    // 不碰驻留的演示世界（两局互不写入）。
+    if (this.attract.isActive) {
+      this.attract.handleSpectateCycle()
+      return
+    }
     const w = this.world
     if (!canToggleSpectate(w.state)) return
     if (!w.spectate) {
@@ -333,10 +381,14 @@ export class Game {
 
   /**
    * Toggle supervise mode. When `dual` is true both P1 and P2 are driven by
-   * God AI (督战双玩家). Supports in-place single↔dual switching (P1 God AI
+   * Rule AI (督战双玩家). Supports in-place single↔dual switching (P1 Rule AI
    * stays alive) and turns OFF when the requested mode already matches.
    */
   requestSpectateToggle(dual = false): void {
+    if (this.attract.isActive) {
+      this.attract.handleSpectateCycle()
+      return
+    }
     const w = this.world
     if (!canToggleSpectate(w.state)) return
 
@@ -344,7 +396,7 @@ export class Game {
       if (dual === w.spectateDual) {
         this.disableSpectate()
       } else {
-        // Switch single <-> dual in place (P1 God AI stays alive).
+        // Switch single <-> dual in place (P1 Rule AI stays alive).
         this.simulation.requestSpectateToggle(true)
         this.simulation.requestSpectateDualToggle(dual)
         w.spectateDual = dual
@@ -361,7 +413,7 @@ export class Game {
     }
 
     // Re-wire the live inputs after every spectate transition. The in-place
-    // single↔dual switch above creates/disables `godInput2` but does NOT call
+    // single↔dual switch above creates/disables `ruleInput2` but does NOT call
     // wireLiveInputs() on its own (unlike enableSpectate/disableSpectate).
     // Without this, simulation.input2 stays null in 督战双玩家 and player2 is
     // never driven — it sits idle live AND the InputRecorder captures an all-idle
@@ -371,9 +423,11 @@ export class Game {
     this.presentation.ui.controlCenter.setSpectateState(this.spectateMode())
     this.presentation.updateUI(w)
     this.presentation.markNeedsRender()
+    // 正常路径下世界就是用户配置的载体：同步到 attract 的独立配置存放处。
+    this.attract.recordUserModesFromWorld()
   }
 
-  /** Enable supervise (God AI as P1). Sets `spectateDual` per `dual`. */
+  /** Enable supervise (Rule AI as P1). Sets `spectateDual` per `dual`. */
   private enableSpectate(dual: boolean): void {
     const w = this.world
     this.simulation.requestSpectateToggle(true)
@@ -387,44 +441,42 @@ export class Game {
     }
     // Apply immediately since we are paused/menu (no tick will fire).
     w.spectate = true
-    // God AI drives player1 (default controlledTank = `w => w.player`).
-    const rng = new RNG((w.seed ^ SEED_HASH) >>> 0)
-    this.godInput = new GodAIInput(w, undefined, rng)
-    this.godInput.reset()
+    // Rule AI drives player1 (default controlledTank = `w => w.player`).
+    this.ruleInput = new RuleAIInput(w)
+    this.ruleInput.reset()
     this.autoFireInput = null
     if (dual) {
       w.spectateDual = true
       this.enableSpectateDual()
     } else {
       w.spectateDual = false
-      this.godInput2 = null
+      this.ruleInput2 = null
       this.audio.player2Id = null
     }
     this.wireLiveInputs()
     this.presentation.ui.notify(t(dual ? 'toast.spectateDualOn' : 'toast.spectateOn'), 'info')
   }
 
-  /** Spawn player2 + create the second God AI (督战双玩家). Safe to call when
-   *  player2 / godInput2 already exist (idempotent). */
+  /** Spawn player2 + create the second Rule AI (督战双玩家). Safe to call when
+   *  player2 / ruleInput2 already exist (idempotent). */
   private enableSpectateDual(): void {
     const w = this.world
     if (!w.player2) {
       w.enablePlayer2()
     }
-    if (!this.godInput2) {
-      const rng2 = new RNG((w.seed ^ SEED_HASH ^ P2_SEED_OFFSET) >>> 0)
-      this.godInput2 = new GodAIInput(w, undefined, rng2, (world) => world.player2)
-      this.godInput2.reset()
+    if (!this.ruleInput2) {
+      this.ruleInput2 = new RuleAIInput(w, undefined, (world) => world.player2)
+      this.ruleInput2.reset()
     }
     this.audio.player2Id = w.player2?.id ?? null
   }
 
-  /** Tear down the second God AI (dual→single or OFF). P1 God AI is untouched. */
+  /** Tear down the second Rule AI (dual→single or OFF). P1 Rule AI is untouched. */
   private disableSpectateDual(): void {
     const w = this.world
     w.spectateDual = false
     w.disablePlayer2()
-    this.godInput2 = null
+    this.ruleInput2 = null
     this.audio.player2Id = null
   }
 
@@ -441,8 +493,8 @@ export class Game {
       w.disablePlayer2()
     }
     // Wire AI inputs
-    this.godInput = null
-    this.godInput2 = null
+    this.ruleInput = null
+    this.ruleInput2 = null
     this.autoFireInput = null
     this.wireLiveInputs()
     this.audio.player2Id = null
@@ -452,7 +504,7 @@ export class Game {
   /**
    * §190: Take over player1 from spectate mode while paused. Disables
    * spectate, wires the human keyboard as player1 input, and unpauses.
-   * The God AI is cleaned up; if it was dual spectate, player2 is removed.
+   * The Rule AI is cleaned up; if it was dual spectate, player2 is removed.
    */
   takeOverFromSpectate(): void {
     const w = this.world
@@ -466,21 +518,21 @@ export class Game {
     w.spectate = false
     w.spectateDual = false
 
-    // Capture the dual-spectate P2 God AI before tearing it down — it becomes
+    // Capture the dual-spectate P2 Rule AI before tearing it down — it becomes
     // the 躺赢 (coop) partner when taking over from 2x督战.
-    const p2Ai = wasDual ? this.godInput2 : null
-    this.godInput = null
-    this.godInput2 = null
+    const p2Ai = wasDual ? this.ruleInput2 : null
+    this.ruleInput = null
+    this.ruleInput2 = null
     this.autoFireInput = null
 
     if (wasDual && p2Ai && w.player2) {
-      // 2x督战 → 躺赢模式 (coop): human drives P1, the God AI keeps driving P2.
+      // 2x督战 → 躺赢模式 (coop): human drives P1, the Rule AI keeps driving P2.
       // Keep the already-spawned player2 (lives2 / playerLevel2 survive).
       // Setting `coop = true` also stops the deferred spectate-off apply
       // (Simulation's deferred-switch guard) from stripping player2 on the
       // next tick. §4.1: routed through the Simulation entry point.
       this.simulation.applyTakeover(true)
-      this.godInput = p2Ai // coop partner is `godInput`, bound to player2
+      this.ruleInput = p2Ai // coop partner is `ruleInput`, bound to player2
       this.autoFireInput = new AutoFireInput(this.input)
       this.presentation.ui.controlCenter.setCoopState(true)
       this.presentation.ui.notify(t('toast.coopOn'), 'info')
@@ -497,6 +549,27 @@ export class Game {
     this.scheduleFrame()
   }
 
+  /**
+   * Mouse path for the HUD "P Resume" keychip. Mirrors the keyboard handling
+   * in MenuController.handleBattleInput: replay playback resumes through the
+   * PlaybackController, everything else through the Simulation, and a parked
+   * probe run stays parked exactly like the keyboard path. The final
+   * refreshStaticScreen() matters: paused states are 0-loop idle, so without
+   * re-arming the driver the state would flip but no frame would ever run.
+   */
+  resumeFromPause(): void {
+    if (this.playback) {
+      this.playback.togglePause()
+      this.refreshStaticScreen()
+      return
+    }
+    const w = this.world
+    if (w.state !== 'paused' || this.probe.runEnded) return
+    this.simulation.togglePause()
+    this.audio.playPause()
+    this.refreshStaticScreen()
+  }
+
   // ---- Battle speed (Alt+> faster / Alt+< slower) ----
 
   /** Step the live battle speed one notch up (+1) or down (−1). */
@@ -509,23 +582,21 @@ export class Game {
   }
 
   /**
-   * Re-arm the 督战 God AI after a replay whose snapshot carried spectate=true
+   * Re-arm the 督战 Rule AI after a replay whose snapshot carried spectate=true
    * but whose live session was never spectating (opened from the Replay
    * Browser). Without this the keyboard would silently take over player1 while
    * the SPECTATE badge still shows. No-op when spectate is off or already armed.
    */
-  rearmSpectateGodInput(): void {
+  rearmSpectateAI(): void {
     const w = this.world
-    if (!w.spectate || this.godInput || !w.player) return
-    const rng = new RNG((w.seed ^ SEED_HASH) >>> 0)
-    this.godInput = new GodAIInput(w, undefined, rng)
-    this.godInput.reset()
+    if (!w.spectate || this.ruleInput || !w.player) return
+    this.ruleInput = new RuleAIInput(w)
+    this.ruleInput.reset()
     this.autoFireInput = null
-    // 督战双玩家: re-arm second God AI for player2
-    if (w.spectateDual && w.player2 && !this.godInput2) {
-      const rng2 = new RNG((w.seed ^ SEED_HASH ^ P2_SEED_OFFSET) >>> 0)
-      this.godInput2 = new GodAIInput(w, undefined, rng2, (world) => world.player2)
-      this.godInput2.reset()
+    // 督战双玩家: re-arm second Rule AI for player2
+    if (w.spectateDual && w.player2 && !this.ruleInput2) {
+      this.ruleInput2 = new RuleAIInput(w, undefined, (world) => world.player2)
+      this.ruleInput2.reset()
       this.audio.player2Id = w.player2.id
     } else {
       this.audio.player2Id = null
@@ -534,10 +605,73 @@ export class Game {
     this.presentation.ui.controlCenter.setSpectateState(this.spectateMode())
   }
 
+  /**
+   * Attract/demo 专用：幂等地确保 督战双玩家 已就位（不弹 toast）。与
+   * {@link enableSpectate} 同口径，但允许在 `startGame` 前后各调一次 ——
+   * World.startGame 会把即时 spectate 标志清回 false，第二遍在 startGame
+   * 之后再立起来；pending 开关仍由 Simulation 在第一拍重放，双保险。
+   * 决策本体在 {@link ./spectateArming.ts} 的纯函数里（可无头单测）。
+   *
+   * 演示期间世界就是 X2（刷怪上限 / P2 重生等系统按 spectateDual 走）；
+   * 用户的前台设置由 AttractController 快照并在暂停/让位时经
+   * {@link applyUserModes} 原样恢复，二者不混淆。
+   */
+  ensureDualSpectate(): void {
+    armDualSpectate({
+      world: this.world,
+      simulation: this.simulation,
+      inputs: this,
+      audio: this.audio,
+      enablePlayer2: () => this.world.enablePlayer2(),
+      wire: () => this.wireLiveInputs(),
+    })
+  }
+
+  /**
+   * 把世界的战斗模式恢复成用户自己的设置（attract 暂停 / 让位时用）：重建
+   * AI 输入与 pending，保证用户之后的菜单操作 / 开局与演示出现前完全一致。
+   */
+  applyUserModes(m: UserBattleModes): void {
+    const w = this.world
+    w.spectate = m.spectate
+    w.spectateDual = m.dual
+    w.coop = m.coop
+
+    this.ruleInput = null
+    this.ruleInput2 = null
+    this.autoFireInput = null
+    this.audio.player2Id = null
+    this.simulation.clearPendingCoopToggle()
+    this.simulation.clearPendingSpectateToggle()
+    // 演示双人在「用户是单人督战 / OFF」时留下的 P2 不属于用户布局。
+    if (!m.dual && !m.coop && w.player2) w.disablePlayer2()
+
+    if (m.coop) {
+      // 躺赢：人类开 P1，Rule AI 开 P2（与 requestCoopToggle 同口径）。
+      this.simulation.applyTakeover(true)
+      w.enablePlayer2()
+      this.ruleInput = new RuleAIInput(w, undefined, (world) => world.player2)
+      this.ruleInput.reset()
+      this.autoFireInput = new AutoFireInput(this.input)
+    } else if (m.spectate) {
+      this.ruleInput = new RuleAIInput(w)
+      this.ruleInput.reset()
+      if (m.dual) this.enableSpectateDual()
+    }
+    // pending 让 startGame 之后第一拍仍按用户模式生效（与菜单手动开启同机制）。
+    this.simulation.requestSpectateToggle(m.spectate)
+    this.simulation.requestSpectateDualToggle(m.spectate && m.dual)
+    this.wireLiveInputs()
+  }
+
   resetToMenu(): void {
+    // 回到开始菜单：退出后台演示并重新计时（用户再停留 20s 会看到新演示）。
+    this.attract.enterMenu()
     this.world.resetToMenu()
-    this.godInput = null
-    this.godInput2 = null
+    // 回到真实菜单：用户配置也以世界为准（reset 后全关），与 CC 显示一致。
+    this.attract.recordUserModesFromWorld()
+    this.ruleInput = null
+    this.ruleInput2 = null
     this.autoFireInput = null
     this.simulation.clearPendingCoopToggle()
     this.simulation.clearPendingSpectateToggle()
@@ -555,8 +689,9 @@ export class Game {
     this.presentation.ui.snapshotBrowser.close()
     this.presentation.ui.replayBrowser.close()
     this.prevStageIndex = -1
-    // Re-open the menu on its default row and render the matching battlefield.
-    this.world.ui.menuCursor = 0
+    // Re-open the menu on its default row (NEW GAME) and render the matching
+    // battlefield.
+    this.world.ui.menuCursor = defaultMenuCursor(!!this.resumeSnapshot)
     this.applyMenuPreview()
     this.presentation.reset()
     this.audio.playMenuSelect()
@@ -587,6 +722,7 @@ export class Game {
   }
 
   stop(): void {
+    this.attract.detach()
     this.loopCtl.stop()
   }
 
@@ -647,8 +783,8 @@ export class Game {
     this.menuCtl.selectThemeByKey(key)
   }
 
-  setPerformanceMode(on: boolean): void {
-    this.menuCtl.setPerformanceMode(on)
+  setQualityMode(mode: QualityMode): void {
+    this.menuCtl.setQualityMode(mode)
   }
 
   applyMenuPreview(): void {
@@ -698,10 +834,13 @@ export class Game {
   }
 
   openLocalReplay(): void {
+    // 回放是前台流程：演示让位（不然后台会顶着回放继续跑）。
+    this.attract.stopForRealGame()
     this.replayCtl.openLocalReplay()
   }
 
   openReplayBrowser(): void {
+    this.attract.stopForRealGame()
     this.replayCtl.openReplayBrowser()
   }
 
@@ -735,6 +874,8 @@ export class Game {
    * of half-starting.
    */
   async startProbeFromQuery(search: URLSearchParams): Promise<boolean> {
+    // 探针是前台流程：演示让位，避免后台局在探针跑完后从背后冒出来。
+    this.attract.stopForRealGame()
     const course = requestedProbeCourse(search)
     if (course === null) return false
     const path = probeManifestPath(course)

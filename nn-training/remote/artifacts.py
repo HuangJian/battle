@@ -102,6 +102,22 @@ def is_colab(env: Mapping[str, str] | None = None, *, exists=os.path.isdir) -> b
     return exists("/content") and not exists("/kaggle/working")
 
 
+#: 百度 AI Studio 的**持久盘**（容器重开不丢；`/tmp` 会随容器一起销毁）。
+AISTUDIO_WORK = "/home/aistudio/work"
+
+
+def is_aistudio(env: Mapping[str, str] | None = None, *, exists=os.path.isdir) -> bool:
+    """是否在百度 AI Studio 里（持久盘 `/home/aistudio/work` 存在即可）。
+
+    2026-12-08 用户口径：aistudio 的持久盘在 `/home/aistudio/work`，本地 `/tmp` 一关容器就没了，
+    所以它必须进**备份**分支（与 Kaggle `/kaggle/working`、Colab Drive 同级）。
+    """
+    e = os.environ if env is None else env
+    if e.get("AISTUDIO_PERSISTENT") or "/home/aistudio" in str(e.get("HOME") or ""):
+        return True
+    return exists(AISTUDIO_WORK)
+
+
 #: 网络侧**备份抽屉**名（与 `remote/offline_deliverable.py::BACKUP_DIR_NAME` 逐字相同；测试守）。
 #: ⚠ **不得**以 `it-` 开头：`ArtifactStore.finalize` / `_refresh_latest` 按顶层 `it-*` 扫轮次
 #: （`self.root.glob("it-*")`），叫 `it-backup` 之类就会把备份打进交付物。
@@ -146,6 +162,8 @@ def resolve_artifact_dir(
         if exists(str(drive)):
             return drive / tag
         return Path("/content") / tag
+    if is_aistudio(e, exists=exists):
+        return Path(AISTUDIO_WORK) / tag
     return Path(work_dir) / "artifacts" / tag
 
 
@@ -178,6 +196,9 @@ def resolve_backup_root(
         drive = Path("/content/drive/MyDrive")
         base = drive if exists(str(drive)) else Path("/content")
         return base / tag / BACKUP_DIR_NAME
+    if is_aistudio(e, exists=exists):
+        # 百度 AI Studio：`/home/aistudio/work` 是持久盘，容器重开不丢；`/tmp` 会一起没。
+        return Path(AISTUDIO_WORK) / tag / BACKUP_DIR_NAME
     return Path(work_dir) / BACKUP_DIR_NAME / tag
 
 

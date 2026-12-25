@@ -3,6 +3,7 @@ dist/
 tools/perf/results/
 
 .workbuddy/
+.workbuddy-ai/
 .vscode/
 .trae/
 

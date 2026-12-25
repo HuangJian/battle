@@ -221,7 +221,7 @@ export function readLockIdentity(
   io: IdentityIO = {},
 ): { pid: number; startedAt: number | null } | null {
   const alive = io.alive ?? pidAlive
-  let raw = ''
+  let raw
   try {
     raw = readFileSync(io.lockPath ?? lockPathFor('', 'run_cluster'), 'utf-8').trim()
   } catch {

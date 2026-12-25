@@ -67,3 +67,47 @@ describe('loadSettings — persisted volume', () => {
     expect(settings.volume).toBe(0.5)
   })
 })
+
+describe('loadSettings — quality tier', () => {
+  let storage: Storage
+
+  beforeEach(() => {
+    storage = makeLocalStorage()
+    ;(globalThis as unknown as { localStorage: Storage }).localStorage = storage
+  })
+
+  it('defaults to balanced when nothing was persisted', () => {
+    expect(loadSettings().quality).toBe('balanced')
+  })
+
+  it('keeps a valid persisted quality tier', () => {
+    for (const mode of ['hd', 'balanced', 'performance'] as const) {
+      storage.setItem(SETTINGS_KEY, JSON.stringify({ quality: mode }))
+      expect(loadSettings().quality).toBe(mode)
+    }
+  })
+
+  it('migrates the legacy boolean performanceMode', () => {
+    storage.setItem(SETTINGS_KEY, JSON.stringify({ performanceMode: true }))
+    expect(loadSettings().quality).toBe('performance')
+
+    storage.setItem(SETTINGS_KEY, JSON.stringify({ performanceMode: false }))
+    expect(loadSettings().quality).toBe('balanced')
+  })
+
+  it('falls back safely for a corrupt quality value', () => {
+    // Unknown string → balanced (no legacy flag to consult).
+    storage.setItem(SETTINGS_KEY, JSON.stringify({ quality: 'ultra' }))
+    expect(loadSettings().quality).toBe('balanced')
+
+    // Non-string shapes must never reach the renderer.
+    for (const bad of [null, 3, {}, ['hd'], true]) {
+      storage.setItem(SETTINGS_KEY, JSON.stringify({ quality: bad }))
+      expect(loadSettings().quality).toBe('balanced')
+    }
+
+    // Legacy flag still wins when the new field is corrupt.
+    storage.setItem(SETTINGS_KEY, JSON.stringify({ quality: 'nope', performanceMode: true }))
+    expect(loadSettings().quality).toBe('performance')
+  })
+})

@@ -5,13 +5,16 @@
 // orchestrator back-reference (`this.g`). Cross-slice entry points are
 // delegated on Game itself.
 // ================================================================
-import { LOW_POWER_STATES, MAX_LIVE_STEPS, TICK_MS, SEED_HASH } from '../constants'
+import { LOW_POWER_STATES, MAX_LIVE_STEPS, TICK_MS } from '../constants'
 import { spriteLibrary } from '../presentation/renderer/SpriteLibrary'
-import { RNG } from '../utils/RNG'
-import { GodAIInput } from '../ai/GodAIInput'
+import { THEME_DEFINITIONS } from '../config/theme'
+import { themedSpriteLibrary } from '../assets/sprites/theming'
+import { RuleAIInput } from '../ai/RuleAIInput'
 import { AutoFireInput } from './AutoFireInput'
 import { cycleBattleSpeed } from './battleSpeed'
 import { probeTickAction, probeTerminalAction } from '../probe/lifecycle'
+import { defaultMenuCursor } from './UIState'
+import { attractTerminalAction } from './attractPolicy'
 import { t } from '../i18n'
 import type { Game } from './Game'
 
@@ -31,6 +34,15 @@ export class LoopController {
     // 督战 battle-speed hotkeys (Alt+> faster / Alt+< slower) — live play AND
     // replay playback, so the same shortcuts work wherever ticks are running.
     window.addEventListener('keydown', this.onSpeedKey)
+    // 主题精灵预热：带调色板的品牌主题（Glacial/Dusk）需要异步烘焙整套 SVG。
+    // 现在就起跑，与下面的 hydrate / stock load 并行；首帧前 await 它，保证
+    // 第一次上屏就是最终主题的 SVG，而不是一帧程序化兜底（兜底美术曾与
+    // 「基地右下角残缺」的反馈直接相关）。现代主题无烘焙，`themedReady=null`。
+    const themeDef = THEME_DEFINITIONS.find((d) => d.key === this.g.world.themeKey)
+    const themedReady =
+      themeDef?.sprite != null
+        ? themedSpriteLibrary(themeDef.sprite, themeDef.key).catch(() => null)
+        : null
     // Load persisted snapshots (IndexedDB) — snapshots survive reloads.
     await this.g.snapshots.hydrate()
     await this.g.replays.hydrate()
@@ -46,18 +58,32 @@ export class LoopController {
           }
         : null,
     )
-    // Open the menu on its default row and render the matching battlefield:
-    // the RESUME target's saved content (if a manual snapshot exists) or the
-    // selected stage's starting layout otherwise.
-    this.g.world.ui.menuCursor = 0
+    // Open the menu on its default row (NEW GAME) and render the matching
+    // battlefield: the selected stage's starting layout. A manual RESUME
+    // target, when one exists, sits above it and stays navigable.
+    this.g.world.ui.menuCursor = defaultMenuCursor(!!this.g.resumeSnapshot)
     this.g.applyMenuPreview()
     // Preload the SVG asset library so sprites are ready for the first frame.
     await spriteLibrary.load()
+    // 等主题烘焙收尾（正常情况下已在 hydrate 期间完成；失败则保持兜底）。
+    if (themedReady) await themedReady
     // Pre-rasterize sprites to canvas bitmaps for fast rendering
     this.g.presentation.initSpriteCache(spriteLibrary)
     this.g.running = true
     this.g.lastTime = performance.now()
     document.addEventListener('visibilitychange', this.onVisibility)
+    // 后台演示（attract mode）的活动监听 + 20s 空闲计时器。注册点刻意靠后：
+    // ① 必须晚于 Input 自己的 keydown（触发键才已进 justPressed，可同帧路由）；
+    // ② 必须晚于 `running = true`（armIdle 以它为前提）。
+    this.g.attract.attach()
+    // 主题精灵烘焙是异步的，可能在 0-loop 静态屏（暂停/菜单/结算）完成；
+    // 那时没有 rAF 驱动消费待绘标记，画面会停在程序化兜底。接到静态屏刷新，
+    // 让烘焙一落地就补绘最终 SVG（动作态的 loop 与回放各自有驱动，不用补）。
+    this.g.presentation.onSpritesReady = () => {
+      if (!this.g.playback && LOW_POWER_STATES.has(this.g.world.state)) {
+        this.refreshStaticScreen()
+      }
+    }
     this.loop(this.g.lastTime)
   }
 
@@ -262,7 +288,11 @@ export class LoopController {
    * untouched, so determinism (AGENTS §2.3) is preserved — only cadence.
    */
   computeDelta(time: number): number {
-    const dt = Math.min(time - this.g.lastTime, 100) // cap at 100ms
+    const elapsed = time - this.g.lastTime
+    // Raw frame gap for the FPS readout — deliberately NOT capped, so a real
+    // drop (tab switch / hitch) shows up instead of being hidden by the sim cap.
+    this.g.rawFrameDt = elapsed > 0 ? elapsed : 0
+    const dt = Math.min(elapsed, 100) // cap at 100ms
     this.g.lastTime = time
     this.g.accumulator += dt * this.g.battleSpeed
     return dt
@@ -348,14 +378,17 @@ export class LoopController {
           //
           // MUST record `this.g.simulation.input` / `this.g.simulation.input2` —
           // the exact objects the tick above consumed — NOT the raw
-          // `this.g.input` / `this.g.godInput` fields. In Lie-Back-Win-Mode the
+          // `this.g.input` / `this.g.ruleInput` fields. In Lie-Back-Win-Mode the
           // human input is decorated by AutoFireInput, so the sim fires every
           // tick while the raw keyboard reports "not firing". Recording the
           // raw input dropped every auto-fired shot, desyncing playback from
           // tick 0 (the replay looked like the player suicided into its own
           // base). See AutoFireInput's contract: the decorated input is what
           // the replay records.
-          this.g.recorder.recordFrame(this.g.simulation.input, this.g.simulation.input2)
+          // 后台演示是垫场局：不进回放库（recordFrame / startNew / finalize 全禁）。
+          if (!this.g.attract.isActive) {
+            this.g.recorder.recordFrame(this.g.simulation.input, this.g.simulation.input2)
+          }
           // Probe runs count their own ticks for the max_ticks budget.
           this.g.probe.noteTick()
 
@@ -364,17 +397,19 @@ export class LoopController {
             this.g.world.stageIndex !== this.g.prevStageIndex &&
             this.g.world.state === 'playing'
           ) {
-            this.g.snapshots.create('stage-start', this.g.world)
-            this.g.snapshots.resetAutoTimer()
+            if (!this.g.attract.isActive) {
+              this.g.snapshots.create('stage-start', this.g.world)
+              this.g.snapshots.resetAutoTimer()
+              // Start a new recording session for the new stage
+              this.g.recorder.startNew(this.g.world)
+            }
             this.g.prevStageIndex = this.g.world.stageIndex
-            // Start a new recording session for the new stage
-            this.g.recorder.startNew(this.g.world)
             // Lie-Back-Win-Mode §3.4: re-arm auto-fire each stage.
             if (this.g.autoFireInput) this.g.autoFireInput.reset()
-            // §190: reset God AI per-stage caches (centralBreachRisk, stage-
+            // §190: reset Rule AI per-stage caches (centralBreachRisk, stage-
             // adapted params) for coop P2 and spectate P1/P2.
-            this.g.godInput?.reset()
-            this.g.godInput2?.reset()
+            this.g.ruleInput?.reset()
+            this.g.ruleInput2?.reset()
           }
 
           // Terminal branches (⑧) — the DECISION is the pure
@@ -382,27 +417,39 @@ export class LoopController {
           // with its unit test: a probe clear goes to the session pack, a probe
           // death never enters recovery, and a normal run behaves exactly as
           // before.
-          const terminal = probeTerminalAction({
-            probeActive: this.g.probe.isActive,
-            state: this.g.world.state,
-            prevState: this.g.prevWorldState,
-            enteredGameOver,
-          })
-          if (terminal.kind === 'finish-probe') {
-            enteredGameOver = true
-            this.g.probe.finishRun(terminal.outcome)
-            // A probe clear parks the world in 'paused' (so the loop's own
-            // state gate stops it next iteration); a probe death breaks here.
-            if (terminal.stop) break
-          } else if (terminal.kind === 'finalize') {
-            this.g.finalizeRecording('clear')
-          } else if (terminal.kind === 'recover') {
-            enteredGameOver = true
-            // Determine specific defeat cause for the four-state ReplayType
-            const defeatType = this.g.world.tileMap.isBaseDestroyed() ? 'base' : 'died'
-            this.g.finalizeRecording(defeatType)
-            this.g.startRecovery()
-            break // stop ticking — simulation is now suspended
+          //
+          // 后台演示（attract）优先：通关 / 失败都是「重启新一局」——不进
+          // recovery、不推进下一关、不落回放。决策同样在纯模块
+          //（src/game/attractPolicy.ts）里，单测钉死。
+          if (this.g.attract.isActive) {
+            const action = attractTerminalAction(this.g.world.state, this.g.prevWorldState)
+            if (action !== null) {
+              // 'advance'（通关→下一关）/ 'retry'（失败→重打本关）
+              this.g.attract.handleTerminal(action)
+              break
+            }
+          } else {
+            const terminal = probeTerminalAction({
+              probeActive: this.g.probe.isActive,
+              state: this.g.world.state,
+              prevState: this.g.prevWorldState,
+              enteredGameOver,
+            })
+            if (terminal.kind === 'finish-probe') {
+              enteredGameOver = true
+              this.g.probe.finishRun(terminal.outcome)
+              // A probe clear parks the world in 'paused' (so the loop's own
+              // state gate stops it next iteration); a probe death breaks here.
+              if (terminal.stop) break
+            } else if (terminal.kind === 'finalize') {
+              this.g.finalizeRecording('clear')
+            } else if (terminal.kind === 'recover') {
+              // Determine specific defeat cause for the four-state ReplayType
+              const defeatType = this.g.world.tileMap.isBaseDestroyed() ? 'base' : 'died'
+              this.g.finalizeRecording(defeatType)
+              this.g.startRecovery()
+              break // stop ticking — simulation is now suspended
+            }
           }
         }
         this.g.accumulator -= TICK_MS
@@ -473,7 +520,7 @@ export class LoopController {
   /**
    * Post-restore rebuild at the recovery fading→countdown boundary: reset
    * Presentation, restart recording from the deterministic restore boundary,
-   * silence audio, and re-wire God AI / auto-fire inputs to the restored
+   * silence audio, and re-wire Rule AI / auto-fire inputs to the restored
    * run profile (coop P2, spectate P1, or plain single-player).
    */
   rebuildAfterRestore(): void {
@@ -492,27 +539,26 @@ export class LoopController {
     // world as 'stage-start'.
     this.g.prevStageIndex = this.g.world.stageIndex
     // Lie-Back-Win-Mode: if the restored snapshot has coop enabled but
-    // godInput was cleared (e.g. loaded a coop snapshot from browser while
-    // coop was off), re-create the God AI input for player2.
-    if (this.g.world.coop && !this.g.godInput && this.g.world.player2) {
-      const rng = new RNG((this.g.world.seed ^ SEED_HASH) >>> 0)
-      this.g.godInput = new GodAIInput(this.g.world, undefined, rng, (w) => w.player2)
-      this.g.godInput.reset()
+    // ruleInput was cleared (e.g. loaded a coop snapshot from browser while
+    // coop was off), re-create the Rule AI input for player2.
+    if (this.g.world.coop && !this.g.ruleInput && this.g.world.player2) {
+      this.g.ruleInput = new RuleAIInput(this.g.world, undefined, (w) => w.player2)
+      this.g.ruleInput.reset()
       // Lie-Back-Win-Mode §3.4: re-create auto-fire on recovery restore.
       this.g.autoFireInput = new AutoFireInput(this.g.input)
       this.g.wireLiveInputs()
       this.g.audio.player2Id = this.g.world.player2?.id ?? null
       this.g.presentation.ui.controlCenter.setCoopState(true)
-    } else if (this.g.world.spectate && !this.g.godInput && this.g.world.player) {
-      // 督战: restored snapshot has spectate but godInput was cleared
+    } else if (this.g.world.spectate && !this.g.ruleInput && this.g.world.player) {
+      // 督战: restored snapshot has spectate but ruleInput was cleared
       // (e.g. loaded a spectate snapshot from the browser while spectate
-      // was off) — re-create the God AI for player1 (default
+      // was off) — re-create the Rule AI for player1 (default
       // controlledTank = `w.player`). No auto-fire: nobody is human here.
-      this.g.rearmSpectateGodInput()
+      this.g.rearmSpectateAI()
     } else if (!this.g.world.coop && !this.g.world.spectate) {
       // Snapshot restored without coop/spectate — ensure inputs are cleared.
-      this.g.godInput = null
-      this.g.godInput2 = null
+      this.g.ruleInput = null
+      this.g.ruleInput2 = null
       this.g.autoFireInput = null
       this.g.wireLiveInputs()
       this.g.audio.player2Id = null
@@ -531,7 +577,12 @@ export class LoopController {
     // Auto snapshots are suppressed for probe runs: they exist for recovery,
     // which the probe deliberately bypasses — and an auto 'stage-start' would
     // fight the probe's own recording session.
-    if (this.g.world.state === 'playing' && !this.g.playback && !this.g.probe.isActive) {
+    if (
+      this.g.world.state === 'playing' &&
+      !this.g.playback &&
+      !this.g.probe.isActive &&
+      !this.g.attract.isActive
+    ) {
       this.g.snapshots.updateAuto(this.g.world, dt)
     }
     if (this.g.replays.hasPendingThumbnails) {
@@ -544,7 +595,9 @@ export class LoopController {
    */
   dispatchWorldEvents(): void {
     const events = this.g.world.consumeEvents()
-    this.g.audio.handleEvents(events)
+    // 后台演示保持安静：空闲 20s 后突然枪声/爆炸声会吓到回到页面前的人。
+    // 视觉事件照常喂给 Presentation（粒子/爆炸/飘字是垫场局的画面主体）。
+    if (!this.g.attract.isActive) this.g.audio.handleEvents(events)
     this.g.presentation.handleEvents(events)
   }
 
@@ -599,7 +652,14 @@ export class LoopController {
   syncUI(): void {
     const probe = this._probe
     if (probe.active) probe.uiT0 = performance.now()
-    this.g.presentation.updateUI(this.g.world)
+    // Replay playback: HUD displays metadata.stage (the real stage identity)
+    // while world.stageIndex stays the recorded scoring caliber.
+    this.g.presentation.updateUI(
+      this.g.world,
+      this.g.playback ? this.g.playback.replay.metadata.stage : undefined,
+    )
+    // Live FPS badge (canvas top-right) — follows the EMA every frame.
+    this.g.presentation.ui.setFps(this.g.displayFps)
     if (this.g.playback) {
       this.g.presentation.ui.setReplayProgress(this.g.playback.progress)
       const replay = this.g.playback.replay
@@ -609,26 +669,47 @@ export class LoopController {
           replay.durationMs,
         )
       }
+      // Tick-readout pill (pinned by ← / → stepping): refresh every frame so it
+      // tracks playback and reflects play/pause state.
+      const rc = this.g.presentation.ui.replayController
+      if (rc.tickPillVisible) {
+        rc.setTickState(
+          this.g.playback.frame,
+          replay?.totalTicks ?? 0,
+          this.g.playback.isPaused || this.g.playback.isEnded,
+        )
+      }
     }
     if (probe.active) probe.uiMs = performance.now() - probe.uiT0
   }
 
   /**
-   * Clear per-frame input edges (keyboard + both God AI caches).
+   * Clear per-frame input edges (keyboard + both Rule AI caches).
    */
   endFrameInputs(): void {
     this.g.input.endFrame()
-    // Lie-Back-Win-Mode: invalidate God AI per-tick caches.
-    this.g.godInput?.endFrame()
-    // 督战双玩家: invalidate second God AI per-tick caches.
-    this.g.godInput2?.endFrame()
+    // Lie-Back-Win-Mode: invalidate Rule AI per-tick caches.
+    this.g.ruleInput?.endFrame()
+    // 督战双玩家: invalidate second Rule AI per-tick caches.
+    this.g.ruleInput2?.endFrame()
   }
 
   /**
    * FPS sampler (regression guard, allocation-free) and the Performance
    * Observatory per-frame sample publish (overlay only).
+   *
+   * `displayFps` is an EMA of the instantaneous frame rate (1000/rawFrameDt),
+   * updated every frame so the canvas top-right FPS badge tracks mode switches
+   * and hiccups immediately instead of lagging a full second behind. Unlike
+   * {@link Game.fps} it uses the RAW (uncapped) frame gap, so a real slowdown
+   * is visible rather than clamped by the 100ms simulation cap.
    */
   samplePerformance(time: number): void {
+    const raw = this.g.rawFrameDt
+    if (raw > 0) {
+      const inst = Math.min(240, 1000 / Math.max(raw, 1))
+      this.g.displayFps = this.g.displayFps <= 0 ? inst : this.g.displayFps * 0.85 + inst * 0.15
+    }
     this.g._frameCount++
     if (time - this.g._fpsLastTime >= 1000) {
       this.g.fps = this.g._frameCount
@@ -658,7 +739,7 @@ export class LoopController {
           simMs: probe.simMs,
           renderMs: probe.renderMs,
           uiMs: probe.uiMs,
-          perfMode: this.g.settings.performanceMode,
+          quality: this.g.settings.quality,
         },
       )
     }

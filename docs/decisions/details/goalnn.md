@@ -7825,3 +7825,60 @@ WSL forkdist：8 → 64.5s，12 → 52.7 / 55.6s（同向）。⇒ 8 核机器�
 该守卫是结构判据（不在比措辞），但按口径 B 计进了 `BASELINE_SRC`（该文件带 `*.py` 的 rglob ⇒
 文件内断言整体计入）：基线 **1239 → 1241**（+2，连同 §2026-11-27-goalnn-test-dead-port-rst 那条
 AST 守卫），口径 A 仍 1536。
+
+<!-- cleanup-archive 2026-12-19 -->
+
+## §2026-12-06-p0-goal-labels
+- **背景**：执行 `plan/spatial-goal-set-policy.plan.md` 的 P0 任务卡；human 语料从 x71 扩到 x80。
+- **决定**：
+  1. 语料改用 `nn-demo/human-classic35-hard-x80.ndjson`；**终端口径 74 胜 6 负 = 92.5%**
+     （Wilson 95% CI 84.59–96.52%）；metadata `killCount>=enemiesTotal` 交叉校验是 75/5，
+     差 1 局 stage 33（20/20 但基地被拆）。**胜负以重放终局为主**，`perGame.outcome` 作废。
+  2. 开局从 `initialSnapshot` 断言 3 命/level0/enemiesTotal=20；80/80 通过。
+  3. `tools/nn/export-goal-labels.ts` 落地 4-slot 标签：49,083 decisions；**truncation 0**
+     （当前归因标签集 ≤4，4 槽够用）；raw 边际 DEFEND 11.49 / ATTACK 31.78 / PICKUP 10.27 /
+     CARVE 9.01 / NAVIGATE 4.57%；stage-equal 10.59/32.33/10.67/8.48/4.96%。
+  4. **A1 matchKey 重锚**：ATTACK token 16,404；ok 16,136、drift 0、lost 0、noTime 125；
+     unknown 268（1.6%）。x80 上实体目标稳定，P2 仍要补“两敌交换最近性”确定性单测。
+  5. **A3 canonical 序**：P0 序代理 violation 3,477/6,172 = **56.3%** ⇒ canonical 只作确定性
+     槽序，**不是人类优先级真值**；P3 priority 只做弱初始化/弱正则，不作强约束。
+  6. **unknown pickup 3,151/7,092 = 44.4%**（决策拍尚未 spawn 的道具）⇒ P1 必须 mask，
+     不得把 unknown 当负样本；PICKUP raw/stage-equal 边际降为 7.62%/7.93%。
+  7. **当前 0★ 败局归因**：DECISIONS 的 66.00%（462/700）只在 `degrade.jsonl`/`th-0.jsonl`
+     等简化行（win/kills/ticks，无 baseAlive/lives）里存在；当前 HEAD 同面板/同权重/同 defense
+     全量重跑 = **458/700 = 65.43%**（完整终局字段）：基地被拆 184/242=76.0%、命耗 58、
+     超时 0；败局 stage top 2033(20)/2027(13)/2015(13)。4 局差不可复现，可能来自原 degrade
+     参数/代码快照；用 65.43% full-detail 作 current baseline，不伪造 66% 的败因拆分。
+     旧 75.43% 时代的 86–89% 基地被拆**不直接沿用**。
+- **产物**：`tmp/goal-labels/`（manifest/report/goals.jsonl/grouped npy/loss-attribution）、
+  `tmp/spatial-goal-prereg.v1.json`、`src/ai/rule-set.ts`、`tools/nn/export-goal-labels.ts`、
+  `tools/nn/aggregate-loss-attribution.ts`、`tests/nn/goal-set.test.ts`。
+- **门**：G0 绿；P1 可在用户审查后开工。
+- **违反后果**：终端/metadata 混用会把 1 局败局写成胜局；unknown pickup 当负样本会污染 P1；
+  把 A3 canonical 当人类优先级真值会把 56.3% 的序冲突硬编码进 P3。
+
+## §2026-12-10-freeze-multislot-correction
+**裁定**（覆盖 `§2026-12-10-executor-first-review-gemini` 的 G-3 ★A 与冰期 V1 设计）：
+
+1. **G-3 翻案：Stage 2 目标头改多槽并发**，不是单槽。
+   动作 = **主槽 + 副槽**（副槽可为 `none`），自回归采样（先主槽 → 条件化采副槽），联合 logp 两槽相加。
+   **N_max = 2**：人类 `goal_valid` 逐拍实测 1 槽 66–83%、**2 槽 13–20%**、3 槽 ≤2%、4 槽 0%
+   ⇒ N_max=2 覆盖 ≥98% 的并发意图；4 槽降为消融。
+2. **冰期副目标必须由学习产生**，不得用规则白名单（v4 的 `PICKUP/CARVE` 白名单作废）。
+   监督信号 = 人类并发目标（标签脚本 `goal_type[n,4]` / `goal_valid[n,4]` 的 canonical 前 2 槽），
+   BC 辅助 loss 学「该不该挂副目标、挂哪个」。
+3. **冰期时长 20 秒**（`POWERUP_DURATION_MS = 20000`，`constants.ts:102`），且
+   `SimulationPowerUps.ts:404` 是 `+=` ⇒ **可叠加**，剩余可 >20s。
+   **必须给 `freeze_remaining`（归一化剩余拍）**，否则网络分不出「刚冻住」与「快解冻」。
+4. **冰期分早/晚两段**（用户先验，作为训练信号）：早期（剩余 >25%）多打敌、多捡道具、无弹干扰拆砖；
+   后期（≤25%）转防守、清基地附近敌人、回安全位。`FREEZE_MULT` 只作 shaping 先验
+   （后期把 `DEFEND/HUNT` 抬回 ≥1.0），**不决定动作**，允许梯度覆盖。
+5. **Stage 1 新增「双目标并发执行」**：规则执行器要能同时跑主+副（NAVIGATE+SHOOT / SHOOT+PICKUP），
+   否则多槽输出无载体。判据：挂副目标时主目标完成率掉 ≤3pp；副目标完成率单列（`secondary_completion`）。
+   工期 Stage 1 4–6 → **5–7 天**，Stage 2b 3–5 → **4–6 天**，总账 5–6 → **5–7 周**。
+6. **S5 由 Stage 2 多槽输出承接**，不再单独立项；`slot1` 完成率（基线 3.2%）成为 Stage 2 的硬指标；
+   若学不出并发（`slot1` ≤5% 且并发分布塌成 0/1）⇒ 回退单槽 + 执行器顺路，并把并发列为 Stage 3 观测目标（§11.4）。
+
+**证据**：`plan/executor-first-curriculum.plan.md` v5 §3/§4.1/§4.2/§6/§8/§9/§10/§11/§12.4；
+`src/constants.ts:102`（20000ms）；`src/game/SimulationPowerUps.ts:404`（`+=`）；
+`tmp/open-wrap-smoke/corpus/goal_valid/*.npy`（并发槽数分布实测）。

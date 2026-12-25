@@ -1,6 +1,7 @@
 import type { World } from '../../game/World'
 import type { GameRenderer } from '../renderer/GameRenderer'
 import type { ParticleSystem } from '../ParticleSystem'
+import type { QualityMode } from '../../types'
 import { t } from '../../i18n'
 
 /** Per-frame timing + state samples fed to {@link PerfOverlay.update}. */
@@ -15,8 +16,8 @@ export interface PerfTimings {
   renderMs: number
   /** HUD update wall time (ms). */
   uiMs: number
-  /** Whether Performance Mode (DPR + render-FPS cap) is on. */
-  perfMode: boolean
+  /** Active quality tier (高清 / 均衡 / 性能). */
+  quality: QualityMode
 }
 
 /**
@@ -112,7 +113,7 @@ export class PerfOverlay {
     tanks: 0,
     particles: 0,
     gc: 'n/a',
-    perfMode: false,
+    quality: 'balanced',
   }
 
   constructor() {
@@ -238,8 +239,8 @@ export class PerfOverlay {
     this.set('tanks', String(aliveTanks), false)
     this.set('particles', String(particles.activeCount), false)
     this.set('gc', this.gcSupported ? String(this.gcCount) : 'n/a', false)
-    this.set('quality', 'High', false)
-    this.set('perf', t.perfMode ? 'ON' : 'OFF', false)
+    this.set('quality', t.quality.toUpperCase(), false)
+    this.set('perf', t.quality === 'performance' ? 'ON' : 'OFF', false)
 
     // Record breaches (throttled so a sustained breach logs ~once / 1.5 s).
     if (overFrame) this.recordBreach('frame', 'Frame p95', fP, ' ms', THRESHOLDS.frameMs)
@@ -288,7 +289,7 @@ export class PerfOverlay {
       tanks: aliveTanks,
       particles: particles.activeCount,
       gc: this.gcSupported ? String(this.gcCount) : 'n/a',
-      perfMode: t.perfMode,
+      quality: t.quality,
     }
   }
 
@@ -328,7 +329,8 @@ export class PerfOverlay {
     )
     lines.push(`Frames    : ${total}  (over-budget: ${breached}, ${ratePct.toFixed(2)}%)`)
     lines.push(`UA        : ${navigator.userAgent}`)
-    lines.push(`PerfMode  : ${L.perfMode ? 'ON' : 'OFF'}`)
+    lines.push(`Quality    : ${L.quality}`)
+    lines.push(`PerfMode  : ${L.quality === 'performance' ? 'ON' : 'OFF'}`)
     lines.push(`DPR       : ${window.devicePixelRatio}`)
     lines.push('')
     lines.push('--- Thresholds (warn) ---')

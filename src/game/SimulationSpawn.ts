@@ -46,10 +46,8 @@ export class SpawnSystem {
         tank.shieldTimer -= TICK_MS
         if (tank.shieldTimer < 0) tank.shieldTimer = 0
       }
-      if (tank.boatTimer && tank.boatTimer > 0) {
-        tank.boatTimer -= TICK_MS
-        if (tank.boatTimer < 0) tank.boatTimer = 0
-      }
+      // boatTimer 只由 Simulation.tick 的玩家计时区扣减（含到期水域救援）；
+      // 旧版这里再扣一次会让船期实际只剩 10s，并绕过救援判定。
       if (tank.flashTimer !== undefined && tank.flashTimer > 0) {
         tank.flashTimer -= TICK_MS
       }
@@ -118,6 +116,7 @@ export class SpawnSystem {
       this.applySpawnTier(w, tank, tier)
 
       w.tanks.push(tank)
+      w._entityVersion++
       w.spawnQueue.shift()
       w.enemiesSpawned++
       w.spawnTimer = w.rules.spawnIntervalMs // classic 1.8s, others 1.5s

@@ -319,7 +319,7 @@ function report(results: SimTaskResult[], metaList: ArmMeta[]): void {
   console.log(out.join('\n'))
 
   if (jsonPath) {
-    Bun.write(
+    void Bun.write(
       jsonPath,
       JSON.stringify(
         {

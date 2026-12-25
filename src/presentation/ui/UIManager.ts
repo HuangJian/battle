@@ -10,6 +10,7 @@ import { PerfOverlay } from './PerfOverlay'
 import { ReplayController } from './ReplayController'
 import { ProbeBar } from './ProbeBar'
 import { HudView } from './HudView'
+import { PlayerHud } from './PlayerHud'
 import { MenuScreen, type MenuActions } from './MenuScreen'
 import { ControlsPanel } from './ControlsPanel'
 import { OverlayManager } from './OverlayManager'
@@ -39,6 +40,8 @@ export class UIManager {
 
   // ---- Composed UI slices ----
   private hud: HudView
+  /** Player-specific side panels flanking the playfield (P1 left / P2 right). */
+  readonly playerHud: PlayerHud
   private menu: MenuScreen
   private controls: ControlsPanel
   private overlays: OverlayManager
@@ -55,9 +58,36 @@ export class UIManager {
   onSpectateTakeover: (() => void) | null = null
   /** Callback for the Take Over button while a replay is active (set by GameReplay). */
   onReplayTakeover: (() => void) | null = null
+  /** Callback for the HUD "P Resume" keychip (set by Game). */
+  onResumeClick: (() => void) | null = null
+  /**
+   * Mouse handler for the end-screen key-cap hints (Alt+R / Enter → confirm).
+   * Set by Game; routed from OverlayManager.onScreenAction.
+   */
+  onEndScreenConfirm: (() => void) | null = null
+  /**
+   * Mouse handler for the MISSION FAILED recovery menu rows (index into
+   * RECOVERY_OPTIONS). Set by Game; routed from OverlayManager clicks.
+   */
+  onRecoveryOptionSelect: ((index: number) => void) | null = null
+  /** Callback when the duel-bonus medal finishes and the bonus should settle. */
+  onDuelBonusSettled: ((winner: 1 | 2, amount: number) => void) | null = null
 
   private toastEl: HTMLElement
   private toastTimer = 0
+  /** Live FPS readout pinned to the canvas top-right (HTML overlay — the canvas
+   *  itself stays playfield-only, AGENTS §3). */
+  private fpsBadge: HTMLElement
+  private lastFpsText = ''
+  /** Framed canvas row (the playfield) inside the stage frame. */
+  private playRow: HTMLElement
+  /**
+   * Stage frame: HUD bar + canvas row in one positioned box. The player side
+   * panels anchor to it (absolute, `top: 0`), so their tops stay flush with the
+   * HUD's top edge no matter how tall the bar grows (pause chip, speed badge,
+   * font metrics) — no measured pixel offset that can go stale.
+   */
+  private stageFrame: HTMLElement
 
   private lastThemeKey = ''
 
@@ -84,24 +114,53 @@ export class UIManager {
     this.canvas.tabIndex = 0
     gameContainer.appendChild(this.canvas)
 
+    // FPS badge — absolutely positioned over the canvas' top-right corner.
+    this.fpsBadge = document.createElement('div')
+    this.fpsBadge.className = 'fps-badge'
+    this.fpsBadge.textContent = '– FPS'
+    gameContainer.appendChild(this.fpsBadge)
+
+    // Player panels flank the playfield (P1 left / P2 right). Both stay laid
+    // out even when hidden so the canvas size is stable. They are anchored to
+    // the stage frame (assembled below), not to this row.
+    this.playerHud = new PlayerHud()
+    // The medal animation reports completion back to the host (Game), which
+    // settles the pending duel bonus into the winner's score pool.
+    this.playerHud.onDuelBonusSettled = (winner, amount) =>
+      this.onDuelBonusSettled?.(winner, amount)
+    this.playRow = document.createElement('div')
+    this.playRow.className = 'play-row'
+    this.playRow.appendChild(gameContainer)
+
     // Overlay (covers canvas)
     this.overlay = this.createElement('div', 'ui-overlay')
 
     // HUD bar (above canvas) — Take Over routes to replay or spectate
     // depending on which mode is active at click time.
-    this.hud = new HudView(this.createElement.bind(this), () => {
-      if (this.replayController.isActive) {
-        this.onReplayTakeover?.()
-      } else {
-        this.onSpectateTakeover?.()
-      }
-    })
+    this.hud = new HudView(
+      this.createElement.bind(this),
+      () => {
+        if (this.replayController.isActive) {
+          this.onReplayTakeover?.()
+        } else {
+          this.onSpectateTakeover?.()
+        }
+      },
+      () => this.onResumeClick?.(),
+    )
 
     // Menu screen (start screen)
     this.menu = new MenuScreen(this.createElement.bind(this), () => this.openControls())
 
     // Game-state overlay screens
     this.overlays = new OverlayManager(this.createElement.bind(this))
+    // Key-cap hints on pause / game-over / victory: click mirrors the shortcut.
+    this.overlays.onScreenAction = (action) => {
+      if (action === 'resume') this.onResumeClick?.()
+      else this.onEndScreenConfirm?.()
+    }
+    // Recovery menu rows are clickable too — same path as keyboard Enter.
+    this.overlays.onRecoveryOptionClick = (i) => this.onRecoveryOptionSelect?.(i)
 
     this.overlay.appendChild(this.menu.el)
     this.overlay.appendChild(this.overlays.pauseScreen)
@@ -134,10 +193,13 @@ export class UIManager {
     // Footer
     this.footer = this.createElement('div', 'footer')
     this.footer.innerHTML = `
-      <span>P</span> <span data-i18n="footer.pause">Pause</span> &nbsp;·&nbsp;
-      <span>Alt+R</span> <span data-i18n="footer.reset">Reset</span> &nbsp;·&nbsp;
-      <span>Alt+S</span> <span data-i18n="footer.save">Save</span> &nbsp;·&nbsp;
-      <span>Alt+&lt; Alt+&gt;</span> <span data-i18n="footer.speed">Speed</span>
+      <span class="footer-hint"><kbd>P</kbd><span data-i18n="footer.pause">Pause</span></span>
+      <span class="footer-sep">·</span>
+      <span class="footer-hint"><kbd>Alt+R</kbd><span data-i18n="footer.reset">Reset</span></span>
+      <span class="footer-sep">·</span>
+      <span class="footer-hint"><kbd>Alt+S</kbd><span data-i18n="footer.save">Save</span></span>
+      <span class="footer-sep">·</span>
+      <span class="footer-hint"><kbd>Alt+&lt;</kbd><kbd>Alt+&gt;</kbd><span data-i18n="footer.speed">Speed</span></span>
     `
 
     // Probe session bar (human-opening-probe.plan) — hidden until a probe run
@@ -150,10 +212,17 @@ export class UIManager {
     this.perfOverlay.onCopied = () => this.notify(t('toast.perfCopied'), 'info')
     this.root.appendChild(this.perfOverlay.el)
 
-    // Assemble
-    this.root.appendChild(this.hud.el)
+    // Assemble — the stage frame keeps the HUD bar and the canvas row in one
+    // shrink-wrapped box; the side panels hang off its outer edges (absolute,
+    // see `.hud-side` in main.css) so their presence never shifts the canvas.
     gameContainer.appendChild(this.overlay)
-    this.root.appendChild(gameContainer)
+    this.stageFrame = document.createElement('div')
+    this.stageFrame.className = 'stage-frame'
+    this.stageFrame.appendChild(this.hud.el)
+    this.stageFrame.appendChild(this.playRow)
+    this.stageFrame.appendChild(this.playerHud.leftEl)
+    this.stageFrame.appendChild(this.playerHud.rightEl)
+    this.root.appendChild(this.stageFrame)
     this.root.appendChild(this.footer)
 
     // Replay Controller (video player style)
@@ -206,13 +275,17 @@ export class UIManager {
     // ReplayController appends directly to <body> (the end-of-replay card).
     localizeRoot(document.body)
     this.menu.refreshLocalized()
+    // HUD stage name is built from live data (not data-i18n), so re-localize it
+    // explicitly — otherwise a language switch on a static screen leaves it in
+    // the previous locale until the next world sync.
+    this.hud.refreshLocalized()
     // Super-item key labels (name + current binding) follow the locale.
     this.updateSuperKeyLabels()
   }
 
-  /** Re-render the HUD super-item labels (bindings + locale changed). */
+  /** Re-render the super-item key labels (bindings + locale changed). */
   private updateSuperKeyLabels(): void {
-    this.hud.updateSuperKeyLabels(this.controls.currentBindings)
+    this.playerHud.updateSuperKeyLabels(this.controls.currentBindings)
   }
 
   /** Apply theme colors as CSS variables — only when theme key changes */
@@ -225,9 +298,12 @@ export class UIManager {
   /** Apply theme colors as CSS variables */
   private applyTheme(colors: ThemeColors, themeKey?: string): void {
     const root = document.documentElement
-    // Toggle body class for theme-specific CSS overrides (e.g. .ui-menu
-    // text colours on dark overlay for Modern Retro only).
-    document.body.classList.toggle('theme-modern', themeKey === 'modern')
+    // Toggle body classes for theme-specific CSS overrides (e.g. .ui-menu
+    // text colours on dark overlay for themes whose tokens are tuned for a
+    // light field — currently Modern Retro and Glacial).
+    for (const key of ['modern', 'glacial']) {
+      document.body.classList.toggle(`theme-${key}`, themeKey === key)
+    }
     const vars: Record<string, string> = {
       '--theme-bg': colors.bgGradient
         ? `linear-gradient(180deg, ${colors.bgGradient[0]}, ${colors.bgGradient[1]})`
@@ -276,8 +352,12 @@ export class UIManager {
       this.menu.closeStageDropdown()
     }
 
-    // Show/hide HUD based on state
-    this.hud.setVisible(!(screen === 'menu' || screen === 'victory'))
+    // Show/hide HUD + player side panels based on state (both hide together).
+    // Only the start menu hides them: 通关/失败/暂停界面保留完整 HUD 与
+    // 两侧 player面板，玩家能对照最终比分与残机。
+    const chromeVisible = screen !== 'menu'
+    this.hud.setVisible(chromeVisible)
+    this.playerHud.setVisible(chromeVisible)
 
     // Pause indicator (HUD .paused badge + Take Over button) is toggled in
     // update() so it also covers replay pause, where world.state stays
@@ -307,9 +387,27 @@ export class UIManager {
   }
 
   /** Update HUD and menu display from world state */
-  update(world: World): void {
+  update(world: World, stageIndexOverride?: number): void {
     // Control Center sidebar — always live (change-guarded internally).
-    this.controlCenter.update(world)
+    this.controlCenter.update(world, stageIndexOverride)
+
+    // FPS badge visibility: show while the battle is actually running (or a
+    // replay is driving ticks). Static screens hide it — they run a deliberate
+    // low-power / 0-loop cadence, so a frozen number would be misleading.
+    // 后台演示同样隐藏：前排是菜单，读数不该浮在菜单外。
+    const fpsVisible =
+      !world.ui.attract &&
+      (world.state === 'playing' ||
+        world.state === 'stageclear' ||
+        world.state === 'recovery' ||
+        this.replayController.isActive)
+    this.fpsBadge.classList.toggle('visible', fpsVisible)
+
+    // Title decorations: follow the active theme, and run the little P1/P2
+    // duel only while the start menu owns the foreground (background demo not
+    // started / paused). A real game disarms it on its first UI update.
+    this.menu.syncTheme(world.themeKey)
+    this.menu.setDuelActive(world.state === 'menu')
 
     // While the controls panel is open it owns the overlay (manually
     // toggled), so skip the per-frame screen sync that would otherwise
@@ -319,8 +417,9 @@ export class UIManager {
     // Same for the Snapshot Browser — it owns the overlay while open.
     if (this.snapshotBrowser.isOpen()) return
 
-    // HUD bar sync (change-guarded internally).
-    this.hud.syncWorld(world)
+    // HUD bar + player side panels (change-guarded internally).
+    this.hud.syncWorld(world, stageIndexOverride)
+    this.playerHud.syncWorld(world)
 
     // Menu state — only update when in menu
     if (world.state === 'menu') {
@@ -342,6 +441,9 @@ export class UIManager {
     ) {
       screen = 'playing'
     }
+    // 后台演示（attract mode）：前排永远是开始菜单 —— HUD / player 面板由
+    // showScreen 的 chromeVisible 分支隐藏，画布上的演示在菜单背后垫场。
+    if (world.ui.attract) screen = 'menu'
     // A FINISHED probe run parks the world in 'paused' (ProbeController
     // .finishRun) — a lifecycle parking spot, not a user pause. Keep the
     // battlefield visible and never surface the PAUSED overlay/badge: the
@@ -392,6 +494,19 @@ export class UIManager {
     this.hud.setBattleSpeed(speed)
   }
 
+  /** Play the stage-clear duel-bonus medal flight on the winner's score row. */
+  showDuelBonus(winner: 1 | 2, amount: number): void {
+    this.playerHud.showDuelBonus(winner, amount, this.canvas)
+  }
+
+  /** Update the live FPS readout (canvas top-right badge). Change-guarded. */
+  setFps(fps: number): void {
+    const text = fps > 0 ? `${Math.round(fps)} FPS` : '– FPS'
+    if (text === this.lastFpsText) return
+    this.lastFpsText = text
+    this.fpsBadge.textContent = text
+  }
+
   /** Toggle the developer Performance Observatory overlay (Alt+D hotkey / Control
    *  Center button). Keeps the Control Center's DEVELOPER button in sync. */
   togglePerfOverlay(): void {
@@ -436,6 +551,14 @@ export class UIManager {
    *  space when sizing the canvas. Read-only access only. */
   get hudBarEl(): HTMLElement {
     return this.hud.el
+  }
+  /** Left player panel (P1) — PresentationLayer reserves its width. */
+  get sideLeftEl(): HTMLElement {
+    return this.playerHud.leftEl
+  }
+  /** Right player panel (P2) — PresentationLayer reserves its width. */
+  get sideRightEl(): HTMLElement {
+    return this.playerHud.rightEl
   }
   get footerEl(): HTMLElement {
     return this.footer

@@ -25,6 +25,10 @@ export interface TempJobRow {
   /** 已归档产物（相对路径，来自 result.json 的 artifacts 索引）。 */
   artifacts: string[]
   timeoutSec: number | null
+  /** 已归档 = 从总览 pill 行隐藏；记录/日志/产物仍在盘上（可恢复）。 */
+  archived: boolean
+  /** 归档时刻（epoch 秒）；未归档为 null。 */
+  archivedAt: number | null
 }
 
 export interface TempJobsView {
@@ -66,6 +70,8 @@ export interface TempJobRecordInput {
   timeout_sec?: unknown
   result: TempJobResultMeta | null
   hubStatus: string | null
+  /** `archived.json` 的 `archived_at`；`null`/缺省 = 未归档。 */
+  archivedAt?: unknown
 }
 
 /** 归一化一条记录 → 行（纯函数；用例直接喂形状）。 */
@@ -103,5 +109,8 @@ export function summarizeTempJobRow(rec: TempJobRecordInput): TempJobRow {
       typeof rec.timeout_sec === 'number' && Number.isFinite(rec.timeout_sec)
         ? rec.timeout_sec
         : null,
+    archivedAt:
+      typeof rec.archivedAt === 'number' && Number.isFinite(rec.archivedAt) ? rec.archivedAt : null,
+    archived: typeof rec.archivedAt === 'number' && Number.isFinite(rec.archivedAt),
   }
 }

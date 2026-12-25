@@ -315,6 +315,7 @@ function commitTmp(tmp: string, out: string): void {
       `落盘失败 ${path.basename(out)}（${code}）：Windows 上正被进程加载的产物不能覆盖 —— ` +
         `先停掉用它的一方（本机 hub / worker / dashboard）再重建；其余目标可能已更新，` +
         `manifest 未写 ⇒ --check-prebuilt 会红，重跑一次即可。`,
+      { cause: e },
     )
   } finally {
     dropTmp(tmp)

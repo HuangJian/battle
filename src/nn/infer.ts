@@ -156,7 +156,7 @@ export class NNModel {
       if (!arr) throw new Error(`NNModel: missing weight "${name}"`)
       return arr
     }
-    void shapes // shapes read from JSON; used for validation only
+    Boolean(shapes) // shapes read from JSON; used for validation only
     const convOutCh = CONV_CH[CONV_CH.length - 1]
 
     this.layers = [
@@ -360,10 +360,10 @@ export class StudentModel implements ModelLike {
 
   private stemW: Float32Array // [h, inCh+2, 3, 3]
   private stemB: Float32Array // [h]
-  private dwW: Float32Array[] // per block [h, 1, 5, 5]
-  private dwB: Float32Array[] // per block [h]
-  private pwW: Float32Array[] // per block [h, h, 1, 1]
-  private pwB: Float32Array[] // per block [h]
+  private dwW!: Float32Array[] // per block [h, 1, 5, 5]
+  private dwB!: Float32Array[] // per block [h]
+  private pwW!: Float32Array[] // per block [h, h, 1, 1]
+  private pwB!: Float32Array[] // per block [h]
   private fcW: Float32Array // [headHidden, h + scalarDim]
   private fcB: Float32Array // [headHidden]
   private moveW: Float32Array
@@ -448,7 +448,7 @@ export class StudentModel implements ModelLike {
 
   // ---- reusable buffers (no per-tick allocation) ----
   private in16: Float32Array // [(inCh+2) * board * board] (obs 全通道 + 2 coords)
-  private coords: Float32Array // [2 * board * board] precomputed coord channels
+  private coords!: Float32Array // [2 * board * board] precomputed coord channels
   private bufA: Float32Array // [h * board * board] (block input / residual out)
   private bufB: Float32Array // [h * board * board] (depthwise out)
   private bufC: Float32Array // [h * board * board] (pointwise out)

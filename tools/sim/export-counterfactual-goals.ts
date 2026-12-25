@@ -376,7 +376,7 @@ export function runCounterfactualGame(
   let prevGoalCol = -1
   let prevGoalTick = 0
   let switches = 0
-  let prevArrived = false
+  let prevArrived
   let truncatedTotal = 0
   let totalCands = 0
   let t = 0
@@ -516,7 +516,7 @@ export function runCounterfactualGame(
     obsList.push(obsCopy)
     scalarList.push(scalarsCopy)
     injectList.push(inject)
-    void prevArrived
+    Boolean(prevArrived)
   }
 
   return {
@@ -646,7 +646,11 @@ async function main(): Promise<void> {
       maxTicks,
       outDir,
     }))
-    const pool = new WorkerPool<CfTask, CfResult>(WORKER_URL, workers, 'cf-goal-worker')
+    const pool = new WorkerPool<CfTask, CfResult>(
+      () => new Worker(WORKER_URL),
+      workers,
+      'cf-goal-worker',
+    )
     const results = await pool.runBatch(tasks, (done) => {
       const elapsed = (Date.now() - t0) / 1000
       console.error(

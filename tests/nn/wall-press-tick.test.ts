@@ -116,7 +116,7 @@ describe('isWallPressTick：撞墙的唯一判据', () => {
       p.lastActionDir = d
       expect(isWallPressTick(w, p, { movedPx: false, hold: false })).toBe(false)
     }
-    void GRID
-    void CELL
+    Boolean(GRID)
+    Boolean(CELL)
   })
 })

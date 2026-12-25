@@ -514,7 +514,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           emit('drop', task, { reason: 'claim 被别处覆盖（跨页签互斥）' })
           continue
         }
-        let proceed = false
+        let proceed
         try {
           proceed = await deps.confirm(task, occId)
         } catch {

@@ -46,7 +46,7 @@ async function main(): Promise<void> {
   const outRoot = 'tmp/human-intents'
   mkdirSync(outRoot, { recursive: true })
 
-  let files: string[] = []
+  let files: string[]
   if (argFiles.length > 0) {
     const spec = argFiles[0].split('=')[1] ?? argFiles[1]
     files = spec.split(',')

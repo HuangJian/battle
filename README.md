@@ -28,11 +28,11 @@ Battle City Web 是经典红白机《坦克大战》的现代重制：原汁原�
 - **35 个正版 FC 关卡** —— 13×13 数字地块码被无损展开成 26×26 子格网格，当年那堵让你卡关的墙，分毫不差。
 - **15 种道具** —— 经典六件套（星星全维升级、炸弹清屏、护盾、冰冻、加命、头盔）+ 船/栅栏 + 超级道具（天降神兵、狂暴宣泄、同归于尽、时光宝盒）+ 维修/电磁静默/诱饵/地雷。
 - **四种敌车 × 指挥官 AI** —— 新兵/士兵/老兵/指挥官四档智能，全是**配置不是代码**；高难度下会选举指挥官带队包抄。
-- **God AI 队友 / 躺赢模式** —— 玩家 P2 可交给内置的"上帝 AI"代驾（~40 文件的独立决策层），双打督战时也能把另一个座位交给它。它有自己的调优框架与分数门禁（`tools/eval/godai-score.ts`）。
+- **AI 队友 / 躺赢模式** —— 玩家 P2 可交给内置 Rule AI 代驾（`src/ai/rule/`），双打督战与天降神兵守卫也用它；God AI（`src/ai/god/`）作为并列的评估对照臂保留。
 - **六维战斗系统** —— 每辆坦克由火力/弹速/火控/机动/装甲/特殊描述，数值由能力卡推导；对枪公平、子弹永远追得上坦克这些不变量被测试钉死。
 - **时光回溯** —— 基地被打爆不甩你 GAME OVER，而是问你：回到 30 秒前？60 秒前？还是重打？后台每 30 秒静默快照（自动档 20 张循环 + 手动档 100 张永不覆盖）。
 - **四档难度** —— Relax / Classic / Hard / Chaos，主要提升敌人"智商"而非数值。
-- **三套主题** —— Classic / Neon / Modern Retro，换主题只换颜色数据，玩法零变化。
+- **三套主题** —— Modern Retro（暖奶油）、Glacial（冰蓝）、Dusk（暮紫）。每套主题有独立的调色板 + 精灵调色板：坦克、地形、道具、装饰全部按语义角色重着色，换主题只换美术数据，玩法零变化。
 
 更细的清单、数值、道具机制都写在 **[`docs/features.md`](docs/features.md)**。
 
@@ -75,15 +75,15 @@ Input → Simulation → World → Renderer / Audio / UI
 ```bash
 bun install        # 装依赖
 bun run dev        # 起开发服（默认 :8956），浏览器打开即玩
-bun run build      # 构建产出（oxlint && bun check --no-script && vite build）
+bun run build      # 构建产出（bun lint && bun check -i && vite build）
 bun run test       # 跑测试（scoped runner：只跑与本地改动相关的用例，静默通过）
-bun run check      # 全量门禁：bun check --no-script + 全量 bun test（worker = 物理核数，见 tools/run-root-tests.ts）
+bun run check      # 全量门禁：bun check -i + bun fmt --check + 全量 bun test（worker = 物理核数，见 tools/run-root-tests.ts）
 bun test --parallel=8 --timeout=50000   # 全量测试（127 个文件、~1400 个用例）；`--parallel` 的值请给**物理核数**
 ```
 
 > 要求 **Bun** 运行时。没有 npm 那套分裂的体验。
 >
-> `bun run check` 不含 lint/format（那是 `bun run build` 里 oxlint 的职责）。
+> `bun run check` 含 format 门禁（`bun fmt --check`）；lint 在 `bun run build` 与 pre-commit 的 `bun lint` 里。
 
 操控：WASD / 方向键移动，空格开火，P 暂停，R 回菜单，按键可在设置面板里改。
 

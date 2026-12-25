@@ -26,24 +26,34 @@
  *   bun tools/sim/eval-course-ckpt.ts --course p1-onset --no-dist --weights a.json  # 纯本机（Python 本机槽）
  *   bun tools/sim/eval-course-ckpt.ts --course nn-training/levels/ladder-c06.jsonc \
  *       --weights a.json --policy nn-goal --goal-source god   # 本机 worker（无分布式）
+ *   bun tools/sim/eval-course-ckpt.ts --course classic35 --policy rule --games 2100 \
+ *       --jobs 8 --out tmp/rule-x60.jsonl                      # Rule AI：本机常驻池
+ *   bun tools/sim/eval-course-ckpt.ts --course classic35 --policy god --local-pool \
+ *       --games 2100 --jobs 8 --out tmp/god-x60.jsonl          # God AI：同一池口径对照
  *
  * Output: one JSON row per game (JSONL) to --out; human summary to stderr.
  * 运行目录（spec / Python 账本 eval_log.jsonl / 本机局 workdir）= `<out>.run/`。
+ *
+ * 执行方式：**默认 AOT**——由根目录 bunfig.toml 的顶层 preload 拦截后经文
+ * `tools/aot-run.ts` 编译执行（缓存键含 src/tools 指纹，改码即重编）；
+ * `NO_AOT=1` 可强制走 JIT（对比/调试用）。JIT 与 AOT 输出逐字节一致。
  */
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs'
-import { dirname, resolve } from 'path'
+import { dirname } from 'path'
 import { spawnSync } from 'node:child_process'
-import { splitRoundRobin, defaultWorkerCount } from '../lib/worker-pool'
+import { splitRoundRobin, defaultWorkerCount, WorkerPool } from '../lib/worker-pool'
 import { flag } from '../lib/cli'
 import { consumesTargetMode, courseIntentTarget, evalSpecFingerprint } from './eval-spec'
 import { computeCodeHash } from '../../sampler/codehash-files'
 import { requestNodeUpgrades, resolveUpgradeBranch, upgradeLogLines } from '../lib/node-upgrade'
 import { configLocalSlots, pickDistLocal, type LocalSlotsFromConfig } from '../lib/dist-node-gate'
-import type { EvalCourseRow, EvalCourseWorkerPayload } from './eval-course-ckpt-worker'
+import { repoRootFromModule } from '../lib/repo-root'
+import type { EvalCourseRow, EvalCourseWorkerPayload, EvalJob } from './eval-course-ckpt-worker'
 import type { OptionTelemetry } from '../../src/nn/hier-option-executor'
 
 const REPO_ROOT_WORKER = new URL('./eval-course-ckpt-worker.ts', import.meta.url).href
-const REPO_ROOT = resolve(import.meta.dir, '..', '..')
+const REPO_ROOT = repoRootFromModule(import.meta.dir, 2)
+
 const CURRICULA_DIR = 'nn-training/curricula'
 const DEFAULT_DIST_CFG = 'nn-training/rl-config.json'
 /** 仓根（升级子进程 cwd 与 nn-py-safe.sh 的相对路径解析都用它）。 */
@@ -68,10 +78,13 @@ export const EVAL_POLICIES = [
   // E1 天花板探针（2026-12-03 接回统一入口；原先只能走已删的 m1-eval）：
   // oracle 选意图 + 白名单委派，`--oracle-no-filter` 是同路径的「不委派」诊断臂。
   'intent-oracle',
+  // Rule AI（2026-12-12）：规则目标层 + 执行器，整局面板同口径。与 nn-goal 一样是
+  // TS 独有路径（未进 agent 协议），且**固定走本机常驻 bun worker 池**（见 main 的分支）。
+  'rule',
 ] as const
 export type EvalPolicy = (typeof EVAL_POLICIES)[number]
-/** 无需权重文件的 policy（God 规则教师 / goal+God 导航的基线臂）。 */
-export const NO_WEIGHT_POLICIES: ReadonlySet<string> = new Set(['god'])
+/** 无需权重文件的 policy（God 规则教师 / Rule AI / goal+God 导航的基线臂）。 */
+export const NO_WEIGHT_POLICIES: ReadonlySet<string> = new Set(['god', 'rule'])
 
 interface CourseJson {
   stages?: Array<Record<string, unknown> & { name?: string }>
@@ -493,6 +506,172 @@ const KNOWN_MEAN_KEYS = [
 type MeanKey = (typeof KNOWN_MEAN_KEYS)[number]
 
 /** 可选均值列的可判定均值：`0` 局有键 ⇒ `null`（显示 `N/A`），不把缺席读成 0。 */
+
+function aggMeanSum(a: LabelAgg, k: MeanKey): number {
+  switch (k) {
+    case 'dangerTicks':
+      return a.dangerTicks
+    case 'threatTicks':
+      return a.threatTicks
+    case 'dmgFirst600':
+      return a.dmgFirst600
+    case 'backHits':
+      return a.backHits
+    case 'sideHits':
+      return a.sideHits
+    case 'frontHitsExempt':
+      return a.frontHitsExempt
+    case 'farHits':
+      return a.farHits
+    case 'geoFallback':
+      return a.geoFallback
+    case 'onLaneTicks':
+      return a.onLaneTicks
+    case 'onLaneExemptTicks':
+      return a.onLaneExemptTicks
+    case 'onLaneMoveTicks':
+      return a.onLaneMoveTicks
+    case 'onLaneHoldFireTicks':
+      return a.onLaneHoldFireTicks
+    case 'stopTicks':
+      return a.stopTicks
+    case 'fireHeldTicks':
+      return a.fireHeldTicks
+    case 'idleTicks':
+      return a.idleTicks
+    case 'nearEnemy4Ticks':
+      return a.nearEnemy4Ticks
+    case 'damageBursts':
+      return a.damageBursts
+    case 'maxDamage120':
+      return a.maxDamage120
+    case 'damageWhileLow':
+      return a.damageWhileLow
+    case 'encl1Ticks':
+      return a.encl1Ticks
+    case 'encl2Ticks':
+      return a.encl2Ticks
+    case 'encl3pTicks':
+      return a.encl3pTicks
+    case 'enclMax':
+      return a.enclMax
+    case 'aimHits':
+      return a.aimHits
+    case 'aimHitDistSum':
+      return a.aimHitDistSum
+    case 'aimBricks':
+      return a.aimBricks
+    case 'aimIgnited':
+      return a.aimIgnited
+    case 'aimMisses':
+      return a.aimMisses
+    case 'hurtWeight':
+      return a.hurtWeight
+    case 'enclWeightTicks':
+      return a.enclWeightTicks
+    case 'cornerWeightTicks':
+      return a.cornerWeightTicks
+  }
+}
+
+function addAggMean(a: LabelAgg, k: MeanKey, v: number): void {
+  switch (k) {
+    case 'dangerTicks':
+      a.dangerTicks += v
+      return
+    case 'threatTicks':
+      a.threatTicks += v
+      return
+    case 'dmgFirst600':
+      a.dmgFirst600 += v
+      return
+    case 'backHits':
+      a.backHits += v
+      return
+    case 'sideHits':
+      a.sideHits += v
+      return
+    case 'frontHitsExempt':
+      a.frontHitsExempt += v
+      return
+    case 'farHits':
+      a.farHits += v
+      return
+    case 'geoFallback':
+      a.geoFallback += v
+      return
+    case 'onLaneTicks':
+      a.onLaneTicks += v
+      return
+    case 'onLaneExemptTicks':
+      a.onLaneExemptTicks += v
+      return
+    case 'onLaneMoveTicks':
+      a.onLaneMoveTicks += v
+      return
+    case 'onLaneHoldFireTicks':
+      a.onLaneHoldFireTicks += v
+      return
+    case 'stopTicks':
+      a.stopTicks += v
+      return
+    case 'fireHeldTicks':
+      a.fireHeldTicks += v
+      return
+    case 'idleTicks':
+      a.idleTicks += v
+      return
+    case 'nearEnemy4Ticks':
+      a.nearEnemy4Ticks += v
+      return
+    case 'damageBursts':
+      a.damageBursts += v
+      return
+    case 'maxDamage120':
+      a.maxDamage120 += v
+      return
+    case 'damageWhileLow':
+      a.damageWhileLow += v
+      return
+    case 'encl1Ticks':
+      a.encl1Ticks += v
+      return
+    case 'encl2Ticks':
+      a.encl2Ticks += v
+      return
+    case 'encl3pTicks':
+      a.encl3pTicks += v
+      return
+    case 'enclMax':
+      a.enclMax += v
+      return
+    case 'aimHits':
+      a.aimHits += v
+      return
+    case 'aimHitDistSum':
+      a.aimHitDistSum += v
+      return
+    case 'aimBricks':
+      a.aimBricks += v
+      return
+    case 'aimIgnited':
+      a.aimIgnited += v
+      return
+    case 'aimMisses':
+      a.aimMisses += v
+      return
+    case 'hurtWeight':
+      a.hurtWeight += v
+      return
+    case 'enclWeightTicks':
+      a.enclWeightTicks += v
+      return
+    case 'cornerWeightTicks':
+      a.cornerWeightTicks += v
+      return
+  }
+}
+
 export function meanKnown(sum: number, known: number): number | null {
   return known > 0 ? sum / known : null
 }
@@ -500,9 +679,10 @@ export function meanKnown(sum: number, known: number): number | null {
 function addKnownMeans(a: LabelAgg, r: EvalCourseRow): void {
   for (const k of KNOWN_MEAN_KEYS) {
     const v = r[k]
-    if (typeof v !== 'number' || !Number.isFinite(v)) continue
-    a[k] += v
-    a.known[k] = (a.known[k] ?? 0) + 1
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      addAggMean(a, k, v)
+      a.known[k] = (a.known[k] ?? 0) + 1
+    }
   }
 }
 
@@ -623,7 +803,7 @@ function summarize(
   for (const a of agg.values()) {
     // 可选均值列统一走 known 分母（缺键 ⇒ `N/A`）；主表里的 kills/hits 等是**求和**，不受影响。
     const f = (k: MeanKey, digits = 2): string => {
-      const v = meanKnown(a[k], a.known[k] ?? 0)
+      const v = meanKnown(aggMeanSum(a, k), a.known[k] ?? 0)
       return v === null ? 'N/A' : v.toFixed(digits)
     }
     process.stderr.write(
@@ -724,6 +904,101 @@ function readRows(outPath: string): EvalCourseRow[] {
   return text.split('\n').map((l) => JSON.parse(l) as EvalCourseRow)
 }
 
+/** `--ids` / `--ids-file`：只跑指定 game id（保持原始 id→stage/seed 映射；翻转局调试用）。 */
+function parseIdSet(): Set<number> | null {
+  const parts: string[] = []
+  const csv = arg('ids')
+  if (csv !== undefined) parts.push(csv)
+  const idsFile = arg('ids-file')
+  if (idsFile) {
+    if (!existsSync(idsFile)) {
+      console.error(`[eval-course-ckpt] --ids-file 不存在: ${idsFile}`)
+      process.exit(2)
+    }
+    parts.push(readFileSync(idsFile, 'utf8'))
+  }
+  if (parts.length === 0) return null
+  const set = new Set<number>()
+  for (const tok of parts.join(',').split(/[\s,]+/)) {
+    if (!tok) continue
+    const n = Number(tok)
+    if (!Number.isInteger(n) || n < 0) {
+      console.error(`[eval-course-ckpt] 非法 game id '${tok}'（必须是非负整数）`)
+      process.exit(2)
+    }
+    set.add(n)
+  }
+  if (set.size === 0) {
+    console.error('[eval-course-ckpt] --ids/--ids-file 为空')
+    process.exit(2)
+  }
+  return set
+}
+
+/** `--reuse-jsonl`：读取已跑行，按 id 跳过重跑并合并进最终输出（全池复用翻转局结果）。 */
+function loadReuseRows(
+  path: string,
+  games: number,
+  seed0: number,
+  stagesLen: number,
+  expectedLabel: string,
+): Map<number, EvalCourseRow> {
+  if (!existsSync(path)) {
+    console.error(`[eval-course-ckpt] --reuse-jsonl 不存在: ${path}`)
+    process.exit(2)
+  }
+  // rule-pool-debug rerun 会写同路径 .meta.json 记录代码指纹；变了说明缓存过期，拒绝静默复用。
+  const metaPath = `${path}.meta.json`
+  if (existsSync(metaPath)) {
+    try {
+      const meta = JSON.parse(readFileSync(metaPath, 'utf8')) as { codeHash?: string }
+      if (meta.codeHash && meta.codeHash !== computeCodeHash()) {
+        console.error(
+          `[eval-course-ckpt] --reuse-jsonl 已过期（codeHash 不匹配）：${path} — 请先重跑翻转局缓存`,
+        )
+        process.exit(1)
+      }
+    } catch (e) {
+      if (e instanceof SyntaxError) {
+        console.error(`[eval-course-ckpt] --reuse-jsonl 元数据损坏: ${metaPath}`)
+        process.exit(2)
+      }
+      throw e
+    }
+  }
+  const reused = new Map<number, EvalCourseRow>()
+  for (const r of readRows(path)) {
+    const id = r.id
+    if (!Number.isInteger(id) || id < 0 || id >= games) {
+      console.error(
+        `[eval-course-ckpt] --reuse-jsonl 非法 id=${String(id)}（应在 0..${games - 1}）`,
+      )
+      process.exit(2)
+    }
+    if (reused.has(id)) {
+      console.error(`[eval-course-ckpt] --reuse-jsonl 重复 id=${id}`)
+      process.exit(2)
+    }
+    const expectStage = 2000 + (id % stagesLen)
+    const expectSeed = seed0 + Math.floor(id / stagesLen)
+    if (r.label !== expectedLabel) {
+      console.error(
+        `[eval-course-ckpt] --reuse-jsonl label 不匹配 id=${id}: ${r.label} != ${expectedLabel}`,
+      )
+      process.exit(2)
+    }
+    if (r.stageId !== expectStage || r.seed !== expectSeed) {
+      console.error(
+        `[eval-course-ckpt] --reuse-jsonl 映射不匹配 id=${id}: ` +
+          `got stage=${r.stageId}/seed=${r.seed}, expect stage=${expectStage}/seed=${expectSeed}`,
+      )
+      process.exit(2)
+    }
+    reused.set(id, r)
+  }
+  return reused
+}
+
 /** option 线逐局诊断求和（缺 telemetry 的行跳过；无任何诊断 ⇒ null）。 */
 export function sumOptionTelemetry(
   rows: Array<{ optionTelemetry?: OptionTelemetry }>,
@@ -802,6 +1077,9 @@ async function runLocalWorkerChunks(
   policy: string,
   workers: number,
 ): Promise<EvalCourseRow[]> {
+  // env 在进程启动后不再变化：进函数时读一次（AOT 无法信任循环内的运行期 env 读取）。
+  const goalSourceEnv = process.env.GOAL_SOURCE
+  const goalBiasEnv = process.env.GOAL_BIAS
   const chunks: EvalCourseWorkerPayload[] = []
   for (let wi = 0; wi < weights.length; wi++) {
     const jobs: Array<{ id: number; stageLocal: number; seed: number }> = []
@@ -818,8 +1096,8 @@ async function runLocalWorkerChunks(
         weightsPath: weights[wi].path,
         label: weights[wi].label,
         policy,
-        goalSource: policy === 'nn-goal' ? (process.env.GOAL_SOURCE ?? 'god') : undefined,
-        goalBias: policy === 'nn-goal' ? (process.env.GOAL_BIAS ?? undefined) : undefined,
+        goalSource: policy === 'nn-goal' ? (goalSourceEnv ?? 'god') : undefined,
+        goalBias: policy === 'nn-goal' ? (goalBiasEnv ?? undefined) : undefined,
         difficulty: env.difficulty,
         maxTicks: env.maxTicks,
         lives: env.lives,
@@ -845,6 +1123,108 @@ async function runLocalWorkerChunks(
     process.exit(1)
   }
   return settled.flatMap((r) => r.results).sort((a, b) => a.id - b.id)
+}
+
+// ---------------- rule / --local-pool：本机常驻 bun worker 池（无分布式） ----------------
+
+/** 常驻池分片任务：payload + 分片 id（worker 原样回带，池按它重排）。 */
+interface PoolChunk extends EvalCourseWorkerPayload {
+  id: number
+}
+
+interface PoolChunkResult {
+  id: number
+  results: EvalCourseRow[]
+  error?: string
+}
+
+interface PoolEnv {
+  difficulty: string
+  maxTicks: number
+  lives: number
+  level: number
+}
+
+/**
+ * 本机**常驻** worker 池跑批（用户 2026-12-12：「8 并发，bun 进程池避免冷启动」）。
+ *
+ * 与 nn-goal 的 `runLocalWorkerChunks`（每片一个短命 worker）的区别只在进程生命周期：
+ * Rule AI / God AI 的模块图不小，2100 局规模下逐局冷启动的占比被放大。这里 N 个 worker
+ * 建一次、分片逐个领取（分片数 = workers × 4，让小片先跑完的 worker 立刻领下一片），
+ * 结果按分片 id 经 `WorkerPool` 重排回 batch 顺序。
+ *
+ * game→(stage,seed) 映射与 Python `_stage_plan` / `runLocalWorkerChunks` 逐字相同：
+ * `stageLocal = g % n`，`seed = seed0 + g // n`。
+ */
+async function runLocalPoolChunks(
+  weights: Array<{ path: string; label: string }>,
+  games: number,
+  seed0: number,
+  stages: Array<{ name: string; json: string }>,
+  env: PoolEnv,
+  policy: string,
+  workers: number,
+  opts: {
+    onlyIds?: Set<number> | null
+    reuseRows?: Map<number, EvalCourseRow> | null
+    ruleGoalJson?: string
+  } = {},
+): Promise<EvalCourseRow[]> {
+  const jobs: EvalJob[] = []
+  const reused: EvalCourseRow[] = []
+  for (let g = 0; g < games; g++) {
+    if (opts.onlyIds && !opts.onlyIds.has(g)) continue
+    const old = opts.reuseRows?.get(g)
+    if (old) {
+      reused.push(old)
+      continue
+    }
+    jobs.push({
+      id: g,
+      stageLocal: g % stages.length,
+      seed: seed0 + Math.floor(g / stages.length),
+    })
+  }
+  const out: EvalCourseRow[] = [...reused]
+  for (let wi = 0; wi < weights.length; wi++) {
+    // 分片数 > worker 数：先跑完的 worker 立刻领下一片，避免最后一片拖尾。
+    const sliceCount = Math.min(jobs.length, Math.max(workers, workers * 4))
+    const slices = splitRoundRobin(jobs, sliceCount)
+    const tasks: PoolChunk[] = []
+    slices.forEach((slice, i) => {
+      if (slice.length === 0) return
+      tasks.push({
+        id: i,
+        weightsPath: weights[wi]!.path,
+        label: weights[wi]!.label,
+        policy,
+        difficulty: env.difficulty,
+        maxTicks: env.maxTicks,
+        lives: env.lives,
+        level: env.level,
+        stages,
+        jobs: slice,
+        ...(opts.ruleGoalJson ? { ruleGoalJson: opts.ruleGoalJson } : {}),
+      })
+    })
+    if (tasks.length === 0) continue
+    const pool = new WorkerPool<PoolChunk, PoolChunkResult>(
+      () => new Worker(REPO_ROOT_WORKER),
+      workers,
+      'eval-course-worker',
+    )
+    let settled: PoolChunkResult[]
+    try {
+      settled = await pool.runBatch(tasks)
+    } finally {
+      pool.terminate()
+    }
+    for (const r of settled) {
+      if (r.error) throw new Error(r.error)
+      out.push(...r.results)
+    }
+  }
+  return out.sort((a, b) => a.id - b.id)
 }
 
 async function main(): Promise<void> {
@@ -945,7 +1325,7 @@ async function main(): Promise<void> {
     process.exit(2)
   }
   const weights = NO_WEIGHT_POLICIES.has(policy)
-    ? [{ path: '', label: 'god' }]
+    ? [{ path: '', label: policy }]
     : weightPaths.map(parseWeightSpec)
   const games = parseRangeInt(arg('games'), 100)
   const seed0 = parseRangeInt(arg('seed0'), 0)
@@ -1035,7 +1415,73 @@ async function main(): Promise<void> {
   /** 仅作 A/B 归因臂：`--opening-all` 让"已连通"的关也接管（缺省条件接管）。 */
   const iterId = arg('iter-id') ?? `evalcourse-${Date.now()}`
   const windowSec = parseRangeInt(arg('window-sec'), 86400)
+  // 本机常驻池并发（--jobs，缺省 = 物理核 − 1；用户要求 8 并发时显式传 `--jobs 8`）。
+  const poolJobs = Math.max(1, parseRangeInt(arg('jobs'), defaultWorkerCount()))
   const t0 = Date.now()
+
+  // `--ids` / `--reuse-jsonl`：仅本机常驻池路径（rule / god --local-pool）且单权重。
+  const onlyIds = parseIdSet()
+  if (onlyIds) {
+    if (weights.length !== 1) {
+      console.error('[eval-course-ckpt] --ids/--ids-file 只支持单权重本机池')
+      process.exit(2)
+    }
+    for (const id of onlyIds) {
+      if (id >= games) {
+        console.error(`[eval-course-ckpt] --ids 超出 --games 范围: id=${id} >= ${games}`)
+        process.exit(2)
+      }
+    }
+  }
+  const reuseArg = arg('reuse-jsonl')
+  let reuseRows: Map<number, EvalCourseRow> | null = null
+  if (reuseArg) {
+    if (weights.length !== 1) {
+      console.error('[eval-course-ckpt] --reuse-jsonl 只支持单权重本机池')
+      process.exit(2)
+    }
+    reuseRows = loadReuseRows(reuseArg, games, seed0, stages.length, weights[0]!.label)
+  }
+
+  // ---- rule：本机常驻 bun worker 池（Rule AI 未进 agent 协议；固定本机）----
+  // `--local-pool` 让 god 也走同一条池（与 rule 同进程口径做 A/B，避免 Python 逐局冷启动）。
+  if (policy === 'rule' || (policy === 'god' && flag('local-pool'))) {
+    const stagePayloads = stages.map((s) => ({ name: s.name ?? 'custom', json: JSON.stringify(s) }))
+    process.stderr.write(
+      `[eval-course-ckpt] course=${coursePath} stages=${stages.length} games/weights=${games} ` +
+        `policy=${policy} weights=${weights.length} local-pool jobs=${poolJobs} iterId=${iterId}` +
+        (onlyIds ? ` onlyIds=${onlyIds.size}` : '') +
+        (reuseRows ? ` reuse=${reuseRows.size} (${reuseArg})` : '') +
+        `\n`,
+    )
+    const rows = await runLocalPoolChunks(
+      weights,
+      games,
+      seed0,
+      stagePayloads,
+      {
+        difficulty: env.difficulty,
+        maxTicks: env.maxTicks,
+        lives: env.lives,
+        level: env.level,
+      },
+      policy,
+      poolJobs,
+      {
+        onlyIds,
+        reuseRows,
+        ...(arg('rule-goal-json') ? { ruleGoalJson: arg('rule-goal-json')! } : {}),
+      },
+    )
+    if (outPath) {
+      mkdirSync(dirname(outPath), { recursive: true })
+      writeFileSync(outPath, rows.map((r) => JSON.stringify(r)).join('\n') + '\n')
+    } else {
+      for (const r of rows) console.log(JSON.stringify(r))
+    }
+    summarize(rows, outPath, t0, false)
+    return
+  }
 
   // ---- nn-goal：本机 worker 路径（GOAL_* 未进 agent 协议，无法经 Python 引擎分发）----
   if (policy === 'nn-goal') {
@@ -1150,7 +1596,7 @@ async function main(): Promise<void> {
   }
   const rows = readRows(spec.out)
   summarize(rows, outPath ?? spec.out, t0, Boolean(spec.distCfgPath))
-  const expected = games * (policy === 'god' ? 1 : weights.length)
+  const expected = games * (NO_WEIGHT_POLICIES.has(policy) ? 1 : weights.length)
   if (rows.length !== expected) {
     console.error(
       `[eval-course-ckpt] incomplete rows ${rows.length}/${expected}（节点忙/不可达时属预期）— exit 1`,

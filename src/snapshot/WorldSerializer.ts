@@ -64,13 +64,14 @@ export function cloneWorld(world: World): WorldSnapshot {
     enemySpawnPoints: world.enemySpawnPoints.map((p) => ({ x: p.x, y: p.y })),
     playerSpawnPoint: { ...world.playerSpawnPoint },
     score: world.score,
+    dropMilestoneScore: world.dropMilestoneScore,
     lives: world.lives,
     playerLevel: world.playerLevel,
     // Lie-Back-Win-Mode: coop state
     coop: world.coop,
-    // 督战 (supervise) mode: God AI as player1
+    // 督战 (supervise) mode: Rule AI as player1
     spectate: world.spectate,
-    // 督战双玩家 (dual spectate): both P1 and P2 controlled by God AI
+    // 督战双玩家 (dual spectate): both P1 and P2 controlled by Rule AI
     spectateDual: world.spectateDual,
     player2: world.player2 ? cloneTank(world.player2) : null,
     lives2: world.lives2,
@@ -79,6 +80,11 @@ export function cloneWorld(world: World): WorldSnapshot {
     player2SpawnPoint: world.player2SpawnPoint ? { ...world.player2SpawnPoint } : undefined,
     highScore: world.highScore,
     killCount: world.killCount,
+    killCountP1: world.killCountP1,
+    killCountP2: world.killCountP2,
+    stageKillsP1: world.stageKillsP1.slice(),
+    stageKillsP2: world.stageKillsP2.slice(),
+    pendingDuelBonus: world.pendingDuelBonus ? { ...world.pendingDuelBonus } : null,
     playTimeMs: world.playTimeMs,
     // Run profile — persisted so a loaded save restores the exact rules
     // profile it was created with (bug: a classic save must not run modern
@@ -116,6 +122,10 @@ export function cloneWorld(world: World): WorldSnapshot {
     empTimer: world.empTimer,
     rewindStock: world.rewindStock,
     mines: world.mines.map((m) => ({ ...m })),
+    guardStock2: world.guardStock2,
+    frenzyStock2: world.frenzyStock2,
+    sacrificeStock2: world.sacrificeStock2,
+    rewindStock2: world.rewindStock2,
   }
 }
 
@@ -177,6 +187,7 @@ export function restoreWorld(world: World, snap: WorldSnapshot): void {
   world.tileMap.rebuildBaseCache()
   world.tileMap.dirty = true
   world.tileMap.revision++
+  world.invalidateAllTanksView()
 
   // Entities — clone from snapshot so the snapshot stays pristine
   world.player = snap.player ? cloneTank(snap.player) : null
@@ -210,6 +221,7 @@ export function restoreWorld(world: World, snap: WorldSnapshot): void {
 
   // Game state
   world.score = snap.score
+  world.dropMilestoneScore = snap.dropMilestoneScore ?? 0
   world.lives = snap.lives
   world.playerLevel = snap.playerLevel
   // Lie-Back-Win-Mode: restore coop state (backward compat: default to off)
@@ -225,6 +237,12 @@ export function restoreWorld(world: World, snap: WorldSnapshot): void {
   world.player2SpawnPoint = snap.player2SpawnPoint ?? { ...DEFAULT_P2_SPAWN }
   world.highScore = snap.highScore
   world.killCount = snap.killCount ?? 0
+  // Pre-duel-bonus snapshots have no per-player counters; default to 0.
+  world.killCountP1 = snap.killCountP1 ?? 0
+  world.killCountP2 = snap.killCountP2 ?? 0
+  world.stageKillsP1 = (snap.stageKillsP1 ?? []).slice()
+  world.stageKillsP2 = (snap.stageKillsP2 ?? []).slice()
+  world.pendingDuelBonus = snap.pendingDuelBonus ? { ...snap.pendingDuelBonus } : null
   world.playTimeMs = snap.playTimeMs ?? 0
 
   // Run profile: restore the difficulty/theme keys and re-derive the rules,
@@ -293,6 +311,11 @@ export function restoreWorld(world: World, snap: WorldSnapshot): void {
   world.empTimer = snap.empTimer ?? 0
   world.rewindStock = snap.rewindStock ?? 0
   world.mines = snap.mines ? snap.mines.map((m) => ({ ...m })) : []
+  // P2's own super inventory (legacy snapshots default to 0).
+  world.guardStock2 = snap.guardStock2 ?? 0
+  world.frenzyStock2 = snap.frenzyStock2 ?? 0
+  world.sacrificeStock2 = snap.sacrificeStock2 ?? 0
+  world.rewindStock2 = snap.rewindStock2 ?? 0
 
   // Resume playing
   world.state = 'playing'

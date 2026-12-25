@@ -353,6 +353,35 @@ def prepare_hub_paths(
     return root, js
 
 
+def _reject_bare_artifacts(args: object) -> None:
+    """产物不能是裸文件名（2026-12-08 产物空手事故的发布前闸）。
+
+    产物是相对 run_root（= 工作目录/jid）的 glob；裸名只匹配顶层，而脚本几乎都把文件写进
+    `--out` 子目录 ⇒ 收集空手、job 仍以 exit=0 结算（6 个 P3 job 全中，只剩日志尾巴）。
+    这里在发布前就拒绝，不浪费一次 GPU 跑。
+    """
+    if getattr(args, "allow_bare_artifact", False):
+        return
+    artifacts = list(getattr(args, "artifact", []) or [])
+    bare = [p for p in artifacts if "/" not in p.replace("\\", "/")]
+    if not bare:
+        return
+    argv = list(getattr(args, "argv", []) or [])
+    out_dir = ""
+    if "--out" in argv:
+        i = argv.index("--out")
+        if i + 1 < len(argv):
+            out_dir = argv[i + 1]
+    hint = f"（本次 --out={out_dir}，应写成 {out_dir}/<文件名>）" if out_dir else ""
+    raise SystemExit(
+        "产物路径不能是裸文件名："
+        + ", ".join(bare)
+        + "。它相对 run_root（工作目录/jid），不会匹配 --out 子目录里的文件"
+        + hint
+        + "。确需放 run_root 请显式加 --allow-bare-artifact。"
+    )
+
+
 def main(argv: list[str] | None = None, *, temp_root: Path = TEMP_ROOT) -> int:
     """CLI 入口。`temp_root` 只给测试注入（记录/缓存落盘根）：默认生产命名空间，
     测试必须指到 pytest 临时目录，否则会在真实 `tmp/_temp-jobs/records` 留下
@@ -375,6 +404,11 @@ def main(argv: list[str] | None = None, *, temp_root: Path = TEMP_ROOT) -> int:
                     help="`--argv` 之后的所有 token 原样交给脚本（硬分隔符；含同名旗标）")
     ap.add_argument("--input", action="append", default=[],
                     help="输入目录（相对仓库根；可 src:mount 指定挂载点），可重复")
+    ap.add_argument(
+        "--allow-bare-artifact",
+        action="store_true",
+        help="允许裸文件名产物（只匹配 run_root 顶层；默认拒绝，见 2026-12-08 产物空手事故）",
+    )
     ap.add_argument("--artifact", action="append", default=[],
                     help="产物 glob（相对 run_root），可重复")
     ap.add_argument("--timeout", type=int, default=1800, help="执行超时秒（1..3600）")
@@ -401,6 +435,7 @@ def main(argv: list[str] | None = None, *, temp_root: Path = TEMP_ROOT) -> int:
             items.append((src, mount or src))
         for pat in args.artifact:
             _script_rel_path(pat, "--artifact")
+        _reject_bare_artifacts(args)
         # 双生强制（2026-12-07）：缺 paddle 版拒绝发布；`--allow-single` 是**显式逃生阀**
         # （本轮 P1c 的临时例外：goal 三个任务要带 device 修复重交，但 P1c 还没有 paddle 版）。
         if not args.script_paddle and not args.allow_single:

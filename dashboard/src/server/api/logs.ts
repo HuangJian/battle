@@ -48,7 +48,7 @@ export const LOG_TAIL_BYTES = 256 * 1024
 
 export function logTail(nnRel: string, n = 5): string[] {
   const abs = path.isAbsolute(nnRel) ? nnRel : path.join(REPO_ROOT, 'nn-training', nnRel)
-  let fileSize = 0
+  let fileSize
   try {
     fileSize = statSync(abs).size
   } catch {
@@ -217,7 +217,7 @@ export function readLogTail(
   totalLines: number | null
 } {
   const abs = path.isAbsolute(nnRel) ? nnRel : path.join(NN_TRAINING, nnRel)
-  let fileSize = 0
+  let fileSize
   try {
     fileSize = statSync(abs).size
   } catch {

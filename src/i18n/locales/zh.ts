@@ -27,18 +27,23 @@ export const zh: Catalog = {
   'menu.start.hint': 'Enter ↵',
   'menu.controls': '操作设置',
   'menu.controls.hint': 'Enter ↵',
-  'menu.nav.select': '↑ ↓ 选择',
-  'menu.nav.change': '← → 切换',
+  'menu.nav.select': '选择',
+  'menu.nav.change': '切换',
+  // 仅标签文本 —— 分数在单独的 <span>（data-menu="hiscore"）里。
+  'menu.hiscoreLabel': '最高分：',
   'menu.hiscore': '最高分：{score}',
 
   // ---- HUD labels ----
   'hud.score': '得分',
+  'hud.player1': '1P',
+  'hud.player2': '2P',
+  'hud.stageKills': '本局战绩',
   'hud.hi': '最高',
   'hud.star': '星级',
   'hud.stage': '关卡',
   'hud.lives': '生命',
   'hud.enemy': '敌军',
-  'hud.god': '神队友',
+  'hud.god': '规则 AI',
   'hud.spectate': '督战',
   'hud.speed': '速率',
   'hud.replayMode': '回放模式',
@@ -49,13 +54,13 @@ export const zh: Catalog = {
 
   // ---- Pause ----
   'pause.title': '已暂停',
-  'pause.hint': '按 P 继续',
-  'hud.pauseHint': 'P 继续',
+  'pause.hint.action': '继续',
+  'hud.resume': '继续',
   'hud.takeover': '🎮 接管',
 
   // ---- Game over ----
   'gameover.title': '游戏结束',
-  'gameover.hint': '按 Alt+R 或 Enter 返回主菜单',
+  'gameover.hint.action': '返回主菜单',
 
   // ---- Stage clear ----
   'stageclear.title': '通关',
@@ -63,21 +68,26 @@ export const zh: Catalog = {
 
   // ---- Victory ----
   'victory.title': '胜利！',
-  'victory.hint': '按 Alt+R 或 Enter 再玩一次',
+  'victory.score': '1P',
+  'victory.score2': '2P',
+  'victory.hint.action': '再玩一次',
+
+  // Shared connective for key-cap hint rows ("Alt+R 或 Enter").
+  'hint.or': '或',
 
   // ---- Recovery (mission failed) ----
-  'recovery.title': '任务失败',
-  'recovery.subtitle': '让时间倒流，再试一次',
-  'recovery.option.continue.label': '继续',
-  'recovery.option.continue.desc': '接受失败 —— 经典游戏结束',
-  'recovery.option.loadLatest.label': '读取最近存档',
+  'recovery.title': '失之交臂',
+  'recovery.option.loadLatest.label': '时光倒流',
   'recovery.option.loadLatest.desc': '回到最近的安稳时刻',
   'recovery.option.replay.label': '重玩本关',
   'recovery.option.replay.desc': '读取本关开始时的存档',
-  'recovery.option.restart.label': '重新开始',
   'recovery.option.choose.label': '选择存档…',
   'recovery.option.choose.desc': '打开存档浏览器',
-  'recovery.controls': '↑ ↓ 选择    Enter 确认    Alt+R 菜单',
+  'recovery.option.restart.label': '东山再起',
+  'recovery.option.restart.desc': '直视失败，从头再战',
+  'recovery.controls.select': '选择',
+  'recovery.controls.confirm': '确认',
+  'recovery.controls.menu': '菜单',
   'recovery.countdown': '准备',
 
   // ---- Controls / key bindings panel ----
@@ -110,9 +120,9 @@ export const zh: Catalog = {
   'difficulty.chaos': '混沌',
 
   // ---- Theme display names ----
-  'theme.classic': '经典',
-  'theme.neon': '霓虹',
   'theme.modern': '现代复古',
+  'theme.glacial': '冰川',
+  'theme.dusk': '暮色',
 
   // ---- Toast notifications ----
   'toast.perfCopied': '性能报告已复制',
@@ -121,10 +131,10 @@ export const zh: Catalog = {
 
   // ---- Toast: co-op / snapshots / replays (Game.ts) ----
   'toast.coopOff': '躺赢：关闭',
-  'toast.coopOn': '躺赢：开启 —— 神级玩家已激活！',
+  'toast.coopOn': '躺赢：开启 —— 规则 AI 已激活！',
   'toast.spectateOff': '督战：关闭',
-  'toast.spectateOn': '督战：单玩家开启 —— 神级 AI 作为一号玩家出战！',
-  'toast.spectateDualOn': '督战：双玩家开启 —— 神级 AI 同时操控一号与二号玩家！',
+  'toast.spectateOn': '督战：单玩家开启 —— 规则 AI 作为一号玩家出战！',
+  'toast.spectateDualOn': '督战：双玩家开启 —— 规则 AI 同时操控一号与二号玩家！',
   'toast.takeoverSuccess': '接管成功 —— 你现在操控一号玩家！',
   'toast.battleSpeed': '战斗速率：×{speed}',
   'toast.keyBindingsPaused': '按键设置在游戏暂停时可用',
@@ -134,6 +144,7 @@ export const zh: Catalog = {
   'toast.replayEscExit': '回放 —— Esc 退出',
   'toast.replayFinished': '回放结束',
   'toast.replayDeleted': '回放已删除',
+  'toast.replayDeletedMany': '已删除 {n} 个回放',
   'toast.favoritesFull': '收藏已满 —— 请先取消部分收藏',
   'toast.noReplayExport': '没有可导出的回放',
   'toast.replayImported': '已导入：第 {stage} 关 —— {name}',
@@ -143,8 +154,9 @@ export const zh: Catalog = {
   'toast.replayParseError': '回放解析失败：{error}',
   'toast.replayDropInvalid': '请拖入 .replay 回放文件',
   'toast.snapshotSaved': '存档已保存 —— 第 {stage} 关 · {name}',
-  'toast.perfModeOn': '性能模式：开启',
-  'toast.perfModeOff': '性能模式：关闭（画质）',
+  'toast.qualityHd': '画质：高清（Retina）',
+  'toast.qualityBalanced': '画质：均衡',
+  'toast.qualityPerformance': '画质：性能',
   'toast.snapshotFull': '手动存档已满（{n}/{n}）—— 请在浏览器中删除旧存档',
 
   // ---- Snapshot Browser ----
@@ -192,8 +204,8 @@ export const zh: Catalog = {
   'browser.replay.info.star': '玩家等级',
   'browser.replay.info.lives': '剩余生命',
   'browser.replay.info.duration': '时长',
-  'browser.replay.info.coop': '双人（神级 AI）',
-  'browser.replay.info.spectate': '督战（神级 AI 作为一号玩家）',
+  'browser.replay.info.coop': '双人（规则 AI）',
+  'browser.replay.info.spectate': '督战（规则 AI 作为一号玩家）',
   'browser.replay.info.fav': '已收藏',
   'browser.replay.filter.all': '全部',
   'browser.replay.filter.clear': '通关',
@@ -201,8 +213,16 @@ export const zh: Catalog = {
   'browser.replay.filter.died': '阵亡',
   'browser.replay.filter.timeout': '超时',
   'browser.replay.filter.favorite': '收藏 ★',
+  'browser.replay.filter.stage': '按关卡筛选',
+  'browser.replay.filter.stageAll': '全部关卡',
+  'browser.replay.stageOption': '第 {n} 关 · {name}',
   'browser.replay.emptyFiltered': '没有{label}回放 —— 请选择其他筛选。',
   'browser.replay.emptyNoMatch': '没有符合该筛选的回放。',
+  'browser.replay.selectAll': '全选',
+  'browser.replay.clearSelection': '取消全选',
+  'browser.replay.deleteSelected': '删除选中 ({n})',
+  'browser.replay.confirmBulk': '确定删除 {n} 个回放？',
+  'browser.replay.selectOne': '选择该回放',
 
   // ---- Replay Controller (in-playback video controls) ----
   'replay.ctrl.replayAgain': '↻ 重播',
@@ -230,7 +250,10 @@ export const zh: Catalog = {
   'cc.spectate': '督战模式',
   'cc.theme': '主题',
   'cc.fullscreen': '全屏',
-  'cc.perfMode': '性能模式',
+  'cc.quality': '画质',
+  'cc.quality.hd': '高清',
+  'cc.quality.balanced': '均衡',
+  'cc.quality.performance': '性能',
   'cc.debugOverlay': '调试浮层',
   'cc.noSnapshots': '暂无存档',
   'cc.noReplays': '暂无回放',
@@ -244,10 +267,10 @@ export const zh: Catalog = {
   'cc.titleCollapse': '收起',
   'cc.titleLanguage': '切换语言',
   'cc.titleTheme': '切换主题 (Alt+T) — 点击选择',
-  'cc.titleCoop': '切换躺赢模式（神级 AI 合作）',
+  'cc.titleCoop': '切换躺赢模式（规则 AI 合作）',
   'cc.titleSpectate': '切换督战模式：关闭 / 单玩家(x1) / 双玩家(x2)',
   'cc.titleFullscreen': '切换全屏模式 (Alt+F)',
-  'cc.titlePerfMode': '切换性能模式（限制 DPR 与渲染帧率）',
+  'cc.titleQuality': '切换画质：高清（Retina）/ 均衡 / 性能',
   'cc.titleDebug': '切换性能观测台调试浮层',
   'perf.copyReport': '复制报告',
 

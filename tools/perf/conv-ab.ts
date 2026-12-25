@@ -312,7 +312,7 @@ function loadNewWasm(): WasmSide {
   f32At(oIn).set(in16)
   const feats = inst.exports['cf_student_features'] as (...a: number[]) => void
   return {
-    feats: (...a) => void feats(oCfg, oBlob, oIn, oPooled, oBufA, oWs, ...a),
+    feats: (...a) => feats(oCfg, oBlob, oIn, oPooled, oBufA, oWs, ...a),
     buf: () =>
       Buffer.concat([
         bytesOf(f32At(oPooled).subarray(0, H)),
@@ -366,8 +366,7 @@ function loadOldWasm(): WasmSide | null {
   f32At(oIn).set(in16)
   const feats = inst.exports['features'] as (...a: number[]) => void
   return {
-    feats: () =>
-      void feats(oIn, oStemW, oStemB, oDwW, oDwB, oPwW, oPwB, oBufA, oBufB, oBufC, oPooled),
+    feats: () => feats(oIn, oStemW, oStemB, oDwW, oDwB, oPwW, oPwB, oBufA, oBufB, oBufC, oPooled),
     buf: () =>
       Buffer.concat([
         bytesOf(f32At(oPooled).subarray(0, H)),

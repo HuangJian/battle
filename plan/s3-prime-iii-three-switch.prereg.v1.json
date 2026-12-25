@@ -1,0 +1,102 @@
+{
+  "version": 1,
+  "date": "2026-12-09",
+  "status": "CLOSED — 门 FAIL，按 decisionRule 停",
+  "card": "S3′-III-three-switch",
+  "plan": "plan/spatial-goal-set-policy.plan.md §5.3.7 B",
+  "purpose": "§260/§261 证明单个 switch 开关压了三个独立决策：plain=站桩开火(1格/4杀)、pos_weight=乱切(3格/1杀)、focal=只走不打(10格/0杀)，无一把会走+会开火同时拿到。S3′ III 把开关拆成 move/fire/hold 三个独立头，各自 BCE+动作 CE。",
+  "immutability": "值、门、判据跑前冻结；跑完不许挑 best epoch/seed/threshold/arm。改动 = 新 v2 + 日期 + DECISIONS。",
+  "task": {
+    "level": "classic35",
+    "difficulty": "hard (0★)",
+    "lives": 3,
+    "enemies": 20,
+    "maxTicks": 6000
+  },
+  "corpus": {
+    "replay": "nn-demo/human-classic35-hard-x121.ndjson",
+    "flags": "--events all (dil0 + K12)",
+    "samples": 102594,
+    "games": 121,
+    "prevAction": "必须存在（prev_action[n,3] u1）"
+  },
+  "training": {
+    "script": "probes/p2_goal_corpus_from_replay.py",
+    "scriptPaddle": "probes/p2_goal_corpus_from_replay_paddle.py",
+    "arm": "unet",
+    "modes": ["flat"],
+    "headSplit": true,
+    "threeSwitch": true,
+    "outputHead": "9 动作 + 3 switch (move/fire/hold)，共 12 路",
+    "switchWeight": 1.0,
+    "switchPosWeight": 1.0,
+    "switchFocalGamma": 0.0,
+    "switchThreshold": 0.5,
+    "folds": 5,
+    "epochs": 2,
+    "splitSeed": 20261207,
+    "seed": 20261206,
+    "pairRng": true,
+    "device": "auto",
+    "dualBackend": "manifest.scripts 双生，节点按 backend 选腿"
+  },
+  "rationale": {
+    "knobs": "这一发三个旋钮都取中性（pos=1, focal=0, threshold=0.5）——**唯一变量是开关从 1 个拆成 3 个**。§260/§261 证明了调权重只会把行为在三个极端之间搬，不再调参。",
+    "perAxisLoss": "每轴：BCE(switch_axis, 该轴动作变没变) + CE(该轴动作分类, 只在变更拍)。三轴求和。"
+  },
+  "gates": {
+    "offline": {
+      "primary": [
+        "sw_move_exact ≥ 0.60（只在 move 变更拍上，模型 move 预测正确的比例）",
+        "sw_fire_exact ≥ 0.60（fire 变更拍）",
+        "sw_hold_exact ≥ 0.60（hold 变更拍）"
+      ],
+      "required": [
+        "三轴 sw_*_detect ≥ 0.60（各轴变更拍上 switch 概率 ≥0.5 的比例）",
+        "三轴 sw_*_precision ≤ 0.35（非变更拍误触发比例，防「乱切」）",
+        "copy_exact 仍报告但不作门（三轴独立后整体 copy 率不再是可比口径）"
+      ]
+    },
+    "closedLoop": {
+      "panel": "35 关 × 2 seed × 6000 拍，决策间隔 12",
+      "weights": "用本 job 的 fold0 weights.json（head_split=true, three_switch=true）",
+      "primary": [
+        "按关归一化 coverage ≥ 0.10（基线 1.8%）",
+        "均值探索格子 ≥ 10（基线 1 格）",
+        "均值击杀 ≥ 4.0（站桩基线 4.00；focal 只走不打是 0.00，必须两者兼得）",
+        "墙前开火率 > 0（focal 是 0/7476，不能重演）"
+      ],
+      "reportOnly": ["胜率（6000 拍内 0 胜不作能力否证）", "carve 事件", "掉命"]
+    },
+    "decisionRule": "离线三轴全过 + 闭环四条全过 ⇒ S3′ III PASS，进 S4 讨论（仍需三件齐）；任一不过 ⇒ 停，结论写「三开关仍不够 ⇒ 状态表征/监督目标问题」，转 S4 PPO 或新预注册，不动任务侧。"
+  },
+  "artifactContract": {
+    "MANDATORY": "argv 必须带 --export-weights tmp/s3prime-iii-s20261206/weights.json；--artifact 必须声明 report.json + weights.json。只回传 report = job 未完成。",
+    "verifyAfterRun": [
+      "hub artifacts 含 weights.json 且解压后 >100KB",
+      "arch.head_split=true, arch.three_switch=true, len(params) 对账",
+      "推理端 p1d_predict_server 支持 12 维 / three_switch（已实现）"
+    ]
+  },
+  "jobLedger": {
+    "three_switch_s20261206": {
+      "jid": "c979f38873abb9c8",
+      "seed": 20261206,
+      "artifacts": [
+        "tmp/s3prime-iii-s20261206/report.json",
+        "tmp/s3prime-iii-s20261206/weights.json"
+      ],
+      "publishedAt": "2026-12-09T22:49:18+08:00"
+    }
+  },
+  "caveats": [
+    "冒烟 2 局/815 样本/1 epoch 三轴正例 n=58.5/72.5/92，act_exact 0.04 属欠拟合，不作判决。",
+    "阈值 0.5 固定；若三轴 detect 低但 precision 也低，不许事后调阈值——按 decisionRule 停。",
+    "推理端已修 head-split 加载；three_switch 走 per-axis 复制分支（sw[k]=False 时复制 prev[k]）。"
+  ],
+  "closure": {
+    "date": "2026-12-09",
+    "reason": "sw_move_exact 0.596 差 0.004 未过 0.60；闭环击杀 0 / 墙前开火 0/7476，与 focal 臂逐项相同。",
+    "next": "S3′ 三条路线全 FAIL ⇒ 停止 BC 调参；转 S4 PPO 或状态→决策因果信号新预注册。"
+  }
+}

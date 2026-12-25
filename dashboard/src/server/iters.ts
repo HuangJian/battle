@@ -324,7 +324,7 @@ function residualHpFromFields(
   },
   fallbackLives: number,
 ): number | null {
-  const outcome = String(m.outcome ?? '')
+  const outcome = String((m.outcome ?? '') as string)
   if (outcome && outcome !== 'stage_clear') return null
   if (typeof m.playerDamageTaken !== 'number' || !Number.isFinite(m.playerDamageTaken)) {
     return null
@@ -410,7 +410,7 @@ export function readIterActuals(trajDir: string, iter: number): IterActuals | nu
         if (name === 'local-eval') continue
         const childRel = rel ? `${rel}/${name}` : name
         const p = join(base, childRel)
-        let isDir = false
+        let isDir
         try {
           isDir = statSync(p).isDirectory()
         } catch {
@@ -884,7 +884,7 @@ function ingestEvalSummaryLine(state: EvalSummaryState, line: string): void {
     const iter = Number(r.iter ?? -1)
     if (!Number.isInteger(iter) || iter < 0) return
     if (r.event === 'eval') {
-      const wver = String(r.wver ?? '')
+      const wver = String((r.wver ?? '') as string)
       if (!wver) return
       let byWver = games.get(iter)
       if (!byWver) {
@@ -1015,7 +1015,7 @@ function ingestEvalSummaryLine(state: EvalSummaryState, line: string): void {
     }
     if (r.event !== 'eval_summary') return
     out.set(iter, {
-      time: evalStampLocal(String(r.time ?? ''), r.nodes),
+      time: evalStampLocal(String((r.time ?? '') as string), r.nodes),
       games: Number(r.games ?? 0),
       wins: Number(r.wins ?? 0),
       winRate: typeof r.winRate === 'number' ? r.winRate : null,
@@ -1024,7 +1024,7 @@ function ingestEvalSummaryLine(state: EvalSummaryState, line: string): void {
       dropped: Number(r.dropped ?? 0),
       closeReason: typeof r.close_reason === 'string' ? r.close_reason : null,
       sec: Number(r.sec ?? 0),
-      wver: String(r.wver ?? ''),
+      wver: String((r.wver ?? '') as string),
       outcomes: (r.outcomes ?? {}) as Record<string, number>,
       avgTicks: null,
       avgWinTicks: null,
@@ -1270,11 +1270,12 @@ export function readEvalGames(trajDir: string, iter?: number): EvalGamesData | n
         try {
           const r = JSON.parse(line) as Record<string, unknown>
           if (r.event !== 'eval' || 'source' in r) return
-          if (Number(r.iter ?? -1) !== target || String(r.wver ?? '') !== head.wver) return
+          if (Number(r.iter ?? -1) !== target || String((r.wver ?? '') as string) !== head.wver)
+            return
           const stage = Number(r.stage)
           const seed = Number(r.seed)
           if (!Number.isInteger(stage) || !Number.isInteger(seed)) return
-          const outcome = String(r.outcome ?? '')
+          const outcome = String((r.outcome ?? '') as string)
           const win = r.win === true || r.win === 1
           const cleared = r.cleared === true || r.cleared === 1
           const kills = Number(r.kills ?? 0) || 0
@@ -1312,10 +1313,13 @@ export function readEvalGames(trajDir: string, iter?: number): EvalGamesData | n
             residualHp,
             pu: Number(r.powerUpsCollected ?? 0) || 0,
             score: typeof r.score === 'number' ? r.score : null,
-            node: String(r.node ?? ''),
+            node: String((r.node ?? '') as string),
             // 逐局行自带 node：云机的行（`node === 'cloud'`）time 也是 UTC 钟 → 逐行判，
             // 不借 summary 的 nodes（混合节点轮里两种行并存）。
-            time: r.node === 'cloud' ? utcStampToLocal(String(r.time ?? '')) : String(r.time ?? ''),
+            time:
+              r.node === 'cloud'
+                ? utcStampToLocal(String((r.time ?? '') as string))
+                : String((r.time ?? '') as string),
           })
           outcomes[outcome] = (outcomes[outcome] ?? 0) + 1
         } catch {
@@ -1366,7 +1370,7 @@ function applyEvalRoundLine(byIter: Map<number, EvalRoundOption>, line: string):
     const r = JSON.parse(line) as Record<string, unknown>
     if (r.event !== 'eval_summary') return
     const iter = Number(r.iter ?? -1)
-    const wver = String(r.wver ?? '')
+    const wver = String((r.wver ?? '') as string)
     if (!Number.isInteger(iter) || iter < 0 || !wver) return
     const games = typeof r.games === 'number' && Number.isFinite(r.games) ? r.games : null
     const wins = typeof r.wins === 'number' && Number.isFinite(r.wins) ? r.wins : null
@@ -1374,7 +1378,7 @@ function applyEvalRoundLine(byIter: Map<number, EvalRoundOption>, line: string):
     byIter.set(iter, {
       iter,
       wver,
-      time: String(r.time ?? ''),
+      time: String((r.time ?? '') as string),
       games,
       wins,
       winRate: rawWr ?? (games != null && games > 0 && wins != null ? wins / games : null),
@@ -1426,8 +1430,8 @@ export function readEvalRoundOptions(trajDir: string): EvalRoundOption[] {
       byIter = new Map()
     }
   }
-  let offset = start
-  let nextCarry = ''
+  let offset
+  let nextCarry
   try {
     const r = readChunkLines(
       logPath,
@@ -1714,7 +1718,7 @@ export function buildIterRows(input: IterMetricsInput): { rows: IterRow[]; cache
           .map(([k, v]) => `${k}:${(v * 100).toFixed(0)}%`)
           .join(' ')
         const iter = Number(r.iter ?? 0)
-        const rowTime = String(r.time ?? '')
+        const rowTime = String((r.time ?? '') as string)
         let actuals: IterActuals | null = null
         const cached = actualsCache.get(iter)
         if (cached && cached.time === rowTime) {

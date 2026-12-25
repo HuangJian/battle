@@ -74,6 +74,29 @@ describe('i18n core', () => {
     expect(i18n.t('browser.snapshot.filter.stage-start')).toBe('关卡开始')
   })
 
+  it('resolves the Replay Browser stage-filter keys in both locales', () => {
+    // Regression guard for the stage dropdown: every dynamic label must have
+    // a real translation in BOTH catalogs, otherwise the <select> renders the
+    // literal key / untranslated placeholder.
+    const keys = [
+      'browser.replay.filter.stage',
+      'browser.replay.filter.stageAll',
+      'browser.replay.stageOption',
+    ]
+    for (const k of keys) {
+      i18n.setLocale('en')
+      expect(i18n.t(k)).not.toBe(k)
+      i18n.setLocale('zh')
+      expect(i18n.t(k)).not.toBe(k)
+    }
+    i18n.setLocale('en')
+    expect(i18n.t('browser.replay.filter.stageAll')).toBe('ALL STAGES')
+    expect(i18n.t('browser.replay.stageOption', { n: '03', name: 'Maze' })).toBe('Stage 03 · Maze')
+    i18n.setLocale('zh')
+    expect(i18n.t('browser.replay.filter.stageAll')).toBe('全部关卡')
+    expect(i18n.t('browser.replay.stageOption', { n: '03', name: '迷宫' })).toBe('第 03 关 · 迷宫')
+  })
+
   it('persists the choice to localStorage', () => {
     i18n.setLocale('zh')
     expect(storage.getItem('battle-city:locale')).toBe('zh')
@@ -208,20 +231,44 @@ describe('control center status lines (i18n)', () => {
     expect(t('cc.gameplay.menu', { difficulty: '经典', theme: '经典' })).toBe('经典 · 经典')
     // Tooltip keys also exist in zh.
     expect(t('cc.titleCollapse')).toBe('收起')
-    expect(t('cc.titleCoop')).toBe('切换躺赢模式（神级 AI 合作）')
+    expect(t('cc.titleCoop')).toBe('切换躺赢模式（规则 AI 合作）')
   })
 })
 
 describe('HUD strings (i18n)', () => {
-  it('god-ally label and pause hint resolve in both locales', () => {
+  it('god-ally label and resume key resolve in both locales', () => {
     singleton.setLocale('en')
-    expect(t('hud.god')).toBe('GOD ALLY')
-    expect(t('hud.pauseHint')).toBe('P Resume')
+    expect(t('hud.god')).toBe('RULE AI')
+    expect(t('hud.resume')).toBe('Resume')
     expect(t('pause.title')).toBe('PAUSED')
 
     singleton.setLocale('zh')
-    expect(t('hud.god')).toBe('神队友')
-    expect(t('hud.pauseHint')).toBe('P 继续')
+    expect(t('hud.god')).toBe('规则 AI')
+    expect(t('hud.resume')).toBe('继续')
     expect(t('pause.title')).toBe('已暂停')
+  })
+
+  it('player side-panel titles resolve in both locales', () => {
+    // P1/P2 flanking panels: static data-i18n labels must exist in both
+    // catalogs, otherwise the panels render the literal keys.
+    singleton.setLocale('en')
+    expect(t('hud.player1')).toBe('1UP')
+    expect(t('hud.player2')).toBe('2UP')
+    expect(t('hud.stageKills')).toBe('STAGE KILLS')
+    singleton.setLocale('zh')
+    expect(t('hud.player1')).toBe('1P')
+    expect(t('hud.player2')).toBe('2P')
+    expect(t('hud.stageKills')).toBe('本局战绩')
+  })
+
+  it('hiscore label resolves in both locales (no raw-key fallback)', () => {
+    // Start-menu bottom row: <span data-i18n="menu.hiscoreLabel"> is the
+    // label, the score lives in a separate <span>. A missing catalog entry
+    // renders the literal key text instead of a label.
+    singleton.setLocale('en')
+    expect(t('menu.hiscoreLabel')).toBe('High Score:')
+    expect(t('menu.hiscoreLabel')).not.toContain('{score}')
+    singleton.setLocale('zh')
+    expect(t('menu.hiscoreLabel')).toBe('最高分：')
   })
 })

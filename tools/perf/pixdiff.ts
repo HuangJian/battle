@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- lint suppression: cross-API canvas context */
 /**
  * pixdiff.ts — pixel-identity verification harness for the render optimizations.
  *
@@ -152,4 +153,4 @@ async function main(): Promise<void> {
   console.log('\n[pixdiff] OK: all scenes pixel-identical to reference')
 }
 
-main()
+void main()

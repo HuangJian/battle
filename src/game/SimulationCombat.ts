@@ -25,6 +25,7 @@ import { rollSpeedJitter, spawnBulletSpeedPxPerTick } from '../config/speed'
 import { hasStarPerk } from '../config/rules'
 import { nextFireIntervalMs } from '../config/fire-rate'
 import { recordEnemyKill } from './KillPipeline'
+import { killerIsP2 } from './killCredit'
 import { genId } from './World'
 import { snap, aabb } from '../utils/helpers'
 import type { Bullet, Tank, TerrainType } from '../types'
@@ -292,7 +293,19 @@ export class CombatSystem {
     // fire, never to shoot back (new-powerups-plan §4.4).
     if (tank.isDecoy) return
 
-    if (!this.passesFireGate(tank, now)) return
+    const isPlayerTank = tank.isPlayer === true
+    if (isPlayerTank) w.fireAttempts += 1
+    if (!this.passesFireGate(tank, now)) {
+      if (isPlayerTank) {
+        const w2 = w
+        if (w2.rules.fireModel === 'cooldown' && now - tank.lastFire < tank.nextFireInterval) {
+          w2.fireBlockedCooldown += 1
+        } else {
+          w2.fireBlockedCap += 1
+        }
+      }
+      return
+    }
 
     // A1 (plan/nn-capability-upgrade.plan.md §3-A1): a shot always leaves along
     // the tank's *committed* facing. Adjudicate the pending turn BEFORE deriving
@@ -305,7 +318,10 @@ export class CombatSystem {
     // 旧行为会把子弹打向旧朝向（A1 的 committed facing），白耗开火冷却；700 局
     // 配对实测 +6.6pp（docs/nn/experiments.md §183）。敌人保持旧行为——抑制敌方
     // 侧射会改变任务侧难度，属于另一项平衡决定。
-    if (!turnAccepted && tank.isPlayer) return
+    if (!turnAccepted && tank.isPlayer) {
+      w.fireBlockedTurn += 1
+      return
+    }
 
     const v = DIR_VECTORS[tank.dir]
 
@@ -345,6 +361,7 @@ export class CombatSystem {
 
     w.addBullet(bullet)
     tank.lastFire = now
+    if (isPlayerTank) w.fireDone += 1
     // Freeze the NEXT shot's interval now: base interval × per-fire jitter
     // random(0.95, 1.05), seeded deterministically from (tank fire-count,
     // world frame) so it is reproducible from World state (snapshot/Replay-safe)
@@ -728,7 +745,8 @@ export class CombatSystem {
       w.pushEvent({ type: 'tank_destroyed', tank, by: 'enemy', byId: bullet.ownerId })
     } else {
       // Lie-Back-Win-Mode Q1: route kill score to the shooter's pool.
-      const isGodKill = w.coop && bullet.ownerId === w.player2?.id
+      // Co-op AND dual supervise both have a P2 whose kills feed score2.
+      const isGodKill = killerIsP2(w, bullet.ownerId)
       // Accompanying "balance" enemies (isExtra) are outside the per-stage
       // 20-enemy count, so they never decrement enemiesRemaining / block
       // stage clear — but they still count as a normal kill for score
@@ -785,11 +803,13 @@ export class CombatSystem {
         drops.push({ x: tank.x, y: tank.y })
       }
       // Score milestone: every `dropOnScoreMilestone` points crossed in
-      // this single kill can drop several power-ups at once.
+      // this single kill can drop several power-ups at once. Uses the
+      // milestone mirror so hidden (unscored) area-effect kills keep the
+      // historical drop economy identical.
       if (r.dropOnScoreMilestone > 0) {
-        const beforeScore = w.score - gained
+        const beforeScore = w.dropMilestoneScore - gained
         const milestones =
-          Math.floor(w.score / r.dropOnScoreMilestone) -
+          Math.floor(w.dropMilestoneScore / r.dropOnScoreMilestone) -
           Math.floor(beforeScore / r.dropOnScoreMilestone)
         for (let i = 0; i < milestones; i++) drops.push({ x: tank.x, y: tank.y })
       }

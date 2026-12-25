@@ -45,13 +45,12 @@ function run(seed: number, ticks: number) {
   for (let i = 0; i < 50; i++) model.intentForward(obs, scal, inj)
   const fwdMs = (performance.now() - t0) / 50
 
-  let replans = 0
   for (let t = 0; t < ticks; t++) {
     if (world.state !== 'playing') break
     sim.tick()
     exec.endFrame()
   }
-  replans = exec['replanEvery'] ? Math.ceil(ticks / exec['replanEvery']) : 0
+  const replans = exec['replanEvery'] ? Math.ceil(ticks / exec['replanEvery']) : 0
   return { encMs, fwdMs, replans, ticks: Math.min(ticks, 2000) }
 }
 

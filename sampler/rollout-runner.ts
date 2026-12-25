@@ -28,6 +28,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import { bunInterpreter } from '../tools/lib/bun-runtime'
 import path from 'node:path'
 import { buildNative, nativeStaleReason, resolveNativeLib } from './native-build'
 
@@ -138,7 +139,7 @@ export function bundlePathFor(entryTs: string, bundleDir: string): string | null
 export interface BuildOptions {
   repoRoot: string
   bundleDir: string
-  /** 注入打包执行器（单测用）；缺省用当前 bun（process.execPath）执行 bun build。 */
+  /** 注入打包执行器（单测用）；缺省用真正的 bun（见 tools/lib/bun-runtime.ts）执行 bun build。 */
   build?: (entry: string, out: string) => { status: number; stderr?: string }
   log?: (msg: string) => void
 }
@@ -160,7 +161,7 @@ export function ensureNodeBundle(entryTs: string, opts: BuildOptions): string | 
     const build =
       opts.build ??
       ((e: string, o: string) => {
-        const r = spawnSync(process.execPath, ['build', e, '--target=node', `--outfile=${o}`], {
+        const r = spawnSync(bunInterpreter(), ['build', e, '--target=node', `--outfile=${o}`], {
           cwd: opts.repoRoot,
           encoding: 'utf8',
           windowsHide: true,
@@ -561,7 +562,7 @@ export function runEngineBench(
 }
 
 export function engineVersion(): string {
-  const r = spawnSync(process.execPath, ['--version'], { encoding: 'utf8', windowsHide: true })
+  const r = spawnSync(bunInterpreter(), ['--version'], { encoding: 'utf8', windowsHide: true })
   return (r.stdout ?? '').trim() || 'unknown'
 }
 
@@ -670,7 +671,7 @@ export function createRolloutRunner(opts: RunnerOptions): RolloutRunner {
             runEngineBench(
               opts.repoRoot,
               bundleDir,
-              process.execPath,
+              bunInterpreter(),
               node!,
               log,
               opts.build,
@@ -768,8 +769,9 @@ export function createRolloutRunner(opts: RunnerOptions): RolloutRunner {
         const out = bundles.get(entryTs) ?? null
         if (out) return { cmd: node.bin, argv: [out, ...args.slice(1)], engine: 'node' }
       }
-      // 非白名单 / 打包失败 / 已降级 → 原 bun 路径（args[0] 就是 .ts 源码）
-      return { cmd: process.execPath, argv: args, engine: 'bun' }
+      // 非白名单 / 打包失败 / 已降级 → 原 bun 路径（args[0] 就是 .ts 源码）。
+      // AOT 独立可执行里 execPath 是 .exe（不会把 .ts 当脚本跑）⇒ 换成真正的 bun。
+      return { cmd: bunInterpreter(), argv: args, engine: 'bun' }
     },
     noteSuccess(engineUsed: RolloutEngine): void {
       if (engineUsed === 'node') failStreak = 0

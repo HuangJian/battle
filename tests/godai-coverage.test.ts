@@ -157,7 +157,7 @@ describe('coverageMode wiring (Phase 3 §7)', () => {
     expect(t!.col).toBe(ai.tankCell(w.tanks[2]).col)
     expect(t!.row).toBe(ai.tankCell(w.tanks[2]).row)
     expect(ai._coverageCell).toBeNull()
-    void a
+    Boolean(a)
   })
 
   it('guardrail (c): player too far with return ETA > base slack blocks coverage', () => {

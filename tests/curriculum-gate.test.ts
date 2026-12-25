@@ -176,6 +176,6 @@ describe('LEDGER upsert（I5，原子写）', () => {
     expect(c04.status).toBe('ppo')
     expect((c04.lastGate as Record<string, unknown>).verdict).toBe('graduate')
     expect(levels['ladder-c05']).toBeDefined()
-    import('fs').then(({ rmSync }) => rmSync(path))
+    void import('fs').then(({ rmSync }) => rmSync(path))
   })
 })

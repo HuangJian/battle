@@ -533,6 +533,7 @@ describe('面板最小化：收起成小方块（可拖拽 · 点一下还原）
     minBtnOf(panel).click()
     const p = panel.countdown('准备保存', 0)
     expect(bnc.hidden).toBe(false)
+    // eslint-disable-next-line @typescript-eslint/await-thenable -- Bun async matcher is thenable at runtime
     await expect(p).resolves.toBe(true)
     panel.destroy()
   })

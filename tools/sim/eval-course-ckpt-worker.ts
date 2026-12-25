@@ -18,7 +18,7 @@
  */
 import { decodeStageGrid } from '../../src/nn/config-stage'
 import { readFileSync } from 'fs'
-import { runEvalOne } from './export-eval-game'
+import { runEvalOne, setRuleGoalOverride } from './export-eval-game'
 import type { OptionTelemetry } from '../../src/nn/hier-option-executor'
 
 export interface EvalJob {
@@ -39,8 +39,19 @@ export interface EvalCourseWorkerPayload {
   goalSource?: string
   /** nn-goal 的 1b-posthoc 软偏置强度（正数）；缺省 = 1a 硬掩码。 */
   goalBias?: string
+  /** Rule AI 目标层参数覆盖 JSON（--rule-goal-json 透传，跨 worker 显式传递不依赖 env）。 */
+  ruleGoalJson?: string
   stages: Array<{ name: string; json: string }>
   jobs: EvalJob[]
+}
+
+/**
+ * 本机常驻池的分片任务：在 payload 之上带一个 `id`（= 分片序号），worker 原样回带，
+ * 让 `WorkerPool` 能按 id 重排结果（与 sim-pool 的 batch-local slot 同机制）。
+ * 短命 chunk 路径（nn-goal）不传 id，行为逐字节不变。
+ */
+export interface EvalCourseChunkPayload extends EvalCourseWorkerPayload {
+  id: number
 }
 
 export interface EvalCourseRow {
@@ -171,17 +182,19 @@ export interface EvalCourseRow {
   thCostDirectAimed?: number
 }
 
-self.onmessage = (ev: MessageEvent<EvalCourseWorkerPayload>): void => {
+self.onmessage = (ev: MessageEvent<EvalCourseWorkerPayload & { id?: number }>): void => {
   const p = ev.data
   try {
     // nn-goal 的目标源/软偏置显式透传（不依赖 Worker env 继承语义）。
     if (p.goalSource) process.env.GOAL_SOURCE = p.goalSource
     if (p.goalBias) process.env.GOAL_BIAS = p.goalBias
+    setRuleGoalOverride(p.ruleGoalJson ? JSON.parse(p.ruleGoalJson) : null)
     // 统一 eval 入口的权重通道（2026-11-29）：同一份 --weights 快照按 policy 进
     // runEvalOne 的对应槽位——nn/nn-goal → NN 模型，intent-exec/hier-option →
     // intent 执行器，goal/goal-god → goal 执行器。god 无权重（导出的 else 分支
     // 不读文件，避免空路径触发 ENOENT）。与 sampler-agent 的 mode=eval 同口径。
-    const needWeights = p.policy !== 'god' && p.policy !== ''
+    // god 与 rule 都是无权重规则系统（God AI / Rule AI）；其余 policy 都要权重快照。
+    const needWeights = p.policy !== 'god' && p.policy !== 'rule' && p.policy !== ''
     const weightsText = needWeights ? readFileSync(p.weightsPath, 'utf8') : ''
     const intentWeightsText =
       p.policy === 'intent-exec' || p.policy === 'hier-option' ? weightsText : ''
@@ -314,11 +327,14 @@ self.onmessage = (ev: MessageEvent<EvalCourseWorkerPayload>): void => {
         thCostDirectAimed: res.thCostDirectAimed,
       })
     }
-    ;(self as any).postMessage({ results: rows })
+    setRuleGoalOverride(null)
+    self.postMessage({ results: rows, ...(p.id !== undefined ? { id: p.id } : {}) })
   } catch (e) {
-    ;(self as any).postMessage({
+    setRuleGoalOverride(null)
+    self.postMessage({
       results: [],
       error: `${p.label}: ${(e as Error).message}`,
+      ...(p.id !== undefined ? { id: p.id } : {}),
     })
   }
 }

@@ -327,7 +327,6 @@ export function runOne(
 
   let t = 0
   let outcome: string = 'timeout'
-  let kills = 0
 
   while (t < maxTicks) {
     // 1) 执行器动作（replan 帧会在这里换槽；非 replan 帧走 God-AI reflex）。
@@ -396,7 +395,7 @@ export function runOne(
       break
     }
   }
-  kills = world.killCount
+  const kills = world.killCount
 
   // 终局：末样本 done=1 + 终局指标行（[N+1] 契约）。
   if (shard.n > 0) shard.steps[shard.n - 1].done = 1
@@ -406,7 +405,7 @@ export function runOne(
   const recordMs = recorder ? performance.now() - recordT0 : 0
   const rec = recorder?.finalize() ?? null
   const replayStage = customStage ? 0 : stageIdx
-  const stageName = String((stage as { name?: unknown })?.name ?? stageIdx)
+  const stageName = String(((stage as { name?: unknown })?.name ?? stageIdx) as string)
   const replay: ReplayArtifact | null = rec
     ? {
         file: serializeReplayFile({

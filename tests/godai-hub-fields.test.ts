@@ -52,7 +52,7 @@ function extractClassBody(src: string): string {
 }
 
 const MEMBER_RE =
-  /^  (?:private |readonly |public )?(?:get |set )?([A-Za-z_$][\w$]*)\s*(\()?(\?)?\s*[:=]?/
+  /^ {2}(?:private |readonly |public )?(?:get |set )?([A-Za-z_$][\w$]*)\s*(\()?(\?)?\s*[:=]?/
 const COMMENT_RE = /^\s*(\/\/|\*|\/\*)/
 
 function stripComments(s: string): string {
@@ -225,6 +225,10 @@ const ALLOWLIST: Record<string, { cls: string; why: string }> = {
   _pathCostVal: { cls: 'C', why: '§171 ring memo payload' },
   // ---- D: write-once wiring / config ----
   controlledTank: { cls: 'D', why: 'injected resolver, ctor option' },
+  guardControl: {
+    cls: 'D',
+    why: 'InputLike marker (god): guards follow God AI in God games (2026-12-23)',
+  },
   isGuardAI: { cls: 'D', why: 'external write: SimulationEnemies.ts (§187)' },
   _navReplanMax: { cls: 'D', why: 'constant bound (60)' },
   _replanMax: { cls: 'D', why: 'constant bound (60)' },

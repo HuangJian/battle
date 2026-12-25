@@ -356,7 +356,7 @@ export class NNInput implements InputLike {
   restoreDecisionState(state: NNInputDecisionState): void {
     if (!state || state.version !== 1) {
       throw new Error(
-        `NNInputDecisionState: unsupported version ${(state as { version?: unknown })?.version}`,
+        `NNInputDecisionState: unsupported version ${(state as { version?: unknown })?.version as string}`,
       )
     }
     const fields = state.fields
@@ -456,7 +456,7 @@ export class NNInput implements InputLike {
 
   // v2: AI 不使用主动道具 — guard/frenzy/rewind 一律不激活。
   wasItemPressed(kind?: 'guard' | 'frenzy' | 'rewind'): false {
-    void kind
+    Boolean(kind)
     return false
   }
 

@@ -44,6 +44,7 @@ export function resolveCourseBc(course: string): string {
     throw new Error(
       `课程文件解析失败: ${file}——${e instanceof Error ? e.message : String(e)}` +
         '（修 jsonc 语法；解析失败不回退 legacy 种子，见 dashboard/src/core/jsonc.ts 头注）',
+      { cause: e },
     )
   }
   const bc = parsed.bc

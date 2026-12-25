@@ -207,11 +207,11 @@ export function readNotebookOpsTail(
       return formatNotebookOp({
         v: 1,
         site: parsed.site as NotebookSite,
-        session: String(parsed.session ?? session),
-        page: String(parsed.page ?? ''),
-        writer: String(parsed.writer ?? ''),
+        session: String((parsed.session ?? session) as string),
+        page: String((parsed.page ?? '') as string),
+        writer: String((parsed.writer ?? '') as string),
         at: typeof parsed.at === 'number' ? parsed.at : 0,
-        op: String(parsed.op ?? '?'),
+        op: String((parsed.op ?? '?') as string),
         ...(typeof parsed.detail === 'string' && parsed.detail ? { detail: parsed.detail } : {}),
       })
     } catch {

@@ -154,7 +154,7 @@ function runViaController(
     frames: rec.result.frames,
   } as unknown as Replay
   const pb = new PlaybackController(replay)
-  pb.start(world, new Simulation(world, null as any))
+  pb.start(world, new Simulation(world, null as unknown as InputLike))
   const sim = (pb as unknown as { simulation: Simulation }).simulation
 
   if (seekFrac !== undefined) {
@@ -253,7 +253,7 @@ describe('PlaybackController.seekTo reproduces the timeline (no fast-forward des
       frames: rec.result.frames,
     } as unknown as Replay
     const pb = new PlaybackController(replay)
-    pb.start(world, new Simulation(world, null as any))
+    pb.start(world, new Simulation(world, null as unknown as InputLike))
     const sim = (pb as unknown as { simulation: Simulation }).simulation
     pb.seekTo(world, sim, 0.5)
     // After seeking to ~50%, the underlying input cursor should sit at the
@@ -293,7 +293,7 @@ describe('PlaybackController seek leaves no audio backlog (DECISIONS #78)', () =
       frames: rec.result.frames,
     } as unknown as Replay
     const pb = new PlaybackController(replay)
-    pb.start(world, new Simulation(world, null as any))
+    pb.start(world, new Simulation(world, null as unknown as InputLike))
     const sim = (pb as unknown as { simulation: Simulation }).simulation
     pb.seekTo(world, sim, frac)
     return world.events.items.length
@@ -325,7 +325,7 @@ describe('PlaybackController seek leaves no audio backlog (DECISIONS #78)', () =
       frames: rec.result.frames,
     } as unknown as Replay
     const pb = new PlaybackController(replay)
-    pb.start(world, new Simulation(world, null as any))
+    pb.start(world, new Simulation(world, null as unknown as InputLike))
     const sim = (pb as unknown as { simulation: Simulation }).simulation
     // renderFn / captureFn are no-ops here; only the catch-up audio side matters.
     pb.buildKeyframes(
@@ -335,5 +335,145 @@ describe('PlaybackController seek leaves no audio backlog (DECISIONS #78)', () =
       () => ({}) as unknown as ImageData,
     )
     expect(world.events.items.length).toBe(0)
+  })
+})
+
+// ================================================================
+// PlaybackController.stepTicks — ← / → frame-stepping while paused.
+//
+// Stepping must land on exactly the same world a direct seekTo() would,
+// clamp at both ends, end the replay when the last frame is reached, and
+// drain events per tick (no audio burst).
+// ================================================================
+
+describe('PlaybackController.stepTicks', () => {
+  type Fresh = {
+    world: World
+    pb: PlaybackController
+    sim: Simulation
+    cursor: () => number
+    total: () => number
+    stats: () => { state: string; score: number; killCount: number; lives: number }
+  }
+
+  function fresh(rec: ReturnType<typeof recordSingle>): Fresh {
+    const stage = STAGES[rec.stageIdx]
+    const world = new World()
+    world.rng.reseed(rec.seed)
+    world.difficultyKey = 'classic'
+    world.difficulty = DIFFICULTIES['classic']
+    world.rules = RULES['classic'] ?? DEFAULT_RULES
+    world.loadStageData(stage, rec.stageIdx)
+    const replay = {
+      initialSnapshot: rec.result.snapshot,
+      frames: rec.result.frames,
+    } as unknown as Replay
+    const pb = new PlaybackController(replay)
+    pb.start(world, new Simulation(world, null as unknown as InputLike))
+    const sim = (pb as unknown as { simulation: Simulation }).simulation
+    const input = () => (pb as unknown as { input: { cursor: number; totalFrames: number } }).input
+    return {
+      world,
+      pb,
+      sim,
+      cursor: () => input().cursor,
+      total: () => input().totalFrames,
+      stats: () => ({
+        state: stateOf(world),
+        score: world.score,
+        killCount: world.killCount,
+        lives: world.lives,
+      }),
+    }
+  }
+
+  it('+15 / -15 steps land on exactly the same worlds as direct seeks', () => {
+    const rec = recordSingle(2, 777, 3000)
+
+    // Base position: 50%.
+    const base = fresh(rec)
+    base.pb.seekTo(base.world, base.sim, 0.5)
+    const baseCursor = base.cursor()
+
+    // Forward 15 ticks must equal a direct seek to that exact frame.
+    const fwd = fresh(rec)
+    fwd.pb.seekTo(fwd.world, fwd.sim, 0.5)
+    fwd.pb.stepTicks(fwd.world, fwd.sim, 15)
+    expect(fwd.cursor()).toBe(baseCursor + 15)
+
+    const refFwd = fresh(rec)
+    refFwd.pb.seekTo(refFwd.world, refFwd.sim, (baseCursor + 15) / refFwd.total())
+    expect(fwd.stats()).toEqual(refFwd.stats())
+
+    // Backward 15 ticks from there must return to the base world exactly.
+    fwd.pb.stepTicks(fwd.world, fwd.sim, -15)
+    expect(fwd.cursor()).toBe(baseCursor)
+    expect(fwd.stats()).toEqual(base.stats())
+  })
+
+  it('clamps backward at frame 0', () => {
+    const rec = recordSingle(2, 777, 3000)
+    const f = fresh(rec)
+    f.pb.seekTo(f.world, f.sim, 0.001)
+    const nearStart = f.cursor()
+    expect(nearStart).toBeLessThan(15)
+    f.pb.stepTicks(f.world, f.sim, -15)
+    expect(f.cursor()).toBe(0)
+    expect(f.pb.progress).toBe(0)
+  })
+
+  it('marks the replay ended when stepping past the last frame', () => {
+    const rec = recordSingle(2, 777, 3000)
+    const f = fresh(rec)
+    f.pb.seekTo(f.world, f.sim, 0.9)
+    f.pb.stepTicks(f.world, f.sim, f.total()) // far beyond the end
+    expect(f.cursor()).toBe(f.total())
+    expect(f.pb.isFinished).toBe(true)
+    expect(f.pb.isEnded).toBe(true)
+  })
+
+  it('is a no-op while playing', () => {
+    const rec = recordSingle(2, 777, 3000)
+    const f = fresh(rec)
+    f.pb.seekTo(f.world, f.sim, 0.5)
+    f.pb.togglePause() // playing again
+    const before = f.cursor()
+    f.pb.stepTicks(f.world, f.sim, 15)
+    expect(f.cursor()).toBe(before)
+  })
+
+  it('leaves no audio backlog after steps', () => {
+    const rec = recordSingle(2, 777, 3000)
+    const f = fresh(rec)
+    f.pb.seekTo(f.world, f.sim, 0.5)
+    f.pb.stepTicks(f.world, f.sim, 15)
+    f.pb.stepTicks(f.world, f.sim, -15)
+    expect(f.world.events.items.length).toBe(0)
+  })
+
+  it('rewinds from checkpoints recorded during playback (hold-to-scrub path)', () => {
+    const rec = recordSingle(2, 777, 3000)
+    // Play part of the replay through update() so real checkpoints accumulate.
+    const played = fresh(rec)
+    let guard = 0
+    while (played.cursor() < 1500 && guard++ < 5000) played.pb.update(1000 / 60)
+    expect(played.cursor()).toBeGreaterThanOrEqual(1500)
+    const at = played.cursor()
+
+    // Pause, then step backward exactly like a held ← repeat would.
+    played.pb.togglePause()
+    played.pb.stepTicks(played.world, played.sim, -15)
+    expect(played.cursor()).toBe(at - 15)
+
+    const ref = fresh(rec)
+    ref.pb.seekTo(ref.world, ref.sim, (at - 15) / ref.total())
+    expect(played.stats()).toEqual(ref.stats())
+
+    // And forward again returns to the played-through world.
+    played.pb.stepTicks(played.world, played.sim, 15)
+    expect(played.cursor()).toBe(at)
+    const refAt = fresh(rec)
+    refAt.pb.seekTo(refAt.world, refAt.sim, at / refAt.total())
+    expect(played.stats()).toEqual(refAt.stats())
   })
 })

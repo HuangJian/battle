@@ -1,5 +1,19 @@
 import type { Direction } from '../constants'
-import type { KeyBindings } from '../types'
+import type { KeyBindings, Tank } from '../types'
+
+/**
+ * God AI 局的守卫大脑结构契约（InputLike 超集）。SimulationEnemies 只依赖本结构，
+ * 不 import GodAIInput —— 客户端（真人/督战 = Rule 缺省）因此不会装载 God AI。
+ */
+export interface GodGuardBrain extends InputLike {
+  readonly guardControl: 'god'
+  /** §187：守卫 A* 把玩家当作障碍（由 GodAIInput 外部写入）。 */
+  isGuardAI: boolean
+  /** §159/§160 避让中扫射压制用的扫描结果（至少带 enemy 标志）。 */
+  scanAhead(x: number, y: number, dir: Direction): { enemy: boolean }
+  /** §159/§160 开火安全门（T6/T11/§121）。 */
+  shouldFireInDir(x: number, y: number, dir: Direction, allowWallFire?: boolean): boolean
+}
 
 /**
  * Minimal input contract the Simulation consumes.
@@ -34,6 +48,18 @@ export interface InputLike {
   usesHoldFire3?(): boolean
   /** Whether a super-item release key (guard/frenzy/rewind) was pressed this frame. */
   wasItemPressed(kind: 'guard' | 'frenzy' | 'rewind'): boolean
+  /**
+   * 天降神兵守卫（guard）由谁驾驶（2026-12-23 用户口径）：
+   * - `'god'`：本局玩家是 God AI ⇒ 守卫也用 God AI（与 God 局冻结签名一致）；
+   * - `'rule'` / 缺省：Rule AI 局、人类局与未知输入统一走 Rule AI（更强的那套）。
+   * 只影响守卫大脑的选择，不改变输入自身行为。
+   */
+  readonly guardControl?: 'rule' | 'god'
+  /**
+   * 仅 God AI 输入实现：为本局召唤的守卫创建一个 God AI 大脑（含 §159/§160
+   * 时代参数与 isGuardAI）。缺省输入没有本方法 ⇒ 守卫走 Rule AI。
+   */
+  createGuardBrain?(tank: Tank): GodGuardBrain
   endFrame(): void
   reset(): void
 }

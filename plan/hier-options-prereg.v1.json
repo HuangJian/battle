@@ -1,0 +1,147 @@
+{
+  "version": 1,
+  "card": "P'-0",
+  "task": {
+    "level": "classic35",
+    "difficulty": "hard",
+    "lives": 3,
+    "stars": 0,
+    "enemies": 20,
+    "maxTicks": 36000,
+    "baseRing": "original-brick"
+  },
+  "stages": {
+    "ids": "2000-2034",
+    "count": 35,
+    "m1EvalFlag": "--stages all",
+    "note": "m1-eval 的内置关索引 0-34 对应 stage id 2000-2034；export-eval-game 直接传 id。"
+  },
+  "pools": {
+    "mining": { "stages": "2000-2034", "seeds": "1000000001-1000000100" },
+    "selection": {
+      "stages": "2000-2034",
+      "seeds": "2000000001-2000000060",
+      "note": "P′-2a 预跑修订（2026-11-28）：2100 确认档 = 35 关 × 60 seeds；700 筛查取前 20 seeds。"
+    },
+    "sealed": { "stages": "2000-2034", "seeds": "3000000001-3000000100" }
+  },
+  "baseline": {
+    "name": "g11-ringkill.it580",
+    "b8": false,
+    "b10": false,
+    "playerLevel": 0
+  },
+  "options": {
+    "classes": 3,
+    "modifiers": ["targetKind:enemy|anchor|powerup", "pathMode:direct|break|detour"],
+    "commit": [120, 240, 360]
+  },
+  "p2a": {
+    "A": {
+      "metric": "winRate(intent-oracle) - winRate(per-tick)",
+      "screening_n": 700,
+      "confirm_n": 2100,
+      "confirm_lcb": 0.0,
+      "H_first": [120, 240],
+      "H_add_if_positive": [60, 480]
+    },
+    "B": {
+      "metric": "winRate(oracleSearch) - winRate(intent-oracle)",
+      "confirm_n": 2100,
+      "confirm_lcb": 0.0,
+      "mode": "option-only",
+      "search": { "horizon": [120, 240], "every": "=horizon" }
+    }
+  },
+  "p2a2": {
+    "note": "修饰维度 headroom（E2′）。option 固定为 oracle 全链意图；累积消融，每档只加一个维度。",
+    "baseline": "intent-option --replan 120（无修饰委托）",
+    "arms": {
+      "M0": 0,
+      "M1": 1,
+      "M2": 2,
+      "M3": 3,
+      "M4": 4
+    },
+    "dimensions": {
+      "M1": "targetKind (none|enemy-nearest|powerup-nearest|anchor-base)",
+      "M2": "target (enemySlotOrder 1..4 显式 targetId；powerup 第 2 近格)",
+      "M3": "pathMode (enemy 目标加 break；detour 与 direct 同径不单列)",
+      "M4": "param (standoff 0/3/6 格；仅 enemy/anchor)"
+    },
+    "metric": "winRate(L_k) - winRate(L_{k-1})，逐 (stage,seed) 配对",
+    "confirm_n": 2100,
+    "confirm_lcb": 0.0,
+    "search": { "horizon": 120, "every": 120 },
+    "decision": "每维度 LCB>0 才保留；不过只砍该维度，下游臂仍报告（探索性）",
+    "total": "winRate(L4) - winRate(M0)"
+  },
+  "p2b": {
+    "pilot_n": 500,
+    "confirm_n": 2000,
+    "H_screen": 60,
+    "H_confirm": [30, 120],
+    "return_primary": "V_bootstrap",
+    "return_secondary": "raw_terminal",
+    "strata": ["opening_300", "base_pressure", "ring_enemy", "combat", "free_nav"]
+  },
+  "p3": {
+    "byteIdentical": true,
+    "quality_n": 700,
+    "quality_lcb": -0.03,
+    "otherMax": 0.1,
+    "whitelist": ["branchCounts", "_lastBranch", "trace", "telemetry", "_candidateOverride"]
+  },
+  "p4": {
+    "top1Acc": 0.65,
+    "top1Metric": "option3 分类器（obs→option3）在 held-out 局上的 top-1；标签 = 机械 tagger 的 8 意图经 option3 映射",
+    "option3Mapping": {
+      "HUNT": ["HUNT", "CLEAR", "PICKUP", "CRUISE"],
+      "INTERCEPT_BASE": ["INTERCEPT", "RETURN_DEFENSE"],
+      "HOLD": ["HOLD_LANE", "ESCAPE"]
+    },
+    "option3Probe": {
+      "model": "StudentNet 主干 + linear head(3)，无注入（Q1 口径）",
+      "split": "by-shard（同局不跨集）",
+      "epochs": 2,
+      "maxTrain": 60000,
+      "classWeight": "balanced（HUNT 占 98%，不加权必坍缩）",
+      "collapseCriterion": "per-class recall：非 HUNT 类 recall 必须 >0；balancedAcc 作诊断",
+      "corpus": "export-intent-labels.ts，classic35 × hard × seeds 1-4"
+    },
+    "nonInferior": -0.03,
+    "residualArms": 3
+  },
+  "p_def": {
+    "note": "2026-11-29 intent_target 守家目标变体：固定 it391、同一 700 局面板先做配对筛查；不达标不开训练臂。",
+    "control": "hier-option-3x4（intent_target=nearest）",
+    "treatment": "hier-option-def（intent_target=defense）",
+    "weights": "nn-training/weights/hier-option-3/hier-option-3.it391.20261129-051546.json",
+    "panel": {
+      "stages": "2000-2034",
+      "seeds": "2000000001-2000000020",
+      "games": 700
+    },
+    "primary": "配对胜率差（defense − nearest）+ McNemar 单侧精确 p",
+    "secondary": "按关 cluster bootstrap 95% LCB（10000 次，seed=20261129）",
+    "advance": {
+      "min_point_pp": 3.0,
+      "lcb_gt": 0.0
+    },
+    "power_guard": "IB/HOLD replan 窗口合计 <200 ⇒ 扩面板或缩问题（只测 IB），不得据此下结论",
+    "measurement": "eval-course-ckpt --policy hier-option --target-mode <nearest|defense>，逐局 optionTelemetry"
+  },
+  "eval": {
+    "dev700Target": 0.85,
+    "p90": "two-stage 2100->3500",
+    "p95": "deferred"
+  },
+  "commands": {
+    "p0": "bun tools/sim/m1-eval.ts --stages all --seeds 2000000001-2000000020 --difficulty hard --policy god --no-dist --branch-totals",
+    "p1": "bun tools/sim/m1-eval.ts --stages all --seeds 2000000001-2000000020 --difficulty hard --policy intent-oracle --no-dist",
+    "p2a": "bun tools/sim/m1-eval.ts --stages all --seeds 2000000001-2000000020 --difficulty hard --policy nn --no-dist --branch-totals",
+    "p2b": "bun tools/sim/m1-eval.ts --stages all --seeds 2000000001-2000000020 --difficulty hard --policy nn --no-dist",
+    "b8": "bun tools/sim/m1-eval.ts --stages all --seeds 2000000001-2000000020 --difficulty hard --policy nn --suppress-useless-fire --no-dist",
+    "b10": "bun tools/sim/m1-eval.ts --stages all --seeds 2000000001-2000000020 --difficulty hard --policy nn --suppress-lead-miss-fire --no-dist"
+  }
+}

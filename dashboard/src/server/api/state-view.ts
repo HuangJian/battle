@@ -262,7 +262,7 @@ export async function buildStateView(
   // 组件错误登记表的**轻量投影**（plan/component-error-registry §4.5，告警坞第 9 类）。
   // ★ 只读登记表的 **SWR 缓存值**（`error-registry.getErrorSummary()`）——**不在此裸探 hub**
   //   （探测只在 `snapshot-refresher` 那条独立 10s 节拍上；本段 R1 结构闸：请求路径零网络）。
-  let errors: ConsoleStateView['errors'] = null
+  let errors: ConsoleStateView['errors']
   try {
     errors = getErrorSummary()
   } catch {

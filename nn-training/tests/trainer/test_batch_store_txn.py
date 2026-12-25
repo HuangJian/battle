@@ -239,7 +239,11 @@ def test_status_assignments_live_only_in_the_named_transitions() -> None:
     """
     hits: dict[str, list[str]] = {}
     for p in _non_test_py():
-        src = source_scan.read_text(str(p))
+        try:
+            src = source_scan.read_text(str(p))
+        except FileNotFoundError:
+            # e2e 用例会在 probes/ 下建删临时 `.py`：枚举与读取之间被删掉的文件无需扫描。
+            continue
         # 先廉价预筛再解析：全仓 250+ 文件逐个 `iter_child_nodes` 递归（本用例 1.0s 的大头，
         # 同文件 `test_ledger_publish_is_the_single_writer` 的 `"_publish("` 预筛同型）。
         if not _STATUS_SUBSCRIPT_RE.search(src):
@@ -254,7 +258,11 @@ def test_ledger_publish_is_the_single_writer() -> None:
     """`_publish` 是 `batches.jsonl` 的唯一写点；它的调用者闭集 = 转移 + 播种缝。"""
     callers: dict[str, list[str]] = {}
     for p in _non_test_py():
-        src = source_scan.read_text(str(p))
+        try:
+            src = source_scan.read_text(str(p))
+        except FileNotFoundError:
+            # 同上：probes/ 临时文件可能在枚举后被 e2e 清掉。
+            continue
         if "_publish(" not in src:
             continue
         owners: list[str] = []

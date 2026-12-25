@@ -34,7 +34,7 @@ import {
   legalVertexIndex,
   packMatchKey,
   type GoalToken,
-} from '../../src/nn/goal-set'
+} from '../../src/ai/rule/goal-set'
 import type { PowerUpType, Tank } from '../../src/types'
 
 const DEFAULT_FILE = resolve(import.meta.dir, '../../nn-demo/human-classic35-hard-x80.ndjson')
@@ -820,7 +820,7 @@ function main(): void {
       })
       const kept = goals.slice(0, GOAL_SLOTS)
 
-      let a1 = { ok: 0, drift: 0, lost: 0, noTime: 0 }
+      const a1 = { ok: 0, drift: 0, lost: 0, noTime: 0 }
       for (const g of kept) {
         if (g.token.type !== GOAL_TYPE.ATTACK || !g.token.valid || !g.attackTargetId) continue
         const killTick = g.killTick ?? d.tick
@@ -863,7 +863,7 @@ function main(): void {
         else a1.ok++
       }
 
-      let a3 = { total: 0, violations: 0 }
+      const a3 = { total: 0, violations: 0 }
       if (player && kept.length >= 2) {
         const futureTick = Math.min(out.playerTicks.length - 1, d.tick + 30)
         const fv = out.playerTicks[futureTick]

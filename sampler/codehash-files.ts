@@ -11,9 +11,18 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { repoRootFromModule } from '../tools/lib/repo-root'
 
-export const REPO_ROOT = path.resolve(import.meta.dir, '..')
-export const CODE_HASH_MANIFEST = path.join(import.meta.dir, 'codehash-files.txt')
+export const REPO_ROOT = repoRootFromModule(import.meta.dir)
+/**
+ * 清单文件：优先模块旁（源码/JIT）；AOT 独立可执行里 `import.meta.dir` 在只读虚拟盘上，
+ * 改读仓库根下的那份（由 `repoRootFromModule` 解析，见 tools/lib/repo-root.ts）。
+ */
+export const CODE_HASH_MANIFEST =
+  [
+    path.join(import.meta.dir, 'codehash-files.txt'),
+    path.join(REPO_ROOT, 'sampler', 'codehash-files.txt'),
+  ].find((p) => fs.existsSync(p)) ?? path.join(REPO_ROOT, 'sampler', 'codehash-files.txt')
 
 // ---------------- F3 噪声过滤（契约写死在 codehash-files.txt 头部注释） ----------------
 /** 目录递归时的跳过规则（F3）：任一路径段以 '.' 开头（隐藏项 .git/.DS_Store/.venv）
@@ -53,9 +62,9 @@ export function collectCodeHashEntries(
   manifestPath: string = CODE_HASH_MANIFEST,
 ): { relPath: string; content: Buffer }[] {
   const out: { relPath: string; content: Buffer }[] = []
-  let text = ''
+  let text
   try {
-    text = fs.readFileSync(manifestPath, 'utf8')
+    text = String(fs.readFileSync(manifestPath, 'utf8'))
   } catch {
     return out
   }
@@ -71,7 +80,7 @@ export function collectCodeHashEntries(
     } catch (e) {
       // 慢路径（仅这份条目读不出来时）：区分「本来就不该收」与真 I/O 故障。
       // 静默吞掉 EACCES/EBUSY 会给出一个「少文件」的错 hash —— 比崩掉更危险，故照旧上抛。
-      let isFile = false
+      let isFile
       try {
         isFile = fs.statSync(p).isFile()
       } catch {
@@ -83,9 +92,18 @@ export function collectCodeHashEntries(
     out.push({ relPath: path.relative(REPO_ROOT, p), content })
   }
   const walk = (dir: string): void => {
-    let entries: fs.Dirent[]
+    const entries: { name: string; isDir: boolean; isLink: boolean }[] = []
     try {
-      entries = fs.readdirSync(dir, { withFileTypes: true })
+      const raw = fs.readdirSync(dir, { withFileTypes: true })
+      // 复制进自有字面量：AOT 编译器不信任 readdirSync 的 builtin 返回形状。
+      for (let i = 0; i < raw.length; i++) {
+        const e = raw[i]
+        entries.push({
+          name: String(e.name),
+          isDir: Boolean(e.isDirectory()),
+          isLink: Boolean(e.isSymbolicLink()),
+        })
+      }
     } catch {
       return // 目录不存在（旧版 existsSync 守卫同义）
     }
@@ -93,8 +111,8 @@ export function collectCodeHashEntries(
       if (isSkippedCodeHashDir(e.name)) continue
       const p = path.join(dir, e.name)
       // 符号链接按旧语义跟随（旧版 statSync 会解引用，dirent 不会）
-      let isDir = e.isDirectory()
-      if (!isDir && e.isSymbolicLink()) {
+      let isDir = e.isDir
+      if (!isDir && e.isLink) {
         try {
           isDir = fs.statSync(p).isDirectory()
         } catch {

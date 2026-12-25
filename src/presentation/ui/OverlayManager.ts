@@ -2,6 +2,9 @@ import type { World } from '../../game/World'
 import { RECOVERY_OPTION_COUNT } from '../../snapshot/RecoveryController'
 import { t } from '../../i18n'
 
+/** Clickable key-hint actions on the overlay screens. */
+export type OverlayScreenAction = 'resume' | 'confirm'
+
 /**
  * OverlayManager — the game-state overlay screens: PAUSED, GAME OVER,
  * STAGE CLEAR, VICTORY, and the MISSION FAILED recovery menu with its
@@ -34,13 +37,31 @@ export class OverlayManager {
   /** Per-option availability, set by Game while the recovery menu is open. */
   private recoveryAvailability: boolean[] = []
 
+  /**
+   * Mouse handler for the key-cap hint buttons (`data-overlay-action`).
+   * Wired by UIManager → Game: `resume` mirrors P, `confirm` mirrors
+   * Alt+R / Enter on the end screens.
+   */
+  onScreenAction: ((action: OverlayScreenAction) => void) | null = null
+
+  /**
+   * Mouse handler for recovery menu rows (`[data-recovery-option]`).
+   * Wired by UIManager → Game: the index routes through the same confirm path
+   * as keyboard Enter, so clicking a row selects AND activates it.
+   */
+  onRecoveryOptionClick: ((index: number) => void) | null = null
+
   private stageClearName: HTMLElement | null = null
   private victoryScoreEl: HTMLElement | null = null
+  /** Optional "· 2P: N" segment, shown only when a second player is active. */
+  private victoryScoreExtra: HTMLElement | null = null
+  private victoryScore2El: HTMLElement | null = null
   private countdownNum: HTMLElement | null = null
 
   // Change guards — only write while actually on the screen AND when changed
   private lastStageClear = ''
   private lastVictory = ''
+  private lastVictoryExtra = ''
 
   constructor(private readonly createElement: (tag: string, className: string) => HTMLElement) {
     this.pauseScreen = this.createPauseScreen()
@@ -49,6 +70,20 @@ export class OverlayManager {
     this.victoryScreen = this.createVictoryScreen()
     this.recoveryScreen = this.createRecoveryScreen()
     this.cacheElements()
+    // Key-cap hint buttons mirror their keyboard shortcuts — clickable so the
+    // end/pause screens are fully mouse-driven (see .key-btn in main.css).
+    for (const screen of [this.pauseScreen, this.gameOverScreen, this.victoryScreen]) {
+      this.bindScreenActions(screen)
+    }
+  }
+
+  /** Wire every key-cap hint button in `screen` to {@link onScreenAction}. */
+  private bindScreenActions(screen: HTMLElement): void {
+    screen.querySelectorAll<HTMLButtonElement>('[data-overlay-action]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.onScreenAction?.(btn.dataset.overlayAction as OverlayScreenAction)
+      })
+    })
   }
 
   private createPauseScreen(): HTMLElement {
@@ -56,7 +91,10 @@ export class OverlayManager {
     screen.innerHTML = `
       <div class="ui-panel">
         <h2 class="ui-title" data-i18n="pause.title">PAUSED</h2>
-        <p class="ui-hint" data-i18n="pause.hint">Press P to resume</p>
+        <p class="ui-hint ui-hint-keys">
+          <button type="button" class="key-btn" data-overlay-action="resume"><kbd>P</kbd></button>
+          <span data-i18n="pause.hint.action">Resume</span>
+        </p>
       </div>
     `
     return screen
@@ -67,7 +105,12 @@ export class OverlayManager {
     screen.innerHTML = `
       <div class="ui-panel">
         <h2 class="ui-title ui-danger" data-i18n="gameover.title">GAME OVER</h2>
-        <p class="ui-hint" data-i18n="gameover.hint">Press Alt+R or Enter to return to menu</p>
+        <p class="ui-hint ui-hint-keys">
+          <button type="button" class="key-btn" data-overlay-action="confirm"><kbd>Alt+R</kbd></button>
+          <span class="key-sep" data-i18n="hint.or">or</span>
+          <button type="button" class="key-btn" data-overlay-action="confirm"><kbd>Enter</kbd></button>
+          <span data-i18n="gameover.hint.action">Return to menu</span>
+        </p>
       </div>
     `
     return screen
@@ -89,8 +132,19 @@ export class OverlayManager {
     screen.innerHTML = `
       <div class="ui-panel">
         <h2 class="ui-title ui-success" data-i18n="victory.title">VICTORY!</h2>
-        <p class="ui-score-display">Final Score: <span data-victory="score">0</span></p>
-        <p class="ui-hint" data-i18n="victory.hint">Press Alt+R or Enter to play again</p>
+        <p class="ui-score-display">
+          <span data-i18n="victory.score">1P</span>: <span data-victory="score">0</span><span
+            class="ui-score-extra"
+            data-victory="extra"
+            hidden
+          > · <span data-i18n="victory.score2">2P</span>: <span data-victory="score2">0</span></span>
+        </p>
+        <p class="ui-hint ui-hint-keys">
+          <button type="button" class="key-btn" data-overlay-action="confirm"><kbd>Alt+R</kbd></button>
+          <span class="key-sep" data-i18n="hint.or">or</span>
+          <button type="button" class="key-btn" data-overlay-action="confirm"><kbd>Enter</kbd></button>
+          <span data-i18n="victory.hint.action">Play again</span>
+        </p>
       </div>
     `
     return screen
@@ -98,51 +152,45 @@ export class OverlayManager {
 
   private createRecoveryScreen(): HTMLElement {
     const screen = this.createElement('div', 'ui-screen ui-recovery')
-    // Five options, in RECOVERY_OPTIONS order (plan §11):
-    // continue · loadLatest · replayStage · restartStage · chooseSnapshot
+    // Four options, in RECOVERY_OPTIONS order (plan §11):
+    // loadLatest · replayStage · chooseSnapshot · restartStage
     screen.innerHTML = `
       <div class="recovery-menu" data-recovery="menu">
-        <h2 class="recovery-title ui-danger" data-i18n="recovery.title">MISSION FAILED</h2>
-        <p class="recovery-subtitle" data-i18n="recovery.subtitle">Rewind time and try again</p>
+        <h2 class="recovery-title ui-danger" data-i18n="recovery.title">SO CLOSE!</h2>
         <div class="recovery-options">
           <div class="recovery-option" data-recovery-option="0">
-            <span class="recovery-option-icon">🏳</span>
+            <span class="recovery-option-icon">⏪</span>
             <div class="recovery-option-text">
-              <span class="recovery-option-label" data-i18n="recovery.option.continue.label">Continue</span>
-              <span class="recovery-option-desc" data-i18n="recovery.option.continue.desc">Accept defeat — classic game over</span>
+              <span class="recovery-option-label" data-i18n="recovery.option.loadLatest.label">Turn Back Time</span>
+              <span class="recovery-option-desc" data-i18n="recovery.option.loadLatest.desc">Jump back to your latest save</span>
             </div>
           </div>
           <div class="recovery-option" data-recovery-option="1">
-            <span class="recovery-option-icon">⏪</span>
+            <span class="recovery-option-icon">↻</span>
             <div class="recovery-option-text">
-              <span class="recovery-option-label" data-i18n="recovery.option.loadLatest.label">Load Latest Snapshot</span>
-              <span class="recovery-option-desc" data-i18n="recovery.option.loadLatest.desc">Return to the most recent safe moment</span>
+              <span class="recovery-option-label" data-i18n="recovery.option.replay.label">Retry This Stage</span>
+              <span class="recovery-option-desc" data-i18n="recovery.option.replay.desc">Load the save from the start of this stage</span>
             </div>
           </div>
           <div class="recovery-option" data-recovery-option="2">
-            <span class="recovery-option-icon">↻</span>
+            <span class="recovery-option-icon">🗂</span>
             <div class="recovery-option-text">
-              <span class="recovery-option-label" data-i18n="recovery.option.replay.label">Replay This Stage</span>
-              <span class="recovery-option-desc" data-i18n="recovery.option.replay.desc">Load the stage-start snapshot</span>
+              <span class="recovery-option-label" data-i18n="recovery.option.choose.label">Load a Save…</span>
+              <span class="recovery-option-desc" data-i18n="recovery.option.choose.desc">Browse your saves</span>
             </div>
           </div>
           <div class="recovery-option" data-recovery-option="3">
             <span class="recovery-option-icon">⚑</span>
             <div class="recovery-option-text">
-              <span class="recovery-option-label" data-i18n="recovery.option.restart.label">Restart Without Loading</span>
-              <span class="recovery-option-desc">Fresh stage start — no snapshot</span>
-            </div>
-          </div>
-          <div class="recovery-option" data-recovery-option="4">
-            <span class="recovery-option-icon">🗂</span>
-            <div class="recovery-option-text">
-              <span class="recovery-option-label" data-i18n="recovery.option.choose.label">Choose a Snapshot…</span>
-              <span class="recovery-option-desc" data-i18n="recovery.option.choose.desc">Open the Snapshot Browser</span>
+              <span class="recovery-option-label" data-i18n="recovery.option.restart.label">Start Over</span>
+              <span class="recovery-option-desc" data-i18n="recovery.option.restart.desc">Accept the loss and go again</span>
             </div>
           </div>
         </div>
         <div class="recovery-controls">
-          <span data-i18n="recovery.controls">↑ ↓ Select    Enter Confirm    Alt+R Menu</span>
+          <span class="recovery-control"><kbd>↑</kbd><kbd>↓</kbd><span data-i18n="recovery.controls.select">Select</span></span>
+          <span class="recovery-control"><kbd>Enter</kbd><span data-i18n="recovery.controls.confirm">Confirm</span></span>
+          <span class="recovery-control"><kbd>Alt+R</kbd><span data-i18n="recovery.controls.menu">Menu</span></span>
         </div>
       </div>
       <div class="recovery-countdown" data-recovery="countdown">
@@ -151,10 +199,11 @@ export class OverlayManager {
       </div>
     `
 
-    // Cache option elements
+    // Cache option elements + wire mouse activation (click = Enter on that row).
     const opts = screen.querySelectorAll('[data-recovery-option]')
-    opts.forEach((el) => {
+    opts.forEach((el, i) => {
       this.recoveryOptions.push(el as HTMLElement)
+      el.addEventListener('click', () => this.onRecoveryOptionClick?.(i))
     })
 
     return screen
@@ -163,6 +212,8 @@ export class OverlayManager {
   private cacheElements(): void {
     this.stageClearName = this.stageClearScreen.querySelector('[data-stage="name"]')
     this.victoryScoreEl = this.victoryScreen.querySelector('[data-victory="score"]')
+    this.victoryScoreExtra = this.victoryScreen.querySelector('[data-victory="extra"]')
+    this.victoryScore2El = this.victoryScreen.querySelector('[data-victory="score2"]')
     this.countdownNum = this.recoveryScreen.querySelector('[data-recovery="countdown-number"]')
   }
 
@@ -193,12 +244,21 @@ export class OverlayManager {
       }
     }
 
-    // Victory — same guard (only on the victory screen, only on change)
+    // Victory — same guard (only on the victory screen, only on change).
+    // P1 is the headline score; when a second player (co-op / 督战) is active,
+    // its own pool is shown too so neither panel can be mistaken for the other.
     if (world.state === 'victory' && this.victoryScoreEl) {
       const v = String(world.score)
       if (v !== this.lastVictory) {
         this.victoryScoreEl.textContent = v
         this.lastVictory = v
+      }
+      const p2Active = world.coop || world.spectateDual
+      const sig = `${p2Active ? '1' : '0'}:${world.score2}`
+      if (sig !== this.lastVictoryExtra) {
+        if (this.victoryScoreExtra) this.victoryScoreExtra.hidden = !p2Active
+        if (this.victoryScore2El) this.victoryScore2El.textContent = String(world.score2)
+        this.lastVictoryExtra = sig
       }
     }
 

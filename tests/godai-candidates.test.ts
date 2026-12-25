@@ -205,7 +205,7 @@ describe('M4 unified action candidates (protocol §7)', () => {
     // put the enemy inside the ring approach: ray from row 10 to row 24
     // crosses the intact ring (12,23).
     const e = addEnemy(w, 12, 25 - 1 + 1) // (12,25)?? keep simple below
-    void e
+    Boolean(e)
     // Direct case: player above, enemy below the ring, ring intact on the ray.
     for (let r = 18; r <= 22; r++) w.tileMap.destroy(12, r)
     const e2 = addEnemy(w, 12, 24) // in the ring pocket, csb via col 12 once (12,23) is breached

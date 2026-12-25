@@ -1,4 +1,4 @@
-import { TANK, BULLET, CELL } from '../../constants'
+import { TANK, BULLET, CELL, BULLET_VISUAL_SCALE } from '../../constants'
 import { spriteKeys, SPRITE_URLS } from '../../assets/sprites'
 import type { SpriteLibrary } from './SpriteLibrary'
 import { createOffscreenCanvas } from '../../utils/canvas'
@@ -12,6 +12,7 @@ import {
   drawCommanderAuraPaths,
   POWERUP_GLOW_FREQ,
   paintPowerUpGlow,
+  paintBullet,
 } from './SpriteArtist'
 
 // Single-source re-export: consumers historically imported the glow frequency
@@ -35,8 +36,8 @@ const TANK_RENDER_SIZE = TANK * 1.28 // ~41px
 /** Canvas size for rotated sprites (must fit the diagonal) */
 const SPRITE_CANVAS_SIZE = Math.ceil(TANK_RENDER_SIZE * Math.SQRT2) // ~58px
 
-/** Bullet render size (matches SpriteArtist's 1.5 scale) */
-const BULLET_RENDER_SIZE = BULLET * 1.5 // 9px
+/** Bullet render size (logical px; 2.5× the 6px cell so it reads at a glance). */
+const BULLET_RENDER_SIZE = BULLET * BULLET_VISUAL_SCALE // 15px
 
 /** Explosion pre-render size (SVG artboard is 96×96) */
 const EXPLOSION_SIZE = 96
@@ -369,38 +370,16 @@ export class SpriteCache {
   }
 
   /**
-   * Pre-rasterize the bullet as a theme-colored bitmap (glow + core + tip),
-   * mirroring rebuildWater. Called once on first render and again on every
-   * theme change so the bullet honors `theme.colors.bullet` / `bulletGlow`
-   * instead of a fixed gold SVG — which was invisible on the Modern Retro
-   * cream field. Player and enemy bullets share this look (the theme defines a
-   * single bullet color), consistent with the rest of the theme system.
+   * Pre-rasterize the bullet as a theme-colored bitmap, mirroring rebuildWater.
+   * Called once on first render, on every theme change, and after a sprite
+   * library swap (a fresh cache starts with no bullet baked). Honors
+   * `theme.colors.bullet` / `bulletGlow`; the painter itself is shared with
+   * the no-cache fallback in SpriteArtistEffects so both paths match exactly.
    */
   rebuildBullet(theme: ThemeColors): void {
     const size = BULLET_RENDER_SIZE
     const { canvas, ctx } = createOffscreenCanvas(size * this.dpr, size * this.dpr, this.dpr)
-    const c = size / 2
-    // Soft glow halo — layered translucent rings of the theme glow color
-    ctx.fillStyle = theme.bulletGlow
-    ctx.globalAlpha = 0.16
-    ctx.beginPath()
-    ctx.arc(c, c, c, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.globalAlpha = 0.28
-    ctx.beginPath()
-    ctx.arc(c, c, c * 0.72, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.globalAlpha = 1
-    // Solid core in the theme bullet color
-    ctx.fillStyle = theme.bullet
-    ctx.beginPath()
-    ctx.arc(c, c, size * 0.27, 0, Math.PI * 2)
-    ctx.fill()
-    // Bright tip highlight
-    ctx.fillStyle = '#ffffff'
-    ctx.beginPath()
-    ctx.arc(c, c, size * 0.1, 0, Math.PI * 2)
-    ctx.fill()
+    paintBullet(ctx, size / 2, size / 2, size, theme)
     this.bulletSprite = canvas
   }
 

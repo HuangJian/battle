@@ -85,7 +85,9 @@ export function verifyReplayText(text: string, file: string, verbose = false): V
   if ('error' in parsed) throw new Error(`Parse failed: ${parsed.error}`)
   const replay = parsed.replay
   const meta = replay.metadata
-  const coop = Boolean((parsed.envelope as any)?.replay?.metadata?.coop)
+  const coop = Boolean(
+    (parsed.envelope as { replay?: { metadata?: { coop?: boolean } } })?.replay?.metadata?.coop,
+  )
 
   // Expected outcome — derived ONLY from a real declaration:
   //   ① filename convention `<difficulty>-s<NN>-<type>-...` (exported replays)
@@ -169,14 +171,12 @@ export function verifyReplayText(text: string, file: string, verbose = false): V
     endState === 'stageclear' ||
     endState === 'victory'
 
-  let verdict: 'OK' | 'DESYNC' = 'OK'
   let reason = 'replay reproduced the recorded outcome'
   if (!terminalMatch) {
-    verdict = 'DESYNC'
     reason = `expected stage clear, got '${endState}'` + (!baseAlive ? ' (BASE DESTROYED)' : '')
   }
   const decided = decideVerdict(hashVerified, terminalMatch)
-  verdict = decided.verdict
+  const verdict: 'OK' | 'DESYNC' = decided.verdict
   if (decided.verdict === 'DESYNC' && terminalMatch) {
     if (firstHashMismatch) {
       reason = `hash mismatch at t${firstHashMismatch.checkpoint} (window [${firstHashMismatch.tickWindow[0]},${firstHashMismatch.tickWindow[1]}))`

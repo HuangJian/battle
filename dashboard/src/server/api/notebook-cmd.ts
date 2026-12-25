@@ -92,7 +92,7 @@ export function isNotebookSite(value: string): value is NotebookSite {
 export function notebookCmdsPath(dir: string, site: NotebookSite, session: string): string {
   const invalid = validateNotebookSession(session)
   if (invalid) throw new Error(`[notebook-cmd] ${invalid}`)
-  if (!isNotebookSite(site)) throw new Error(`[notebook-cmd] site 非法：${site}`)
+  if (!isNotebookSite(site)) throw new Error(`[notebook-cmd] site 非法：${site as string}`)
   const root = path.resolve(dir)
   const base = path.resolve(root, site, session)
   if (!base.startsWith(root + path.sep)) throw new Error('notebook 命令路径越界')
@@ -228,7 +228,7 @@ export function parseAckDetail(detail: string): { id: string; status: 'ok' | 'fa
 function sessionLogPath(dir: string, site: NotebookSite, session: string): string {
   const invalid = validateNotebookSession(session)
   if (invalid) throw new Error(`[notebook-cmd] ${invalid}`)
-  if (!isNotebookSite(site)) throw new Error(`[notebook-cmd] site 非法：${site}`)
+  if (!isNotebookSite(site)) throw new Error(`[notebook-cmd] site 非法：${site as string}`)
   const root = path.resolve(dir)
   const base = path.resolve(root, site, session)
   if (!base.startsWith(root + path.sep)) throw new Error('notebook 日志路径越界')

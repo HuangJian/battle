@@ -28,6 +28,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { blobFloats, SP, workspaceFloats, type ConvShape } from './conv-shape'
 import type { NativeVariant } from './native-prebuilt'
+import { bunInterpreter } from '../../../tools/lib/bun-runtime'
 
 /**
  * 探针形状：只要求合法、能真跑一遍内核（board 必须 26，这是编译期常量）。
@@ -131,7 +132,8 @@ export function variantKernelRuns(
   const hit = cache.entries?.[key]
   if (hit) return hit.ok
 
-  const r = spawnSync(process.execPath, ['-e', probeScript(opts.abi)], {
+  // AOT 独立可执行里 process.execPath 是 .exe（不支持 -e）⇒ 用真正的 bun。
+  const r = spawnSync(bunInterpreter(), ['-e', probeScript(opts.abi)], {
     encoding: 'utf8',
     timeout: PROBE_TIMEOUT_MS,
     windowsHide: true,

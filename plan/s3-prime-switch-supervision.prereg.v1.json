@@ -1,0 +1,176 @@
+{
+  "version": 1,
+  "date": "2026-12-09",
+  "status": "CLOSED — 两臂 screening 全 FAIL，按 decisionRule 直接停；不开 confirmation，不换阈值。",
+  "card": "S3′-switch-v1",
+  "plan": "plan/spatial-goal-set-policy.plan.md §5.3.7 B / §259",
+  "supersedes": [],
+  "purpose": "修 §259 的 copy 锁存：第二发 head-split 的 switch_exact 0.070/0.043（门 60 FAIL）、act_exact_split≈copy_exact、fire_off detect 0.0015。本预注册**只动 switch 的监督权重/损失形状**，不动任务侧、不动语料、不动阈值挑选。",
+  "immutability": {
+    "rule": "值、门、判据全部在跑之前写死；跑完不允许挑最好的 arm/seed/threshold。任何改动 = 新文件 v2 + 日期 + DECISIONS 条目。",
+    "thresholdPolicy": "switch-threshold 固定 0.5，**不随验证集调**；0.25/0.15 只作报告读数，不参与判决。"
+  },
+  "task": {
+    "level": "classic35",
+    "difficulty": "hard (0★)",
+    "lives": 3,
+    "enemies": 20,
+    "maxTicks": 6000,
+    "note": "任务侧一字不动（AGENTS §0.2）；maxTicks 沿用 S1 面板，跨面板不可相减。"
+  },
+  "corpus": {
+    "path": "云机重建：replay nn-demo/human-classic35-hard-x121.ndjson → labels → corpus",
+    "builder": "probes/p2_goal_corpus_from_replay.py（torch）/ _paddle.py（paddle）",
+    "bundleFlags": "--events all",
+    "samples": 102594,
+    "games": 121,
+    "sampling": "ANCHOR_DILATE=0 + K=12 + DEFEND_CAND 只记位（§256），与 8716/8137 同口径",
+    "prevAction": "prev_action[n,3] u1 必须存在；ShardSet.has_prev_action=True，否则判据无法算 ⇒ job 直接作废"
+  },
+  "training": {
+    "script": "probes/p2_goal_corpus_from_replay.py",
+    "scriptPaddle": "probes/p2_goal_corpus_from_replay_paddle.py",
+    "probe": "p1c_v2_goal_action.py / p1c_v2_goal_action_paddle.py",
+    "arm": "unet",
+    "modes": ["flat"],
+    "headSplit": true,
+    "switchWeight": 1.0,
+    "threshold": 0.5,
+    "folds": 5,
+    "epochs": 2,
+    "splitSeed": 20261207,
+    "screeningSeeds": [20261206],
+    "confirmSeeds": [20261206, 20261207, 20261208],
+    "pairRng": true,
+    "device": "auto",
+    "dualBackend": "每个 job 的 manifest 带 scripts.torch + scripts.paddle，节点按自身 backend 选腿；报告标注 backend/device_actual"
+  },
+  "arms": {
+    "A_posweight": {
+      "description": "按真实正负例比例加权：pos ≈ 0.272 / neg ≈ 0.728 ⇒ 2.68",
+      "argvExtra": [
+        "--head-split",
+        "--switch-pos-weight",
+        "2.68",
+        "--switch-focal-gamma",
+        "0.0",
+        "--switch-threshold",
+        "0.5"
+      ]
+    },
+    "B_focal": {
+      "description": "focal 降易例：γ=2，pos_weight=1（只压「照抄」的送分题，不改正负例比例）",
+      "argvExtra": [
+        "--head-split",
+        "--switch-pos-weight",
+        "1.0",
+        "--switch-focal-gamma",
+        "2.0",
+        "--switch-threshold",
+        "0.5"
+      ]
+    }
+  },
+  "gate": {
+    "offlinePrimary": {
+      "metric": "switch_exact（只在动作变更拍上的准确率）",
+      "threshold": 0.6,
+      "basis": "§5.3.7 B 的 transition 四桶 ≥60% 门；第二发只有 0.070/0.043"
+    },
+    "offlineRequired": [
+      "四个桶 bucket_{fire_on,fire_off,hold_on,hold_off}_acc 全部 ≥ 0.60",
+      "四个桶的 detect 全部 ≥ 0.60（否则「从没尝试切」也能靠 copy 蒙对）",
+      "act_exact_split − copy_exact ≥ +0.05（证明 switch 头有独立贡献，不是零参数复制）",
+      "fire_off / hold_on 两个先前近乎 0 的桶必须过线（优先于 fire_on）"
+    ],
+    "confirmation": "screening 通过的 arm 才补跑 3 seed；3 seed 的 mean switch_exact ≥ 0.60 且每桶 mean ≥ 0.60，95% CI（df=2）LCB ≥ 0.55",
+    "closedLoop": {
+      "panel": "35 关 × 2 seed × 6000 拍，决策间隔 12（新默认）",
+      "weights": "用 confirmation 的 fold0 权重跑 goal-floor --policy-flat/-goal",
+      "gate": [
+        "按关归一化 coverage ≥ 0.10（基线 1.8%，要求 ≥5.5×）",
+        "均值探索格子 ≥ 10（基线 1 格）",
+        "闭环 fire_rate > 0 且 hold_rate < 0.9（能退出锁存）",
+        "均值击杀 ≥ 4.0（不低于站桩基线的 flat 4.00 / goal 3.51）"
+      ],
+      "reportOnly": [
+        "胜率（0 胜不是 horizon 判据，S1 已证 6000 拍内 0 胜不等于无能力）",
+        "carve 事件",
+        "墙前开火"
+      ]
+    }
+  },
+  "decisionRule": {
+    "screening": "两臂各 1 seed：都不过 ⇒ 停，写负结果，不开 confirmation（不得换阈值/换值再试）；都过 ⇒ 只补 mean switch_exact 高者；一个过 ⇒ 补那个。",
+    "confirmation": "3 seed 过门 ⇒ 进闭环；不过 ⇒ 停，结论写「class-balanced / focal 都救不回 switch」，转 S3′ III（另开预注册）。",
+    "closedLoop": "闭环过门 ⇒ 允许进 S4 讨论（仍需三件齐）；不过 ⇒ 停，按 §6.3 记决策，不动任务侧。"
+  },
+  "artifactContract": {
+    "MANDATORY": "**任何训练 job 必须回传权重**（plan 发布纪律 + DECISIONS §2026-12-09-s3-prime-verdict-fail）：argv 必须带 --export-weights tmp/<out>/weights.json，--artifact 必须声明 tmp/<out>/weights.json。只回传 report.json = job 未完成，不得进入判决。",
+    "verifyAfterRun": [
+      "hub result 的 artifacts 列表含 weights.json 路径",
+      "解 artifacts_zip_b64 后 weights.json 存在且非空（>100KB）",
+      "arch.mode / arch.head_split / len(params) 落盘对账（head_split 必须为 true）",
+      "权重路径写进 job 记录表；没有权重的 job 不计入本预注册"
+    ],
+    "perJobArtifacts": [
+      "tmp/s3prime-<arm>-s<seed>/report.json",
+      "tmp/s3prime-<arm>-s<seed>/report.md",
+      "tmp/s3prime-<arm>-s<seed>/weights.json"
+    ],
+    "closedLoopArtifacts": [
+      "tmp/s3prime-<arm>-panel/policy.json",
+      "tmp/s3prime-<arm>-panel/policy.md"
+    ]
+  },
+  "jobLedger": {
+    "note": "发布后回填 jid；无权重回传的 job 不登记。",
+    "screening": {
+      "A_posweight_s20261206": {
+        "jid": "d5fb0ba708f07c60",
+        "arm": "A_posweight",
+        "seed": 20261206,
+        "artifacts": [
+          "tmp/s3prime-pos-s20261206/report.json",
+          "tmp/s3prime-pos-s20261206/weights.json"
+        ],
+        "publishedAt": "2026-12-09T22:20:40+08:00",
+        "result": {
+          "exit": 0,
+          "switch_exact": 0.3048,
+          "verdict": "FAIL",
+          "weights_returned": true
+        }
+      },
+      "B_focal_s20261206": {
+        "jid": "4a4d76e9979788f8",
+        "arm": "B_focal",
+        "seed": 20261206,
+        "artifacts": [
+          "tmp/s3prime-focal-s20261206/report.json",
+          "tmp/s3prime-focal-s20261206/weights.json"
+        ],
+        "publishedAt": "2026-12-09T22:20:49+08:00",
+        "result": {
+          "exit": 0,
+          "switch_exact": 0.0813,
+          "verdict": "FAIL",
+          "weights_returned": true
+        }
+      }
+    },
+    "confirmation": {},
+    "closedLoop": {}
+  },
+  "caveats": [
+    "冒烟（2 局/815 训练样本/1 epoch）里两臂 switch_exact 仍为 0，属欠拟合，不作为本预注册的判决依据；门只在全量 5 折 × 2 epoch 上算。",
+    "不重跑 8716/8137：前者无权重且无新指标，后者离线门已 FAIL；本预注册从新 job 起算。",
+    "不动 `ev_t4` / 语料 / 执行器 / 任务侧；本轮唯一变量是 switch 的 loss 形状。",
+    "同 seed 同 fold 的跨腿读数不可逐位比（GPU 不可复现，§249），双生只报同腿配对，不混比。"
+  ],
+  "closure": {
+    "date": "2026-12-09",
+    "reason": "A/B 两臂 switch_exact 0.305/0.081 均 <0.60，四桶 acc/detect 未全过；A 闭环击杀从 4.00 退化到 1.07（过度切换）。",
+    "next": "S3′ III 另开预注册（不得事后调阈值/换旋钮）；任务侧不动。"
+  }
+}

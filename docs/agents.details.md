@@ -332,11 +332,13 @@ bun tools/diag/run-forensics.ts --from-json tmp/fx-120.json \
 TypeScript `strict: true` with `noUnusedLocals`, `noUnusedParameters`, `noImplicitReturns`,
 `noFallthroughCasesInSwitch` (`tsconfig.json`) — the compiler is a reviewer; do not silence it with
 `any` or `@ts-ignore`. Bun is the all-in-one tool (runtime, `bun test`, `bun check` type checking,
-package manager). Vite is dev server + build (target `es2020`). oxlint + `bun fmt` (built into Bun
-≥ 1.4.4) only — do not introduce ESLint/Prettier/oxfmt. Type checking is `bun check --no-script`
-(the built-in checker; no `typescript` package needed). **`bun check` without `--no-script` runs the
+package manager). Vite is dev server + build (target `es2020`). `bun lint` + `bun fmt` (both built
+into Bun ≥ 1.5) only — do not introduce ESLint/Prettier/oxfmt/oxlint. Type checking is
+`bun check -i --no-script` (incremental by default; the built-in checker; no `typescript` package needed). **`bun check` without `--no-script` runs the
 `package.json` `check` script**, so scripts must always pass the flag or they recurse. The Bun floor is declared as `engines.bun = ">=1.4.4"` in both
 `package.json` files; Bun does not enforce it, so the pre-commit hook does (§5.5).
+
+**Script working directory (AGENTS §5):** run `bun tools/**/*.ts` and `bun run <script>` from the repository root. Running from a subdirectory does not load the root `bunfig.toml`, so the default AOT preload is missing.
 
 **Bun-native APIs in `tools/` + `tests/`** (2026-10-26 sweep; dashboard did the same earlier):
 `Bun.CryptoHasher` instead of `node:crypto`'s `createHash` (identical digests — verified across
@@ -355,14 +357,14 @@ adopt them for consistency, never claim a speedup without re-measuring.
 
 ```
 bun run dev          # vite dev server on :8956
-bun run build        # oxlint && bun check --no-script && vite build  (the gate before merge)
+bun run build        # bun lint && bun check -i --no-script && vite build  (the gate before merge)
 bun run test         # SCOPED: only tests tied to local git changes, prints only failures
 bun run test:changed # DEV LOOP: only test files whose import graph reaches the change (`--changed`)
 bun test --parallel --timeout=50000   # full suite — ALWAYS with both flags (*1)
-bun run typecheck    # bun check --no-script
-bun run lint         # oxlint
+bun run typecheck    # bun check -i --no-script (incremental; tsconfig.bun-check.tsbuildinfo is gitignored)
+bun run lint         # bun lint --no-script --max-warnings=0 (built-in linter; rules in bunfig.toml [lint])
 bun run format       # bun fmt (options in bunfig.toml [fmt]; needs Bun ≥ 1.4.4)
-bun run check        # full gate: bun check --no-script && decisions/budget + bun test（组成见 tools/run-root-tests.ts）
+bun run check        # full gate: bun check -i && bun fmt --check && decisions/budget + bun test（组成见 tools/run-root-tests.ts）
 bun run setup        # git config core.hooksPath tools/githook  (enables pre-commit hook)
 bun run freeze:check # det 21-combo signature vs tools/det-golden.v1.sha256 (~4s) — red ⇒ new-era triple
 bun run freeze:l2    # archived-candidate reachability audit over the same corpus (~1s)
@@ -459,12 +461,12 @@ The sim/AI profile is flat (max self-time 3.7%, spread over perception/combat/pa
 The dev server (`bun run dev`) is for the **human to playtest** — an agent must never start it (or
 spin up a browser) to validate its own changes.
 
-- Validation is the automated gates only: `bun run check` (typecheck + full suite), `bun run build`
-  (adds oxlint). For presentation/UI work unit tests can't assert, rely on `bun check --no-script`, oxlint,
-  and a successful `vite build`.
+- Validation is the automated gates only: `bun run check` (typecheck + format check + full suite),
+  `bun run build` (adds bun lint). For presentation/UI work unit tests can't assert, rely on
+  `bun check -i --no-script`, `bun lint`, and a successful `vite build`.
 - The pre-commit hook additionally runs `bun fmt --staged` **in place** (it reformats the staged files
   and re-stages them, rather than failing on `--check`; files that also have unstaged edits are skipped
-  by the tool itself, exit 2) plus oxlint.
+  by the tool itself, exit 2) plus `bun lint --no-script --max-warnings=0`.
 - The hook **refuses to run on Bun < 1.4.4** (before the gates, `--selftest` excepted): `bun fmt` does not
   exist there and the format step is `|| true`, so it would silently skip formatting. `bun upgrade` to fix.
 - If a visual check is wanted, the human opens it themselves. Never leave a dev server running as
@@ -535,7 +537,7 @@ here. Each pitfall below was hit and debugged (2026-08-27) — the "reproduce" o
    reliable: commit an ASCII one-liner (`git commit -m "commit-test"`), then
    `git commit --amend -F tmp/…`.
 3. **pre-commit hook output is invisible when the hook fails.** The hook
-   (`tools/githook/pre-commit`: typecheck, scoped tests, `bun fmt --staged`, oxlint, freeze:check)
+   (`tools/githook/pre-commit`: typecheck, scoped tests, `bun fmt --staged`, bun lint, freeze:check)
    prints to its own stdout, which the command wrapper swallows on failing exit — exit 1 with empty
    output is indistinguishable from a real failure. Diagnose by running it directly:
    ```
@@ -789,6 +791,11 @@ visual/tunable value (color, timing, count, threshold).
 bugfix / UI 调整 / 运维清理 → **commit message only**（要防重犯处落成测试断言）;
 临时上下文 → `.workbuddy/memory/YYYY-MM-DD.md`。
 
+**Rule AI 例外（2026-12-19 用户裁定）**：`src/ai/rule/` 的行为决策一律不进 `DECISIONS.md`——可测的落 `tests/nn/`，
+口径 / 禁令 / 验收基线 / 否决清单 / 诊断结论收敛到 `docs/rule-ai-decisions.md`（含来源索引回溯原条目）。
+背景：Rule AI 时代 144 条成篇正文堆进 `DECISIONS.md`（~3,800 行），其中多数已被单测固化或本属实验读数，
+违反三问闸门第 ③ 问「能不能就近表达」。
+
 **三个真实踩过的坑（2026-09-11，远程 worker 热替换护栏那次）**：
 1. **把「记录」当默认动作** —— 代码注释 + 5 个测试断言已经把事情说全了，仍然开了条目；
    根因是本节旧标题写着 "…Record, Then Execute"，把闸门放在了标题之后。
@@ -880,6 +887,7 @@ passes after your change.**
   opportunistically during a bug fix — that is how regressions are born. Spot a cleanup? Note it as a
   follow-up task; do not bundle it.
 - **7.3 Then verify:** the new test passes; `bun run check` green (no type/lint/format regressions).
+- **7.4 Replay-based Rule AI debugging gate (2026-12-23):** before using a replay to judge Rule AI or tune priorities, run `bun tools/replay/verify-replay.ts <file.replay> --verbose`. A result other than `OK`, or `hash != ok`, means DESYNC: the playback world is open-loop (recorded inputs drive a diverged world), so never tune hunt / pickup / fire from it. Fix the replay path first (`parseReplayFile`, `reconcileSnapshotStage`, `InputRecorder`, `OpeningOverride`, `initialSnapshot`). Any change touching those paths must keep hash-chained course replay parity (`tests/replay-file.test.ts` and `tests/export-eval-game-replay.test.ts`). Incident: `hard-s34-clear-l2-t108-seed43895740.replay` — rewriting `initialSnapshot.stageIndex` 0→33 desynced at t700; all three reported Rule AI symptoms were playback artifacts, and `OpeningOverride` without `peek*` let recording perturb the run (clear@6501 vs real gameover@6241). Full workflow: `docs/rule-ai-debugging-methodology.md` §0.5; decision record: `docs/rule-ai-decisions.md` §「hard-s34 replay 三问题 = 回放 DESYNC」.
 
 ---
 
