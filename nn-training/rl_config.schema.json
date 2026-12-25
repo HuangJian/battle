@@ -44,6 +44,7 @@
       "cf_edge_ip",
       "slim",
       "wire_diet",
+      "dev_code_sync",
       "corpus_fmt_mode",
       "epoch_mult_mode",
       "rollout_src",

@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { PERSIST_MODE_BY_ENTRY, PERSIST_SERVE_ENTRY, persistModeFor } from '../sampler/persist-pool'
 import { main as evalMain } from '../tools/sim/export-eval-game'
 import { main as goalMain } from '../tools/sim/export-goal-rollout'
+import { main as bcMain } from '../tools/sim/export-godai-bc'
+import { main as gateMain } from '../tools/sim/export-option-low-gate'
 import { unpackContainer } from '../tools/sim/pack-container'
 import { SERVE_MODES } from '../tools/sim/serve-any'
 
@@ -91,12 +93,105 @@ const goalTask = (weights: string): Task => ({
   ],
 })
 
+const bcTask: Task = {
+  flags: (_dir, pack, seed) => [
+    '--stage',
+    '0',
+    '--seed',
+    String(seed),
+    '--difficulty',
+    'hard',
+    '--max-ticks',
+    MAX_TICKS,
+    '--wins',
+    '0',
+    '--near-miss-times',
+    '3',
+    '--node-label',
+    'serve-any-test',
+    '--pack',
+    pack,
+  ],
+}
+
+/** G3 单行 gate：option 臂用 intent 权重，低臂用 option-low 权重（与 replay 测试同构造）。 */
+function gateTask(dir: string): Task {
+  const intent = JSON.parse(
+    readFileSync(join(REPO_ROOT, 'tests', 'fixtures', 'intent-golden.json'), 'utf8'),
+  ) as { h: number; d: number; params: Record<string, unknown> }
+  const low = JSON.parse(
+    readFileSync(join(REPO_ROOT, 'tests', 'fixtures', 'option-low-golden.json'), 'utf8'),
+  ) as { h: number; d: number; params: Record<string, unknown> }
+  const optionWeights = join(dir, 'gate-option.json')
+  const lowWeights = join(dir, 'gate-low.json')
+  // intent 线才是 8 个意图；option 线必须是 6 个槽（HierOptionExecutor 的硬契约）。
+  // 取 intent 夹具的前 6 行即可（只钉序列化/分派等价，不评策略质量）。
+  const head = intent.params['intent_head.weight'] as { shape: number[]; data: string }
+  const bias = intent.params['intent_head.bias'] as { shape: number[]; data: string }
+  const truncate = (p: { shape: number[]; data: string }, rows: number) => ({
+    shape: [rows, ...p.shape.slice(1)],
+    data: Buffer.from(p.data, 'base64')
+      .subarray(0, rows * p.shape.slice(1).reduce((a, b) => a * b, 1) * 4)
+      .toString('base64'),
+  })
+  writeFileSync(
+    optionWeights,
+    JSON.stringify({
+      // injectDim 保持夹具的 9（value_head 行宽 137），只有 intent 头换成 6 槽。
+      arch: { kind: 'intent', h: intent.h, d: intent.d, intentDim: 6, injectDim: 9 },
+      params: {
+        ...intent.params,
+        'intent_head.weight': truncate(head, 6),
+        'intent_head.bias': truncate(bias, 6),
+      },
+    }),
+  )
+  writeFileSync(
+    lowWeights,
+    JSON.stringify({
+      arch: { kind: 'option-low', h: low.h, d: low.d, policyExtra: true },
+      params: low.params,
+    }),
+  )
+  return {
+    flags: (out, pack, seed) => [
+      '--stage',
+      '2020',
+      '--seed',
+      String(seed),
+      '--low-weights',
+      lowWeights,
+      '--option-weights',
+      optionWeights,
+      '--wver',
+      'a'.repeat(64),
+      '--option-wver',
+      'b'.repeat(64),
+      '--out',
+      out,
+      '--level',
+      'nn-training/levels/classic35-safe-base.jsonc',
+      '--max-ticks',
+      MAX_TICKS,
+      '--difficulty',
+      'hard',
+      '--alpha',
+      '0.5',
+      '--node-label',
+      'serve-any-test',
+      '--pack',
+      pack,
+    ],
+  }
+}
+
 /** 除墙钟 elapsedSec 外逐字段相同；有 shard 的（goal/rollout）还要逐字节相同。 */
 function expectSamePack(expected: string, actual: string): number {
   const pa = unpackContainer(readFileSync(expected))
   const pb = unpackContainer(readFileSync(actual))
   const strip = (m: Record<string, unknown>): Record<string, unknown> => {
-    const { elapsedSec: _drop, ...rest } = m
+    // 导出器两种命名并存：BC/rollout 用 camelCase，gate manifest 用 snake_case。
+    const { elapsedSec: _camel, elapsed_sec: _snake, ...rest } = m
     return rest
   }
   expect(strip(pb.manifest)).toEqual(strip(pa.manifest))
@@ -138,14 +233,14 @@ describe('serve-any mode 表与 agent 侧同集', () => {
     expect(py.includes('def serve_mode_for(')).toBe(true)
   })
 
-  it('persistModeFor：表内条目给 token，表外（BC / 未知）给 null ⇒ 调用方走一次性 spawn', () => {
+  it('persistModeFor：表内条目给 token，表外（未知）给 null ⇒ 调用方走一次性 spawn', () => {
     expect(persistModeFor('tools/sim/export-rl-rollout.ts')).toBe('rollout')
     expect(persistModeFor('tools/sim/export-eval-game.ts')).toBe('eval')
     expect(persistModeFor('tools/sim/export-goal-rollout.ts')).toBe('goal')
     expect(persistModeFor('tools/sim/export-intent-rollout.ts')).toBe('intent')
     expect(persistModeFor('tools/sim/export-option-low-rollout.ts')).toBe('option-low')
-    // BC 是教师口径的独立出口（不进池）：null，而不是一个 token
-    expect(persistModeFor('tools/sim/export-godai-bc.ts')).toBeNull()
+    expect(persistModeFor('tools/sim/export-godai-bc.ts')).toBe('bc')
+    expect(persistModeFor('tools/sim/export-option-low-gate.ts')).toBe('eval-gate')
     expect(persistModeFor('tools/sim/nope.ts')).toBeNull()
   })
 })
@@ -243,4 +338,76 @@ describe('serve-any --serve（同进程交替跑两种 mode）', () => {
       rmSync(work, { recursive: true, force: true })
     }
   }, 60_000)
+
+  it('bc / eval-gate 进池：同 seed 的容器与一次性调用逐字节等价（elapsed 除外）', async () => {
+    const base = join(REPO_ROOT, 'tmp', 'pytest-tmp')
+    mkdirSync(base, { recursive: true })
+    const work = mkdtempSync(join(base, 'serve-any-bc-gate-'))
+    const gate = gateTask(work)
+
+    // 基线：进程内直接调用（一次性路径的同一入口）
+    const bcOne = join(work, 'bc-one')
+    const bcOnePack = join(work, 'bc-one.pack')
+    bcMain(bcTask.flags(bcOne, bcOnePack, 11))
+    const gateOne = join(work, 'gate-one')
+    const gateOnePack = join(work, 'gate-one.pack')
+    gateMain(gate.flags(gateOne, gateOnePack, 11))
+
+    const proc = Bun.spawn([process.execPath, PERSIST_SERVE_ENTRY, '--serve'], {
+      cwd: REPO_ROOT,
+      stdin: 'pipe',
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    const reader = proc.stdout.getReader()
+    const decoder = new TextDecoder()
+    let buf = ''
+    const nextLine = async (): Promise<string> => {
+      for (;;) {
+        const nl = buf.indexOf('\n')
+        if (nl >= 0) {
+          const l = buf.slice(0, nl).trim()
+          buf = buf.slice(nl + 1)
+          if (l) return l
+          continue
+        }
+        const { value, done } = await reader.read()
+        if (done) throw new Error('serve-any stdout 关闭')
+        buf += decoder.decode(value as Uint8Array)
+      }
+    }
+    const nextMarker = async (): Promise<string> => {
+      for (;;) {
+        const l = await nextLine()
+        if (l.startsWith('__SERVE_')) return l
+      }
+    }
+    const send = (mode: string, argv: string[]): void => {
+      void proc.stdin.write(`${JSON.stringify([mode, ...argv])}\n`)
+    }
+    try {
+      expect(await nextMarker()).toBe('__SERVE_READY__')
+
+      const bcA = join(work, 'bc-serve-a')
+      const bcAPack = join(work, 'bc-serve-a.pack')
+      send('bc', bcTask.flags(bcA, bcAPack, 11))
+      expect(await nextMarker()).toBe('__SERVE_OK__')
+      expectSamePack(bcOnePack, bcAPack)
+      expect(unpackContainer(readFileSync(bcAPack)).manifest.mode).toBe('bc')
+
+      const gateA = join(work, 'gate-serve-a')
+      const gateAPack = join(work, 'gate-serve-a.pack')
+      send('eval-gate', gate.flags(gateA, gateAPack, 11))
+      expect(await nextMarker()).toBe('__SERVE_OK__')
+      expectSamePack(gateOnePack, gateAPack)
+      expect(unpackContainer(readFileSync(gateAPack)).manifest.mode).toBe('eval-gate')
+    } finally {
+      try {
+        proc.kill()
+      } catch {
+        /* gone */
+      }
+      rmSync(work, { recursive: true, force: true })
+    }
+  }, 120_000)
 })

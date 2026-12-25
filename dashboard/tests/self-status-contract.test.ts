@@ -14,6 +14,8 @@ const AGENT_STATUS = {
   instanceGuard: 'fresh',
   uptimeSec: 12,
   codeHash: 'hash-1',
+  codeSource: 'repo',
+  agentCodeHash: 'hash-1',
   bunVersion: '1.4.4',
   agentVersion: 'abc1234',
   cpus: 16,
@@ -54,6 +56,11 @@ const AGENT_STATUS = {
     truncated: false,
   },
   outputLine: 'games=100',
+  codeGeneration: 0,
+  codeRoot: '/repo',
+  codeCache: { active: false, snapshots: 0, bytes: 0 },
+  jobs: [],
+  trainingLeaseUntil: 0,
   inflight: [{ key: 'k1' }, { key: 'k2' }],
   lastError: '2026-12-07T00:00:00.000Z child failed',
   recentFailed: 1,
@@ -75,6 +82,14 @@ describe('dashboard selfStatus 对 W2b 状态快照的读取契约', () => {
       workers: 4,
       inflight: 2,
       gamesDoneTotal: 100,
+      codeSource: 'repo',
+      codeGeneration: 0,
+      codeCache: { active: false, snapshots: 0, bytes: 0 },
+      persist: true,
+      persistReady: 3,
+      persistPoolSize: 4,
+      persistStopped: false,
+      persistFailStreak: 0,
       diskFreeMB: 8192,
       diskLevel: 'warn',
       diskWarnMB: 4096,
@@ -96,6 +111,11 @@ describe('dashboard selfStatus 对 W2b 状态快照的读取契约', () => {
     expect(st!.diskFloorMB).toBeNull()
     expect(st!.resultCacheItems).toBe(0)
     expect(st!.resultCacheBytes).toBe(0)
+    expect(st!.codeSource).toBeNull()
+    expect(st!.codeGeneration).toBeNull()
+    expect(st!.codeCache).toBeNull()
+    expect(st!.persist).toBe(false)
+    expect(st!.persistReady).toBe(0)
   })
 
   it('非对象 body 返回 null（fetch 层按「未启动」占位）', () => {

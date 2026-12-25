@@ -357,6 +357,10 @@ LAYERS: dict[str, int] = {
     # 它只 import `remote.hub_client`(L1) 的 `pack_code_zip` + `common.*` ⇒ 拓扑秩 1 + 1 = **L2**；
     # 消费侧（`hub.queue_observe` / `trainer.*`）都在它上面，边一律严格向下。
     "remote.code_snapshot": 2,
+    # 2026-12-09（plan/dev-code-snapshot）：工作区 dev 快照打包/探针/推送。它延迟依赖
+    # `remote.hub_client`(L1) 的 `pack_ts_code_zip` + `common.*` ⇒ 拓扑秩 1 + 1 = **L2**；
+    # 消费侧（trainer 三条腿 / tools.dev_code_push）都在它上面，边严格向下。
+    "remote.dev_code": 2,
     "hub.store_offline": 1,
     # 回传 delta 的 **hub 侧就地落地**（2026-10-15 用户口径：delta 只活在「回传进程 + hub 落地器」
     # 之间，hub 收到就地重建为整份，派发侧永远只发整份）。顶层只 import `remote.delta_files`(L0)

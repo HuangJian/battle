@@ -84,6 +84,18 @@ export interface SelfStatus {
   workers: number
   inflight: number
   gamesDoneTotal: number
+  /** 当前训练代码来源：repo 工作树 / dev 快照；旧 agent 没报 ⇒ null。 */
+  codeSource: 'repo' | 'dev' | null
+  /** dev 快照的 generation（`/v1/code` 每切一次 +1）；旧 agent 没报 ⇒ null。 */
+  codeGeneration: number | null
+  /** 节点上的 dev bundle 缓存；旧 agent 没报 ⇒ null（不画缓存徽标）。 */
+  codeCache: { active: boolean; snapshots: number; bytes: number } | null
+  /** 是否启用持久 worker 池（旧 agent 没报 ⇒ false）。 */
+  persist: boolean
+  persistReady: number
+  persistPoolSize: number
+  persistStopped: boolean
+  persistFailStreak: number
   diskFreeMB: number | null
   /** 磁盘档位（plan/self-node-disk-alert）：`null` = 旧 agent 没报 ⇒ 徽标只显 MB（**不编档位**）。 */
   diskLevel: DiskLevel | null

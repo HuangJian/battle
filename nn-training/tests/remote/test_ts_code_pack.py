@@ -16,6 +16,7 @@ features 后端是 `src/nn/conv/conv_native_adapter.ts` 用**模块相对路径*
 
 from __future__ import annotations
 
+import gzip
 import json
 import zipfile
 from pathlib import Path
@@ -150,3 +151,32 @@ def test_ts_code_tree_reproduces_code_hash(tmp_path: Path) -> None:
         "ts_code.zip 解出来的树算不出同一个 codeHash ⇒ 清单点名的件没进包；"
         "补进 remote/hub_client.py::TS_CODE_EXTRA_FILES 再跑"
     )
+
+
+def test_dev_bundle_matches_zip_file_set_and_non_ts_manifest_entry(tmp_path: Path) -> None:
+    """plan §10.1：固定 fixture 里清单点名非 `.ts/.jsonc/.wasm` 件（manifest.json），
+    `pack_ts_code_zip` 与 `pack_dev_bundle` 的文件集一致，且解包后两侧 codeHash 相同。"""
+    import shutil
+
+    from common.codehash import compute_code_hash
+    from remote import dev_code
+
+    fixture = ROOT / "tests" / "fixtures" / "dev-bundle" / "repo"
+    manifest = fixture / "sampler" / "codehash-files.txt"
+    assert "src/nn/conv/prebuilt/manifest.json" in manifest.read_text(encoding="utf-8")
+    expected = compute_code_hash(fixture, manifest)
+    zip_path = tmp_path / "ts_code.zip"
+    pack_ts_code_zip(fixture, zip_path)
+    tree = tmp_path / "tree"
+    with zipfile.ZipFile(zip_path) as z:
+        zip_names = set(z.namelist())
+        z.extractall(tree)
+    assert compute_code_hash(tree, tree / "sampler" / "codehash-files.txt") == expected
+
+    # dev bundle 要写 `<root>/tmp/.code-snapshot` 缓存 ⇒ 在临时副本上打，不脏固定 fixture。
+    copy = tmp_path / "repo"
+    shutil.copytree(fixture, copy)
+    packed = dev_code.pack_dev_bundle(copy)
+    assert packed.code_hash == expected
+    payload = json.loads(gzip.decompress(packed.body))
+    assert {e["p"] for e in payload["entries"]} == zip_names

@@ -21,5 +21,7 @@ describe('self-node spec cwd', () => {
     const spec = selfNodeSpec(cfg)
     expect(spec.cwd).toBe(REPO_ROOT)
     expect(existsSync(path.join(spec.cwd!, SELF_NODE_ENTRY))).toBe(true)
+    // 本机可信：self-node 必须显式开启 dev 代码快照（远端节点由运维决定）。
+    expect(spec.cmd).toContain('--dev-code')
   })
 })

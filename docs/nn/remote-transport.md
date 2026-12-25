@@ -6,6 +6,62 @@
 > 为本文件局部编号（倒序：新条目置顶、号大，`§1` 最旧），旧编号对照见
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 
+## §170 dev 代码快照：`/v1/code` 默认关，靠节点能力位与 manifest 三层校验（2026-12-09）
+
+**目的**：改 `src/nn/**` 后不 commit / 不 push，也能让集群节点用工作区新代码跑 rollout / eval。
+
+**显式 opt-in（两侧都默认关）**
+- 节点：`sampler-agent --dev-code`。关闭时 `GET/POST /v1/code` 一律 404（与旧 agent 一致），
+  `/v1/ping.devCodeSupport=false`；开启才为 `true`。本机 self-node 由控制台显式带该参数，
+  远端节点由运维在 runbook 里自行决定。
+- 训练：`rl.dev_code_sync=true` 或一次性 `NN_DEV_CODE_SYNC=1`。关闭时 rollout / eval / batch
+  三条腿都不打包、不探针、不 POST，节点旧 codeHash 由训练侧原有 codeHash 门排除。
+
+**能力位门**：Python `ensure_cluster_code` 只向 `devCodeSupport is True` 的节点推送；无能力节点
+直接记入 `CodeSyncResult.unsupported`，**不打包、不探针、不 POST**。`devCodeSupport` 是运行期
+能力位，与 `jobSupport` 同理，不进 `CAPABILITIES` 常量表。
+
+**三层校验**（`sampler/code-snapshot.ts` + `sampler/agent/routes/jobs.ts`）
+1. 启动时锁存 dev manifest 的 sha256；请求 manifest 被改 ⇒ `manifest-changed`。
+2. 快照根按条目重算 `codeHash`；与 manifest 不符 ⇒ `codehash-mismatch`。
+3. agent 自身字节 guard；被换 ⇒ `agent-code-changed`。
+
+`dev-json-v1` 包新增可选 `digest`（全部条目 digest）；`codeHash` 保持「代码身份」语义，dev 快照为
+manifest 展开后的 hash。
+
+**busy-quiesce（2026-12-09）**
+- `POST /v1/code`：读 body **之前**同步置 `codeUpdating=true`；先查 `inflight>0` ⇒
+  `409 {error:busy,reason:inflight}`，另一次切换在飞 ⇒ `409 {error:busy,reason:updating}`。
+- `/v1/task`：入口查一次；同步路径在 `admit()` await 之后、spawn 之前再查一次，命中则
+  `releaseAdmission()` 并回 `503 {error:code-updating,retryAfter:2}`；异步路径在 `begin()` 前用
+  `canBegin` 复查，命中同样归还准入。
+- 同 root+codeHash 的重复 POST 是幂等空操作：不清 result/failed 缓存、不重置 breaker、不重复预热。
+
+**P3 观测 / 预热**
+- `/v1/status` 基础字段新增 `codeSource`（repo/dev）、`agentCodeHash`（启动时 memo，不随快照变）；
+  `codeCache={active,snapshots,bytes}` 来自 bundle 仓库只读扫描（`/v1/ping` 同基础字段）。
+- `X-Prewarm-Workers: N`：缺省 `workers`，非数字回退缺省，越界夹到 `0..workers`。
+- `?prewarm=wait`：响应前 await 预热，期间 `codeUpdating` 保持 true；预热失败只记日志，仍回 200。
+  默认异步预热；切代码成功会重置 persist 补位熔断（代码切换不是 worker 故障）。
+- 切换响应带 `pool:{ready,target}`：`ready` 是当前 generation 已就绪 worker 数，`target` 是本次
+  有效预热槽（同 hash 幂等时回 `workers`）；异步预热下 ready 可能仍为 0，协调器可据此做有界轮询。
+- spawn→ready 串行门：预热与任务惰性 spawn 共用 promise 链，任何时刻只有一个 worker 在
+  `spawn → __SERVE_READY__`；任务等门后先复用已就绪 worker，预热等门后复选目标/容量，避免首波
+  异步预热与任务同时 fork 把弱机事件循环饿死。
+- dashboard self-node 顶部显示 `codeSource`/generation/`codeCache` 与 `persistReady/workers`、
+  停补位状态（旧 agent 缺字段时整块隐藏，不伪造 0）。
+- `node_upgrade`：`dev_code_sync` 活跃时，仅 `codeHash` 不符（exporter 旧）不再重启；
+  `agentVersion`/`agentCodeHash` 与 self 参考不符（agent 本体旧）仍走 push+restart；无 self 参考时
+  保守判 stale，避免静默跳过 agent 升级。
+
+**接线**：`sampler/agent/{config,handler,capabilities}.ts`、`routes/{jobs,status}.ts`、
+`nn-training/remote/{dev_code,node_upgrade}.py`、`nn-training/trainer/{dispatch,eval_dispatch,batch_runner}.py`。
+回归：TS `sampler/tests/{job-routes,config,status-payload,router,persist-generation}.test.ts`；Python
+`tests/remote/{test_dev_code,test_node_upgrade}.py` 与三条腿的 `*_dev_code_sync_*` 用例。
+
+**未做**：真机多节点零 push 验收、真机 busy-quiesce 压测、低权限隔离仍属外部验收；节点只给可信主机开启
+（等价远程代码执行，见 `sampler/README.md §0.2`）。
+
 ## §169 停课的腿被重新派活时**续训了停课那门课**：产物根是机器级的，「本机优先」缺一个「同一门课」前提（2026-11-22）
 
 **症状**（用户 notebook 原文）：g10-press 自主跑到 it331 → 重启云机 → 控制台停课 g10-press →

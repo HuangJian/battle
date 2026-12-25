@@ -9,6 +9,7 @@
  */
 import { describe, expect, it } from 'bun:test'
 import { gzipSync } from 'node:zlib'
+import { createActiveCodeStore } from '../agent/active-code'
 import { CAPABILITIES, STATUS_WIRE_KEYS, type AgentFacts } from '../agent/capabilities'
 import { createAgentRuntime } from '../agent/runtime'
 import { createResultCache, serveResult } from '../agent/result-cache'
@@ -33,6 +34,8 @@ const FACTS: AgentFacts = {
   bootId: 'boot-test',
   instanceGuard: 'fresh',
   codeHash: 'f'.repeat(64),
+  codeSource: 'repo',
+  agentCodeHash: 'f'.repeat(64),
   bunVersion: '1.2.3',
   agentVersion: 'abc1234',
   cpus: 8,
@@ -75,6 +78,8 @@ interface Harness {
   setCached: (v: WeightsState | null) => void
   setDiskFree: (mb: number | null) => void
   setRunGame: (fn: (req: Request) => Promise<Buffer>) => void
+  setAdmit: (fn: () => Promise<void>) => void
+  setCodeUpdating: (v: boolean) => void
 }
 
 function harness(): Harness {
@@ -92,6 +97,7 @@ function harness(): Harness {
   let cached: WeightsState | null = null
   let diskFree: number | null = 5000
   let runGame: (req: Request) => Promise<Buffer> = async () => Buffer.from('stub-result')
+  let admitGate: (() => Promise<void>) | null = null
   const putCache = new Set<string>()
 
   const weights = {
@@ -142,6 +148,7 @@ function harness(): Harness {
       diskFloorMb: 2048,
       admit: async () => {
         calls.admitted++
+        if (admitGate) await admitGate()
         return null
       },
       releaseAdmission: () => {
@@ -160,6 +167,8 @@ function harness(): Harness {
         calls.cancelled.push(key)
         return tasks.inflight.has(key) ? 'cancelled' : 'not-found'
       },
+      noteTrainingLease: () => {},
+      isCodeUpdating: () => runtime.codeUpdating,
       logErr: (line) => calls.logs.push(line),
     }),
     result: createResultRoute({
@@ -202,10 +211,28 @@ function harness(): Harness {
       runtime,
       tasks,
       persistEnabled: true,
-      persistStats: () => ({ size: 2, ready: 2, failStreak: 0, stopped: false }),
+      persistStats: () => ({
+        size: 2,
+        ready: 2,
+        readyCurrent: 2,
+        failStreak: 0,
+        stopped: false,
+      }),
       persistFloor: 4,
       poolIdleMs: 1_800_000,
+      activeCode: createActiveCodeStore({
+        generation: 0,
+        root: '/repo',
+        codeHash: 'f'.repeat(64),
+        source: 'repo',
+      }),
+      bundles: { has: () => false, stats: () => ({ snapshots: 0, bytes: 0 }) },
+      jobs: { list: () => [] },
+      allowJobs: false,
+      jobWorkers: 0,
+      devCode: false,
     }),
+    jobs: () => new Response(JSON.stringify({ error: 'not found' }), { status: 404 }),
   }
 
   return {
@@ -227,6 +254,12 @@ function harness(): Harness {
     },
     setRunGame: (fn) => {
       runGame = fn
+    },
+    setAdmit: (fn) => {
+      admitGate = fn
+    },
+    setCodeUpdating: (v) => {
+      runtime.codeUpdating = v
     },
   }
 }
@@ -452,6 +485,49 @@ describe('router：/v1/task 校验顺序', () => {
     expect(await res.json()).toEqual({ error: 'low disk: 2047MB' })
   })
 
+  it('dev 代码切换中 ⇒ 503 code-updating（入口闸门，不进准入）', async () => {
+    const h = harness()
+    h.setCached({ sha: 'a'.repeat(64), iterId: 'i1', file: 'w.json' })
+    h.setCodeUpdating(true)
+    const res = await h.handle(req(taskQuery(), { headers: AUTH }))
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({ error: 'code-updating', retryAfter: 2 })
+    expect(h.calls.admitted).toBe(0)
+    expect(h.calls.released).toBe(0)
+    h.setCodeUpdating(false)
+  })
+
+  it('准入 await 后才开始切代码 ⇒ 归还槽位并 503，不 spawn', async () => {
+    const h = harness()
+    h.setCached({ sha: 'a'.repeat(64), iterId: 'i1', file: 'w.json' })
+    h.setAdmit(async () => {
+      h.setCodeUpdating(true)
+    })
+    const res = await h.handle(req(taskQuery(), { headers: AUTH }))
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({ error: 'code-updating', retryAfter: 2 })
+    expect(h.calls.admitted).toBe(1)
+    expect(h.calls.released).toBe(1)
+    expect(h.calls.runGame).toEqual([])
+    expect(h.tasks.inflight.size).toBe(0)
+    h.setCodeUpdating(false)
+  })
+
+  it('异步提交在准入后才开始切代码 ⇒ 归还槽位并 503，不 begin', async () => {
+    const h = harness()
+    h.setCached({ sha: 'a'.repeat(64), iterId: 'i1', file: 'w.json' })
+    h.setAdmit(async () => {
+      h.setCodeUpdating(true)
+    })
+    const res = await h.handle(req(taskQuery(), { headers: { ...AUTH, 'x-async': '1' } }))
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({ error: 'code-updating', retryAfter: 2 })
+    expect(h.calls.admitted).toBe(1)
+    expect(h.calls.released).toBe(1)
+    expect(h.calls.begun).toEqual([])
+    h.setCodeUpdating(false)
+  })
+
   it('x-async:1 ⇒ 202 accepted；同键在飞 ⇒ 202 running（不重复 begin）', async () => {
     const h = harness()
     h.setCached({ sha: 'a'.repeat(64), iterId: 'i1', file: 'w.json' })
@@ -578,7 +654,7 @@ describe('router：/v1/cancel 与 /v1/update', () => {
 })
 
 describe('router：/v1/status 与 /v1/ping', () => {
-  it('status：37 个 wire 键齐全，且不混入能力位', async () => {
+  it('status：wire 键齐全，且不混入能力位', async () => {
     const h = harness()
     const res = await h.handle(req('/v1/status', { headers: AUTH }))
     expect(res.status).toBe(200)
@@ -597,6 +673,7 @@ describe('router：/v1/status 与 /v1/ping', () => {
     const body = (await res.json()) as Record<string, unknown>
     expect(body.ok).toBe(true)
     expect(body.inflight).toBe(1)
+    expect(body.devCodeSupport).toBe(false)
     for (const [key, value] of Object.entries(CAPABILITIES)) expect(body[key]).toBe(value)
   })
 })

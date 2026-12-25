@@ -673,7 +673,11 @@ ROOT = Path(__file__).resolve().parents[1]
 #: 2026-12-08 +6：产物空手事故的两条闸（服务端 `require_artifacts` / 客户端发布前拒绝）
 #: 的**报错文本就是交付物**（要告诉用户「你的 --out 是 X，清单该写 X/<文件名>」）。
 #: 这类判据改成行为断言会退化成「只要抛错就算对」，把真正要防的静默失败放走 ⇒ 抬一格。
-BASELINE_FORM = 1575
+#: 2026-12-25 +4 → **1579**（补登记，ad-hoc P2b BC/gate 池化）：`tests/worker/test_remote_serve_pool.py`
+#: 把 `export-godai-bc.ts` / `export-option-low-gate.ts` 加入 `serve_capable` 与 `serve_mode_for`
+#: 的合同表（+6 文本断言，同时改掉 1 条旧断言），判据就是「这两个脚本路径被同质池放行且
+#: mode token 与 TS `serve-any.ts` 逐字相同」——路径文本本身就是协议契约，不是实现细节镜像。
+BASELINE_FORM = 1579
 BASELINE_SRC = 1278
 
 

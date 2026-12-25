@@ -30,7 +30,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import common.codehash
-import common.codehash_ref as codehash_ref
 import common.distribution
 import common.protocol
 import common.weights_client
@@ -39,6 +38,7 @@ from common.log import log
 from common.proc import TOOLCHAIN
 from common.proc import version_mm as mm
 from remote import weights_standard
+from remote.dev_code import dev_code_sync_enabled, ensure_cluster_code
 from worker import node_identity
 from worker.agent_meta import record_agent_meta as _record_agent_meta
 from worker.agent_meta import record_eval_failed
@@ -733,8 +733,16 @@ class EvalDispatcher:
             (str(n.get("id") or n.get("url") or "?"), p)
             for n, p in zip(enabled_nodes, pings, strict=True)
         ]
-        code_hash_local = codehash_ref.reference_code_hash(enabled_nodes, probes)
-        for n, ping in zip(enabled_nodes, pings, strict=True):
+        synced = ensure_cluster_code(
+            enabled_nodes,
+            probes,
+            sync=dev_code_sync_enabled(cfg),
+            log=_log,
+        )
+        probes = synced.probes
+        code_hash_local = synced.expected
+        probe_pings = [p for _, p in probes]
+        for n, ping in zip(enabled_nodes, probe_pings, strict=True):
             nid = str(n.get("id") or n.get("url") or "?")
             if ping is None:
                 # 留痕：旧实现静默 continue——节点被丢时日志里既看不出是谁、也看不出

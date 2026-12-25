@@ -5,7 +5,10 @@
  * 本模块只做「进程事实 → 载荷」的接线，字段名/顺序保持旧 handler 原样。
  */
 import { buildPing, buildStatus, type AgentFacts } from '../capabilities'
+import type { ActiveCodeStore } from '../active-code'
+import type { BundleStore } from '../dev-bundles'
 import { jsonResponse } from '../http'
+import type { JobManager } from '../jobs'
 import type { PersistStats } from '../persist-runtime'
 import type { RouteHandler } from '../router'
 import type { AgentRuntime } from '../runtime'
@@ -20,6 +23,14 @@ export interface StatusRouteDeps {
   persistStats: () => PersistStats
   persistFloor: number
   poolIdleMs: number
+  activeCode: ActiveCodeStore
+  bundles: Pick<BundleStore, 'has' | 'stats'>
+  jobs: Pick<JobManager, 'list'>
+  allowJobs: boolean
+  jobWorkers: number
+  /** `--dev-code`：运行期能力位（缺省关闭）。 */
+  devCode: boolean
+  trainingLeaseUntil?: () => number
 }
 
 export function createStatusRoute(deps: StatusRouteDeps): RouteHandler {
@@ -30,6 +41,7 @@ export function createStatusRoute(deps: StatusRouteDeps): RouteHandler {
       const cacheStats = deps.runtime.cache.stats()
       const persist = deps.persistStats()
       const output = currentOutputWindow(deps.tasks, deps.runtime.startedAt)
+      const code = deps.activeCode.current()
       return jsonResponse(
         buildStatus({
           ...deps.facts(),
@@ -55,6 +67,14 @@ export function createStatusRoute(deps: StatusRouteDeps): RouteHandler {
             total: deps.runtime.gamesDoneTotal,
             failedRecent: deps.tasks.failedTasks.size,
           }),
+          codeGeneration: code.generation,
+          codeRoot: code.root,
+          codeCache: {
+            active: deps.bundles.has(code.codeHash),
+            ...deps.bundles.stats(),
+          },
+          jobs: deps.jobs.list(),
+          trainingLeaseUntil: deps.trainingLeaseUntil?.() ?? 0,
           inflight: [...deps.tasks.inflight.entries()].map(([k, v]) => ({
             key: k,
             ...v,
@@ -78,6 +98,9 @@ export function createStatusRoute(deps: StatusRouteDeps): RouteHandler {
           ...deps.facts(),
           inflight: deps.tasks.inflight.size,
           startedAt: deps.runtime.startedAt,
+          jobSupport: deps.allowJobs,
+          jobWorkers: deps.jobWorkers,
+          devCodeSupport: deps.devCode,
         }),
       )
     }

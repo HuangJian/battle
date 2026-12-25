@@ -13,7 +13,12 @@
 import { describe, expect, it } from 'bun:test'
 import { h } from 'preact'
 import { renderToString } from 'preact-render-to-string'
-import { UpgradeAllButton, SelfDiskBadge } from '../src/web/app/panels/NodeStats'
+import {
+  UpgradeAllButton,
+  SelfCodeBadge,
+  SelfDiskBadge,
+  SelfWarmBadge,
+} from '../src/web/app/panels/NodeStats'
 import { DataTable } from '../src/web/components/DataTable'
 import { selfDiskBadge, type SelfStatus } from '../src/web/view'
 
@@ -21,6 +26,14 @@ const st = (over: Partial<SelfStatus> = {}): SelfStatus => ({
   workers: 8,
   inflight: 3,
   gamesDoneTotal: 1234,
+  codeSource: 'dev',
+  codeGeneration: 2,
+  codeCache: { active: true, snapshots: 2, bytes: 12 * 1024 * 1024 },
+  persist: true,
+  persistReady: 3,
+  persistPoolSize: 5,
+  persistStopped: false,
+  persistFailStreak: 0,
   diskFreeMB: 1212,
   diskLevel: 'ok',
   diskWarnMB: 4096,
@@ -86,6 +99,40 @@ describe('selfDiskBadge 口径（纯函数）', () => {
 
   it('没有盘位事实 ⇒ null（不画、不占位）', () => {
     expect(selfDiskBadge(null)).toBeNull()
+  })
+})
+
+describe('SelfCodeBadge 渲染（SSR）', () => {
+  const html = (s: SelfStatus | null): string => renderToString(h(SelfCodeBadge, { st: s }))
+
+  it('dev 快照：显示来源、generation、缓存命中与体积', () => {
+    const out = html(st())
+    expect(out).toContain('code dev')
+    expect(out).toContain('gen 2')
+    expect(out).toContain('cache hit 2/12.0 MB')
+    expect(out).toContain('dev 快照')
+  })
+
+  it('缓存未命中 ⇒ cache cold；旧 agent 没字段 ⇒ 不渲染', () => {
+    expect(html(st({ codeCache: { active: false, snapshots: 1, bytes: 512 } }))).toContain(
+      'cache cold 1/512 B',
+    )
+    expect(html(st({ codeSource: null, codeGeneration: null, codeCache: null }))).toBe('')
+  })
+})
+
+describe('SelfWarmBadge 渲染（SSR）', () => {
+  const html = (s: SelfStatus | null): string => renderToString(h(SelfWarmBadge, { st: s }))
+
+  it('显示当前 generation 的预热进度；停补位时显式标注', () => {
+    expect(html(st({ persistReady: 3 }))).toContain('预热 3/8')
+    expect(html(st({ persistReady: 3, persistStopped: true }))).toContain('停补位')
+  })
+
+  it('旧 agent（未启用持久池）或零槽位 ⇒ 不渲染', () => {
+    expect(html(st({ persist: false }))).toBe('')
+    expect(html(st({ workers: 0 }))).toBe('')
+    expect(html(null)).toBe('')
   })
 })
 

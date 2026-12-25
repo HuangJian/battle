@@ -51,6 +51,10 @@ export interface AgentFacts {
   bootId: string
   instanceGuard: string
   codeHash: string
+  /** 当前执行代码来源（repo / dev 快照）。 */
+  codeSource: 'repo' | 'dev'
+  /** agent 启动时的代码 hash；切 dev 快照后仍指向 agent 本体。 */
+  agentCodeHash: string
   bunVersion: string
   agentVersion: string
   cpus: number
@@ -65,6 +69,12 @@ export interface PingSnapshot extends AgentFacts {
   /** ping 的 inflight 是数量（status 是数组，不同形状不强行共用）。 */
   inflight: number
   startedAt: number
+  /** 本节点是否接受 ad-hoc 作业（`--allow-jobs`）；协调器据此选节点。 */
+  jobSupport: boolean
+  /** 作业可用槽位上限（`--job-max-workers`）。 */
+  jobWorkers: number
+  /** 本节点是否接受 dev 代码快照（`--dev-code`）；缺位 = 旧节点/未开启。 */
+  devCodeSupport: boolean
 }
 
 /** status 的 inflight 元素（signal/cancel 仍随旧载荷透传，JSON 序列化会丢弃函数）。 */
@@ -89,6 +99,8 @@ export const STATUS_WIRE_KEYS = Object.freeze([
   'bootId',
   'instanceGuard',
   'codeHash',
+  'codeSource',
+  'agentCodeHash',
   'bunVersion',
   'agentVersion',
   'cpus',
@@ -113,6 +125,11 @@ export const STATUS_WIRE_KEYS = Object.freeze([
   'gamesDoneByIter',
   'output',
   'outputLine',
+  'codeGeneration',
+  'codeRoot',
+  'codeCache',
+  'jobs',
+  'trainingLeaseUntil',
   'inflight',
   'lastError',
   'recentFailed',
@@ -146,6 +163,14 @@ export interface StatusSnapshot extends AgentFacts {
   gamesDoneByIter: Record<string, number>
   output: OutputWindow
   outputLine: string
+  /** 当前训练代码 generation/root（`POST /v1/code` 切换后递增）。 */
+  codeGeneration: number
+  codeRoot: string
+  codeCache: { active: boolean; snapshots: number; bytes: number }
+  /** ad-hoc 训练让路 lease（epoch ms；0 = 空闲）。 */
+  trainingLeaseUntil: number
+  /** ad-hoc 作业摘要（不暴露任务内容）。 */
+  jobs: unknown[]
   inflight: InflightWire[]
   lastError: string
   recentFailed: number
@@ -162,6 +187,8 @@ function baseFields(f: AgentFacts): Record<string, unknown> {
     bootId: f.bootId,
     instanceGuard: f.instanceGuard,
     codeHash: f.codeHash,
+    codeSource: f.codeSource,
+    agentCodeHash: f.agentCodeHash,
     bunVersion: f.bunVersion,
     agentVersion: f.agentVersion,
     cpus: f.cpus,
@@ -182,6 +209,10 @@ export function buildPing(s: PingSnapshot): Record<string, unknown> {
     startedAt: s.startedAt,
     entry: 'sampler-agent',
     ...CAPABILITIES,
+    // 运行期能力（随 `--allow-jobs` / `--dev-code` 变化，不能进 CAPABILITIES 常量表）。
+    jobSupport: s.jobSupport,
+    jobWorkers: s.jobWorkers,
+    devCodeSupport: s.devCodeSupport,
   }
 }
 
@@ -202,6 +233,11 @@ export function buildStatus(s: StatusSnapshot): Record<string, unknown> {
     gamesDoneByIter: s.gamesDoneByIter,
     output: s.output,
     outputLine: s.outputLine,
+    codeGeneration: s.codeGeneration,
+    codeRoot: s.codeRoot,
+    codeCache: s.codeCache,
+    jobs: s.jobs,
+    trainingLeaseUntil: s.trainingLeaseUntil,
     inflight: s.inflight,
     lastError: s.lastError,
     recentFailed: s.recentFailed,

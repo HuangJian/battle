@@ -109,9 +109,9 @@ RUNNER_IMPORTS = {
     # 2026-11-17（§P1-6 第四批）：单元线程归 `Runtime`（`batcheval-u<idx>-*`），
     # `common.runtime` 是 L0、stdlib-only 的并发所有者。
     "common.runtime",
-    # 2026-11-16 登记（B8 第一刀）：codeHash 实现搬到 `common/codehash.py`，
-    # `compute_code_hash()` 的入边随之拆成两条；其余分发面仍走 `common.distribution`。
-    "common.codehash",
+    # 2026-12-09：dev 代码快照（`remote/dev_code`）统一处理 reference / 打包 / 推送；
+    # 本执行器不再直接算 codeHash（旧 `common.codehash` 入边移除）。
+    "remote.dev_code",
     # 2026-11-19 登记（B8 第十一刀）：取任务 / 结果校验 → `common.task_client`，
     # 权重下发 → `common.weights_client`；执行器按新家 import（`node_request` 漏斗与
     # `load_dist_config` 仍在 `common.distribution`）。

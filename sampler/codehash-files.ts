@@ -60,6 +60,7 @@ export function computeCodeHashFromFiles(entries: { relPath: string; content: Bu
  */
 export function collectCodeHashEntries(
   manifestPath: string = CODE_HASH_MANIFEST,
+  root: string = REPO_ROOT,
 ): { relPath: string; content: Buffer }[] {
   const out: { relPath: string; content: Buffer }[] = []
   let text
@@ -89,7 +90,15 @@ export function collectCodeHashEntries(
       if (!isFile) return // 不存在 / 目录 / 非普通文件 ⇒ 与旧 existsSync+isFile 同义
       throw e
     }
-    out.push({ relPath: path.relative(REPO_ROOT, p), content })
+    out.push({ relPath: path.relative(root, p), content })
+  }
+  /** 清单条目必须留在 root 内：拒绝绝对路径、盘符、空段与 `..`（快照根校验的底层防线）。 */
+  const manifestPathFor = (spec: string): string | null => {
+    const s = spec.replace(/\\/g, '/')
+    if (!s || s.startsWith('/') || /^[A-Za-z]:/.test(s) || s.includes('\0')) return null
+    const parts = s.split('/')
+    if (parts.some((part) => part === '' || part === '.' || part === '..')) return null
+    return path.join(root, ...parts)
   }
   const walk = (dir: string): void => {
     const entries: { name: string; isDir: boolean; isLink: boolean }[] = []
@@ -127,8 +136,10 @@ export function collectCodeHashEntries(
     const spec = raw.trim()
     if (!spec || spec.startsWith('#')) continue
     const s = spec.replace(/\\/g, '/')
-    if (s.endsWith('/')) walk(path.join(REPO_ROOT, ...s.slice(0, -1).split('/')))
-    else push(path.join(REPO_ROOT, ...s.split('/')))
+    const target = manifestPathFor(s.endsWith('/') ? s.slice(0, -1) : s)
+    if (!target) continue // 非法条目当作不存在（verifySnapshotCodeHash 会先显式拒绝）
+    if (s.endsWith('/')) walk(target)
+    else push(target)
   }
   // relPath 归一化正斜杠——Windows 上的 self agent 用 path.relative 会产出反斜杠，
   // 与 Python 侧（已归一化）哈希不一致 ⇒ self 永远 codeHash 红姻。
@@ -138,6 +149,18 @@ export function collectCodeHashEntries(
 
 export function computeCodeHash(manifestPath?: string): string {
   return computeCodeHashFromFiles(collectCodeHashEntries(manifestPath))
+}
+
+/**
+ * 以任意仓库根（dev 快照）计算 codeHash。
+ *
+ * 与 `computeCodeHash()` 的唯一区别是 root：清单里的相对路径都从 `root` 展开，
+ * `relPath` 也相对 `root` 归一化。节点验证快照必须走这里，不能在 agent 里另写一份哈希。
+ * 默认清单 = `<root>/sampler/codehash-files.txt`。
+ */
+export function computeCodeHashAt(root: string, manifestPath?: string): string {
+  const manifest = manifestPath ?? path.join(root, 'sampler', 'codehash-files.txt')
+  return computeCodeHashFromFiles(collectCodeHashEntries(manifest, root))
 }
 
 // ---------------- engine_epoch（EvalBench §2.5/§6.6；2026-09-17 统一到本清单） ----------------

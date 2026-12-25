@@ -893,6 +893,29 @@ def test_requeue_line_names_the_node(tmp_path, monkeypatch) -> None:
     assert any(tok == "node=a97" for tok in tokens), h.logs
 
 
+def test_dev_code_sync_routes_rollout_through_ensure_cluster_code(tmp_path, monkeypatch) -> None:
+    """`rl.dev_code_sync=true` ⇒ rollout 门走 `ensure_cluster_code`（不是 self 自报）。"""
+    from remote.dev_code import CodeSyncResult
+
+    h = Harness(tmp_path, monkeypatch, games=1)
+    h.cfg["rl"] = {"dev_code_sync": True}
+    calls: list[tuple] = []
+
+    def fake_ensure(nodes, probes=None, *, sync=None, log=None):
+        calls.append((list(nodes), probes, sync))
+        return CodeSyncResult(expected="deadbeef", probes=probes or [], mode="clean")
+
+    _patch(monkeypatch, disp, ensure_cluster_code=fake_ensure)
+    report = h.run(lambda *_a, **_k: (h.manifest(), {}))
+
+    assert report["missing"] == [], report.get("missing")
+    assert len(calls) == 1, calls
+    nodes, probes, sync = calls[0]
+    assert sync is True
+    assert [n["id"] for n in nodes] == ["a97"]
+    assert probes is not None and probes[0][0] == "a97"
+
+
 def test_reference_code_hash_prefers_self_node() -> None:
     """集群基准 = self 自报的那份（2026-11-15）：不是 hub 工作区现算的那份。"""
     probes: list[tuple[str, dict | None]] = [

@@ -35,6 +35,12 @@ export interface AgentConfig {
   readonly forceBun: boolean
   readonly persistEnabled: boolean
   readonly prewarmEnabled: boolean
+  /** ad-hoc 作业开关（默认关；开启 = 允许节点执行任意 bundle 入口代码）。 */
+  readonly allowJobs: boolean
+  /** dev 代码快照开关（默认关；开启 = `/v1/code` 可切换节点执行代码）。 */
+  readonly devCode: boolean
+  readonly jobMaxWorkers: number
+  readonly jobIdleMs: number
   readonly takeover: boolean
   readonly help: boolean
   readonly printCodeHash: boolean
@@ -170,6 +176,24 @@ const NUMERIC_FLAGS: readonly NumericFlag[] = [
       c.poolFloor = n
     },
   },
+  {
+    flag: '--job-max-workers',
+    usage: '--job-max-workers 4',
+    min: 1,
+    clampMin: true,
+    apply: (c, n) => {
+      c.jobMaxWorkers = n
+    },
+  },
+  {
+    flag: '--job-idle-ms',
+    usage: '--job-idle-ms 1800000',
+    min: 0,
+    clampMin: true,
+    apply: (c, n) => {
+      c.jobIdleMs = n
+    },
+  },
 ]
 
 const BOOLEAN_FLAGS: readonly BooleanFlag[] = [
@@ -192,6 +216,20 @@ const BOOLEAN_FLAGS: readonly BooleanFlag[] = [
     usage: '--no-prewarm',
     apply: (c) => {
       c.prewarmEnabled = false
+    },
+  },
+  {
+    flag: '--allow-jobs',
+    usage: '--allow-jobs',
+    apply: (c) => {
+      c.allowJobs = true
+    },
+  },
+  {
+    flag: '--dev-code',
+    usage: '--dev-code',
+    apply: (c) => {
+      c.devCode = true
     },
   },
   {
@@ -239,6 +277,10 @@ function defaultsConfig(defaults: AgentConfigDefaults): MutableConfig {
     forceBun: false,
     persistEnabled: true,
     prewarmEnabled: true,
+    allowJobs: false,
+    devCode: false,
+    jobMaxWorkers: defaults.workers,
+    jobIdleMs: 30 * 60_000,
     takeover: false,
     help: false,
     printCodeHash: false,
@@ -337,6 +379,8 @@ export function usage(): string {
   return (
     `usage: bun sampler/sampler-agent.ts ${flags}\n` +
     '       --workers defaults to physical cores; idle reap: idle ≥ --pool-idle-ms down to min(--pool-floor, --workers) (0 = off)\n' +
-    '       --disk-floor-mb/--disk-warn-mb override the frozen 2048/4096 thresholds (warn ≥ floor+512)'
+    '       --disk-floor-mb/--disk-warn-mb override the frozen 2048/4096 thresholds (warn ≥ floor+512)\n' +
+    '       --allow-jobs enables ad-hoc bundles (remote code execution: trusted hosts only)\n' +
+    '       --dev-code enables /v1/code snapshots (remote code execution: trusted hosts only)'
   )
 }

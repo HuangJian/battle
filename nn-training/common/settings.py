@@ -54,12 +54,17 @@ PUSH_NODE_ENV = "REMOTE_PUSH_NODE"
 #: （默认值两份；谁把一边改成别的随机长度就悄悄分叉）。
 RUN_ID_ENV = "NN_VERIFY_RUN_ID"
 
+#: dev 代码快照的一次性同步开关（plan/dev-code-snapshot.plan.md §7.5）：
+#: `remote/dev_code.py` 内部两处读取（CLI 覆盖 / 配置开关），口径归一在这里。
+DEV_CODE_SYNC_ENV = "NN_DEV_CODE_SYNC"
+
 #: 已经收进本模块的旋钮名（G13 的「单家」判据从这里取，别在门禁里另抄一份字面量）。
 MIGRATED_ENV: tuple[str, ...] = (
     EVALBOARD_DATA_ENV,
     HUB_TOKEN_ENV,
     PUSH_NODE_ENV,
     RUN_ID_ENV,
+    DEV_CODE_SYNC_ENV,
 )
 
 
@@ -91,3 +96,13 @@ def run_id_from_env(env: Mapping[str, str] | None = None) -> str:
     """`$NN_VERIFY_RUN_ID`（去首尾空白）；未设 ⇒ 随机 16 位 hex（旧行为逐字节不变）。"""
     raw = (env if env is not None else os.environ).get(RUN_ID_ENV, "").strip()
     return raw or secrets.token_hex(8)
+
+
+def dev_code_sync_from_env(env: Mapping[str, str] | None = None) -> bool:
+    """`$NN_DEV_CODE_SYNC`（一次性实验覆盖 `rl.dev_code_sync`）；真值同 1/true/yes/on。"""
+    return (env if env is not None else os.environ).get(DEV_CODE_SYNC_ENV, "").strip() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )

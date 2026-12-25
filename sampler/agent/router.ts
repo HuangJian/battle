@@ -18,6 +18,8 @@ export interface AgentRoutes {
   weights: RouteHandler
   control: RouteHandler
   status: RouteHandler
+  /** ad-hoc 作业 + dev 代码快照（`/v1/bundle`、`/v1/code`、`/v1/job*`）。 */
+  jobs: RouteHandler
 }
 
 export interface RouterOptions {
@@ -55,7 +57,15 @@ export function createRouter(opts: RouterOptions): (req: Request) => Promise<Res
       case '/v1/status':
       case '/v1/ping':
         return opts.routes.status(req, url)
+      case '/v1/bundle':
+      case '/v1/code':
+      case '/v1/job':
+      case '/v1/job/task':
+      case '/v1/job/result':
+        return opts.routes.jobs(req, url)
       default:
+        // `/v1/job/:id` 走前缀（jobId 是路径参数，不能进 switch）。
+        if (url.pathname.startsWith('/v1/job/')) return opts.routes.jobs(req, url)
         return jsonResponse({ error: 'not found' }, 404)
     }
   }

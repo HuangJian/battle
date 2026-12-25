@@ -368,20 +368,26 @@ def _stub_modes(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_serve_capable_matches_production_script_and_basename() -> None:
-    for rel in (serve_pool.ROLLOUT_SCRIPT, serve_pool.EVAL_SCRIPT):
+    for rel in (
+        serve_pool.ROLLOUT_SCRIPT,
+        serve_pool.EVAL_SCRIPT,
+        "tools/sim/export-godai-bc.ts",
+        "tools/sim/export-option-low-gate.ts",
+    ):
         assert serve_pool.serve_capable([rel, "--out", "w0"])
         assert serve_pool.serve_capable([rel.replace("/", "\\")])  # Windows 分隔符
         assert serve_pool.serve_capable([f"/opt/ts/{rel}"])  # 绝对路径兜底
-    # 准入门槛是**策略**（本轮要不要建池），不是池的形状（池已同质、四个 mode 都能派）：
+    # 准入门槛是**策略**（本轮要不要建池），不是池的形状（池已同质、所有 mode 都能派）：
     # 2026-09-28 用户点名保持现状 —— 本机 goal/intent 轮继续逐局 spawn。要放开只需往这个
     # frozenset 里加一行，池本身无需任何改动（`serve_mode_for` 已经认这两个脚本）。
+    # BC / G3 gate 自 2026-12-08 起放行（它们也是每局新建 World 的无状态导出器）。
     assert not serve_pool.serve_capable(["tools/sim/export-goal-rollout.ts"])
     assert not serve_pool.serve_capable(["tools/sim/export-intent-rollout.ts"])
     assert not serve_pool.serve_capable([])
 
 
 def test_serve_mode_table_mirrors_the_ts_dispatcher() -> None:
-    """脚本 → mode token 的表：五个导出器都有 token，且与 `common/manifest` 同源。
+    """脚本 → mode token 的表：七个导出器都有 token，且与 `common/manifest` 同源。
 
     值域必须与 `tools/sim/serve-any.ts::SERVE_MODES` 的键集逐字相同（那是协议面，TS 侧有
     `tests/serve-any.test.ts` 对拍）；这里钉 Python 侧真的拿着同一份表，并真的把它送进 worker
@@ -395,12 +401,14 @@ def test_serve_mode_table_mirrors_the_ts_dispatcher() -> None:
         "tools/sim/export-goal-rollout.ts": "goal",
         "tools/sim/export-intent-rollout.ts": "intent",
         "tools/sim/export-option-low-rollout.ts": "option-low",
+        "tools/sim/export-godai-bc.ts": "bc",
+        "tools/sim/export-option-low-gate.ts": "eval-gate",
     }
     assert serve_mode_for("tools/sim/export-eval-game.ts") == "eval"
     assert serve_mode_for("./tools/sim/export-eval-game.ts") == "eval"  # 前导 ./
     assert serve_mode_for("tools\\sim\\export-eval-game.ts") == "eval"  # Windows 分隔符
     assert serve_mode_for("/opt/ts/tools/sim/export-eval-game.ts") == "eval"  # 绝对路径兜底
-    assert serve_mode_for("tools/sim/export-godai-bc.ts") is None  # 教师口径、不进池
+    assert serve_mode_for("tools/sim/export-godai-bc.ts") == "bc"
     assert serve_mode_for("") is None
 
 

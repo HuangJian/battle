@@ -1,0 +1,5 @@
+# 固定双语 fixture：这三件入 codeHash（含非 .ts/.jsonc/.wasm 的清单配套件）；
+# sampler/tests/extra.test.ts 只进 dev-json-v1 的 digest，不进 codeHash。
+src/a.ts
+tools/b.ts
+src/nn/conv/prebuilt/manifest.json

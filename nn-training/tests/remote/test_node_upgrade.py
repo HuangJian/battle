@@ -174,6 +174,65 @@ def test_upgrade_stale_nodes_scans_and_upgrades_only_stale() -> None:
         current.close()
 
 
+def test_agent_code_is_stale_is_conservative_without_reference() -> None:
+    """没有 self 参考时不得误判 exporter stale；缺参考 = agent 可能 stale ⇒ True。"""
+    assert nu.agent_code_is_stale({"agentVersion": "v1"}) is True
+    assert nu.agent_code_is_stale({"agentVersion": "v1"}, agent_version="v1") is False
+    assert nu.agent_code_is_stale({"agentVersion": "v2"}, agent_version="v1") is True
+    assert (
+        nu.agent_code_is_stale(
+            {"agentVersion": "v1", "agentCodeHash": "h2"}, agent_code_hash="h1"
+        )
+        is True
+    )
+
+
+def test_upgrade_stale_nodes_dev_code_skips_exporter_stale() -> None:
+    """dev sync 活跃：codeHash 不符但 agent 本体一致 ⇒ 只排除，不重启（等 /v1/code 重推）。"""
+    nu.reset_restart_state()
+    stale = MockAgent(code_hash="stale-hash-abc")
+    cfg = {"nodes": [{"id": "stale", "url": stale.url(), "authKey": "K1", "enabled": True}]}
+    try:
+        res = nu.upgrade_stale_nodes(nu.UpgradeScanSpec(
+            cfg=cfg,
+            expected_hash="current-hash-xyz",
+            branch="goal-nn",
+            status_timeout=1.0,
+            restart_timeout=3.0,
+            dev_code_sync=True,
+            agent_version="test",
+        ))
+        by_id = {r["id"]: r for r in res}
+        assert by_id["stale"]["upgraded"] is False, by_id["stale"]
+        assert by_id["stale"]["reason"] == "dev-code", by_id["stale"]["reason"]
+        assert stale.restart_calls == [], "exporter stale 不应触发 restart"
+    finally:
+        stale.close()
+
+
+def test_upgrade_stale_nodes_dev_code_still_restarts_agent_stale() -> None:
+    """dev sync 活跃但 agentVersion 变了 ⇒ agent 本体 stale，仍必须重启。"""
+    nu.reset_restart_state()
+    stale = MockAgent(code_hash="stale-hash-abc")
+    cfg = {"nodes": [{"id": "stale", "url": stale.url(), "authKey": "K1", "enabled": True}]}
+    try:
+        res = nu.upgrade_stale_nodes(nu.UpgradeScanSpec(
+            cfg=cfg,
+            expected_hash="current-hash-xyz",
+            branch="goal-nn",
+            status_timeout=1.0,
+            restart_timeout=3.0,
+            dev_code_sync=True,
+            agent_version="other-agent",
+        ))
+        by_id = {r["id"]: r for r in res}
+        assert by_id["stale"]["upgraded"] is True, by_id["stale"]
+        assert by_id["stale"]["reason"] == "restart-requested", by_id["stale"]["reason"]
+        assert len(stale.restart_calls) == 1, stale.restart_calls
+    finally:
+        stale.close()
+
+
 def test_request_upgrade_guarded_dedup() -> None:
     """跨代去重：同节点同 (agent codeHash, 期望 hash) 只杀一次；两栏任一变化 ⇒ 恢复资格。
 

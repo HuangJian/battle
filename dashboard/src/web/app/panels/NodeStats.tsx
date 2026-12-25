@@ -66,6 +66,53 @@ export interface NodeStatsProps {
  *
  *  为什么放这里：`/v1/status` 是唯一带 `diskFreeMB` 的既有读面（`/api/pool.selfStatus`），
  *  而**档位/阈值**是新增字段——旧 agent 没报 ⇒ 只显 MB（降级，不编档位；告警坞那条另走 ping）。 */
+/** 代码来源 / generation / dev bundle 缓存（P3 观测）：旧 agent 没这些字段 ⇒ 整块不画。 */
+export function SelfCodeBadge({ st }: { st: SelfStatus | null }) {
+  if (!st || (st.codeSource === null && st.codeCache === null)) return null
+  const cache = st.codeCache
+  const source = st.codeSource ?? '?'
+  const parts = [`code ${source}`]
+  if (st.codeGeneration !== null) parts.push(`gen ${st.codeGeneration}`)
+  if (cache)
+    parts.push(`cache ${cache.active ? 'hit' : 'cold'} ${cache.snapshots}/${fmtBytes(cache.bytes)}`)
+  return (
+    <Badge
+      tone={cache?.active ? 'a' : 'gray'}
+      title={
+        `当前训练代码：${st.codeSource === 'dev' ? 'dev 快照（/v1/code 热切换）' : st.codeSource === 'repo' ? 'repo 工作树' : '旧 agent 未上报'}；` +
+        (st.codeGeneration !== null ? `generation=${st.codeGeneration}；` : '') +
+        (cache
+          ? `dev bundle 缓存：${cache.active ? '当前代码命中' : '当前代码未在缓存'}，` +
+            `${cache.snapshots} 个快照 / ${fmtBytes(cache.bytes)}`
+          : '旧 agent 未上报缓存')
+      }
+    >
+      {parts.join(' · ')}
+    </Badge>
+  )
+}
+
+/** 持久 worker 池预热：ready / 目标槽数 + 停补位状态（熔断时暖 worker 仍服务）。 */
+export function SelfWarmBadge({ st }: { st: SelfStatus | null }) {
+  if (!st || !st.persist || st.workers <= 0) return null
+  const ready = Math.max(0, Math.min(st.persistReady, st.workers))
+  const stopped = st.persistStopped
+  const tone = stopped ? 'r' : ready >= st.workers ? 'a' : 'y'
+  return (
+    <Badge
+      tone={tone}
+      title={
+        `当前 generation 已就绪 ${ready}/${st.workers} 个 worker；池内 ${st.persistPoolSize} 个，` +
+        `连败 ${st.persistFailStreak} 次` +
+        (stopped ? '。已熔断停补位：暖 worker 继续服务，冷却后半开重试。' : '。')
+      }
+    >
+      预热 {ready}/{st.workers}
+      {stopped ? ' · 停补位' : ''}
+    </Badge>
+  )
+}
+
 export function SelfDiskBadge({ st }: { st: SelfStatus | null }) {
   const view =
     st && typeof st.diskFreeMB === 'number'
@@ -375,6 +422,8 @@ export function NodeStats({
         ) : (
           <span className="tc-badge tc-badge--gray">agent 未启动</span>
         )}
+        <SelfCodeBadge st={st} />
+        <SelfWarmBadge st={st} />
         <SelfDiskBadge st={st} />
         <SegmentedControl<PoolWindowKey>
           value={days}
