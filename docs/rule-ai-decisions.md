@@ -670,3 +670,115 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
   - 官方 HUNT 标签的 `meta.matchKey` 打包了**当前格 `cell26`** 且同一颗子弹的 pre/hold 窗口共享同一目标 ⇒ 官方「标签目标实体切换率」（人类 ~3.0/千拍）是子弹轨迹回推的标签器属性，**不可直接与 planner `trackId` 切换率（连续纯 HUNT 拍 8.6/千拍，36 拍内 A→B→A 占 25%）对比**。
   - 败局主因与瓶颈定位口径：V3 原基线 281 败局中拆家 227（80.8%）、命尽 53（18.9%）；拆家终局前 240 拍 planner 已发 DEFEND 97.7%、射手已在 `defendThreats` 99.6% ⇒ **拆家瓶颈不在威胁识别层**（与 S34 结论一致）。V3 相对 N11 多出的掉命主要集中在 hop 在途 `NAVIGATE` 槽的受击累积而非纯 HUNT 对枪段（两者 HUNT 死亡数接近）——后续做 HUNT 纯段对齐时应按「纯 HUNT 段受击率/命中率/掉命 + 满池胜率与拆家数」双口径同步验收，防用非 HUNT 段收益掩盖 HUNT 退化。
 
+## 2026-12-25 HUNT/DEFEND 对齐第二批：三机制（未来交汇位 / 内侧站位门 / 时间窗目标权衡）机制归因否决与 DEFEND 起点基线
+
+- **基线不变**：当前交付默认仍为 commit `1cccd0ae`（`hopEvade` 开，`PANEL_GOAL_OPTIONS` V3 不变）满池 **1839/2100**（`gameover` 261、拆家输 230、命尽输 31、`beHit` 1427、`playerDamageTaken` 545,630、命中率 73.89%、拾取 12,585）。本轮基线无覆盖复跑与 `deliver-hopEvade-2100.jsonl` **0 翻转逐局一致**。
+- **方法纪律（用户 2026-12-25 三条口径）**：问题 2 一律看 **DEFEND 开始时刻**（前 30 拍无 DEFEND、起点后 20 拍内 ≥15 拍持续的去闪烁同谓词 `defendThreats` 起点），禁止从拆家时刻倒推；问题 1 要求选「未来能打到敌车（含敌车走到底/撞墙转弯）且靠近道具 ≤3 格」的位置；问题 3 要求在近身 HUNT 目标与将入威胁位敌车之间做权衡。三条各自独立满池 A/B（不混臂），结果**全部 ≤1839 且机制已定位**，按 AGENTS §6.6 实验代码与合成布景测试全部撤回，**不换阈值换名重测**。
+
+### 1. DEFEND 起点口径的已证实事实（只读测量，后续问题 2 取证基准）
+
+同谓词 `defendThreats` 去闪烁起点：人类 **n=1347 段** vs Rule AI **n=1728 段**（满池抽样同口径脚本 `tmp/shoot-forensic/defOnset-run.ts`）：
+- 起点玩家离主 defend target 曼哈顿距离：**人类 12.55 vs AI 12.60 格（相同）**（≥12 格占比 51.1% vs 52.3%）。
+- 起点主目标已是主 defend target 比例：**AI 90.7%**（AI 目标层切得极早——对「30/60 拍后才入 DEFEND 的主威胁车 U」，非 DEFEND 时 AI 已在打它的比例 t−30 为 **45.5% vs 人类 28.6%**、t−60 为 **40.4% vs 人类 23.8%**；AI 追另一辆 ≤8 格近身车仅 8.2% vs 人类 14.8%）。**⇒「AI 不会提前识别/切换将入威胁位目标」被证伪，瓶颈不在目标切换时机。**
+- 真正差距在 **DEFEND 前的站位深度与内外侧**：起点玩家 `dBase` **AI 13.38 vs 人类 11.07 格**（≥14 格占 **47.6% vs 28.8%**；DEFEND 前 30/90 拍 `dBase` 均 **13.56/13.61 vs 11.11/11.18**——差距在 DEFEND 开始前 90 拍就已稳定存在）；玩家站在主威胁车与基地内侧（`dBase(p) < dBase(dt)`）比例 **AI 54.6% vs 人类 68.6%**。
+- 纯 HUNT 段道具上限事实（15 局自跑 2,848 个非 DEFEND HUNT 12 拍重规划点）：**70.2% 的 HUNT 重规划点场上没有活道具**（`powerUps` 为空）——HUNT 段本身大部分时间无道具可靠拢，且执行器 `GOAL_PICKUP` 主槽实测 **0.60–0.70 枪/百拍**并不哑火，「0.325」只是官方 PICKUP 标签「移动靠拢段」的口径低值。
+
+### 2. 三机制满池读数与漏斗归因（全负已撤，禁止换阈值重交）
+
+- **M1 未来交汇位站位（`huntItemRendezvous`：在道具中心曼哈顿 ≤3 格内找「玩家走到后能在未来某拍用 `predictHitTickAt` 打到含撞墙转弯轨迹的敌车」且绕路受限的 HUNT 站位格）**：
+  - 满池 **1824**（LW=16/WL=31，net −15，`gameover` 276，拆家输 230→**246**，击杀 −114，`pu` 12,585→**12,579 未涨**）。
+  - 机制漏斗（2,848 个非 DEFEND HUNT 重规划点）：场上无活道具 **70.2%**；有道具后 `pickupDetour ≤6`（相对移动中的通用站位 `baseCell`）砍掉约 **85%** 寿命合格候选格（`rejDetour` 7,742 格）；去掉绕路约束后「未来射击解」也只过 **51/513（9.9%）** 寿命合格样本（硬编码 160 拍轨迹缓冲把 `arriveTicks > 158` 的远候选直接截成 `fEnd < fStart`），全部条件后仅 **31/2848（1.09%）** 有解。
+  - 执行链实测（92 局等距抽样配对 trace，`runRuleTraceOne`）：前置 `trySticky`（`huntStanceStick: true` 占非 DEFEND HUNT 拍 **43.2%**）与 `mid-lane-post`/`south-*` 先截走绝大多数拍，M1 直接成为 `goalCell` 仅 **123 拍 / 222,638 HUNT 拍（0.055%）**、含 sticky 续持共 160 拍；占用期间玩家距目标道具均 **6.57 格**（**100% 距道具 ≥2 格**，根本未走到，且站位距道具 ≤3 格本身也不是 AABB 拾取接触）。其满池 −15 只是短暂改 `goalCell` 触发 `goalSeq`/`replanTimer=0` 路径重启后的**混沌轨迹分叉噪声**（92 子集胜负 82→83、`pu` +10，方向都与全池相反）。
+- **M2 内侧站位门（`huntInnerThreatStance`：存在 60 拍内将入威胁位敌车时，非 DEFEND `pickGeneralStance` 排除 `dBaseOfStanceCell > dBaseOf(enemy)+1` 的外侧候选格）**：
+  - 满池 **1833**（LW=29/WL=35，net −6，z≈−0.75 噪声内偏负，`beHit` 1427→1437（t=+0.60），`dmg` 545,630→549,738（t=+1.16），拆家输 230→236）。
+  - 机制归因：它只过滤敌车周围 1–5 格候选环上的「比敌车更靠外」的格，而玩家离基地深度由**目标敌车本身的位置**决定——实测非 DEFEND HUNT 玩家 `dBase` 仅 **17.27 → 17.19（−0.08 格**，对人类 ~13.6 的缺口几乎零改善），背击面 `face3` 占比反而 25.0%→26.2%（「M2 逼玩家站正面挨打」的猜想被数据否证），43.2%→44.5% 的拍仍由前置 `trySticky` 锁定旧位。要改玩家 `dBase` 必须改**目标/站位区域空间约束**而非 `pickStance` 环内过滤；而硬守线/ETA/全局 blockBase 均已在历史禁令清单内。
+- **M3 三区间时间窗目标权衡（`huntThreatBudget`：非 DEFEND 时取 `kEnter` 最小 upcoming 威胁 `U`，仅当 `tReadyViaBest > kEnter && tGoDirectU <= kEnter` 且 `uItem.dBase < dBaseOf(best)` 时切主 HUNT 到 `U`）**：
+  - 满池 **1832**（LW=20/WL=27，net −7，z≈−1.0 噪声内偏负，击杀 −66，`pu` −41，`gameover` 261→268）。
+  - 机制归因（2,848 个非 DEFEND HUNT 重规划点）：有 upcoming 威胁（`findUpcomingDefendThreats` H=60）的仅 **183（6.4%）**；其中窄门 `uItem.dBase < dBaseOf(best)` 通过的仅 **15（8.2%）**——**其余 91.8% 场景里 `rankTargets` 选出的当前 `best` 本来就比 `U` 更靠近基地**（`rankTargets` 的 `dBase` 主导 `threatScore` + tier 序已在做「先打离家近的」）。最终 `huntThreatBudget` 只在 **0.1%–0.3%** 的非 DEFEND 重规划点改变主 HUNT 目标；若放宽门让它多切，就会在 91.8% 场景里为追更远目标而放弃更近基地的目标，与「避免孤军深入回防不及」相反。
+- **流程教训（后续实验强制预检）**：合成布景 TDD 单测全绿**不能保证机制在真实自跑里有非平凡触达率**（本轮 M1/M2/M3 单测 9/9 绿，满池触达率却只有 0.055% / 被前置粘滞稀释 / 0.1%）。以后在跑 2100 满池前，**必须先在 ≥15 局真实自跑 trace 上测「机制实际改变行为的拍占比」与「目标物理量是否真按预期改变」**（如 M2 玩家 `dBase` 实测只动 0.08 格、M1 未走到道具），触达率过低或物理量没动就直接撤回，不烧满池、不把混沌分叉误当机制效应。
+
+### 3. 走廊截击位置型 HUNT（`huntCorridorPost`，用户拍板试 M2 根因修复）——预检硬闸否决、未跑满池已撤
+
+- **人类非 DEFEND 几何基准（90 人类录像 + 90 AI 自跑配对抽样，非 DEFEND 非 freeze 存活拍 n=334,110 / 319,430）**：
+  - 玩家 `dBase` 均 **人类 12.47（p25/50/75 = 8/12/16）vs AI 15.50（11/16/20）**；离基地最近敌车 `E_near` 的 `dBase` 均 18.25 vs 19.47（即人类比 `E_near` 更靠基地 **5.78 格** vs AI 3.97 格）。
+  - 玩家行 − `E_near` 中心行 `dr`：人类均 **+3.85**（在敌南 `dr>0` **71.5%**、在敌北 `dr<0` **23.4%**）vs AI 均 **+1.71**（在敌南 55.2%、在敌北 **39.3%**）；内侧占比（`dBase(p)<dBase(E_near)`）**79.4% vs 68.3%**；`|dCol|` 均 5.85 vs 6.40（横向偏移接近）。
+  - 脚本：`tmp/shoot-forensic/human-hunt-geom-run.ts`。
+- **位置型 HUNT 执行载体验证（单测 5/5 绿 + trace）**：`GOAL_HUNT targetKind=1`（无 `trackId`）在引擎侧确实**不弹空槽、不被 `reanchor` 覆盖 `goalCell`、`spatialGoal=false` 保留 HUNT 转向/直火口径、`huntAnyTarget` 下正常对射**（走廊段内实测 **1.19 枪/百拍**，高于非 DEFEND 均值 1.11；预检 24 局中位置 HUNT 空槽拍 0、`goalCell` 偏离 0）。该机制契约本身可用，否决的不是它。
+- **走廊截击候选几何（实现后已撤）**：锚定 `E_near`（离基地最近落地活敌，非 `best`），候选格 `row ∈ [er+1, er+7]`、`|col-ec| ≤ 7`、`dBaseStance(C) < dBaseOf(E_near)`、BFS 可达且走到后能 `predictHitTickAt` 命中 `predictEnemyPath` 轨迹；新鲜候选按 `tArrive` 最小排序，持有条件为 `dBase(prev) < dBase(E_near)` + 仍可射击。planner 非 DEFEND 时把 `hunt` 改为 `targetKind: 1`（无 `trackId`），`GoalFeed.pickShootPrev` 仅在开关开时透传它以持有 `prevCell`。
+- **预检结果（24 局等距抽样真实自跑配对，`runRuleTraceOne`，基线 trace 与官方 jsonl win 不一致 = 0；脚本 `tmp/shoot-forensic/corridor-precheck-run.ts`）**：
+  - 事先写死的硬门槛：① 位置 HUNT 占非 DEFEND 拍 ≥15%；② 非 DEFEND 玩家 `dBase` 均值改善 ≥0.8 格；③ 内侧占比上升；④ 非 DEFEND 射速 ≥ 基线 90%；⑤ 非 DEFEND 受击事件率 ≤ 基线 115%；⑥ 位置 HUNT 无空槽/无重锚覆盖。
+  - 实测：触达占比 **9.4%（FAIL①）**；`dBase` 均 **15.64 → 15.51（−0.13 格，FAIL②）**；内侧 62.0%→65.2%（PASS）、在敌北 43.7%→36.8%（向好）、在敌南 47.3%→52.6%（向好）；非 DEFEND 射速 1.11→1.04 枪/百拍（比值 **0.940**，PASS）；受击事件比值 **1.065**（PASS）；空槽/重锚覆盖 **0/0**（PASS）。24 局胜负参考 21→19（非门禁）。
+  - **裁决（严格按用户拍板「预检不过立即撤回不跑满池」执行）**：**未跑 2100 满池**，实现与测试全部撤回（`src/` 与 `1cccd0ae` 逐字节一致，全门禁绿、golden 不变）。
+- **否决机理（后续不得换 `tArrive`/排序小旋钮直接重交）**：
+  1. **选格目标函数吸不到人类深度**：新鲜候选以「玩家走到耗时 `tArrive` 最小」排序，且约束仅 `dBase(C) < dBase(E_near)`（只需比敌车近 1 格）⇒ 总是挑离玩家当前位置最近、`row=er+1` 且横向偏离基地轴 ±7 列的浅南侧/侧向格；`prevCell` 持有又只绑 `dBase < dBase(E_near)` 不绑人类深度带 ⇒ 一旦沾上就在敌车侧后停住，内侧占比微升但 `dBase` 拉不下来。人类 `dBase` 均 12.47 来自**沿基地纵向深度锚定**（比 `E_near` 近约 5.8 `dBase` 格、`dr≈4` 行），不是横向环带。
+  2. **上游目标优先级天然压低位置 HUNT 覆盖**：非 DEFEND 拍里 V3 SHOOT 互斥删除 HUNT（`normalizeGoals`）、`priority=1` PICKUP 先占主槽、`leashHold` 提前返回 NAVIGATE，把走廊位置 HUNT 压到只覆盖 9.4% 非 DEFEND 拍；若不越过 SHOOT/PICKUP 去硬抢主槽，任何只换 `hunt` 格的几何改动都会被稀释到全量 `dBase` 变化 <0.2 格。
+
+### 4. 纯 HUNT 禁绕 target 北侧 + 原地等南行并道背击（`huntNoNorthWrap`，用户 2026-12-25 提议验证）——满池与 DEFEND 起点双口径否决
+
+- **实现形态（已撤）**：纯 HUNT 无 DEFEND 窄门（`activeGoal` 为无 `defend` 的 HUNT、非 `currentGoalDefend()`/`inDefendPeriod()`、非护盾/冰期/侧翼）下：① `trySticky` 的 `'sticky'` 续粘与 `pickGeneralStance` 三处 `pickStance` 的 `avoidCell` 排除「`row < targetTopRow` 且不在玩家当前 2×2 内」的格（玩家本来站着的原地豁免），无南侧格时停 `pc`（`no-north-hold`）；② `trySticky` 后插 `findNoNorthFollowCell`：敌 `dir='down'` 且当前 `vy > 0` 真南行时，玩家当前格 `pc` 能在预测未来打 `'down'` 背击解则停原地等（`hunt-wait-south`），否则在 `row = pc.row`（同高横移不北迈步）找并入敌车道后方打背击格（`hunt-merge-backstab`）。TDD 6/6 绿（含窄门配对与 `GoalFeed` 集成，测后已随撤回清理）。
+- **机制触达确认（60 局配对 trace + 40 局基线普查）**：基线纯 HUNT 非 DEFEND 拍里 `goalCell` 在 target 北侧占 25.1%（其中 `sticky` 来源占 66%、`pick-stance` 占 27%）；开启后禁北硬判据格（非当前位且在敌北）占比 **20.5% → 10.2%（减半）**，新策略真实触发 `hunt-merge-backstab` 3,234 拍、`hunt-wait-south` 287 拍、`no-north-hold` 689 拍（非稀有触发）。60 局 HUNT 枪数 1.19→1.21 枪/百拍、HUNT 受击事件 0.94→0.85/千拍。
+- **满池 2100 官方 AOT（`--rule-exec-json {"huntNoNorthWrap":true}`）**：**1831/2100**（基线 1839，net **−8**，**LW=174 / WL=182**（356 局翻转！z = −0.42 纯噪声））；拆家输 **230 → 237（+7）**，命尽输 31 → 32，`gameover` 261 → 269；击杀 39,596→39,607、命中率 73.89%→73.96%、`dmg` 545,630→543,090（−0.47%）、`beHit` 1427→1432（全在噪声内）。
+- **用户核心问题「DEFEND 起点离基地是否没那么远、是否更快回防」配对答案（300 局轻量自跑配对，基线循环胜负与官方 AOT 300/300 完全一致、零偏差）**：
+  - **「纯 HUNT → DEFEND」起点子集**（前 1 拍 `activeGoal` 为纯 HUNT 无 `defend` 且尚无 `defendThreats`；段数 base 1,056 / arm 1,092）：
+    - 起点玩家 `dBase` **13.70 → 13.70（一格没变近）**；起点前 1 拍 `dBase` 13.70 → 13.73（微远）；≤10 格占比 32.3% → 31.6%（微降）。
+    - 起点后 60 拍 `dBase` **13.34 → 13.46（更远）**；回到 `dBase≤10` 拍数（240 截尾）**123.7 → 125.1（慢 1.4 拍）**；240 拍未回到比例 41.6%→40.7%（噪声）。
+  - **全口径 DEFEND 起点**（同 `defOnset`：前 30 拍无 DEFEND + 后 20 拍 ≥15 拍持续、完整前后窗口；段数 base 2,036 / arm 2,052）：
+    - 起点 `dBase` **14.90 → 15.19（更远 +0.29 格）**；DEFEND 前 30/90 拍 `dBase` 15.09/15.08 → 15.25/15.20（更远）；内侧占比 64.4% → 62.5%（更差）。
+    - 起点后 30/60/120 拍玩家 `dBase` 全部更远（14.86/14.88/14.79 → 15.18/15.25/15.23）；回到 `dBase≤10` 拍数 **155.4 → 159.6（慢 4.2 拍）**。
+- **否决机理（结构性，禁换数值重交）**：① **禁北只冻结了北向位移，不产生南向回拉力**：主力分支 `hunt-merge-backstab` 只沿玩家当前行 `pc.row` 横移，玩家原本在 `dBase≈15.8` 那行，禁北后仍停在那行横并 ⇒ 纯 HUNT 玩家 `dBase` 均 15.84→15.87 原地踏步，到 DEFEND 起点自然还是原来深度。② **原地停等吃掉了主动抢位的收益**：`hunt-wait-south` / `no-north-hold` 在敌车没按 `predictEnemyPath` 直线南行时停在原地干等，放弃本来能抢到的交火/截击位置 ⇒ 17% 对局轨迹翻转却净收益为 0（z=−0.42），拆家输 +7。要缩短 DEFEND 起点 `dBase` 必须显式产生「向基地侧/基地带收缩」的位置位移，而不是单纯禁止朝某个方向选格。
+
+#### 4b. `WL=182` 翻转局与 HUNT→DEFEND 专项取证（用户指定细查；含 LW=174、WW=200 对照）
+
+- **结局迁移矩阵（官方 2100 AOT `base.jsonl` vs `nnw-2100.jsonl` 按 `(stageId,seed)` 精确对齐）**：`WIN→BASE_DEAD` **156**、`WIN→LIFE_OUT` **26**（W→L 合计 182）；`BASE_DEAD→WIN` **149**、`LIFE_OUT→WIN` **25**（L→W 合计 174）；其余 `BASE_DEAD↔BASE_DEAD` 79、`WIN→WIN` 1,657。双向毛流量高度对称（拆家毛流入 156 vs 毛救回 149，净 +7 只是余额）——典型近临界局大双向分流。
+- **逐拍双跑轨迹取证（轻量 `Simulation`+`GoalFeed` 双跑 182 WL + 174 LW + 200 WW，恢复同代码跑完再撤；复现官方结果：WL arm `misA=0`（182/182 输局全复现），LW 与 WW `misB=misA=0`（仅 WL base 有 1 局微差））**：
+  - **第一处输入分叉**：`tMoveDiv` 中位 **488（WL）/ 546（LW）/ 684（WW）**（p25≈310–380），分叉当拍 **96% 处于纯 HUNT**；分叉当拍 arm `lastStrategy` 分布（WL）：`sticky` 31.3%（多为禁北打断原粘滞后新锁或延续）、`no-north-hold` 28.6%、`pick-stance` 16.5%（禁北过滤）、`hunt-merge-backstab` 13.2%、`hunt-wait-south` 10.4%——**直接新分支占 52.2%**，几乎全部由禁北/停等机制在开局 ~8 秒的纯 HUNT 直接触发。分叉后 300 拍内玩家掉命差几乎为 0（WL 均值 +0.022，176/182 局持平），说明不是「HUNT 停等立刻送命」。
+  - **HUNT → DEFEND 指标变化（核心反直觉结论：起点离基地更远/回防慢不是翻输原因）**：
+    | 指标（全起点 / 完整240窗） | WL（赢→输）base→arm | LW（输→赢）base→arm | WW（赢→赢对照）base→arm |
+    |---|---|---|---|
+    | 起点玩家 `dBase` | 12.46 → **11.90（更近 −0.56）** | 12.84 → 12.82 | 13.54 → 13.68 |
+    | 起点到主威胁距离 | 12.83 → **12.54（更近）** | 12.87 → 12.58 | 11.95 → 12.00 |
+    | 起点后 30 / 60 拍玩家 `dBase` | 12.32/12.25 → **11.72/11.52（更靠基地）** | 12.57/12.37 → 12.72/12.59 | 13.41/13.26 → 13.52/13.35 |
+    | **非 DEFEND 期击杀效率（杀/千拍）** | **4.583 → 3.836（−16.3%）** | **3.868 → 4.482（+15.9%）** | 4.286 → 4.303（+0.4% 平） |
+    | 每局 DEFEND 起点段数 | **7.81 → 6.57（少）** | **5.54 → 7.21（多）** | 5.90 → 5.92（平） |
+    | 连续 DEFEND 段长 `segLen`（拍） | **133.4 → 154.7（变长 +16%）** | **163.5 → 135.8（变短 −17%）** | 121.9 → 122.4（平） |
+    | 单位段长清敌（`killsPost240/segLen`） | **0.61 → 0.46（−25%）** | **0.45 → 0.67（+49%）** | 0.74 → 0.78（微升） |
+    | 起点后 240 拍基地掉血（全起点/完整窗） | **1.73→5.69 / 1.70→3.76（翻倍）** | **6.19→1.58 / 3.94→1.62（大降）** | 1.04 → 0.94（平） |
+    | 后 240 拍击杀 | 0.81 → 0.71（少） | 0.73 → 0.91（多） | 0.90 → 0.96 |
+  - **剂量-反应排除「停等直接看丢家」**：WL 的 arm 起点中，起点前 30 拍**新策略 0 拍**的段占 **90.5%（1,082/1,195）**，而这些段的 `drop240` 反而最高（**6.11**），新策略 >15 拍的段 `drop240` 仅 **2.42**（LW 同向：0 拍段 1.62 vs 活跃段 2.4–2.7）——**紧邻 DEFEND 起点前并没有在用停等/并道**，指标恶化来自**更早的纯 HUNT 清怪节奏改变**，不是起点前 30 拍行为直接导致。
+- **因果链定论（解释 WL/LW 对称双向翻）**：新规则在开局纯 HUNT 改写走位 → 改变 **非 DEFEND 期清怪效率**（在基线清怪已很高效的 WL 组 −16%，在基线清怪偏慢的 LW 组 +16%，WW 组不变）→ 决定敌车是「被分批清掉」还是「持续攒波压到环墙」：WL 因清怪变慢而 DEFEND 段更长（+16%）、单位段清敌效率 −25%，**玩家在 DEFEND 起点站得离基地更近（11.90 vs 12.46）却清不动人**（后 240 拍击杀更少 0.71 vs 0.81），基地掉血翻倍 → 拆家翻输 156 局；LW 因清怪加快而段变短、单位段清敌 +49%，每段掉血暴降 → 拆家被救回 149 局。**⇒ 以后评估 HUNT 段改动对 DEFEND/拆家的影响，首看「非 DEFEND 击杀效率（杀/千拍）→ 进 DEFEND 时活敌波次密度与段长 → 单位段清敌效率（killsPost240/segLen）」，不要用「DEFEND 起点 dBase」单独当回防能力代理——本例已证明起点 dBase 变近仍可因清不动敌而拆家。** 取证脚本：`tmp/shoot-forensic/nnw-flip-outcome.ts`、`nnw-wl-run.ts`（数据 `nnw-wl-trace.json`）、`nnw-dose-analysis.ts`。
+
+#### 4c. 「按 WL/LW 特点做条件开关避开 WL 吃 LW」可行性检验（用户提议）——事前特征全不可分 + 样本内暴涨/样本外归零铁证
+
+- **① 静态关卡与地形集中性检验（`wl-lw-feature-study.ts`，35 关各 60 局共 2100 局）**：全局 `WL/(WL+LW) = 182/356 = 51.1%`。
+  - 中路无钢 vs 有钢：WL 占比 **52.0% vs 51.0%（z=0.13）**；有水域 vs 无水域：**49.2% vs 52.2%（z=−0.55）**；水域占比低/高半分：**z=−1.45（不显著）**；钢墙占比高低：**z=−0.18**；砖墙占比高低：**z=−0.02**。地形维度全部零信号。
+  - 逐关分布：WL−LW 最负的关卡 Maze（WL4/LW13，净 +9）、Lattice（3/10，净 +7）；最正的 Maze 对面 Citadel（5/1）、Twin Spires（6/1）等。**35 关里仅 2/35 关 `|z|>2`**（纯随机二项期望 = 35×0.0455 ≈ **1.6–1.75 个**），完全符合随机噪声极值分布。
+- **② 分叉源策略交叉表（`nnw-divstrat-cross.ts`）**：分叉当拍策略的 WL 占比——`no-north-hold` 54.7%（z=0.70）、`pick-stance` 56.6%（z=0.80）、`hunt-merge-backstab` 55.8%（z=0.62）、`hunt-wait-south` 59.4%（z=0.93）、`sticky` 43.8%（z=−1.66），全部噪声内。没有「专门产 WL」的坏部件可单独拆掉。
+- **③ 分叉前基线状态检验（`pre-div-feature-run.ts`，只跑基线，取首处分叉前窗口）**：前 100/200 拍累计击杀 WL=0.00 vs LW=0.00；前 300 拍击杀 0.00 vs 0.01（Welch t=−1.0）；前 300 拍平均玩家 `dBase` **8.20 vs 8.28（t=−0.75）**；前 300 拍平均活敌 **2.20 vs 2.20**。**⇒ WL 与 LW 在分叉发生前是同一分布、事前不可区分**；上一轮 WL 4.58 / LW 3.87 的基线击杀率差是**分叉之后不同轨迹走出来的事后结果**，不能拿来做开关。
+- **④ 铁证实验：事后关卡开关在 1 个样本内池 + 2 个独立 seed 样本外池的官方 AOT 实测**（临时恢复同代码跑 `B`/`C` 两池基线与全禁北 2100 全池，跑完已撤；用 `--ids` 重跑 R1 240 局校验基线与禁北臂均与全池行 **0 不一致**，按关合并与真实条件开关严格等价）：
+  - 规则（全部由池 A 客观导出，不手挑）：R1 = 池 A 净 LW 前 4 关 `[4,6,10,11]`；R2 = 前 8 关 `[1,4,5,6,10,11,18,23]`；R3 = 池 A 净 WL 前 4 关（反向安慰剂）`[14,16,21,25]`；R4 = 伪随机 4 关 `[16,18,21,31]`。
+  | 开关规则 | 池 A（原池样本内，基线 1839） | 池 B（新 seed `77312001`，基线 1864） | 池 C（新 seed `55193847`，基线 1821） | B+C 合并净收益 |
+  |---|---|---|---|---|
+  | 全关禁北全局臂 | 1831（−8） | 1829（−35，z=−1.85） | 1817（−4） | −39 |
+  | **R1（池A净LW前4关）** | **1861（+22，z=+3.32）拆家−20** | **1858（−6，z=−0.90）** | 1825（+4，z=+0.60） | **−2（LW43/WL45）** |
+  | R2（池A净LW前8关） | **1865（+26，z=+2.60）** | 1866（+2，z=+0.20） | 1815（−6） | −4 |
+  | R3（反向安慰剂） | 1822（−17，z=−2.96） | 1862（−2） | 1829（+8，比 R1 还高！） | +6 |
+  | R4（随机4关） | 1831（−8） | 1863（−1） | 1817（−4） | −5 |
+  | **各池自己事后 Oracle 前4关** | 1861（+22）[4,6,10,11] | **1879（+15）[16,18,23,33]** | **1843（+22）[2,11,25,34]** | —（每池 Oracle 关都不同） |
+- **通用禁令/纪律（防再次踩坑）**：**禁止在同一批池上按翻转局胜负（WL/LW 名单）反推「关卡/状态条件开关」再在该池报收益**——35 选 4 有 52,360 种组合、每关仅 60 局，事后挑 top-4 在任意 seed 池都能挤出 +15~+22（三个池各自的 Oracle 关完全不同：`[4,6,10,11]` vs `[16,18,23,33]` vs `[2,11,25,34]`），样本外合并净收益归零（R1 样本外 B+C = −2，与随机开关 R4 的 −5 无差）。真正的条件开关只允许两类依据：① 由物理/机制推导且**不参考翻转结果**事先写死的状态门，并在**独立 seed 池**上预注册验证；② 有可复现的当拍因果失配证据（本次禁北不存在此类可事前分离的特征）。本次三池基线对照读数亦记录：全禁北全局臂在三个池上 = 1831（−8）/ 1829（−35）/ 1817（−4），**无一为正**，再次确认 `huntNoNorthWrap` 全局机制无稳健增益，维持否决。脚本：`tmp/shoot-forensic/{wl-lw-feature-study,nnw-divstrat-cross,pre-div-feature-run,run-oos-pools,run-stage-switches}.ts`。
+
+## 2026-12-25 hard-s08-base-l3 回放三问题：冰期 HUNT 优先于中低价值 pickup / 冰期左右极限环 bug / 中路直击位守位（未提交，待用户审查）
+
+- **回放**：`reports/replays/hard-s08-base-l3-t45-seed43895720.replay`（Riverbed / stageIndex=7 / seed=43895720 / 满池 game id=7）。`verify-replay --verbose` → `OK`、`hash=ok`、`gameover@2670 kills=7 lives=3 baseAlive=false`，与满池基线 `tmp/shoot-forensic/deliver-hopEvade-2100.jsonl` 的 id=7 逐字段一致。
+- **问题 1（tick 1211，freeze 期）**：`freezeAllHuntGoals` 的 `onWay`（`pickOnWayItem`）用「玩家→主目标敌车车身格」的 `freezePath` 步数算绕路，把跨河低价值 `repair@9,3` 判成顺路（extra=0），并以 `priority=1` 压过全部 HUNT（`freezeHuntAllGoals` 把 keep 放 HUNT 前）；`normal` 里的中低价值 PICKUP 也原样进 keep。实际 HUNT 站位 `(12,8)` 距玩家仅 0–1 格、可隔河直击冻住的 #114。
+  - **修复（用户口径：freeze 期间 hunt 优先级高于中低价值 pickup；freeze 快结束时才去捡中价值 pickup）**：`pickup-policy.ts` 集中 `LOW_VALUE_PICKUPS`/`MEDIUM_VALUE_PICKUPS` 并新增 `isMediumOrLowValuePickup`（`goal-pickup.ts` 重导出保持单一来源、避免 `freeze-goals ↔ goal-pickup` 循环依赖）；`freeze-goals.ts`：① `pickOnWayItem` 增加 `onlyType`，`freezeAllHuntGoals` 只允许顺路 `freeze`（延长冰窗）插前；② `normal` 的中低价值 PICKUP：最后 3 秒清单内（`FREEZE_LAST3_TYPES`，已实现的冰末必捡）→ `priority=1` 放行，其余有 HUNT 目标时不注入、无敌时兜底保留；`freeze`/`bomb`/`fence`/`emp` 口径不变；③ `isFreezeMandatoryPickup` 撤销 s36「非冰末 10 格内 tank/star 立即必捡」（中价值统一由最后 3 秒 `FREEZE_LAST3_TYPES` 必捡，`FREEZE_NEAR_PICKUP_CELLS` 删除）。旧契约测试 `rule-ai-s36-rules.test.ts`（10 格 tank/star、冰期拾取顺路开火改用最后 3 秒）与 `rule-ai-freeze-plan.test.ts`（顺路 star 不再挂 HUNT 前）按新口径更新。
+- **问题 2（tick 1366–1745，freeze 期左右摇摆 ~380 拍）**：程序 bug 定位——`freezePath` 的 brick=5 代价最优路径**步数**在玩家 `from.col` 19↔20（像素 x=320 一线）从 43 跳到 20（(19,8)→(12,0) cost 51/43 步 vs (20,8)→(12,0) cost 52/20 步），`extra = route + rest - direct` 在 0↔24 跳变跨过 `FREEZE_ONWAY_DETOUR_CELLS=2` ⇒ `onWay` 的 `PICKUP(p1)` 每 13 拍进出目标集一次，触发 `GoalFeed.setGoals` 清路径，玩家在 `(320,128)↔(308,128)` 之间 left/right 极限环。修复后中低价值不再参与 `onWay`/主槽竞争（见问题1），且 `normal` 中低价值有 HUNT 时完全不注入（目标签名稳定）。
+  - 验证：`tmp/replay-takeover-s08.ts --frame 1365` 接管（录制精确世界状态）300 拍：`H#114` 全程主槽、left 单调走到 `(192,128)` 后驻守对枪，`lrFlips=0`（基线 200 拍 16 次翻转），击杀 5→6；新回归测试同夹具闭环 200 拍 `lrFlips≤4`、HUNT 拍 ≥180、冻住北敌掉血/击杀。
+- **问题 3（tick 2059–2066，freeze 刚结束）**：`goal-planner.ts` 在 `pickupValueBonus=0` 时走 `nearestPickup/nearestPickupOnWay` 兜底，**不查 `defending`**：t2060 玩家 x 从 192→190.98 跨 `centerCell` 列 13→12 边界，`nearestPickupOnWay` 的绕路 `9+4−7=6 ≤ pickupDetour(6)` 放行低价值 `repair@9,3`（`priority=0`）；`normalizeGoals` 按 `canonicalRank`（PICKUP 在 HUNT 前）把 p0 PICKUP 排到 defend HUNT 前当主槽执行，玩家放弃中路 #162（lane='ring'、defendThreats 成员）横穿全图去追 repair，基地被 #162 四发拆毁（t2349/2478/2579/2669 弹 x=205，base_destroyed:fast）。
+  - **修复（用户口径：player 必须挡在直击位敌车与基地之间，对消或挡枪）**：`mid-lane.ts` 新增位置口径 `directBaseLaneThreat`（已落地敌车朝下 6px 弹带覆盖基地列；弹带内无钢、无非环墙砖；至少一条基地列从炮口到基地完全无砖/钢——即「中路已凿穿、环墙顶至少破一列」；不随敌车转头 down↔up 闪烁；双环墙砖完好/钢墙挡路/非环墙砖未凿穿均不认，保持 g14 契约）与 `directLaneGuardCell`（与 `midLaneGuardCell` 共用基地两列纵带扫描：col=12 覆盖 12/13，优先 `cellCanHit` 对枪，否则车身挡枪）。`goal-planner.ts`：`directBaseLaneThreat` 在场时中低价值拾取直接丢弃，未获 p1 的拾取显式 `priority=-1` 压到 HUNT 后。`stance-selector.ts::tryMidLaneGuard`：`midLaneDirectThreat` 为空时回退 `directBaseLaneThreat`（要求敌车 `dir==='down'`，避免覆盖 g41 pin-wait / §91 侧翼拦截等既有分支），站位走 `directLaneGuardCell`。
+  - 验证：`--frame 2060` 接管：`inferGoals` = `DEF H#162:D`（无 repair），`strat=mid-lane-guard gc=(12,8)`，玩家在 `(192,128)` 占住基地列 12 对枪/挡枪，~54 拍击杀 #162（kills 6→7），baseHp 120 / playerHp 135 全程无损；#162 死后才恢复 repair 拾取。新回归测试含直击位几何口径（转头仍认、双环墙砖/钢墙/非环墙砖不认）与闭环 240 拍守位断言。
+- **验证读数**：
+  - 新增 `tests/nn/rule-ai-s08-base-fixes.test.ts` 9 条（先红后绿：基线 6 红 2 正例绿 1 夹具绿，修复后 9/9 绿）；相关契约子集 191 pass；`bun run check` **3774 pass / 10 skip / 0 fail**；`bun run build` 绿。
+  - **回放整局自跑（game id=7）**：基线 `gameover@2670 kills=7 baseAlive=false` → 修复后 `stage_clear@5332 kills=20/20 lives=2 baseAlive=true damage=442 powerUps=9`（`tmp/trace-s08-final.jsonl`）。
+  - **满池 2100 官方 AOT**（`--seed0 43895720`，`tmp/rule-hard-s08-fix.jsonl` vs 基线 `tmp/shoot-forensic/deliver-hopEvade-2100.jsonl`）：**1850/2100（+11，WL 30 / LW 41，WW 1809 / LL 220）**；`gameover` 261→250、`max_ticks` 0；击杀 39,596→39,684；承伤 545,630→539,374；`beHit` 1427→1432（+5，噪声内）；道具拾取 12,585→12,329（−256，冰期中低价值不再抢 HUNT 的预期口径代价）；分关 Riverbed −1（W5/L4，含 id=7 由负转胜），Battlement +4、Thicket +3、Frozen Field/Fortress/Brick Maze +2/+2/+3。
+- **未提交**：按用户提交纪律改动留在工作区，待用户审查同意后再 commit；`docs/rule-ai-decisions.md` 本轮追加在原有未提交「HUNT/DEFEND 对齐第二批」之后。
+

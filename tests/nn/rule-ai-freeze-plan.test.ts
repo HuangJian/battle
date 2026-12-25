@@ -161,7 +161,7 @@ describe('Rule AI 冰冻期规划', () => {
     expect(turnedUp).toBe(true)
   })
 
-  it('冰冻期去主目标的顺路道具 ⇒ 挂在目标前（PICKUP priority=1）', () => {
+  it('冰冻期去主目标的顺路中价值道具（star）不再挂目标前；2026-12-25 起 HUNT 优先于中低价值 pickup', () => {
     const w = makeWorld()
     positionPlayer(w, 2, 2)
     w.freezeTimer = 5000
@@ -173,9 +173,15 @@ describe('Rule AI 冰冻期规划', () => {
       pickupValueBonus: 4,
       shoot: false,
     })
+    // 旧口径（2026-12-12）曾要求顺路 star 以 PICKUP priority=1 挂在 HUNT 前；
+    // 2026-12-25 用户口径（hard-s08）修订：freeze 期 hunt 优先于中低价值 pickup，中价值到冰末最后 3 秒才捡。
     const pickup = goals.find((g) => g.type === GOAL_PICKUP)
-    expect(pickup).toBeDefined()
-    expect(pickup!.priority).toBe(1)
+    if (pickup) expect(pickup.priority ?? 0).toBeLessThan(0)
     expect(goals.some((g) => g.type === GOAL_HUNT && g.trackId === enemy.id)).toBe(true)
+    expect(goals.findIndex((g) => g.type === GOAL_HUNT)).toBeLessThan(
+      goals.findIndex((g) => g.type === GOAL_PICKUP) === -1
+        ? Number.POSITIVE_INFINITY
+        : goals.findIndex((g) => g.type === GOAL_PICKUP),
+    )
   })
 })

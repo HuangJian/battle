@@ -60,7 +60,12 @@ import { threatScore } from './goal-threat-score'
 import type { FreezePhase, FreezeReason } from '../contracts/goal'
 import { DEFAULT_FREEZE_POLICY_OPTIONS, DEFAULT_GOAL_OPTIONS } from '../contracts/options'
 import type { FreezePolicyOptions, AutoGoalOptions } from '../contracts/options'
-import { bonusPickupRank, enemyBaseKillTicks, pickupAllowedForTank } from './pickup-policy'
+import {
+  bonusPickupRank,
+  enemyBaseKillTicks,
+  isMediumOrLowValuePickup,
+  pickupAllowedForTank,
+} from './pickup-policy'
 
 export type { FreezePhase, FreezeReason } from '../contracts/goal'
 
@@ -103,8 +108,12 @@ export function freezePhaseOf(rem: number, opts: FreezePolicyOptions = {}): Free
 const cellDist = (a: { col: number; row: number }, b: { col: number; row: number }): number =>
   Math.abs(a.col - b.col) + Math.abs(a.row - b.row)
 
-/** 冰期必捡（s36 规则 2026-12-22）：10 格内 tank/star；最后 3 秒列表内道具。 */
-export const FREEZE_NEAR_PICKUP_CELLS = 10
+/**
+ * 冰期必捡：freeze（任意地点）+ 最后 3 秒列表内道具。
+ * 2026-12-25 用户口径修订（hard-s08）：「freeze 期间 hunt 优先级高于中低价值 pickup；
+ * freeze 快结束时才去捡中价值 pickup」⇒ 撤销 s36 的「非冰末 10 格内 tank/star 立即必捡」，
+ * tank/star 等中价值由下方 FREEZE_LAST3_TYPES 在最后 3 秒统一必捡。
+ */
 export const FREEZE_LAST3_MS = 3000
 export const FREEZE_LAST3_TYPES: ReadonlySet<string> = new Set([
   'bomb',
@@ -119,21 +128,17 @@ export const FREEZE_LAST3_TYPES: ReadonlySet<string> = new Set([
   'sacrifice',
 ])
 
-/** 该道具在冰期是否属于「必须立即捡」（规则 7/8；freeze 由规则 6 单独处理）。 */
+/** 该道具在冰期是否属于「必须立即捡」：freeze 本身，或最后 3 秒的 `FREEZE_LAST3_TYPES`。 */
 export function isFreezeMandatoryPickup(
   world: World,
-  player: Tank,
+  _player: Tank,
   type: string,
-  col: number,
-  row: number,
+  _col: number,
+  _row: number,
 ): boolean {
   if (world.freezeTimer <= 0) return false
   if (type === 'freeze') return true
   if (world.freezeTimer <= FREEZE_LAST3_MS && FREEZE_LAST3_TYPES.has(type)) return true
-  if (type === 'tank' || type === 'star') {
-    const pc = centerCell(player)
-    if (Math.abs(col - pc.col) + Math.abs(row - pc.row) <= FREEZE_NEAR_PICKUP_CELLS) return true
-  }
   return false
 }
 
@@ -904,6 +909,8 @@ function pickOnWayItem(
   excludeId: number,
   /** 被控制坦克（缺省 `world.player`；P2/守卫各自指向自己）。 */
   player?: Tank | null,
+  /** 只考虑该类型道具（2026-12-25：冰期顺路插前只保留 freeze 延长冰窗，中低价值不压 HUNT）。 */
+  onlyType?: string,
 ): FreezeItemInfo | null {
   if (items.length === 0) return null
   const directPath = freezePath(world, from, dest, player)
@@ -914,6 +921,7 @@ function pickOnWayItem(
   for (let i = 0; i < items.length; i++) {
     const it = items[i]!
     if (it.pu.id === excludeId || !it.path) continue
+    if (onlyType !== undefined && it.pu.type !== onlyType) continue
     if (it.route * ROUTE_TICKS_PER_CELL > it.lifeTicks) continue
     const rest = freezePath(world, { col: it.vcol, row: it.vrow }, dest, player)
     if (!rest) continue
@@ -1035,6 +1043,20 @@ function freezeHuntAllGoals(
   return out
 }
 
+/** 按 25×25 顶点格反查 `collectFreezeItems` 里对应道具的类型（与道具 2×2 中心格重叠即匹配）。 */
+function freezePickupTypeAt(items: readonly FreezeItemInfo[], cell: number): string | null {
+  const vc = cell % (GRID - 1)
+  const vr = Math.floor(cell / (GRID - 1))
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i]!
+    if (it.cell === cell) return it.pu.type
+    if ((it.col === vc || it.col === vc + 1) && (it.row === vr || it.row === vr + 1)) {
+      return it.pu.type
+    }
+  }
+  return null
+}
+
 /** 冰期（`world.freezeTimer > 0`）全敌 HUNT 编排（`inferGoals` freeze 分支）。 */
 export function freezeAllHuntGoals(
   world: World,
@@ -1113,7 +1135,9 @@ export function freezeAllHuntGoals(
       row: Math.max(0, Math.min(GRID - 2, ec.row)),
     }
   }
-  const onWay = dest ? pickOnWayItem(world, from, items, dest, primaryItemId, player) : null
+  const onWay = dest
+    ? pickOnWayItem(world, from, items, dest, primaryItemId, player, 'freeze')
+    : null
   const keep: GoalTokenLike[] = []
   const seen = new Set<number>()
   const pushPickup = (g: GoalTokenLike): void => {
@@ -1147,9 +1171,25 @@ export function freezeAllHuntGoals(
       })
     }
   }
+  // 2026-12-25 用户口径（hard-s08）：「freeze 期间，hunt 优先级高于中低价值 pickup；
+  // freeze 快结束时才去捡中价值 pickup（最后 3 秒必捡已由上方 mandatoryExtras 覆盖）」。
+  // 普通 PICKUP 槽里的中低价值道具不进 HUNT 前面的槽：
+  //   · 有 HUNT 目标（ordered 非空）时直接不注入——既保证 HUNT 主槽执行，又避免这些道具
+  //     随距离/路径阈值逐拍进出目标集触发 `setGoals` 清路径（正是问题2 左右拉锯的引擎）。
+  //   · 无敌可 hunt 时兜底保留原槽，避免冰期无事可做。
+  // freeze / bomb / fence / emp 等非中低价值道具保持原口径。
   for (let i = 0; i < normal.length; i++) {
     const g = normal[i]!
-    if (g.type === GOAL_PICKUP) pushPickup(g)
+    if (g.type !== GOAL_PICKUP) continue
+    const itemType = g.cell !== undefined ? freezePickupTypeAt(items, g.cell) : null
+    if (itemType !== null && isMediumOrLowValuePickup(itemType)) {
+      const last3Mandatory =
+        world.freezeTimer <= FREEZE_LAST3_MS && FREEZE_LAST3_TYPES.has(itemType)
+      if (last3Mandatory) pushPickup({ ...g, priority: 1 })
+      else if (ordered.length === 0) pushPickup(g)
+      continue
+    }
+    pushPickup(g)
   }
   return freezeHuntAllGoals(defendingNow, ordered, keep)
 }

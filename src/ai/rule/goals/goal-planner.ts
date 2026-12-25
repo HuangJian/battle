@@ -89,7 +89,7 @@ import {
   safeValuePickup,
   type PickupTarget,
 } from './goal-pickup'
-import { pickupAllowedForTank } from './pickup-policy'
+import { isMediumOrLowValuePickup, pickupAllowedForTank } from './pickup-policy'
 import { matchKeyOf } from '../contracts/goal-set'
 import {
   anyInLine,
@@ -110,6 +110,7 @@ import { evalStanceLosAt, pickLosStance } from './shoot-stance'
 import { threatScore } from './goal-threat-score'
 import { centerCell, centerCol, centerRow, isShielded, tankCell } from '../core/grid'
 import { laneAhead } from '../core/seal'
+import { directBaseLaneThreat as findDirectBaseLaneThreat } from './mid-lane'
 import type { AutoGoalOptions } from '../contracts/options'
 import type { GoalPlan, GoalPlanInput } from '../contracts/goal'
 import { normalizeGoals } from './goal-normalize'
@@ -979,6 +980,12 @@ function inferGoalsInner(
   // **唯一例外** = 基地残血一发即死 + 敌车直击基地 + 玩家挡在敌车与基地之间对枪/挡枪。
   // 例外成立时本拍不产生 PICKUP，让目标层继续守基地/对枪。
   const criticalBaseDuel = player !== null && isCriticalBaseDuel(world, player)
+  // 直击位敌车（中路已被凿穿、弹带内有基地列裸奔：`mid-lane.ts::directBaseLaneThreat`）在场时，
+  // 玩家必须挡在敌车与基地之间对消/挡枪（用户口径 2026-12-25 hard-s08）：
+  // 中低价值拾取不得拉走守位；未提权（priority=0）的拾取也压到 HUNT 之后。
+  // 注：按位置判定（不随敌车转头 down↔up 闪烁）；环墙完好/钢墙挡路/普通砖墙未凿穿的
+  // 预防性 DEFEND（lane='wall'）不在此列，避免影响常规防守期的拾取节奏。
+  const directBaseLaneThreat = findDirectBaseLaneThreat(world) !== null
   // `pickupRadius: 0` = 战斗期拾取全关：所有分支（近半径 / 高价值 / 顺路）都不进候选。
   // 旧实现只把 `near` / `far` 置 0，`highRadius` 在基地不安静时仍回退到 `pickupFirstRadius`，
   // 于是 `pickupValueBonus > 0` 时「关闭拾取」的 A/B 仍会返回 PICKUP。
@@ -1220,6 +1227,11 @@ function inferGoalsInner(
       if (kill + margin < pickTicks) defendValueNoRace = true
       else if (kill > pickTicks + margin) defendValueRaceWin = true
     }
+    if (target && directBaseLaneThreat && isMediumOrLowValuePickup(target.type)) {
+      // 直击位敌车在场：repair 等中低价值道具不得把玩家从「敌车—基地之间」守位拉走
+      // （hard-s08 问题3：t2060 repair@9,3 把玩家从中路 #162 面前拉向西边，基地随后被 #162 拆毁）。
+      target = null
+    }
     if (target) {
       pickup = { type: GOAL_PICKUP, targetKind: 1, cell: target.cell, slot: 0 }
       if (freezeOverride) {
@@ -1245,6 +1257,9 @@ function inferGoalsInner(
         )
           pickup.priority = 1
       }
+      // 直击位敌车在场时，未获 priority=1 提权的拾取（priority=0）会因 canonicalRank(PICKUP) <
+      // canonicalRank(HUNT) 排到 defend HUNT 之前当主槽执行；显式压到 HUNT 之后（-1）。
+      if (directBaseLaneThreat && pickup.priority === undefined) pickup.priority = -1
     }
   }
   // 残血不贴脸：先退到「能打到威胁的基地侧格」，下一份目标集会自然回到 HUNT。

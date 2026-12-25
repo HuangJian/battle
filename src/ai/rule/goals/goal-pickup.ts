@@ -21,8 +21,14 @@ import { resolveRuleEnv } from '../contracts/options'
 import { isPassable } from '../../../utils/grid-search'
 import { planPath } from '../nav/navigation'
 import { isCarveableCell } from '../core/breakable'
-import { bonusPickupRank, enemyBaseKillTicks, pickupAllowedForTank } from './pickup-policy'
-export { enemyBaseKillTicks } from './pickup-policy'
+import {
+  bonusPickupRank,
+  enemyBaseKillTicks,
+  pickupAllowedForTank,
+  LOW_VALUE_PICKUPS,
+  MEDIUM_VALUE_PICKUPS,
+} from './pickup-policy'
+export { enemyBaseKillTicks, LOW_VALUE_PICKUPS, MEDIUM_VALUE_PICKUPS } from './pickup-policy'
 
 /** 近距离时优先于 DEFEND 的道具类型（用户 2026-12-12 口径）。 */
 export const PICKUP_FIRST_TYPES: ReadonlySet<string> = new Set(['freeze', 'bomb', 'fence'])
@@ -44,7 +50,7 @@ export const HIGH_VALUE_PICKUPS: ReadonlySet<string> = new Set(['bomb', 'emp', '
  * 基地无威胁时 ≤5 格内应捡尽捡（不再要求顺路）。SHOOT 在场时仍走 SHOOT 分支旧口径，
  * 避免打断当前拍必中的射击。
  */
-export const LOW_VALUE_PICKUPS: ReadonlySet<string> = new Set(['boat', 'repair', 'mine', 'decoy'])
+// LOW_VALUE_PICKUPS 由 ./pickup-policy 单一来源定义并在上方重导出。
 
 /** 下半区起始中心行（与 `freeze-goals.ts::FREEZE_LOWER_HALF_ROW` 同口径）。 */
 export const LOWER_HALF_ROW = Math.ceil(GRID / 2)
@@ -142,15 +148,7 @@ export function nearestLowerHalfPickup(
  * 中价值（用户口径 2026-12-14）：`frenzy/guard/rewind/sacrifice/shield/star/tank`。
  * **非 DEFEND**（基地安全）且安全可达时优先捡；否则不管（不穿火线去拿）。
  */
-export const MEDIUM_VALUE_PICKUPS: ReadonlySet<string> = new Set([
-  'frenzy',
-  'guard',
-  'rewind',
-  'sacrifice',
-  'shield',
-  'star',
-  'tank',
-])
+// MEDIUM_VALUE_PICKUPS 由 ./pickup-policy 单一来源定义并在上方重导出。
 
 /**
  * DEFEND 期允许捡的「高防守价值」道具（用户口径 2026-12-17，g36 0:04）：

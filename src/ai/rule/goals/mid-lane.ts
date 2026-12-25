@@ -17,7 +17,7 @@
  *
  * 纯查询、只读 World、零 RNG、热路径不构造数组/对象。
  */
-import { BASE_POS, GRID } from '../../../constants'
+import { BASE_POS, BULLET, CELL, GRID } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import type { Cell } from '../../../utils/grid-search'
@@ -25,7 +25,8 @@ import { isPassable } from '../../../utils/grid-search'
 import { walkDistField } from '../core/distance-field'
 import { cellCanHit } from '../core/goal-geom'
 import { centerCell, tankCell } from '../core/grid'
-import { laneAhead } from '../core/seal'
+import { isRingCell, laneAhead } from '../core/seal'
+import { shotSpawnAtX, shotSpawnAtY } from '../core/shot-model'
 
 /** 中路（基地两列 12/13）从顶到基地行之前是否完全没有钢墙。 */
 export function midLaneNoSteel(world: World): boolean {
@@ -67,6 +68,79 @@ export function midLaneDirectThreat(world: World): Tank | null {
 export const MID_LANE_COL = BASE_POS.col
 
 /**
+ * 2026-12-25（hard-s08 问题3）：「直击位敌车」位置口径——不随朝向闪烁。
+ *
+ * 已落地（或出生闪烁中）的敌车位于基地两列纵向走廊，其**朝下炮口 6px 弹带**覆盖基地列，
+ * 且弹带内至少有一条基地列从炮口到基地之间**完全没有任何砖/钢**（中路已被凿穿、环墙顶
+ * 至少一列已破 ⇒ 下一发/破一块环墙砖即可直达基地）。敌车在直击位上来回转头（down↔up）
+ * 时 `laneAhead` 会短暂变 `'none'`，但位置仍是直击位，转向即拆家。
+ *
+ * 与 `midLaneDirectThreat` 的区别：后者要求当前朝下且 `laneAhead === 'base'`（环墙两列顶砖
+ * 都已破、整条弹带无环墙砖，g14 契约）；本函数按位置判，环墙顶破一列（`lane='ring'`）也认。
+ * 多辆时取中心行最大（最逼近基地）的一辆，同取 id 小者。
+ */
+export function directBaseLaneThreat(world: World): Tank | null {
+  const tanks = world.allTanks
+  const grid = world.tileMap.grid
+  let best: Tank | null = null
+  let bestRow = -1
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (!t.alive || t.allegiance !== 'enemy') continue
+    const sx = shotSpawnAtX(t.x, t.w, 'down')
+    const sy = shotSpawnAtY(t.y, t.h, 'down')
+    const c0 = Math.floor(sx / CELL)
+    const c1 = Math.floor((sx + BULLET - 1) / CELL)
+    if (c1 < BASE_POS.col || c0 > BASE_POS.col + 1) continue
+    const r0 = Math.floor(sy / CELL)
+    if (r0 >= BASE_POS.row) continue
+    const cLo = Math.max(c0, BASE_POS.col)
+    const cHi = Math.min(c1, BASE_POS.col + 1)
+    let steelBlocked = false
+    let wallBlocked = false
+    for (let r = r0; r < BASE_POS.row && !steelBlocked && !wallBlocked; r++) {
+      for (let c = cLo; c <= cHi; c++) {
+        const tt = grid[r]![c]!
+        // 敌方子弹永远打不穿钢（config/combat.ts）；非环墙砖 = 中路尚未凿穿（g14 契约）。
+        if (tt === 'steel') {
+          steelBlocked = true
+          break
+        }
+        if (tt === 'brick' && !isRingCell(c, r)) {
+          wallBlocked = true
+          break
+        }
+      }
+    }
+    if (steelBlocked || wallBlocked) continue
+    // 弹带覆盖的基地列中至少一列完全裸奔（无任何砖/钢，环墙顶已破）才算直击位；
+    // 两列环墙顶都完好（每列都有环墙砖）不算（g14：砖墙未击穿不触发）。
+    let nakedColumn = false
+    for (let c = cLo; c <= cHi; c++) {
+      let colBlocked = false
+      for (let r = r0; r < BASE_POS.row; r++) {
+        const tt = grid[r]![c]!
+        if (tt === 'brick' || tt === 'steel') {
+          colBlocked = true
+          break
+        }
+      }
+      if (!colBlocked) {
+        nakedColumn = true
+        break
+      }
+    }
+    if (!nakedColumn) continue
+    const row = centerCell(t).row
+    if (best === null || row > bestRow || (row === bestRow && t.id < best.id)) {
+      best = t
+      bestRow = row
+    }
+  }
+  return best
+}
+
+/**
  * 中路守位格（左上角格）：col 固定为 `BASE_POS.col`（足迹正好盖住基地两列 12/13），
  * 行在敌车足迹下方（`row >= enemyRow + 2`）与基地环墙上方（`row <= BASE_POS.row - 2`）
  * 之间；必须可站且从玩家出发可走。优先 `cellCanHit`（能向上对枪），没有能打中的格时
@@ -81,6 +155,21 @@ export function midLaneGuardCell(
   if (!player.alive || !threat || !threat.alive || threat.allegiance !== 'enemy') return null
   if (!midLaneNoSteel(world)) return null
   if (threat.dir !== 'down' || laneAhead(world, threat) !== 'base') return null
+  return baseColumnGuardCell(world, player, threat)
+}
+
+/**
+ * `directBaseLaneThreat` 对应的守位格：与 `midLaneGuardCell` 同一选格（基地两列纵带、
+ * 敌车与基地之间、优先能对枪命中，其次车身挡枪），但不要求 `midLaneNoSteel` / 当前朝下 /
+ * `laneAhead === 'base'`——只要敌车占据已凿穿的直击位，就必须挡在它与基地之间。
+ */
+export function directLaneGuardCell(world: World, player: Tank, threat: Tank): Cell | null {
+  if (!player.alive || !threat.alive || threat.allegiance !== 'enemy') return null
+  return baseColumnGuardCell(world, player, threat)
+}
+
+/** 基地两列纵带守位格共用扫描（`midLaneGuardCell` / `directLaneGuardCell`）。 */
+function baseColumnGuardCell(world: World, player: Tank, threat: Tank): Cell | null {
   const er = tankCell(threat).row
   const minRow = er + 2
   const maxRow = BASE_POS.row - 2

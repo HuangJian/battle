@@ -12,6 +12,28 @@ import type { Tank } from '../../../types'
 import { centerCell } from '../core/grid'
 import { laneAhead } from '../core/seal'
 
+/**
+ * 低价值道具集合（与 `goal-pickup.ts` 原定义同源集中在此，避免 `freeze-goals` 反向 import
+ * 已 import `freeze-goals` 的 `goal-pickup` 造成循环依赖）。
+ */
+export const LOW_VALUE_PICKUPS: ReadonlySet<string> = new Set(['boat', 'repair', 'mine', 'decoy'])
+
+/** 中价值道具集合（用户口径 2026-12-14；2026-12-25 冰期口径引用同一来源）。 */
+export const MEDIUM_VALUE_PICKUPS: ReadonlySet<string> = new Set([
+  'frenzy',
+  'guard',
+  'rewind',
+  'sacrifice',
+  'shield',
+  'star',
+  'tank',
+])
+
+/** 是否为「中/低价值」拾取（freeze/bomb/fence/emp 等战略/高价值道具返回 false）。 */
+export function isMediumOrLowValuePickup(type: string): boolean {
+  return LOW_VALUE_PICKUPS.has(type) || MEDIUM_VALUE_PICKUPS.has(type)
+}
+
 /** 该道具对该玩家是否有拾取意义（当前仅过滤满血 repair）。 */
 export function pickupAllowedForTank(player: Tank, type: string): boolean {
   if (type === 'repair' && player.hp >= player.maxHp) return false

@@ -58,6 +58,8 @@ import {
 } from '../goals/defend-threat'
 import {
   LOWER_HALF_HUNT_ROW,
+  directBaseLaneThreat,
+  directLaneGuardCell,
   midLaneDirectThreat,
   midLaneGuardCell,
   midLaneNoSteel,
@@ -1145,13 +1147,22 @@ export class StanceSelector {
     return this.done(cell)
   }
 
-  /** 0b. 中路无钢关卡：中路敌车纵向可直击基地 ⇒ 驻扎中路对枪/挡枪（g14 0:12 用户口径）。 */
+  /** 0b. 中路无钢关卡：中路敌车纵向可直击基地 ⇒ 驻扎中路对枪/挡枪（g14 0:12 用户口径）；
+   *  2026-12-25（hard-s08 问题3）：直击位敌车按位置口径（中路凿穿、弹带内基地列裸奔）也走同一条
+   *  守位——即使环墙顶只破一列（lane='ring'）或敌车转头朝上，也必须在敌车与基地之间对消/挡枪，
+   *  不被 sticky/pickStance 拉去北岸（如 (11,4)）或西边捡 repair。 */
   private tryMidLaneGuard(player: Tank): StanceDecision | null {
     // 与 resolveStanceTarget 同门：baseFlatFace>0（defend1 工作点）整族不换站位目标。
     if (this.opts.baseFlatFace > 0) return null
-    const threat = midLaneDirectThreat(this.world)
+    const midThreat = midLaneDirectThreat(this.world)
+    const threat = midThreat ?? directBaseLaneThreat(this.world)
     if (!threat) return null
-    const cell = midLaneGuardCell(this.world, player, threat)
+    // 位置口径的直击位只在敌车当前朝下（炮口正对基地）时触发中路守位；敌车转头朝上时
+    // 交给既有 defend-hold/sticky 保持原位，避免覆盖 g41 pin-wait / §91 侧翼拦截等既有分支。
+    if (!midThreat && threat.dir !== 'down') return null
+    const cell = midThreat
+      ? midLaneGuardCell(this.world, player, midThreat)
+      : directLaneGuardCell(this.world, player, threat)
     if (!cell) return null
     this.state.stanceEnemyCol = (threat.x / CELL) | 0
     this.state.stanceEnemyRow = (threat.y / CELL) | 0

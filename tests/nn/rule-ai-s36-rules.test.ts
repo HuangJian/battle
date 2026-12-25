@@ -3,7 +3,8 @@
  *   ① 可拆钢（bulletPower≥2）与砖同等开路；三车道最南钢、中路无钢图下半区砖不可拆；
  *   ② 满血不捡 repair；
  *   ③ 寻路时己方守卫（guard 召唤，非诱饵）当硬障碍；
- *   ④ 冰期必捡：任意 freeze / 10 格内 tank+star / 最后 3 秒列表道具；去捡时可顺路开火；
+ *   ④ 冰期必捡：任意 freeze / 最后 3 秒列表道具（含 tank+star 等中价值）；去捡时可顺路开火；
+ *      （2026-12-25 hard-s08 口径修订：非冰末 hunt 优先于中低价值 pickup，撤销 10 格内 tank/star 立即必捡）
  *   ⑤ 清场 bonus time 拾取优先级 tank ≥ star > guard ≥ frenzy > rewind > sacrifice > others。
  */
 import { describe, expect, it } from 'bun:test'
@@ -376,7 +377,7 @@ describe('s36 ④ 冰期必捡与顺路开火', () => {
     expect(single.goals[0]?.cell).toBe(expected)
   })
 
-  it('10 格内 tank / star 必捡且压过近处 HUNT；10 格外不强制', () => {
+  it('10 格内 tank / star（中价值）：2026-12-25 起冰期非末段让位 HUNT，最后 3 秒才必捡压过 HUNT', () => {
     for (const type of ['tank', 'star'] as const) {
       const w = makeWorld(3631)
       const p = w.player!
@@ -384,20 +385,27 @@ describe('s36 ④ 冰期必捡与顺路开火', () => {
       const e = placeEnemy(w, 4, 2, 'basic', 'down') // 中心 (5,3)
       addItemCenter(w, 11, 3, type, type === 'tank' ? 36311 : 36312) // 中心距 8 ≤ 10
       w.freezeTimer = 12_000
-      const expected = vertexForCell(w, 11, 3)
+      // 用户口径 2026-12-25（hard-s08）：「freeze 期间 hunt 优先级高于中低价值 pickup」——
+      // 非冰末 10 格内 tank/star 不再以 priority=1 压过 HUNT（修订 s36 规则 7 旧口径）。
       const all = freezeAllHuntGoals(w, {}, [], p)
-      const pickup = all.find((g) => g.type === GOAL_PICKUP)
+      expect(all.some((g) => g.type === GOAL_PICKUP)).toBe(false)
+      expect(all.some((g) => g.type === GOAL_HUNT && g.trackId === e.id)).toBe(true)
+
+      // freeze 最后 3 秒（既有机制）：中价值恢复必捡，priority=1 压过 HUNT。
+      w.freezeTimer = 2_800
+      const expected = vertexForCell(w, 11, 3)
+      const late = freezeAllHuntGoals(w, {}, [], p)
+      const pickup = late.find((g) => g.type === GOAL_PICKUP)
       expect(pickup).toBeDefined()
       expect(pickup!.cell).toBe(expected)
       expect(pickup!.priority).toBe(1)
-      expect(all.some((g) => g.type === GOAL_HUNT && g.trackId === e.id)).toBe(true)
 
       const single = planFreezeGoals(w)
       expect(single.goals[0]?.type).toBe(GOAL_PICKUP)
       expect(single.goals[0]?.cell).toBe(expected)
     }
 
-    // 10 格外（距离 11）的 tank 不强制立即捡。
+    // 10 格外（距离 11）的 tank 非冰末同样不强制。
     const w = makeWorld(3632)
     const p = w.player!
     positionPlayer(w, 2, 2, 'up') // 中心 (3,3)
@@ -477,7 +485,8 @@ describe('s36 ④ 冰期必捡与顺路开火', () => {
     e.vx = 0
     e.vy = 0
     addItemCenter(w, 3, 17, 'tank', 36341) // 中心距 6（≤10）
-    w.freezeTimer = 12_000
+    // 2026-12-25 口径：中价值 tank 在 freeze 最后 3 秒才必捡（非冰末让位 HUNT）。
+    w.freezeTimer = 2_800
     const goals = inferGoals(w, { shoot: false })
     const pickup = goals.find((g) => g.type === GOAL_PICKUP)
     expect(pickup).toBeDefined()
