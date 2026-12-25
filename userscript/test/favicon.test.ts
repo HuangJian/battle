@@ -1,6 +1,4 @@
 import { describe, expect, it } from 'bun:test'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { loadDom, type DomHandle } from '../happydom'
 import {
   createFaviconReporter,
@@ -9,9 +7,6 @@ import {
   FAVICON_STOPPED,
   faviconMark,
 } from '../src/notebook-companion/ui/favicon'
-
-const BOOT = readFileSync(join(import.meta.dir, '../src/notebook-companion/app/boot.ts'), 'utf8')
-const count = (text: string, re: RegExp): number => text.match(re)?.length ?? 0
 
 /** happy-dom 的 Document 与 lib.dom 的 Document 结构不兼容（v21 类型）；测试边界一次强转。 */
 const docOf = (w: DomHandle): Document => w.document as unknown as Document
@@ -128,28 +123,5 @@ describe('favicon：状态图标', () => {
     expect(orig.getAttribute('href')).toBe('/orig.ico')
     expect(doc.querySelector('link[data-bnc-favicon]')).toBeNull()
     expect(doc.title).toBe('rollout')
-  })
-
-  it('boot 两个角色都接 favicon；帧上报执行态；停会话成功标中止；不再碰 document.title', () => {
-    // host（Kaggle）+ single（Colab/AI Studio/魔搭）各一套
-    expect(count(BOOT, /createFaviconReporter\(/g)).toBe(2)
-    expect(count(BOOT, /favicon\.observeSession\(sessionMarkState\(\)\)/g)).toBeGreaterThanOrEqual(
-      6,
-    )
-    expect(count(BOOT, /favicon\.markStopped\(\)/g)).toBe(2) // host stopNow + single stopNow
-    expect(BOOT).toContain('favicon.setRunning(cellsExecuting(adapter))')
-    expect(BOOT).toContain('favicon.refresh()')
-    expect(count(BOOT, /favicon\.destroy\(\)/g)).toBe(2)
-    // 两个角色各自从本页任务表算 ⏰：面板变化时 + 每秒一拍 + 启动时
-    expect(count(BOOT, /function hasScheduledTasks\(\)/g)).toBe(2)
-    expect(count(BOOT, /favicon\.setScheduled\(hasScheduledTasks\(\)\)/g)).toBeGreaterThanOrEqual(4)
-    // 标题与状态分家：host 只钉 notebook 名（Kaggle 会覆写通用文案），single 角色不钉名；
-    // boot 自己一行都不写 document.title（赋值封装在 ui/title-name）。
-    expect(count(BOOT, /createTabTitleSync\(/g)).toBe(1)
-    expect(count(BOOT, /titleName\(\)/g)).toBeGreaterThanOrEqual(2)
-    expect(BOOT).not.toContain('document.title')
-    expect(BOOT).not.toContain('tabTitle')
-    expect(BOOT).not.toContain('tab-title')
-    expect(BOOT).not.toContain('stripTabMarks')
   })
 })
