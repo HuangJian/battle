@@ -64,6 +64,52 @@ export function midLaneDirectThreat(world: World): Tank | null {
   return best
 }
 
+/**
+ * 中路（基地两列）从北至环墙顶之前已完全无砖/钢 = 中路被凿穿（环墙顶砖可仍在）。
+ * 中路无钢关的关卡性质 + 纵向走廊已打开，此时中路敌车随时可下压直击基地，
+ * 玩家必须据守中路、不得被低价值道具拉去边路（hard-s08 问题3）。
+ */
+export function midLaneBreached(world: World): boolean {
+  if (!midLaneNoSteel(world)) return false
+  const grid = world.tileMap.grid
+  for (let r = 8; r < BASE_POS.row - 2; r++) {
+    const row = grid[r]!
+    for (let c = BASE_POS.col; c <= BASE_POS.col + 1; c++) {
+      const t = row[c]!
+      if (t === 'brick' || t === 'steel') return false
+    }
+  }
+  return true
+}
+
+/**
+ * 中路被凿穿后位于中路走廊、其朝下炮口弹带覆盖基地两列的敌车（含朝上回头闪烁期）。
+ * 取中心行最大（最逼近基地）的一辆，同取 id 小者；无则 null。
+ * 与 `directBaseLaneThreat` 的差别：后者要求弹带内至少一列完全裸奔（环墙顶已破），
+ * 这里环墙顶砖仍在也认——敌人已压到凿穿的中路，应作为 DEFEND 目标优先处理。
+ */
+export function midLaneBreachThreat(world: World): Tank | null {
+  if (!midLaneBreached(world)) return null
+  let best: Tank | null = null
+  let bestRow = -1
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (!t.alive || t.allegiance !== 'enemy') continue
+    const sx = shotSpawnAtX(t.x, t.w, 'down')
+    const c0 = Math.floor(sx / CELL)
+    const c1 = Math.floor((sx + BULLET - 1) / CELL)
+    // 整条朝下 6px 弹带都落在基地两列内 = 真正占据中路直击位（排除肩部擦边路过车）。
+    if (c0 < BASE_POS.col || c1 > BASE_POS.col + 1) continue
+    const row = centerCell(t).row
+    if (best === null || row > bestRow || (row === bestRow && t.id < best.id)) {
+      best = t
+      bestRow = row
+    }
+  }
+  return best
+}
+
 /** 玩家 2×2 足迹（左上格 col,row）是否位于中路（col = 基地左列，覆盖两列 12/13）。 */
 export const MID_LANE_COL = BASE_POS.col
 

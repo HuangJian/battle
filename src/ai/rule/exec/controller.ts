@@ -171,6 +171,8 @@ export class GoalController extends ControllerDelegates implements InputLike {
     this.replanTimer = 0
     this.survivalState.heldDir = null
     this.survivalState.heldTicks = 0
+    this.survivalState.muzzleEvadeDir = null
+    this.survivalState.muzzleEvadeUntil = -1
     this.trackedId = null
     this.lastKnownCell = null
     this.mismatchStreak = 0

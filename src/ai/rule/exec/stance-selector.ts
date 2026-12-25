@@ -60,6 +60,8 @@ import {
   LOWER_HALF_HUNT_ROW,
   directBaseLaneThreat,
   directLaneGuardCell,
+  midLaneBreached,
+  midLaneBreachThreat,
   midLaneDirectThreat,
   midLaneGuardCell,
   midLaneNoSteel,
@@ -1114,10 +1116,15 @@ export class StanceSelector {
   private tryMidLanePost(player: Tank, enemy: Tank): StanceDecision | null {
     if (this.opts.baseFlatFace > 0) return null
     if (!midLaneNoSteel(this.world)) return null
-    const goals = this.deps.goals()
-    for (let i = 0; i < goals.length; i++) {
-      const ty = goals[i]!.type
-      if (ty === GOAL_DEFEND || ty === GOAL_PICKUP) return null
+    const midBreached = midLaneBreached(this.world)
+    // 中路被凿穿时守中路优先于 DEFEND/PICKUP 标记（hard-s08 问题3）：
+    // 否则一个远处 decoy 拾取或预防性 DEFEND 标记就会把玩家拉离中路走廊。
+    if (!midBreached) {
+      const goals = this.deps.goals()
+      for (let i = 0; i < goals.length; i++) {
+        const ty = goals[i]!.type
+        if (ty === GOAL_DEFEND || ty === GOAL_PICKUP) return null
+      }
     }
     // 有敌车进入下半区 ⇒ 交给下半区 hunt（Rule2 走下半区路线/凿墙），不把玩家钉在中路。
     const tanks = this.world.allTanks
@@ -1155,7 +1162,7 @@ export class StanceSelector {
     // 与 resolveStanceTarget 同门：baseFlatFace>0（defend1 工作点）整族不换站位目标。
     if (this.opts.baseFlatFace > 0) return null
     const midThreat = midLaneDirectThreat(this.world)
-    const threat = midThreat ?? directBaseLaneThreat(this.world)
+    const threat = midThreat ?? directBaseLaneThreat(this.world) ?? midLaneBreachThreat(this.world)
     if (!threat) return null
     // 位置口径的直击位只在敌车当前朝下（炮口正对基地）时触发中路守位；敌车转头朝上时
     // 交给既有 defend-hold/sticky 保持原位，避免覆盖 g41 pin-wait / §91 侧翼拦截等既有分支。

@@ -90,6 +90,9 @@ export interface SurvivalState {
   iceCommitDir: Direction | null
   iceCommitUntil: number
   muzzleEvadeAt: number
+  /** 就绪枪口脱离 latch（SHOOT/hop）：按住的方向与截止拍；null = 无。 */
+  muzzleEvadeDir: Direction | null
+  muzzleEvadeUntil: number
   heldDir: Direction | null
   heldTicks: number
 }
@@ -99,6 +102,8 @@ export function emptySurvivalState(): SurvivalState {
     iceCommitDir: null,
     iceCommitUntil: -1,
     muzzleEvadeAt: -1,
+    muzzleEvadeDir: null,
+    muzzleEvadeUntil: -1,
     heldDir: null,
     heldTicks: 0,
   }

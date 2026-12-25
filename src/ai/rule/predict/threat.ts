@@ -1410,6 +1410,8 @@ export function readyMuzzleDir(
     canStep?: (dir: Direction) => boolean
     /** 两侧都可走时的偏好分（越大越优先；缺省「离开轴线那一侧」优先）。 */
     score?: (dir: Direction) => number
+    /** 除轴线偏移外还要求真实命中框（当前或转向 snap 后足迹）落在弹带里——过滤 19..31px 擦边假警报。 */
+    requireBox?: boolean
   },
 ): Direction | null {
   const clearance = opts?.clearancePx ?? EVADE_CLEARANCE_PX
@@ -1448,12 +1450,51 @@ export function readyMuzzleDir(
     if (fwd <= 0 || fwd > maxCells * CELL) continue
     if (minCells > 0 && fwd < minCells * CELL) continue
     if (axisBlocked(world, m.x, m.y, v.dx, v.dy, fwd)) continue
+    if (opts?.requireBox) {
+      const sx = vertical ? player.x : Math.round(player.x / CELL) * CELL
+      const sy = vertical ? Math.round(player.y / CELL) * CELL : player.y
+      if (
+        !enemyLaneCoversBox(world, e, player.x, player.y, player.w, player.h, maxCells) &&
+        !enemyLaneCoversBox(world, e, sx, sy, player.w, player.h, maxCells)
+      )
+        continue
+    }
     const pick = offAxisStep(vertical, off, canStep, opts?.score)
     if (!pick) continue
     bestDir = pick
     bestLeft = left
   }
   return bestDir
+}
+
+/**
+ * 就绪枪口脱离 latch 的保持判据（hard-s08 问题1 t649 深层根因）：玩家当前足迹或换轴转向时
+ * 引擎会 snap 到的足迹（垂直轴 snap 到 16 倍数）是否仍在某辆同轴敌车的炮口弹带里。
+ * latch 按住脱离方向直到两者都不再被覆盖（≈真实 6px 弹带命中框，而不是 32px 预瞄余量），
+ * 之后才释放并恢复冷却，避免「1px 横移被 SHOOT forceMove 覆写 + 转向 snap 回弹带」。
+ */
+export function muzzleEscapeStillNeeded(
+  world: World,
+  player: Tank,
+  latchDir: Direction,
+  maxCells = EVADE_MUZZLE_CELLS,
+): boolean {
+  const verticalEscape = latchDir === 'up' || latchDir === 'down'
+  // 竖躲时下一步转横轴会 snap y；横躲时下一步转竖轴会 snap x。
+  const sx = verticalEscape ? player.x : Math.round(player.x / CELL) * CELL
+  const sy = verticalEscape ? Math.round(player.y / CELL) * CELL : player.y
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const e = tanks[i]!
+    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+    const eVertical = e.dir === 'up' || e.dir === 'down'
+    // 只关心垂直于脱离方向的炮口轴：竖躲只看横射敌车，横躲只看竖射敌车。
+    if (eVertical === verticalEscape) continue
+    if (laneAhead(world, e) === 'base') continue
+    if (enemyLaneCoversBox(world, e, player.x, player.y, player.w, player.h, maxCells)) return true
+    if (enemyLaneCoversBox(world, e, sx, sy, player.w, player.h, maxCells)) return true
+  }
+  return false
 }
 
 /** 离下一次能开火还有几拍（0 = 现在就能打；无冷却视为 0）。 */

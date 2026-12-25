@@ -1440,11 +1440,21 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
   if (step === 'brick') {
     // `bandFire`：空间目标 + HUNT 的**路径砖步**用 6px 子弹带清前缘；
     // 只有 `step === 'brick'` 才会走到这里（不是正常交火中乱凿），HUNT 学人类用拆墙开道。
+    // hard-s08 问题2 t798 根因：`stepStatus` 用 snapPerp（换轴时垂直坐标先 snap 到 16 倍数），
+    // 但旧代码把未 snap 的 `cell` 传给 carvePlan——y=175.8→row10 漏看 row11 前缘砖 (6,12)，
+    // 于是顶着墙不开火。这里按 dir 传入与 stepStatus 同一 snap 口径的格。
+    const verticalStep = dir === 'up' || dir === 'down'
+    const carveCell = verticalStep
+      ? { col: Math.round(player.x / CELL), row: cell.row }
+      : { col: cell.col, row: Math.round(player.y / CELL) }
+    // 转向冷却/保持闸不让本拍转向时，carvePlan 的 `firing=true` 会沿旧朝向打出打空
+    // （g19 k=1831：路径步 down 被砖挡、朝左冷却中 ⇒ 不能对着左墙开枪）。
     if (
+      turnWillCommit(world, player, dir) &&
       carvePlan(
         ctl,
         player,
-        cell,
+        carveCell,
         dir,
         ctl.spatialGoal(goalType) || goalType === GOAL_HUNT || posShootTransit,
       )

@@ -14,6 +14,7 @@ import {
   evadeDir,
   facingSingleLaneCover,
   multiLaneEscapeDir,
+  muzzleEscapeStillNeeded,
   readyMuzzleDir,
   singleEnemyLaneCoverTank,
   singleNonPowerLaneCover,
@@ -25,12 +26,14 @@ import { DIR_VECTORS } from '../../../utils/direction'
 import { fireReady } from '../predict/aim'
 import { turnWillCommit } from '../../../utils/turn-gate'
 import { TURN_HOLD_TICKS } from '../contracts/tuning'
-import { GOAL_HUNT, GOAL_NAVIGATE, GOAL_SHOOT } from '../contracts/types'
+import { GOAL_HUNT, GOAL_NAVIGATE, GOAL_PICKUP, GOAL_SHOOT } from '../contracts/types'
 import { planPlayerBulletIntercept } from '../core/bullet-intercept'
 import { type BaseMove, type MoveProposal, type SurvivalContext, SURVIVAL_REASON } from './proposal'
 
 /** 入口门只防「即将开火」的敌车：离下一次开火 > 该拍数视为冷线，不绕路。 */
 const HUNT_ENTRY_HOT_TICKS = 24
+/** SHOOT/hop 枪口脱离 latch 的最长保持拍数（≈15px 横移 + 转向余量；超时释放）。 */
+const MUZZLE_EVADE_LATCH_TICKS = 30
 
 export function evadeProposal(
   out: MoveProposal,
@@ -46,11 +49,18 @@ export function evadeProposal(
   // hop NAVIGATE 与 SHOOT 在途同语义：只放行闪避，普通 NAVIGATE 仍不进入。
   const isHop = cfg.hopEvade === true && ctx.goalType === GOAL_NAVIGATE && ctx.stanceHop === true
   const isShoot = ctx.goalType === GOAL_SHOOT || isHop
-  if (ctx.goalType !== GOAL_HUNT && !isShoot) return
+  // 站定 SHOOT 的 latch 只用于 GOAL_SHOOT；hop 在途保持旧 cd45/hold4 口径
+  // （hop 本身已经在移动/对齐，持续 latch 会额外取消开火 8+ 拍，像 1524 t843 那样损节奏）。
+  const isShootStation = ctx.goalType === GOAL_SHOOT
+  // 非基地危亡期（DEFEND 由各分支单独守卫）拾取路上同样要躲敌人火线
+  // （hard-s08 问题2：残血追 repair 时在 power 弹带上正面对峙致死）；
+  // 普通 NAVIGATE 仍不进入，只有 hop 令牌经 isShoot 放行，保持 hopEvade 开关契约。
+  const isCombat = ctx.goalType === GOAL_HUNT || isShoot
+  if (!isCombat && ctx.goalType !== GOAL_PICKUP) return
   // 底行对枪落点模式（g36 0:08）：按落点切入时机对枪，不做横向脱离/躲枪口。
   if (ctx.landingDuel) return
   // 近距行列对齐且被敌车炮口压着（g36 0:17 用户口径）：优先开火对枪，而非横向脱离。
-  if (!isShoot && closeAlignedDuelEnemy(world, player)) return
+  if (isCombat && !isShoot && closeAlignedDuelEnemy(world, player)) return
   const firingCommit = ctx.firing && !ctx.opfireFired
   if (ctx.turnFireDir || ctx.carveCell) return
   const canStep = (dir: Direction): boolean =>
@@ -63,7 +73,7 @@ export function evadeProposal(
   // 拧成上下抖动并烧掉转向冷却）；剩余 <60 拍仍保留预判以防解冻。
   const freezeFarFromThaw = world.freezeTimer >= 60 * TICK_MS
   // 规则 5：已进入 ≥2 个炮口覆盖 ⇒ 横向脱离（垂直于炮口轴线，优先减少覆盖数）。
-  if (!ctx.defendPeriod && atStance && !freezeFarFromThaw) {
+  if (isCombat && !ctx.defendPeriod && atStance && !freezeFarFromThaw) {
     const multi = multiLaneEscapeDir(world, player, canStep)
     if (multi) {
       out.triggered = true
@@ -96,7 +106,7 @@ export function evadeProposal(
   // 保命例外（问题 2）：非 DEFEND 站定且背对/侧对唯一敌车火线、残血（≤100，再中一发即死）
   // 且已有在飞弹会命中原地时，不因「定点射击提交」跳过躲弹。只放开这一种；
   // 不加面朝门去改对枪对齐/枪口豁免，也不在行进中触发（满池实测那三处都会掉胜率）。
-  if (firingCommit && !isShoot) {
+  if (isCombat && firingCommit && !isShoot) {
     const urgentWrongFacing =
       atStance &&
       !ctx.defendPeriod &&
@@ -137,7 +147,7 @@ export function evadeProposal(
   }
   // 守家站定 + 单辆非 power 对齐对枪（s34-t87 t4780 用户口径）：来袭弹躲开会继续飞进
   // 自家环墙/基地 ⇒ 站住与其对枪（冷却赶得及则开枪对消），不横向躲闪。
-  if (!isShoot && ctx.defendPeriod && atStance && defendDuelHold(world, player)) return
+  if (isCombat && !isShoot && ctx.defendPeriod && atStance && defendDuelHold(world, player)) return
   // 在飞弹横移躲避按真实像素步（2px + snap 垂直轴）判可走：只剩几像素就能清出弹带时
   // 不被 16px 整格 `stepStatus` 误杀；砖本身挡车，仍算物理阻挡。
   const evadeCanStep = (dir: Direction): boolean =>
@@ -162,26 +172,50 @@ export function evadeProposal(
     }
   }
   // 规则 4：单辆非 power 对枪时，不因「快开火」而提前横向躲开其炮口（已有的在飞弹仍会躲）。
-  if (
-    !d &&
+  // hard-s08 问题1 t649 深层根因（2026-12-25 复审）：上一版对 isShoot 无限免 `muzzleEvadeAt`
+  // 冷却并按住 32px 净空，导致 SHOOT/hop 持续横移 + cancelFire 7–15 拍（满池 beHit −11.8%、
+  // 负翻转 133 局拆家，胜率 −9）。真正机制是「1px 横移被 SHOOT forceMove 覆写 + 转向 snap
+  // 回弹带」：现在只在真实命中框（当前或 snap 后足迹落在 6px 弹带）触发——顺带过滤
+  // 19..31px 擦边假警报；触发后 SHOOT/hop 用 latch 按住脱离方向直到两者都不再被覆盖
+  // （≈24px snap-safe），之后释放并恢复 45 拍冷却。非 isShoot 保持旧口径（hold4 + cd45）。
+  const muzzleAllowed =
     cfg.huntEvadeMuzzle &&
     !freezeFarFromThaw &&
-    !(atStance && !isShoot && singleNonPowerLaneCover(world, player)) &&
-    world.frame >= ctx.state.muzzleEvadeAt
-  ) {
-    d = readyMuzzleDir(world, player, {
-      clearancePx: cfg.huntEvadeClearance,
-      readyTicks: cfg.huntEvadeMuzzleReady,
-      moveDir: baseMove.dir,
-      moveMode: cfg.huntEvadeMuzzleMode,
-      minCells: cfg.huntEvadeMuzzleMinDist,
-      maxCells: cfg.huntEvadeMuzzleCells,
-      canStep,
-    })
-    if (d) {
+    !(isCombat && atStance && !isShoot && singleNonPowerLaneCover(world, player))
+  if (!d && muzzleAllowed) {
+    let muzzleDir: Direction | null = null
+    if (
+      isShootStation &&
+      ctx.state.muzzleEvadeDir !== null &&
+      world.frame <= ctx.state.muzzleEvadeUntil &&
+      canStep(ctx.state.muzzleEvadeDir) &&
+      muzzleEscapeStillNeeded(world, player, ctx.state.muzzleEvadeDir, cfg.huntEvadeMuzzleCells)
+    ) {
+      muzzleDir = ctx.state.muzzleEvadeDir
+    } else {
+      ctx.state.muzzleEvadeDir = null
+      ctx.state.muzzleEvadeUntil = -1
+      if (world.frame >= ctx.state.muzzleEvadeAt) {
+        muzzleDir = readyMuzzleDir(world, player, {
+          clearancePx: cfg.huntEvadeClearance,
+          readyTicks: cfg.huntEvadeMuzzleReady,
+          moveDir: baseMove.dir,
+          moveMode: cfg.huntEvadeMuzzleMode,
+          minCells: cfg.huntEvadeMuzzleMinDist,
+          maxCells: cfg.huntEvadeMuzzleCells,
+          requireBox: true,
+          canStep,
+        })
+        if (muzzleDir && isShootStation) {
+          ctx.state.muzzleEvadeDir = muzzleDir
+          ctx.state.muzzleEvadeUntil = world.frame + MUZZLE_EVADE_LATCH_TICKS
+        }
+      }
+    }
+    if (muzzleDir) {
       ctx.state.muzzleEvadeAt = world.frame + cfg.huntEvadeMuzzleCd
       out.triggered = true
-      out.dir = d
+      out.dir = muzzleDir
       out.gate = 'force'
       out.holdTicks = cfg.huntEvadeMuzzleHold
       out.replan = false
