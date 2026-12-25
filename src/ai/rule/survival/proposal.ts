@@ -125,6 +125,8 @@ export interface SurvivalConfig {
   huntIceCommit: boolean
   dodge: boolean
   baseFlatFace: number
+  /** 允许 V3 SHOOT 在途 `stanceHop` NAVIGATE 走 SHOOT 同口径的 `evadeProposal` 闪避（缺省 false）。 */
+  hopEvade?: boolean
 }
 
 export interface SurvivalContext {
@@ -138,6 +140,8 @@ export interface SurvivalContext {
   stanceCell: Cell | null
   goalType: number
   goalTargetKind: number
+  /** 当前槽是 SHOOT V3 在途小挪（`NAVIGATE` + `stanceHop`）时置 true，供 `evadeProposal` 识别。 */
+  stanceHop?: boolean
   standingAtGoal: boolean
   baseFallbackActive: boolean
   fenceActive: boolean

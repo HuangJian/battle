@@ -76,6 +76,11 @@ export const PANEL_EXECUTOR_OPTIONS: GoalControllerOptions = {
   huntStanceMax: 0,
   huntSoloTune: true,
   huntEvade: true,
+  // SHOOT V3 在途小挪（NAVIGATE+stanceHop）按 SHOOT 同口径放行在飞弹闪避（2026-12-25）：
+  // V3 换令牌时补了 hopShootFire 却漏了 evadeProposal ⇒ hop 在途 evades=0、非致命受击 1.09/1k 最高；
+  // 补回后满池 1839（+20）、beHit 1669→1427（−14.5%）、命尽输 53→31、命中率 73.64%→73.89%。
+  // 只作用于 stanceHop 令牌（守卫/旧 SHOOT 不产 stanceHop），守卫 golden 不变。
+  hopEvade: true,
   huntBaseFallback: true,
   huntIceCommit: true,
 }
@@ -131,7 +136,10 @@ export const PANEL_GOAL_OPTIONS: AutoGoalOptions = {
   shootStaleByHit: false,
   shootStaleMaxEnemies: 999,
   shootExitDrainHorizon: 0,
-  shootExitPreBase: 24,
+  // SHOOT 人类对齐 V3 定稿（2026-12-26）：取消「敌车逼近基地 24 格就提前撤 SHOOT」——人类 SHOOT 段
+  // 不会因远处敌车接近基地就断段（对齐实测：V3 口径 SHOOT 占拍 22.1% 对人类 23.2%、段 p50/p90
+  // 119/326 对 99/349、碎片 16.6% 对 11.4%、每百拍 枪 1.45/中 1.06/杀 0.34 对 1.84/0.98/0.36）。
+  shootExitPreBase: 0,
   shootEntryMinHp: 100,
   shootEntryMaxRow: 23,
   shootPostDefMinHp: 50,
@@ -145,6 +153,11 @@ export const PANEL_GOAL_OPTIONS: AutoGoalOptions = {
   shootEntryMinBase: 5,
   shootGraceTicks: 60,
   shootShieldCampExit: false,
+  // SHOOT 人类对齐 V3（`shootAlignV3`）：SHOOT 位未到位（±4px）只发 `NAVIGATE`+`stanceHop`+`exactCell`
+  // 在途小挪、到位才发位置 `GOAL_SHOOT`；据守预期 = max(LOS, 240 拍走廊预期)；执行器对 V3 令牌
+  // 做 x/y 像素回正 + hop 在途开火。基线与对齐口径见 `docs/rule-ai-decisions.md` 末节
+  // 「2026-12-25 SHOOT 人类对齐 V3 验收基线、站位审计口径与阶段②否决清单」。
+  shootAlignV3: 1,
   defendLos: true,
   nearBaseDist: 16,
   closeRadius: 5,

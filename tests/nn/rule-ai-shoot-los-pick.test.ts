@@ -159,4 +159,100 @@ describe('Rule AI 位置 SHOOT 真实弹道视线选位', () => {
     const r = (pos[0]!.cell! / 25) | 0
     expect(losNowFromCell(w, c, r)).toBeGreaterThanOrEqual(1)
   })
+  it('evalStanceLosAt 暴露 cross（匀速提前量可命中敌车数），与独立 predictHitTickAt 计数逐车一致', async () => {
+    const w = makeWorld()
+    positionPlayer(w, 6, 18, 'up')
+    // 沿 col 6 走廊向玩家逼近的车（共线拦截必有提前量解）+ 远处另一向车
+    const e1 = placeEnemy(w, 6, 10, 'basic', 'down')
+    e1.moving = true
+    e1.vx = 0
+    e1.vy = 0.8
+    const e2 = placeEnemy(w, 6, 5, 'basic', 'down')
+    e2.moving = true
+    e2.vx = 0
+    e2.vy = 0.7
+    const e3 = placeEnemy(w, 20, 3, 'basic', 'right')
+    w.tileMap.rebuildBaseCache()
+
+    const tx = 6 * CELL
+    const ty = 18 * CELL
+    const p = w.player!
+    const dirs: Direction[] = ['up', 'down', 'left', 'right']
+    const fake = { ...p, x: tx, y: ty }
+    let indepCross = 0
+    for (const e of [e1, e2, e3]) {
+      const evx = e.vx
+      const evy = e.vy
+      const ok = dirs.some((d) => {
+        if (baseInLine(w, fake, d)) return false
+        const lt = predictHitTickAt(w, tx, ty, p.w, p.h, p.bulletSpeed, e, d, false, 0, evx, evy)
+        return lt >= 0 && lt <= 45
+      })
+      if (ok) indepCross++
+    }
+    const res = (await import('../../src/ai/rule/goals/shoot-stance')).evalStanceLosAt(
+      w,
+      p,
+      w.allTanks,
+      tx,
+      ty,
+      45,
+      0.8,
+    ) as { cross?: number }
+    expect(indepCross).toBeGreaterThanOrEqual(1)
+    expect(res.cross).toBe(indepCross)
+  })
+
+  it('shootLosMinCross 入口门：候选格 cross 低于阈值拒绝开段（minCross=99 必 0 SHOOT），满足时发位置 SHOOT', () => {
+    const w = makeWorld()
+    positionPlayer(w, 6, 18, 'up')
+    placeEnemy(w, 6, 5, 'basic', 'down')
+    placeEnemy(w, 6, 9, 'basic', 'up')
+    w.tileMap.rebuildBaseCache()
+
+    const crossFrom = (col: number, row: number): number => {
+      const p = w.player!
+      const tx = col * CELL
+      const ty = row * CELL
+      const fake = { ...p, x: tx, y: ty }
+      let n = 0
+      for (const e of w.allTanks) {
+        if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+        const evx = e.vx
+        const evy = e.vy
+        const ok = (['up', 'down', 'left', 'right'] as Direction[]).some((d) => {
+          if (baseInLine(w, fake, d)) return false
+          const lt = predictHitTickAt(w, tx, ty, p.w, p.h, p.bulletSpeed, e, d, false, 0, evx, evy)
+          return lt >= 0 && lt <= 45
+        })
+        if (ok) n++
+      }
+      return n
+    }
+
+    const base: AutoGoalOptions = {
+      ...PANEL_GOAL_OPTIONS,
+      shootEntryWalk: 4,
+      shootPickMinExpect: 0.5,
+      shootExpectMin: 0.5,
+      shootCooldown: 0,
+      shootExitPreBase: 0,
+      shootExitDrainHorizon: 0,
+    }
+    const denied = inferGoals(w, {
+      ...base,
+      ...({ shootLosMinCross: 99 } as Partial<AutoGoalOptions>),
+    }).filter((g) => g.type === GOAL_SHOOT && (g.targetKind ?? 1) === 1)
+    expect(denied.length).toBe(0)
+
+    const okG = inferGoals(w, {
+      ...base,
+      ...({ shootLosMinCross: 1 } as Partial<AutoGoalOptions>),
+    }).filter((g) => g.type === GOAL_SHOOT && (g.targetKind ?? 1) === 1)
+    for (const g of okG) {
+      // 候选格 top-left 像素位的 cross 必须 >= 1
+      expect(crossFrom(g.cell! % 25, (g.cell! / 25) | 0)).toBeGreaterThanOrEqual(1)
+    }
+    expect(okG.length).toBeGreaterThan(0)
+  })
 })

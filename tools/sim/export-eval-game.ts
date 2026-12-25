@@ -93,7 +93,7 @@ import { GoalExecutor } from '../../src/nn/goal-executor'
 import { GodAIInput, DEFAULT_GOD_AI_PARAMS } from '../../src/ai/GodAIInput'
 import { GoalController } from '../../src/ai/rule/controller'
 import { GoalFeed } from '../../src/ai/rule/exec/goal-feed'
-import type { AutoGoalOptions } from '../../src/ai/rule/contracts/options'
+import type { AutoGoalOptions, GoalControllerOptions } from '../../src/ai/rule/contracts/options'
 import { DEFAULT_GOAL_OPTIONS } from '../../src/ai/rule/contracts/options'
 import type { GoalTokenLike } from '../../src/ai/rule/types'
 import { PANEL_EVERY, PANEL_EXECUTOR_OPTIONS, PANEL_GOAL_OPTIONS } from '../../src/ai/rule/panel'
@@ -605,8 +605,13 @@ export const RULE_EVERY = PANEL_EVERY
  * 面板缺省的 Rule AI 执行器配置。静态部分收敛在 `src/ai/rule/panel.ts`
  * （游戏模式与评估共用一份，避免「评测强、游戏弱」）；这里只负责构造。
  */
+let ruleExecOverride: Partial<GoalControllerOptions> | null = null
+/** A/B 工具覆盖执行器参数（worker 每批任务显式 set/reset；缺省 null = PANEL_EXECUTOR_OPTIONS 原值）。 */
+export function setRuleExecOverride(o: Partial<GoalControllerOptions> | null): void {
+  ruleExecOverride = o
+}
 export function buildRuleController(world: World): GoalController {
-  return new GoalController(world, { ...PANEL_EXECUTOR_OPTIONS })
+  return new GoalController(world, { ...PANEL_EXECUTOR_OPTIONS, ...ruleExecOverride })
 }
 
 /**

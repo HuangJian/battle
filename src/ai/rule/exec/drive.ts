@@ -57,6 +57,8 @@ import { pixelStepBlocked } from '../core/grid'
 import { freezeCarveShotFrom, freezeShotDir, soloDuelAdvantage } from '../predict/stance-eval'
 import type { Tank } from '../../../types'
 import type { GoalController } from './controller'
+/** V3 hop 在途开火原地截停上限（拍）：超过则交回路径跟随把 hop 走完（破原地死锁）。 */
+const HOP_FIRE_STALL_MAX_TICKS = 40
 /**
  * 冰期 HUNT 驾驶：能打到目标就不换位；例外 = 沿炮口方向（始终朝向目标）前进一格且
  * 距离目标/下一目标/道具缩短。返回 true = 已决定本拍动作（含原地不动）。
@@ -408,11 +410,37 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
       goal.row >= cell.row &&
       goal.row <= cell.row + 1
     ) {
-      const ad = exactStanceAlignDir(ctl, player, goal, true)
+      // V3 hop（`alignV3`）：planner 要求 x/y 都在目标格 ±4px 内才算到位；`exactStanceAlignDir`
+      // 只对 x 弹带列，y 被外力（受击/冰滑）推走 >4px 时永远修不回来 ⇒ 卡 hop 状态。
+      const ad =
+        curToken?.alignV3 === true
+          ? exactPosShootAlignDir(ctl, player, goal)
+          : exactStanceAlignDir(ctl, player, goal, true)
       if (ad) {
         ctl.setMove(ad)
         return
       }
+    }
+  }
+  // SHOOT 人类对齐 V3（令牌带 `alignV3`）：位置 SHOOT 已在目标里但像素刚漂出 ±3px（站定转向/
+  // 火力调整带来 ~1px 漂移）⇒ 先像素回正（而不是落回 A* 在途模式），避免 SHOOT↔NAVIGATE 小挪互踢。
+  if (
+    curToken?.alignV3 === true &&
+    posShoot &&
+    posShootTransit &&
+    curToken?.exactCell === true &&
+    goal.col >= cell.col &&
+    goal.col <= cell.col + 1 &&
+    goal.row >= cell.row &&
+    goal.row <= cell.row + 1
+  ) {
+    const ad =
+      curToken?.posHoldAlign === 1
+        ? exactStanceAlignDir(ctl, player, goal, true)
+        : exactPosShootAlignDir(ctl, player, goal)
+    if (ad) {
+      ctl.setMove(ad)
+      return
     }
   }
   // 目标已进入 2×2 足迹 ⇒ 完成，弹槽（弹槽后立刻用新目标重算）。
@@ -508,9 +536,40 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
   // SHOOT/HUNT 在射线上时直接开火；两者都打到击杀才算完成（SHOOT 是持续射击，不是单发）。
   // 位置据守在途（posShootTransit）：有实弹射击解（firing=true）就顺手打这一枪，不闭眼走到位；
   // 若只是 crossWait 预瞄持火（返回 true 但 firing=false）则不截停赶路，继续走 A* 去据守位。
-  if (posShootTransit) {
+  const posShootTransitFree = posShootTransit && curToken?.posHoldTransitFire === 1
+  // SHOOT 人类对齐 V3：在途小挪（`NAVIGATE`+`stanceHop`+`exactCell`）沿用位置 SHOOT 在途的
+  // 「有实弹射击解就顺手打」口径（N11 的 SHOOT token 在途就是这样开火的）。
+  const hopShootFire =
+    goalType === GOAL_NAVIGATE && curToken?.stanceHop === true && curToken?.exactCell === true
+  if (hopShootFire) {
+    if (ctl.tryDirectFire(player, GOAL_SHOOT) && ctl.firing) {
+      // 本拍已拿到移动提交（转向/追击）⇒ 正常截停开火。
+      if (ctl.moveDir !== null) {
+        ctl.hopFireStall = 0
+        return
+      }
+      // V3 hop 死锁修（2026-12-26，loss 44）：`tryDirectFire` 在已面向目标时会把 moveDir 清空，
+      // 若这里每拍都早返回，路径消费与 `replanTimer -= 1` 永不执行 ⇒ 车钉在脏路径上原地开火
+      // 160+ 拍（基地被打到 0）。保留站定对枪（人类也这样），但累计到上限后不再截停，
+      // 交回路径跟随把 hop 走完（firing 已置，本拍边走边打）。
+      if (ctl.hopFireStall < HOP_FIRE_STALL_MAX_TICKS) {
+        ctl.hopFireStall += 1
+        if (ctl.replanTimer > 0) ctl.replanTimer -= 1
+        return
+      }
+      ctl.hopFireStall = 0
+    } else {
+      ctl.hopFireStall = 0
+    }
+  } else if (posShootTransit && !posShootTransitFree) {
     if (ctl.tryDirectFire(player, goalType) && ctl.firing) return
-  } else if (!landingDuelMove && !southDash && !southChase && ctl.tryDirectFire(player, goalType))
+  } else if (
+    !posShootTransitFree &&
+    !landingDuelMove &&
+    !southDash &&
+    !southChase &&
+    ctl.tryDirectFire(player, goalType)
+  )
     return
   // 冰冻期 HUNT（用户口径 2026-12-17 g20 二次回放）：当前能打到目标就不换位；
   // 例外 = 沿炮口方向（始终朝向目标）前进一格且距离目标/下一目标/道具缩短。
@@ -532,7 +591,9 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     // 北向弹带横跨 col/col+1；落位停在格右缘 15px（从右进入）会让弹带偏到 col+1/col+2。
     {
       const ad = posShootTactical
-        ? exactPosShootAlignDir(ctl, player, goal)
+        ? curToken?.posHoldAlign === 1
+          ? exactStanceAlignDir(ctl, player, goal, true)
+          : exactPosShootAlignDir(ctl, player, goal)
         : exactStanceAlignDir(ctl, player, goal, curToken?.exactCell === true)
       if (ad) {
         ctl.setMove(ad)

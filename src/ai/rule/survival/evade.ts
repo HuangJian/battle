@@ -25,7 +25,7 @@ import { DIR_VECTORS } from '../../../utils/direction'
 import { fireReady } from '../predict/aim'
 import { turnWillCommit } from '../../../utils/turn-gate'
 import { TURN_HOLD_TICKS } from '../contracts/tuning'
-import { GOAL_HUNT, GOAL_SHOOT } from '../contracts/types'
+import { GOAL_HUNT, GOAL_NAVIGATE, GOAL_SHOOT } from '../contracts/types'
 import { planPlayerBulletIntercept } from '../core/bullet-intercept'
 import { type BaseMove, type MoveProposal, type SurvivalContext, SURVIVAL_REASON } from './proposal'
 
@@ -43,7 +43,9 @@ export function evadeProposal(
   if (!cfg.huntEvade) return
   if (isShielded(player)) return
   if (cfg.baseFlatFace > 0) return
-  const isShoot = ctx.goalType === GOAL_SHOOT
+  // hop NAVIGATE 与 SHOOT 在途同语义：只放行闪避，普通 NAVIGATE 仍不进入。
+  const isHop = cfg.hopEvade === true && ctx.goalType === GOAL_NAVIGATE && ctx.stanceHop === true
+  const isShoot = ctx.goalType === GOAL_SHOOT || isHop
   if (ctx.goalType !== GOAL_HUNT && !isShoot) return
   // 底行对枪落点模式（g36 0:08）：按落点切入时机对枪，不做横向脱离/躲枪口。
   if (ctx.landingDuel) return
