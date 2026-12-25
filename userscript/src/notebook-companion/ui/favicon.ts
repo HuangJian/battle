@@ -8,7 +8,7 @@
  * emoji 用 canvas 画成 PNG data URL（SVG data URL 在 Firefox 上不当 favicon 用）。
  *
  * 为什么是「接管站点自己那条 `<link rel=icon>`」而不是追加第二条（2026-12-07 修正）：
- * Chromium 的选择不是「后声明的赢」——候选按 `sizes` 打**声明分**（无 sizes 与 `any` 都是
+ * Chromium 的选择不是「后声明的赢」——候选按 `sizes` 打**声明分**（无 sizes 与通配符都是
  * 1.0），稳定排序后按 DOM 顺序逐个下载，下载完再按**实际位图**与首选 16px 的接近度重新打分，
  * 只有更高分才替换（components/favicon/core/favicon_handler.cc）。站点自带的多尺寸 `.ico`
  * 里有 16×16 那一帧 ⇒ 实际分 1.0；它排在前面，追加的 64×64 PNG 连下载都轮不到。

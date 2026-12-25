@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 /**
- * source-invariants.test.ts — 仅存的少量源码文本守卫（全仓 ≤8 条，`scripts/audit-duplication.ts`
- * 负责计数）。每条都写明防的是哪个事故；能行为测的一律行为测。
+ * source-invariants.test.ts — 仅存的少量源码文本守卫（全仓 ≤8 条）。
+ * 每条都写明防的是哪个事故；能行为测的一律行为测。
  */
 const SRC = join(import.meta.dir, '../../src/notebook-companion')
 const read = (rel: string): string => readFileSync(join(SRC, rel), 'utf8')

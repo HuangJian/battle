@@ -126,10 +126,6 @@ export function loadConfig(runtime: Runtime): BncConfig {
   return sanitizeConfig(runtime.getValue(CONFIG_KEY, null))
 }
 
-export function saveConfig(runtime: Runtime, config: BncConfig): void {
-  runtime.setValue(CONFIG_KEY, sanitizeConfig(config))
-}
-
 function sanitizeAutoSave(raw: unknown, fallback: AutoSaveSettings): AutoSaveSettings {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { ...fallback }
   const o = raw as Record<string, unknown>
@@ -152,6 +148,22 @@ export function loadAutoSave(
 }
 
 /** 只写本页键；绝不回写 `bnc:config`（否则又会串到同站的其他页面）。 */
+/**
+ * 面板改自动保存后的唯一写入口（W4-4 U13）：写本页键 + 更新当前生效快照。
+ * 面板/console 不再直接改 config 字段。
+ */
+export function applyAutoSaveSetting(
+  runtime: Runtime,
+  page: string,
+  config: BncConfig,
+  enabled: boolean,
+  intervalSec: number,
+): void {
+  config.autoSaveEnabled = enabled
+  config.autoSaveIntervalSec = intervalSec
+  saveAutoSave(runtime, page, { enabled, intervalSec })
+}
+
 export function saveAutoSave(runtime: Runtime, page: string, settings: AutoSaveSettings): void {
   runtime.setValue(
     autoSaveKeyFor(page),

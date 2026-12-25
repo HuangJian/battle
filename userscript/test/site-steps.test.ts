@@ -2,8 +2,8 @@ import { describe, expect, it } from 'bun:test'
 import { loadDom } from '../happydom'
 import { colabCellKind } from '../src/notebook-companion/sites/colab/core'
 import { colabSessionStateFromText } from '../src/notebook-companion/sites/colab/session'
-import { kaggleCellKind } from '../src/notebook-companion/sites/kaggle/core'
 import {
+  kaggleCellKind,
   kaggleMarkStateFromText,
   kaggleSessionStateFromText,
 } from '../src/notebook-companion/sites/kaggle/session'

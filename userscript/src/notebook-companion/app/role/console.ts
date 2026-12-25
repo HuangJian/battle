@@ -13,7 +13,13 @@ import {
   type Panel,
   type PanelHistoryRow,
 } from '../../ui/panel'
-import { loadIdleStop, loadStopPpo, saveAutoSave, saveIdleStop, saveStopPpo } from '../../config'
+import {
+  applyAutoSaveSetting,
+  loadIdleStop,
+  loadStopPpo,
+  saveIdleStop,
+  saveStopPpo,
+} from '../../config'
 import type { IdleStop } from '../idle-stop'
 import type { StopCmdPoller } from '../stop-cmd'
 import { createOpLog, type OpLog } from '../op-log'
@@ -132,12 +138,7 @@ export function wireConsole(ports: RolePorts): RoleConsole {
       },
       onAutoSaveChange: async (value) => {
         const intervalSec = Math.min(24 * 3600, Math.max(60, Math.round(value.intervalMin * 60)))
-        config.autoSaveEnabled = value.enabled
-        config.autoSaveIntervalSec = intervalSec
-        saveAutoSave(runtime, ports.page, {
-          enabled: config.autoSaveEnabled,
-          intervalSec: config.autoSaveIntervalSec,
-        })
+        applyAutoSaveSetting(runtime, ports.page, config, value.enabled, intervalSec)
         const r = await ports.applyAutoSave(config.autoSaveEnabled, intervalSec)
         op(
           'autosave',

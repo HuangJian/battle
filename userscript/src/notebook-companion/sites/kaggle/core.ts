@@ -6,16 +6,9 @@ import { normalizeNewlines } from '../../../utils'
 import { deepQuery, deepQueryAll, MIME, SEL } from '../../selectors'
 import { minimalEdit } from '../hub-url'
 import type { CellRef, CmdResult, SiteId } from '../types'
-import {
-  clickElement,
-  cmLines,
-  defaultNextFrame,
-  defaultVisible,
-  defaultWait,
-  lineTextNodes,
-  q,
-  qa,
-} from './dom'
+import { clickElement, cmLines, defaultNextFrame, defaultVisible, defaultWait } from './dom'
+import { lineTextNodes, q, qa } from './dom'
+import { kaggleCellKind } from './session'
 import { FOLD_ATTR, RUNNING_CLASSES } from './selectors'
 
 export interface KaggleHooks {
@@ -31,15 +24,6 @@ export interface KaggleHooks {
   runStartTimeoutMs?: number
   /** 写回源码：选中 Range 后插入文本（默认 `document.execCommand('insertText')`；测试注入）。 */
   insertText?: (target: HTMLElement, text: string) => boolean
-}
-
-/** 命名步骤：按 cell 的 class 判类型（markdown / code / raw）。 */
-export function kaggleCellKind(el: Element): CellRef['kind'] {
-  return el.classList.contains('jp-MarkdownCell')
-    ? 'markdown'
-    : el.classList.contains('jp-CodeCell')
-      ? 'code'
-      : 'raw'
 }
 
 export abstract class KaggleFrameCore {

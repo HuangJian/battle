@@ -105,13 +105,13 @@ export async function fetchHubUrl(
     }
   }
   if (res.status !== 200) {
-    return { ok: false, retry: true, reason: `/api/notebookHub HTTP ${res.status}` }
+    return { ok: false, retry: true, reason: `${API.notebookHub} HTTP ${res.status}` }
   }
   if (res.json === undefined) {
-    return { ok: false, reason: '/api/notebookHub 返回的不是 JSON' }
+    return { ok: false, reason: `${API.notebookHub} 返回的不是 JSON` }
   }
   const body = res.json as { ok?: unknown; hubUrl?: unknown }
-  if (!body || typeof body !== 'object') return { ok: false, reason: '/api/notebookHub 载荷无效' }
+  if (!body || typeof body !== 'object') return { ok: false, reason: `${API.notebookHub} 载荷无效` }
   if (body.ok === false) return { ok: false, reason: 'dashboard 拒绝读取 hub URL' }
   const raw = typeof body.hubUrl === 'string' ? body.hubUrl.trim() : ''
   if (!raw) {

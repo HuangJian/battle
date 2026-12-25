@@ -1,9 +1,18 @@
 /** kaggle/session.ts — 会话/notebook 身份、标题钉名 + KaggleSessionAdapter（原样搬运）。 */
 import { createTitleNameSync, stripStatusPrefix } from '../../ui/title-name'
-import type { CmdResult, SessionAdapter } from '../types'
+import type { CellRef, CmdResult, SessionAdapter } from '../types'
 import { defaultWait, q, qa } from './dom'
 
 // ────────────────────────── host / 会话 ──────────────────────────
+
+/** 命名步骤：按 cell 的 class 判类型（markdown / code / raw）。 */
+export function kaggleCellKind(el: Element): CellRef['kind'] {
+  return el.classList.contains('jp-MarkdownCell')
+    ? 'markdown'
+    : el.classList.contains('jp-CodeCell')
+      ? 'code'
+      : 'raw'
+}
 
 /** `kaggle-<owner>-<slug>-<runId>`（无 runId ⇒ `-edit`）；非法字符归一成 `-`，截断 64。 */
 export function parseKaggleSession(href: string): string {

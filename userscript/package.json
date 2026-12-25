@@ -12,7 +12,8 @@
     "typecheck": "bun check -i --no-script",
     "lint": "bun lint --no-script --max-warnings=0",
     "test": "bun scripts/test-silent.ts",
-    "check": "bun run typecheck && bun run lint && bun run test && bun run build"
+    "check": "bun run typecheck && bun run lint && bun run test && bun run build && bun run audit:duplication",
+    "audit:duplication": "bun scripts/audit-duplication.ts"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^21.0.4",
