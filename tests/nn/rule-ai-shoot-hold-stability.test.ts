@@ -456,6 +456,7 @@ describe('Rule AI 位置型 SHOOT 驻留稳定契约', () => {
       shootCooldown: 0,
       shootExitPreBase: 0,
       shootExitDrainHorizon: 0,
+      shootAlignV3: 0,
       prev: undefined,
     }
     const shootPrev: GoalTokenLike[] = [
@@ -533,6 +534,7 @@ describe('Rule AI 位置型 SHOOT 驻留稳定契约', () => {
       shootGraceTicks: 0,
       shootStaleTicks: 0,
       shootCooldown: 120,
+      shootAlignV3: 0,
       prev: undefined,
     }
     const goals = inferGoals(w, { ...opts, shootPrev })
@@ -601,6 +603,7 @@ describe('Rule AI 位置型 SHOOT 驻留稳定契约', () => {
       shootEntryPick: false,
       shootReentry: false,
       shootCooldown: 0,
+      shootAlignV3: 0,
     })
     const pos = spatialShoots(goals)
     expect(pos.length).toBe(1)
@@ -682,5 +685,49 @@ describe('Rule AI 位置型 SHOOT 驻留稳定契约', () => {
     const coolHunt = exited.find((g) => g.type === GOAL_HUNT && (g.untilFrame ?? 0) > w.frame)
     expect(coolHunt).toBeDefined()
     expect(coolHunt!.coolCell).toBe(spotCell)
+  })
+  it('切出正确口径（用户 2026-12-24 更正）：SHOOT 段中安全中价值道具（star）允许切出且含 PICKUP，同时保留原 SHOOT 位可回；低价值（shield）不挤掉 SHOOT', () => {
+    const w = makeWorld()
+    positionPlayer(w, 6, 18, 'up')
+    placeEnemy(w, 6, 5, 'basic', 'right')
+    placeEnemy(w, 7, 3, 'basic', 'left')
+    w.tileMap.rebuildBaseCache()
+    putItem(w, 6, 12, 'star', 9201)
+    w.tileMap.rebuildBaseCache()
+
+    const spotCell = 6 + 25 * 18
+    const shPrev: GoalTokenLike[] = [
+      {
+        type: GOAL_SHOOT,
+        targetKind: 1,
+        cell: spotCell,
+        exactCell: true,
+        untilFrame: w.frame + 300,
+        stanceSince: w.frame - 10,
+      },
+    ]
+    const opts = {
+      ...PANEL_GOAL_OPTIONS,
+      shootDuel: true,
+      shootGraceTicks: 120,
+      shootStaleTicks: 0,
+      shootLowConfirmTicks: 48,
+      shootExitPreBase: 0,
+      shootExitDrainHorizon: 0,
+    }
+    // 中价值道具值得切出 SHOOT 去捡：输出必须含 GOAL_PICKUP（真切去捡），且原 SHOOT 位在目标集里保留（捡完可回）。
+    const viaPrev = inferGoals(w, { ...opts, prev: shPrev })
+    expect(viaPrev.some((g) => g.type === GOAL_PICKUP)).toBe(true)
+    expect(spatialShoots(viaPrev).some((g) => g.cell === spotCell)).toBe(true)
+
+    // 低价值道具（shield）不挤掉 SHOOT：保留位置 SHOOT 据守。
+    const w2 = makeWorld()
+    positionPlayer(w2, 6, 18, 'up')
+    placeEnemy(w2, 6, 5, 'basic', 'right')
+    w2.tileMap.rebuildBaseCache()
+    putItem(w2, 5, 19, 'shield', 9202)
+    w2.tileMap.rebuildBaseCache()
+    const lowGoals = inferGoals(w2, { ...opts, prev: [{ ...shPrev[0]!, cell: 6 + 25 * 18 }] })
+    expect(spatialShoots(lowGoals).length).toBeGreaterThan(0)
   })
 })

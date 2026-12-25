@@ -598,3 +598,75 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 - 基线 HEAD `938a7420`：`1886/2100`（`gameover` 212、`baseDead` 182、`max_ticks` 2；基线位置 SHOOT 拍占比 **0.00%**，仅 `SHOOT_ent` 5.93%）。
 - **N11 版**：满池 **1873/2100**（相对基线 **−13 局 / −0.62%**，≤1% 机制修复硬门内；位置 SHOOT 拍占比 **18.07%**、站定杀率 **0.34 杀/百拍**、位置 SHOOT 期间基地掉血 0）。将 N11 参数固化为默认 `PANEL_GOAL_OPTIONS` 直跑复测 **1872/2100**（与原 JSON 覆盖臂 2093/2100 逐局 outcome/ticks/kills 一致），相对基线 −14 局（−0.67%）。
 - 后续人类对齐目标：**在 N11 基础上突破并超过 1886 基线**，不以「≤1% 微降」作为最终交付上限。
+
+
+## 2026-12-25 SHOOT 人类对齐 V3 验收基线、站位审计口径与阶段②否决清单
+
+**任务与边界**：交付默认 `PANEL_GOAL_OPTIONS` 暂保留 V3（`shootAlignV3: 1`、`shootExitPreBase: 0`），用户拍板在保留 V3 框架内继续攻坚胜率。满池口径 classic35 hard 2100（`seed0=43895720`，官方 AOT `eval-course-ckpt --policy rule`），任务参数未动（`lives: 3` 为 classic35 文件自带课程值，`max_ticks: 36000`）。Guard 不参与（`PANEL_GUARD_GOAL_OPTIONS` 不变，`freeze:check` golden `e963eb04…`）。
+
+### 1. 当前基线实测（官方满池 2100，非 1050 抽样）
+
+| 臂 | 满池胜局 | 拆家输 `baseDead` | 基地未破命尽输 | 配对 vs N11 |
+|---|---|---|---|---|
+| N11 基线（`shootAlignV3:0`、`shootExitPreBase:24`） | **1871/2100**（89.10%） | 206 | 23 | — |
+| 当前工作树 V3 交付默认（含 hop 40 拍死锁限流、`v3NoGoal`） | **1819/2100**（86.62%） | 227 | **53** | WL 225 / LW 173，净 **−52**（McNemar z = **−2.61**） |
+
+- 接手前报告写的「1806/2100」是 hop 40 拍死锁限流之前旧读数；当前工作树默认官方复测为 **1819**（`tmp/shoot-forensic/official-v3-clean-2100.jsonl`）。N11 相对 V3 的净缺口中，**+30 局来自基地未破的玩家命耗尽**（命尽输 23→53），+21 局来自拆家（206→227）。
+- 人类 x222 录像按输入跑到终局：**209/222 = 94.1% 通关**（11 gameover、2 截止仍在 playing），场均击杀 19.57 —— 人类 SHOOT 打法本身能赢且高于 N11/V3，对齐与胜率在目标上不冲突。
+
+### 2. SHOOT 人类对齐的统一度量口径（取代自造 `shV3` 合并口径）
+
+- **禁止拿 `701 + 511hop` 合并的「`shV3` 段」去比人类 SHOOT 指标**：`511hop` 是 `GOAL_NAVIGATE` 走路令牌（V3 占拍 9.8%），合并后才凑出「占比 24%、p90 339」，而真实 `GOAL_SHOOT` token（`posAll`）在 1050 池只有 **14.27%**（N11 18.23%）、碎片 `<20` 拍 **29.4%**（N11 21.2%）。
+- **统一口径 = 官方 v2.12 打标器 `runGame` 重放轨迹打标签**：把 Rule AI 实际输入录制为 replay（校验逐 checkpoint `worldTickHash` 一致后）交 `tools/nn/export-goal-labels-v2.ts` 的 `runGame` 打标；取 `shOnly = labels 含 type 6 且不含 type 3`（SHOOT 且非 DEFEND 标签）。
+  - 标签器 SHOOT 定义本身 = 像素中心 **≤0.5px** 连续 **≥60 拍**、段内有非墙子弹，回填全段后剔除 DEFEND 标签拍（`tools/nn/export-goal-labels-v2.ts:1118-1157,121-126`）。执行器 `GOAL_SHOOT` token 段长与该口径**不可直接比较**。
+- **比较人类 SHOOT 指标时必须剔除 `freezeTimer > 0`（冰冻期）拍并截断跨 freeze 段**（用户口径 2026-12-25：freeze 期 SHOOT 多在顶部、命中极高，站位和杀伤率不具参考意义）。
+  - 去 freeze 后的人类 222 局基线（`shOnly`）：**占非 freeze 存活拍 23.2%**；段 p50/p90 = **97/356**；每百拍枪 **1.51**、中 **0.69**、向上枪 **1.31**；站位 `up` 朝向 **73%**。
+
+### 3. 阶段②站位审计结论（去 freeze、未触发 `defendThreats` 窗口）
+
+工具：`tmp/shoot-forensic/phase-pos-worker.ts` + `phase-pos-run.ts`（人类缓存 `phase-pos-human-cache.json`；「截住南下路径」= 敌车沿基地 BFS 场最短路径穿过玩家正北弹带两列上方走廊的比例）。
+
+| 窗口与指标 | 人类（官方 `shOnly` 去 freeze） | N11 | 当前 V3 |
+|---|---|---|---|
+| **开局北敌窗**（`t<=1800`、≥50% 敌 `row<13`）SHOOT 占比 | **38.3%** | 7.2%（标签）/ 9.1%（pos 池） | **14.7%**（标签）/ **7.8%**（pos 池） |
+| 开局站位平均行 / `玩家row − 敌均row` | **16.25 / +10.07** | ~12.0–12.5 / +6.4–6.8 | ~12.6–12.8 / +6.8–7.2 |
+| 开局朝向 `up%` | **79%** | 61%（标签）/ 43%（pos） | 66%（标签）/ 56%（pos） |
+| 开局截住南下最短路径敌比例 | **27.1%** | 12.8–18.6% | **14.6%**（pos） |
+| 开局站位正北弹带全通 / 近前隔砖 | **61.4% / 7.3%** | 38% 全通（pos） | 49.5% 全通（pos）/ 14% 隔砖（标签） |
+| 开局向上枪 / 全部 SHOOT 枪 | **1.42 / 1.45 ≈ 98%** | 0.87 / 1.43 ≈ **61%** | 0.79 / 1.25 ≈ **63%** |
+| **中局非 DEFEND 窗**（敌均 `row∈[11,19]`）SHOOT 占比 | **18.2%** | 3.4%（标签）/ **1.5%**（pos） | 4.7%（标签）/ **1.0%**（pos） |
+| 中局 `shOnly` 朝向 `up / left / right` | **43% / 32% / 20%**（左右合计 52%） | — | — |
+| 中局站位 `row − 敌均row` / 截南下路径比 / LOS 价值 | **+5.62 / 22.3% / 0.58** | +3.6 / 10.6% / 0.45（pos） | +3.4 / 9.3% / 0.53（pos） |
+
+- 执行器站定细节（200 局 V3）：位置 SHOOT 站定拍 `firing` 仅 **48.0%**（52% 干站）；干站中 46.3% 是朝 `up` 且北走廊已通的合理持火，另有 **15.1% 的干站拍（占站定拍 7.9%）朝 `up` 且正北弹道上 ≥22px 外有砖挡路却不凿**（`posShootTactical` 只凿 `frontIsBrick` 贴鼻尖 1 格砖，且提前 return 使 `drive.ts` 的 `posShootCarveDir` 对位置 SHOOT 成为不可达死代码）。
+- hop 在途承伤：V3 `hop511` 承伤 **10.51 血/百拍**（N11 的 `GOAL_SHOOT` 在途 `sh701transit` 只有 **4.37**；站定 `sh701stand` 仅 **3.06**，且站定死亡极少：75 万拍仅 14 次死亡）。V3 站定本身极安全，掉血/掉命集中在在途 hop 与 HUNT。
+- 人类进 SHOOT 的方式（≥60 拍非 freeze 段 1297 个）：段起点前 45 拍位置到站位点 **99.5% 曼哈顿 ≤4 格**、**96.8% 向南位移 ≤1 行** ⇒ `shootNoSouthPull` 与 `shootEntryWalk:4` **不是**挡住人类走位的门（实测否证）；人类是在已处于 `row≈15.7` 走廊带时就地停站，而 Rule AI 开局 HUNT 北上追敌追到 `row≈12`。
+- 玩家死亡分布：N11/V3 都有 ~98% 掉命距上次掉命 ≥600 拍（无重生连送死）；`livesLost` 翻倍（13→27）是场均掉命从 0.72 升到 0.80（+11%）后的尾部放大。V3 站定虽安全，但全池 `livesLost` 净增 +30 主要来自 hop 在途与非站定时间的承伤增加。
+
+### 4. 阶段②否决清单（本轮同代码受控实测，1050 池对照 N11=941、V3 当前默认=913；后续不得重踩）
+
+- **上一任「`!defending` `safeValuePickup` 加基地 ≥70% 血门」方案：证伪否决**。代码上主证据 id 73 有 `DEF`（`defending=true` 不进该分支）；反事实上 N11 在基地掉血窗口捡道具时间（14.0%）远高于 V3（7.8%）；A/B 实测 V3 上 **914**（对照 913）、N11 上 **939**（对照 941），无效。
+- **V3 段连续性修复（给 hop 补 muzzleSince 计时 / exitShoot 冷却 / postDef 认 hop / `v3NoGoal` 不强制重注入）**：e0 下 fix1/2/3/7 = 907/910/903/900；e24 下 fix2/10/11/14 = 891/900/907/903。全部 ≤913。
+- **hop 超时预算（45/75/120 拍超时弃格写冷却）**：916 / 905 / 919，组合 muzzle 修复 905。无效。
+- **hop 开火/走位节拍参数（原地停火上限 + 强制连续走 N 拍，及完全关 `tryDirectFire` 截停）**：1050 池 904 / 906 / 896 / 897，全部 <913。注：只停 `tryDirectFire` 返回值但留 `firing=true` 会被 `turnDefer` 卡转向，必须连 `tryDirectFire` 调用一起跳过才走得了（该实验旋钮未入交付代码）。
+- **长短途分段（≤32/48/64px 用 hop、长途改发位置 `GOAL_SHOOT`）**：906 / 901 / 905（组合北墙清理 902），均 ≤913。
+- **选位准入/压力放宽在 V3 上**：`shootPickMinExpect:0, shootExpectMin:0`（`exp0`）= **889**（-24，显著负；反事实能解锁 42% 开局零 LOS 选位状态，但实际执行转成更多 hop 后大亏）；`exp0+walk6` = 886；`shootPressureMax:0.5` = 902；组合 = 892。N11（V3 关）下 `shootPressureMax` 0/0.5/1/2 也全为 925–934（≤941）。
+- **选位视界/北向权重**：`shootLosLeadTicks` 90 / 120(w0.5) / 150(w0.5) / 90+upW 在 V3 上 = 904 / 909 / 909 / 911；`shootUpLosW:2, shootSideLosW:0.5` = 916（对 913 属噪声级），`upW3` = 910。
+- **北向非贴脸砖清理（`posCarveNorthFar`）**：TDD 机制成立（单测可凿开 3 格外砖），V3 1050 池单开 = **908**（对 913 噪声偏负），未收进默认；实验代码已撤回。
+- **N11 非 hop 参数微调**：`shootExitPreBase` 16/22 = 911/903；`shootCooldown` 0/30/45 在 e24 下 = 918/922/923（短冷却丢胜率）；`shootHoldMin:0.5` 与 N11 轨迹 100% 相同（`expectOk` 非退出瓶颈）；`shootLowConfirmTicks:120` = 916；`shootLosLeadTicks:90` = 926；`shootStaleTicks:240` = 935；`posNearApproach` 24 在 e24/e0 = 931/914；执行器 `leadMinProb` 0.5/0.65 = 932/932（`leadMinProb` 只卡部分子分支，两者轨迹相同）；`crossWait:false` = 914。
+- **门反事实测量法纪律**：在真实窗口状态上用 `planGoals` 单门反事实可定位「哪扇门没开」（开局 `minValue` 是唯一大门槛，且 `los.value` 在阈值附近呈二值 0 或 ≥1，0.3/0.5 档解锁为 0），但「planner 多输出 SHOOT」≠「满池胜率涨」，必须过满池 A/B 验证。
+
+## 2026-12-25 HUNT/DEFEND 对齐第一批：V3 hop 在途闪避缺口修复（`hopEvade` 转正）与新验收基线、否决清单
+
+- **机制缺陷与裁决**：V3 SHOOT 在途小挪把令牌类型从 `GOAL_SHOOT` 改为 `GOAL_NAVIGATE`（`stanceHop: true`）时，`drive.ts` 用 `hopShootFire` 补了在途射击，但 `survival/evade.ts` 的 `evadeProposal` 白名单只放行 `GOAL_HUNT` / `GOAL_SHOOT`（且 `dodge` 缺省关）⇒ hop 在途闪避被静默关闭。实测 V3 hop 占全部非冰期拍 **10.0%**，`evades/千拍 = 0`，非致命受击 **1.09/千拍**（各类目标槽中最高，贡献全游戏约 20% 非致命受击；站定 SHOOT 仅 0.41）。用户裁定保留 V3 目标层默认（`shootAlignV3: 1`、`shootExitPreBase: 0`）不动，在 `PANEL_EXECUTOR_OPTIONS` 增 `hopEvade: true`（仅对 `NAVIGATE`+`stanceHop` 槽按 SHOOT 同口径放行 `evadeProposal`）。回归 `tests/nn/rule-ai-hop-evade.test.ts`（先红后绿，含普通 NAVIGATE 与 `hopEvade:false` 窄门）。`stanceHop` 只在 `shootAlignV3` 或 `shootHop>0` 下产出，守卫快照两者皆无 ⇒ 守卫与 freeze golden 物理隔离。
+- **新交付默认验收基线（官方 AOT 满池 classic35 hard 2100，`seed0=43895720`，交付默认直跑不带覆盖）**：**1839/2100（87.57%）**，原 V3 基线 1819/2100（同版配对 WL=119 / LW=99，净 +20，z=1.35；相对 N11 1871/1872 仍低约 33 局——N11 差在目标层 `shootAlignV3`/`shootExitPreBase`，本轮按用户拍板不撤回 V3）。玩家受击 `beHit` **1669 → 1427**（配对差均 −0.115/局，配对 t = −6.82），`playerDamageTaken` **588,198 → 545,630**（−7.2%），总命中率 **73.64% → 73.89%**（开枪数几乎不变、命中 +333），击杀 **39,399 → 39,596**，道具拾取 **12,369 → 12,585**。败局结构：命尽输 **53 → 31**（−42%）、超时 **1 → 0**、拆家输 227 → 230（+3）；总 `gameover` 280 → 261。纯 HUNT 段（官方标签 type 7 非 3、去 freeze、玩家存活，`runGame` 口径，同代码 300 局配对）：命中率 **72.94% → 73.82%**、受击/百拍 **0.107 → 0.101**、掉命/千拍 **0.232 → 0.193**（300 子集胜负 269→263 在噪声内，验收以满池 2100 为准）。
+- **本轮满池验证否决（实验代码已撤，不重交）**：
+  - **非 p1 `GOAL_PICKUP`（`priority=0`）转 HUNT 并行 `detour`（`setDetour`）**：2100 池 **1807**（对 1819 net −12，WL/LW 85/97，非拆家 gameover +13、击杀 −104、道具仅 +65）。关键反证：① `activeGoal=GOAL_PICKUP` 拍中 61.9% 是非 p1，其开火密度已达 **0.60 枪/百拍**（p1 为 0.70，与官方 PICKUP 标签人类 0.69 持平），`tryDirectFire` 在 `:584` 排除 PICKUP 并不是火力杀手；② 官方 PICKUP 标签拍上 AI 96% 本就在 `GOAL_PICKUP` 槽，低的是「朝道具移动」那段的移动中开火（0.325 枪/百拍 vs 人类 0.69）——人类 PICKUP 标签 79% 叠加 HUNT 标签，优势在走位与站位交火节奏而非停/走指令；③ 套上 HUNT `detour` 后赶路被 `crossWait`/`safeEntry` 截停且丢 `turnFire`（转头打非 tracked 敌），道具量几乎没涨反多输局。再读 `docs/nn/experiments.md §2026-12-10-pickup-per-tick-aim-analysis`（`--stop-fire` 受击 +172 已否）：**不要在 PICKUP 上用「多站住 / 硬停一枪 / 并行 detour 硬拽」换开火密度**。
+  - **续粘重算 `stanceFace` 并同步 `stHazard`/`safetyMove` 门（`huntStickySyncFace`）**：虽单测证实 43.1% sticky 拍 `stanceFace` 陈旧，但 2100 池 **1806**（net −13，WL/LW 76/89），`beHit` **1669 → 1686（+17，受击不降反升）**。与 2026-12-24「多火线改向 / 局部躲弹增受击」同类：微调局部安全切入打断既有输出节奏，代价大于收益。
+- **重申历史禁令（本轮查证源码与提交史确认，禁止换个名字重测）**：① 主目标最短保持期 / `stick` 数值粘滞 / `close` 滞回粘旧车（`docs/rule-ai.md:523`「给当前目标最短保持期负收益——目标抖动是对威胁正确反应的表象，粘住旧目标会让基地没人管」）；② `huntHoldCell` 原地守线候选、`huntStanceEta` ETA 选位（2026-12-12 `c7f9080d` 实测全负：「目标轨迹经过我的列 ≠ 打得到」，hunt1 掉到 59.5%/93.2%）；③ 全局非 DEFEND `huntBlockBase`（`options.ts:229` 已注「保持 0，勿开」）；④ `huntStanceLock` / `stanceHold` 盲目锁位。
+- **诊断口径纪律（本轮踩坑后钉死，后续取证必须遵守）**：
+  - `stanceSelector.state.lastStrategy` **不是每拍重置的字段**：离开 HUNT 或走未设它的分支（如 `stanceHold` 延续）会残留旧字符串。按 `lastStrategy` 归因必须同拍同时校验 `activeGoal.type === GOAL_HUNT` 且 `ctl.trackedId !== null`（并用 `standingAtGoal`/`moveDir`/`moveSrc`/`goalSeq` 等当拍字段交叉核对），否则会把 SHOOT 站定拍误算成 `sticky`。
+  - 玩家事件分工：非致命 HP 扣血发 **`player_damage`**，护盾吸收/致命击发 **`player_hit`**（致命同拍另有 `tank_destroyed`）；只统计 `player_hit` 会漏光普通受击。玩家基础 HP 量级下一发普通敌弹即可致死/致残（死前 20 拍中 ≥2 发的死亡仅占 ~4%），因此「受击次数」与「死亡/胜率」高度同源，**任何「多站住对枪换枪数」的方案在 1 发致命尺度下极易变成送死**。
+  - 官方 HUNT 标签的 `meta.matchKey` 打包了**当前格 `cell26`** 且同一颗子弹的 pre/hold 窗口共享同一目标 ⇒ 官方「标签目标实体切换率」（人类 ~3.0/千拍）是子弹轨迹回推的标签器属性，**不可直接与 planner `trackId` 切换率（连续纯 HUNT 拍 8.6/千拍，36 拍内 A→B→A 占 25%）对比**。
+  - 败局主因与瓶颈定位口径：V3 原基线 281 败局中拆家 227（80.8%）、命尽 53（18.9%）；拆家终局前 240 拍 planner 已发 DEFEND 97.7%、射手已在 `defendThreats` 99.6% ⇒ **拆家瓶颈不在威胁识别层**（与 S34 结论一致）。V3 相对 N11 多出的掉命主要集中在 hop 在途 `NAVIGATE` 槽的受击累积而非纯 HUNT 对枪段（两者 HUNT 死亡数接近）——后续做 HUNT 纯段对齐时应按「纯 HUNT 段受击率/命中率/掉命 + 满池胜率与拆家数」双口径同步验收，防用非 HUNT 段收益掩盖 HUNT 退化。
+

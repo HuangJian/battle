@@ -152,11 +152,14 @@ export class ControllerState {
   readonly huntStanceLock: boolean
   /** 连续对齐微移的拍数（上限 `ALIGN_MAX_TICKS`，防贴墙后无限顶）。 */
   alignRun = 0
+  /** V3 hop 在途开火原地截停累计拍数（上限 `HOP_FIRE_STALL_MAX_TICKS`，防永久钉死）。 */
+  hopFireStall = 0
   /** 本帧「只有一辆 HUNT 目标」的缓存（-1 = 未算）。 */
   soloHuntFrame = -1
   soloHuntCached = false
   /** HUNT 横扫脱离弹道（缺省开；`huntEvade:false` 为配对旧臂）：见 `types.GoalControllerOptions.huntEvade`。 */
   readonly huntEvade: boolean
+  readonly hopEvade: boolean
   /** 横扫的安全横向净空（px，剂量扫描用）。 */
   readonly huntEvadeClearance: number
   /** 枪口预判（A/B，缺省关）：见 `types.GoalControllerOptions.huntEvadeMuzzle`。 */
@@ -189,6 +192,7 @@ export class ControllerState {
   readonly huntBaseFallbackRing: number
   readonly huntBaseFallbackTrackedDist: number
   baseFallbackAt = -999999
+  baseFallbackPriority: number
   /** 基地挨打⇒回防窗口（见 `BASE_ALERT_TICKS`）。`baseHpSeen` = 上一拍看到的血量。 */
   readonly baseAlertOn: boolean
   readonly baseAlertStance: number
@@ -541,6 +545,7 @@ export class ControllerState {
     // hunt1 damage −15%（完成 −0.9pp）、终局 hunt damage −21%（完成不变、拍 −2.9%）。
     // `huntEvade:false` 为配对旧臂。
     this.huntEvade = opts.huntEvade ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntEvade
+    this.hopEvade = opts.hopEvade ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.hopEvade
     this.huntEvadeClearance = Math.max(18, opts.huntEvadeClearance ?? EVADE_CLEARANCE_PX)
     this.huntEvadeMinTicks = Math.max(2, opts.huntEvadeMinTicks ?? EVADE_MIN_TICKS)
     // 缺省开（2026-12-12，见 `types.GoalControllerOptions.huntEvadeMuzzle`）。
@@ -563,6 +568,7 @@ export class ControllerState {
     this.huntStanceStick = opts.huntStanceStick ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntStanceStick
     this.huntBaseFallback =
       opts.huntBaseFallback ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntBaseFallback
+    this.baseFallbackPriority = Math.max(1, Math.floor(opts.baseFallbackPriority ?? 1))
     this.huntBaseFallbackDist = Math.max(
       1,
       opts.huntBaseFallbackDist ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntBaseFallbackDist,
@@ -785,6 +791,7 @@ export class ControllerState {
       huntIceCommit: this.huntIceCommit,
       dodge: this.dodge,
       baseFlatFace: this.baseFlatFace,
+      hopEvade: this.hopEvade,
     }
     this.survivalCtx = {
       firing: false,

@@ -223,7 +223,7 @@ interface UnlabeledProbe {
   threatBreakdown: Record<string, number>
 }
 
-interface GameResult {
+export interface GameResult {
   game: number
   stage: number
   ticks: number
@@ -683,7 +683,7 @@ function bulletTarget(bi: BulletInfo, rs: RunState): BulletTarget {
   return { cell: best, enemyId: bestEnemyId, matchKey: bestKey }
 }
 
-function runGame(text: string, game: number): GameResult | null {
+export function runGame(text: string, game: number): GameResult | null {
   const parsed = parseReplayFile(text)
   if ('error' in parsed) return null
   const replay = parsed.replay

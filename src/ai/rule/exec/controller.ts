@@ -187,6 +187,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
     this.travelTurnFireTicks = 0
     this.travelTurnFireCd = 0
     this.holdFireRun = 0
+    this.hopFireStall = 0
     this.stuck = 0
     this.depth = 0
     this.detourCell = null
@@ -418,6 +419,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
     ctx.stanceCell = this.stanceCell
     ctx.goalType = goalType
     ctx.goalTargetKind = this.goals[this.goalIdx]?.targetKind ?? 1
+    ctx.stanceHop = this.goals[this.goalIdx]?.stanceHop === true
     ctx.standingAtGoal = this.standingAtGoal(player)
     ctx.baseFallbackActive = this.baseFallbackActive
     ctx.fenceActive = this.fenceActive()
@@ -697,6 +699,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
     ctx.stanceCell = this.stanceCell
     ctx.goalType = this.goals[this.goalIdx]?.type ?? GOAL_NONE
     ctx.goalTargetKind = this.goals[this.goalIdx]?.targetKind ?? 1
+    ctx.stanceHop = this.goals[this.goalIdx]?.stanceHop === true
     ctx.standingAtGoal = false
     ctx.baseFallbackActive = this.baseFallbackActive
     ctx.fenceActive = this.fenceActive()

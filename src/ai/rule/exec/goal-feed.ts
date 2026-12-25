@@ -16,7 +16,13 @@ import type { World } from '../../../game/World'
 import { planGoals } from '../goals/goal-planner'
 import type { AutoGoalOptions } from '../contracts/options'
 import { HOLD_REINJECT_TICKS } from '../contracts/tuning'
-import { GOAL_DEFEND, GOAL_HUNT, GOAL_SHOOT, type GoalTokenLike } from '../contracts/types'
+import {
+  GOAL_DEFEND,
+  GOAL_HUNT,
+  GOAL_NAVIGATE,
+  GOAL_SHOOT,
+  type GoalTokenLike,
+} from '../contracts/types'
 import type { GoalController } from './controller'
 import { enemyHitTotal } from './tracking'
 
@@ -42,6 +48,10 @@ function pickShootPrev(full: readonly GoalTokenLike[]): GoalTokenLike[] {
   for (let i = 0; i < full.length; i++) {
     const g = full[i]!
     if (g.type === GOAL_SHOOT) {
+      out.push(g)
+    } else if (g.type === GOAL_NAVIGATE && g.stanceHop === true && g.exactCell === true) {
+      // SHOOT 人类对齐 V3：在途「精确小挪到据守位」的 NAVIGATE 原样透传，供 planner `prevHopGoal` 锁存
+      // （到位后 planner 才会发位置 SHOOT；缺省 V3 不产生这种 token）。
       out.push(g)
     } else if (g.type === 3 && (g.coolCell ?? -1) >= 0) {
       // 高价值 PICKUP 让位时携带的原 SHOOT 位记忆（压缩成无真实格引用的小 token，防跨拍丢失 prevHomeCell）。
@@ -114,7 +124,10 @@ export class GoalFeed {
     // 基线满池：`t - ruleLastDecision >= RULE_EVERY` 且 `ruleLastDecision` 只在注入时更新（首拍 `ruleLastDecision=-every`）。
     const isFirst = !this.everDecided
     const rel = this.everDecided ? frame - this.lastDecisionFrame : interval
-    if (isFirst || rel >= interval || this.holdRun >= HOLD_REINJECT_TICKS) {
+    // SHOOT 人类对齐 V3：在途小挪 `NAVIGATE` 到点被弹槽后 `goalCell===null`（直到下个 12 拍决策窗
+    // 才重规划 = 空站 0–11 拍不开火）。V3 下目标集被消费空时立即重规划。
+    const v3NoGoal = (opts.shootAlignV3 ?? 0) > 0 && this.everDecided && ctl.goalCell === null
+    if (isFirst || rel >= interval || this.holdRun >= HOLD_REINJECT_TICKS || v3NoGoal) {
       const goals = planGoals(
         world,
         {
@@ -145,7 +158,7 @@ export class GoalFeed {
       if (
         goals.length > 0 &&
         !ctl.baseFallbackActive &&
-        (sig !== this.lastSig || isFirst || frozen)
+        (sig !== this.lastSig || isFirst || frozen || v3NoGoal)
       ) {
         ctl.setGoals(goals)
         this.lastSig = sig
@@ -158,6 +171,9 @@ export class GoalFeed {
       // `fullPrev` 每次规划都更新（SHOOT 的 stanceSince/untilFrame 续约靠它）。
       this.fullPrev = goals
       this.everDecided = this.lastDecisionFrame !== -100000
+      if (v3NoGoal && this.lastDecisionFrame !== frame && ctl.baseFallbackActive) {
+        this.lastDecisionFrame = frame
+      }
     }
 
     // 基线满池在 sim.tick() 后更新 holdRun；放在下一拍 step 开头读的是上一拍结束后的执行器状态，等价。

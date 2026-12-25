@@ -60,6 +60,13 @@ export interface GoalTokenLike {
   muzzleSince?: number
   /** 目标层元数据（执行器忽略）：本位 `expect` 连续低于 `shootHoldMin` 的起始拍（`shootLowConfirmTicks` 确认用）。 */
   lowSince?: number
+  /** 位置 SHOOT 站定对齐模式：1 = 已覆盖目标格时只校 x 弹带、不追 y 的 2px 微差（缺省无 = 旧双轴对齐）。 */
+  posHoldAlign?: number
+  /** 位置 SHOOT 在途开火模式：1 = 在途不被 `tryDirectFire` 提前 return 截停，交回 A* 路径跟随 + 顺路开火（缺省无 = 旧在途截停）。 */
+  posHoldTransitFire?: number
+  /** 目标层元数据（执行器用）：SHOOT 人类对齐 V3（`shootAlignV3`）产出的令牌（在途小挪 / 站定 SHOOT）。
+   *  执行器据此放宽站定刚出 ±3px 时的像素回正，避免 SHOOT↔NAVIGATE 小挪互踢。缺省无 = 旧行为。 */
+  alignV3?: boolean
   /**
    * **DEFEND 模式的 HUNT**（用户口径 2026-12-13）：目标集里有 DEFEND 标记时，为每个威胁车
    * 出的 HUNT 都带它。执行器据此把站位限制在「能打到它、且不比它更远离基地」的格子上

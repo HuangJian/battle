@@ -193,6 +193,9 @@ export interface ExecutorOptions {
   /** 兜底只在目标数 ≤ 该值时生效（缺省 2：目标层主+副槽；快照式 3–4 目标不插队）。 */
   huntBaseFallbackMaxGoals?: number
 
+  /** 守家急救 `maybeBaseFallback` 插队 HUNT 的 `priority`（缺省 1 保持旧口径；自跑设 >1 防同 priority PICKUP 按 canonicalRank 抢在急救前）。 */
+  baseFallbackPriority?: number
+
   /**
    * 3–4 目标快照集的**实验**上限（缺省 2 = 关闭放宽）：> `huntBaseFallbackMaxGoals` 时改走
    * 严格判据（只救「已经能直射基地」或 ≤3 格的车，不做前瞻预测）。
@@ -712,6 +715,13 @@ export interface SurvivalOptions {
    * 且按 12px 判安全，实测追不上。
    */
   huntEvade?: boolean
+
+  /**
+   * SHOOT V3 在途小挪（`NAVIGATE` + `stanceHop`）的弹道闪避（缺省 false）：
+   * 开启后 `evadeProposal` 把 hop 令牌视同 SHOOT 放行在飞弹躲避（与 `drive.ts` 的 `hopShootFire`
+   * 在途射击对称——V3 换令牌类型时补了射击却漏了闪避）。普通 NAVIGATE 不受影响。
+   */
+  hopEvade?: boolean
 
   /** `huntEvade` 的安全横向净空（px，玩家中心到弹道中线）；缺省 26（坦克半宽 16 + 弹 2 + 余量）。 */
   huntEvadeClearance?: number
@@ -1347,6 +1357,36 @@ export interface GoalOptions {
   shootLosLeadTicks?: number
   /** `shootLosPick` 纯提前量解权重（相对当前弹带直接命中的 1.0，默认 0.8）。 */
   shootLosLeadW?: number
+  /** `shootLosPick` 开段与换位候选位的最小提前量火线解数（`cross`，同 `anyInLine` 提前量口径；默认 0 不限）。 */
+  shootLosMinCross?: number
+  /** 位置 SHOOT 切出契约对齐（自跑 `shootPrev` 门控，默认 0 = 旧行为）：1 = 低价值不打断 + 半径内中高价值安全切出；2 = 只禁低价值抢主槽/修 PICKUP 抢槽，切出仍走原 N11 高价值 p1 条件。 */
+  shootPickCut?: number
+  /** `shootPickCut=1` 时中价值切出的玩家中心格曼哈顿距离上限（默认 6 格；防止为 10–12 格外道具拉走站位）。 */
+  shootPickCutRadius?: number
+  /** `pickLosStance` 排序 northW/corridorW 直接加权（去掉 0.4/0.3 二次折扣），brick 用 shootBrickNorthVal（默认 false 保旧公式）。 */
+  shootLosNorthDirect?: boolean
+  /** 据守保持预期口径（自跑门控，默认 0 = 脚下当前 LOS）：1 = shootHoldHorizon 走廊预期 expectAtCell；2 = max(当前 LOS, 走廊预期)。 */
+  shootHoldExpectMode?: number
+  /** 在途位置 SHOOT 目标格最小预期值（自跑门控，默认 0 = 不查预期直接锁存；>0 时目标格低于它且玩家当前无火线则改选更优位）。 */
+  shootTransitMinValue?: number
+  /** 传给位置 SHOOT token 的 `posHoldAlign`（自跑门控，默认 0 不写）。 */
+  shootPosHoldAlign?: number
+  /** 传给位置 SHOOT token 的 `posHoldTransitFire`（自跑门控，默认 0 不写）。 */
+  shootPosHoldTransitFire?: number
+  /**
+   * SHOOT 人类对齐 V3（自跑 `shootPrev` 门控，默认 0 关）：
+   * 1 = 到位才起 SHOOT（在途只发 `NAVIGATE`+`stanceHop` 前往，SHOOT 拍=站定拍）、
+   * 据守预期用 `max(当前LOS, 走廊预期)`、允许预占来路开段（92% 无当前火线）。
+   */
+  shootAlignV3?: number
+  /** 选位正北方向可发射价值 `upValue` 独立权重（自跑门控，默认 0 不启用方向分解）。 */
+  shootUpLosW?: number
+  /** 方向分解时非正北价值权重（默认 1）。 */
+  shootSideLosW?: number
+  /** 选位 northVal 中北向钢墙取值（默认 -1）。 */
+  shootLosSteelVal?: number
+  /** `pickLosStance` 预筛短名单长度（默认 24）。 */
+  shootLosShortlistN?: number
   /** 炮口覆盖退出的连续确认拍数（默认 0 = 旧单拍即退；>0 时未满确认窗保持据守并把起始帧记在 token `muzzleSince`）。 */
   shootMuzzleExitTicks?: number
   /** `expectHere < shootHoldMin` 预期低谷的连续确认拍数（默认 0 = 立即判 `!keep`；>0 时满 N 拍才确认枯竭）。 */
@@ -1571,6 +1611,7 @@ export const DEFAULT_GOAL_CONTROLLER_OPTIONS = {
   huntDangerRing: 2,
   huntEscort: false,
   huntEvade: true,
+  hopEvade: false,
   huntEvadeMuzzle: true,
   huntEvadeMuzzleMinDist: 0,
   huntEvadeMuzzleMode: 'any',
@@ -1726,6 +1767,19 @@ export const DEFAULT_GOAL_OPTIONS = {
   shootLosPick: false,
   shootLosLeadTicks: 90,
   shootLosLeadW: 0.8,
+  shootLosMinCross: 0,
+  shootPickCut: 0,
+  shootPickCutRadius: 6,
+  shootLosNorthDirect: false,
+  shootHoldExpectMode: 0,
+  shootTransitMinValue: 0,
+  shootPosHoldAlign: 0,
+  shootPosHoldTransitFire: 0,
+  shootAlignV3: 0,
+  shootUpLosW: 0,
+  shootSideLosW: 1,
+  shootLosSteelVal: -1,
+  shootLosShortlistN: 24,
   shootMuzzleExitTicks: 0,
   shootLowConfirmTicks: 0,
   shootNoSouthPull: false,

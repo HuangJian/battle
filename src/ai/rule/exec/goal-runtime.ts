@@ -238,9 +238,8 @@ export function maybeBaseFallback(ctl: GoalController): void {
     cell: Math.min(24, c.col) + 25 * Math.min(24, c.row),
     matchKey: matchKeyOf(threat.aiState?.level, !!threat.bonus, c.col, c.row),
     trackId: threat.id,
-    // 兜底必须**抢在 SHOOT 前面**：canonicalRank(SHOOT) < canonicalRank(HUNT)，同 priority 时 SHOOT 先执行，
-    // 实测基地在 SHOOT 段里被拆（g154：set=[SHOOT,HUNT,HUNT]，基地 70→0）。
-    priority: 1,
+    // 兜底必须抢在 SHOOT/HUNT 前面：priority 取 `ctl.baseFallbackPriority`（缺省 1 保旧口径；自跑设 2 防同 priority 1 的 PICKUP 按 canonicalRank 抢在急救 HUNT 前，g154 实证基地 70→0）。
+    priority: ctl.baseFallbackPriority,
   }
   // **守家兜底要带 DEFEND 语义**：目标集里本来就有 DEFEND（注入的 DEFEND+NAVIGATE 等）且这辆车
   // **此刻真的在打基地**（裸奔弹道 / 已架在能直射基地的格上）时，这支 HUNT 是「封弹道」HUNT，

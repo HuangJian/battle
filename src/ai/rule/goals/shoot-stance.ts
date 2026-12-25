@@ -676,6 +676,20 @@ export interface LosStancePickOptions {
   excludeCoveredByPlayer?: boolean
   /** 禁止候选格比玩家当前 top-left 行更南超过 1 格（不往南拉去蹲点）。 */
   noSouthPull?: boolean
+  /** 入选候选格最少提前量火线解数（`cross >= minCross`；默认 0 不限）。 */
+  minCross?: number
+  /** true = 排序中 northW/corridorW 直接加权（不再乘 0.4/0.3 缩水），brickNorthVal 生效；默认 false 保旧公式。 */
+  northDirect?: boolean
+  /** 北向隔砖候选的 northVal（仅 `northDirect` 开启时生效，缺省 0.6）。 */
+  brickNorthVal?: number
+  /** 正北方向可发射价值（`upValue`）独立权重（>0 时启用方向分解打分，替代 los.value 主项）。 */
+  upLosW?: number
+  /** 非正北方向价值权重（`upLosW` 开启时生效，默认 1）。 */
+  sideLosW?: number
+  /** 北向钢墙 northVal（默认 -1）。 */
+  northSteelVal?: number
+  /** 精确弹道评估的预筛短名单长度（默认 24）。 */
+  shortlistN?: number
 }
 
 /**
@@ -694,14 +708,17 @@ export function evalStanceLosAt(
   y: number,
   leadTicks = 90,
   leadW = 0.8,
-): { nowGeo: number; leadGeo: number; value: number } {
+): { nowGeo: number; leadGeo: number; value: number; cross: number; upValue: number } {
   const fake = { ...player, x, y }
   const bv = player.bulletSpeed
   const nDir = SHOOT_DIRS.length
+  const upIdx = SHOOT_DIRS.indexOf('up')
   const baseFlags: boolean[] = []
   for (let d = 0; d < nDir; d++) baseFlags.push(baseInLine(world, fake, SHOOT_DIRS[d]!))
   let nowGeo = 0
   let leadGeo = 0
+  let cross = 0
+  let upValue = 0
   for (let i = 0; i < tanks.length; i++) {
     const e = tanks[i]!
     if (!e.alive || e.allegiance !== 'enemy' || (e.spawnTimer ?? 0) > 0) continue
@@ -713,23 +730,19 @@ export function evalStanceLosAt(
       evy = dv.dy * e.speed
     }
     const speed = Math.hypot(evx, evy)
-    // 与执行器 `tryDirectFire` 可发射判据对齐：frozenSafe（弹到前敌车移动 ≤8px）或匀速提前量拦截解。
-    // 纯静态框重叠但敌车在弹到前早已走出弹带的幻影不计（否则选位报高分、执行器无枪可开）。
     let safeFrozen = false
+    let upFrozen = false
     for (let d = 0; d < nDir; d++) {
       if (baseFlags[d]) continue
       const fr = predictHitTickAt(world, x, y, player.w, player.h, bv, e, SHOOT_DIRS[d]!, true)
       if (fr >= 0 && fr <= leadTicks && speed * fr <= FROZEN_SAFE_PX) {
-        safeFrozen = true
-        break
+        if (d === upIdx) upFrozen = true
+        if (!safeFrozen) safeFrozen = true
       }
     }
-    if (safeFrozen) {
-      nowGeo++
-      continue
-    }
-    if (leadW <= 0) continue
+    // cross：与 `anyInLine` 同源的提前量命中解（`predictHitTickAt(frozen=false)` 在 leadTicks 内有解）。
     let leadHit = false
+    let upLead = false
     for (let d = 0; d < nDir; d++) {
       if (baseFlags[d]) continue
       const lt = predictHitTickAt(
@@ -747,13 +760,17 @@ export function evalStanceLosAt(
         evy,
       )
       if (lt >= 0 && lt <= leadTicks) {
-        leadHit = true
-        break
+        if (d === upIdx) upLead = true
+        if (!leadHit) leadHit = true
       }
     }
-    if (leadHit) leadGeo++
+    if (leadHit) cross++
+    if (safeFrozen) nowGeo++
+    else if (leadW > 0 && leadHit) leadGeo++
+    if (upFrozen) upValue += 1
+    else if (leadW > 0 && upLead) upValue += leadW
   }
-  return { nowGeo, leadGeo, value: nowGeo + leadW * leadGeo }
+  return { nowGeo, leadGeo, value: nowGeo + leadW * leadGeo, cross, upValue }
 }
 
 /**
@@ -773,6 +790,7 @@ export function pickLosStance(
   const northW = o.northW ?? 0.3
   const corridorW = o.corridorW ?? 0.4
   const nearMin = o.nearMin ?? 3
+  const minCross = Math.max(0, o.minCross ?? 0)
   const leadTicks = o.leadTicks ?? 90
   const leadW = o.leadW ?? 0.8
   const preferCell = o.preferCell ?? -1
@@ -872,7 +890,15 @@ export function pickLosStance(
       }
       if (near < nearMin) continue
       const nk = northLaneKind(world, c, r)
-      const northVal = nk === 'clear' ? 1 : nk === 'brick' ? 0.6 : -1
+      const steelV = o.northSteelVal ?? -1
+      const northVal =
+        nk === 'clear'
+          ? 1
+          : nk === 'brick'
+            ? o.northDirect
+              ? (o.brickNorthVal ?? 0.6)
+              : 0.6
+            : steelV
       const cor =
         (c > 0 && reach[c - 1] === 1) ||
         reach[c] === 1 ||
@@ -890,7 +916,7 @@ export function pickLosStance(
   }
   if (cands.length === 0) return null
   cands.sort((a, b) => b.pre - a.pre || a.steps - b.steps || a.r * 25 + a.c - (b.r * 25 + b.c))
-  const shortlist = cands.slice(0, 24)
+  const shortlist = cands.slice(0, Math.max(1, Math.floor(o.shortlistN ?? 24)))
   if (preferCell >= 0 && !shortlist.some((x) => x.r * 25 + x.c === preferCell)) {
     const pc = cands.find((x) => x.r * 25 + x.c === preferCell)
     if (pc) shortlist.push(pc)
@@ -899,13 +925,28 @@ export function pickLosStance(
   for (const cd of shortlist) {
     const los = evalStanceLosAt(world, player, tanks, cd.c * CELL, cd.r * CELL, leadTicks, leadW)
     if (los.value < o.minValue) continue
+    if (minCross > 0 && los.cross < minCross) continue
     const cellIdx = cd.r * 25 + cd.c
+    const upLosW = o.upLosW ?? 0
     const score =
-      los.value -
-      stepW * cd.steps +
-      0.4 * northW * cd.northVal +
-      0.3 * corridorW * cd.cor +
-      (cellIdx === preferCell ? preferBonus : 0)
+      upLosW > 0
+        ? los.upValue * upLosW +
+          (los.value - los.upValue) * (o.sideLosW ?? 1) -
+          stepW * cd.steps +
+          northW * cd.northVal +
+          corridorW * cd.cor +
+          (cellIdx === preferCell ? preferBonus : 0)
+        : o.northDirect
+          ? los.value -
+            stepW * cd.steps +
+            northW * cd.northVal +
+            corridorW * cd.cor +
+            (cellIdx === preferCell ? preferBonus : 0)
+          : los.value -
+            stepW * cd.steps +
+            0.4 * northW * cd.northVal +
+            0.3 * corridorW * cd.cor +
+            (cellIdx === preferCell ? preferBonus : 0)
     if (
       !best ||
       score > best.score + 1e-9 ||

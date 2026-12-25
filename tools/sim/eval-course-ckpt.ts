@@ -1168,6 +1168,7 @@ async function runLocalPoolChunks(
     onlyIds?: Set<number> | null
     reuseRows?: Map<number, EvalCourseRow> | null
     ruleGoalJson?: string
+    ruleExecJson?: string
   } = {},
 ): Promise<EvalCourseRow[]> {
   const jobs: EvalJob[] = []
@@ -1205,6 +1206,7 @@ async function runLocalPoolChunks(
         stages,
         jobs: slice,
         ...(opts.ruleGoalJson ? { ruleGoalJson: opts.ruleGoalJson } : {}),
+        ...(opts.ruleExecJson ? { ruleExecJson: opts.ruleExecJson } : {}),
       })
     })
     if (tasks.length === 0) continue
@@ -1471,6 +1473,7 @@ async function main(): Promise<void> {
         onlyIds,
         reuseRows,
         ...(arg('rule-goal-json') ? { ruleGoalJson: arg('rule-goal-json')! } : {}),
+        ...(arg('rule-exec-json') ? { ruleExecJson: arg('rule-exec-json')! } : {}),
       },
     )
     if (outPath) {
