@@ -75,6 +75,8 @@ import {
 import { createOpLog } from './op-log'
 import { createShipLoop } from './ship-loop'
 import { mountQuotaBanner } from '../ui/quota-banner'
+import { pageTag, writerTag } from './identity'
+import { createLifecycle } from './lifecycle'
 
 export interface BootEnv {
   doc?: Document
@@ -117,67 +119,6 @@ export function boot(
     return { role, hasRuntime: true }
   }
   return { role, hasRuntime: true, dispose: start() }
-}
-
-const PAGE_TAG_KEY = 'bnc:pageTag'
-const WRITER_KEY = 'bnc:writer'
-
-/** 4–6 位 a–z0–9；crypto 拿不到就退 Math.random（此处不是玩法随机）。 */
-function randomTag(win: Window): string {
-  const c = (win as unknown as { crypto?: { getRandomValues?: (a: Uint8Array) => void } }).crypto
-  const buf = new Uint8Array(4)
-  let n
-  if (typeof c?.getRandomValues === 'function') {
-    c.getRandomValues(buf)
-    n = ((buf[0]! << 24) | (buf[1]! << 16) | (buf[2]! << 8) | buf[3]!) >>> 0
-  } else n = Math.floor(Math.random() * 0x1_0000_0000)
-  return n.toString(36).slice(0, 6).padStart(4, '0')
-}
-
-/**
- * 本标签页的短标签（4–6 位 a–z0–9）：同一个 notebook 多开几个页签，各写各的日志。
- *
- * `sessionStorage` 在 iframe 里按**顶层标签页**分区 ⇒ 本页刷新后标签不变（接着写同一份
- * 日志），另一个页签必然拿到不同的值；存储拿不到（第三方帧被禁）就退成「每次加载随机」——
- * 页面之间仍分得开，只是刷新会开一份新日志。
- */
-function pageTag(win: Window): string {
-  try {
-    const store = win.sessionStorage
-    const saved = store.getItem(PAGE_TAG_KEY)
-    if (saved && /^[a-z0-9]{4,8}$/.test(saved)) return saved
-    const tag = randomTag(win)
-    store.setItem(PAGE_TAG_KEY, tag)
-    return tag
-  } catch {
-    return randomTag(win)
-  }
-}
-
-/**
- * 写者身份：**必须跨刷新稳定**。
- *
- * 服务端按 writer 的租约（180s）fencing：同一份日志换了 writer，就得等旧租约过期才能写。
- * 若每次加载都随机一个，刷新后本页会被**自己上一次**的租约挡三分钟（面板报「另一个标签
- * 持有搬运权」）。存进 sessionStorage ⇒ 刷新沿用同一个 writer，第一笔就顺手续租；真另有
- * 页签时它有自己的标签与日志键，互不干扰。
- */
-function writerTag(
-  win: Window,
-  role: 'host' | 'frame' | 'colab' | 'aistudio' | 'modelscope',
-): string {
-  const key = `${WRITER_KEY}:${role}`
-  const gen = (): string => `${role}-${randomTag(win)}`
-  try {
-    const store = win.sessionStorage
-    const saved = store.getItem(key)
-    if (saved && new RegExp(`^${role}-[a-z0-9]{4,8}$`).test(saved)) return saved
-    const tag = gen()
-    store.setItem(key, tag)
-    return tag
-  } catch {
-    return gen()
-  }
 }
 
 function makeLog(scope: Record<string, unknown>): (msg: string) => void {
@@ -224,6 +165,7 @@ function startFrame(
   runtime: Runtime,
   log: (msg: string) => void,
 ): () => void {
+  const lc = createLifecycle(win)
   const adapter = new KaggleFrameAdapter(doc)
   const session = new KaggleSessionAdapter(doc, href)
   const page = pageTag(win)
@@ -248,7 +190,7 @@ function startFrame(
     started = true
     loop.start()
   }
-  const startFallback = setTimeout(startLoop, 3000)
+  lc.after(3000, startLoop)
 
   const openLog = (): void => {
     win.open(
@@ -300,42 +242,40 @@ function startFrame(
   // 诊断只发一次：目标在跑但判据没成立时，把「卡在哪一格」（exec / kernel / output 长度）
   // 写进 op 日志。2026-11-11 的现场就是缺这一行——两天里只有「没上报」，看不出为什么。
   let offlineDiagSent = false
-  const offlineTimer =
-    offline === null
-      ? null
-      : setInterval(() => {
-          const start = offline.poll()
-          const hit = offline.detected()
-          const diag = offline.diag()
-          if (diag.execPolls === 0) offlineDiagSent = false
-          if (hit && !offlineNoted) {
-            offlineNoted = true
-            bridge.note('offline:detected', {
-              value: `cell=${hit.index} id=${hit.id} kernel=${diag.kernel} outLen=${diag.outLen}`,
-            })
-          }
-          if (start) {
-            bridge.note('offline:cell-start', {
-              value: `cell=${start.cell.index} id=${start.cell.id} waited=${start.waitedMs}ms evidence=${start.evidence} kernel=${diag.kernel} outLen=${diag.outLen}`,
-            })
-            return
-          }
-          // 连续 5 拍执行中却没上报 ⇒ 打一行读数（一次执行周期只一行）。
-          if (!offlineDiagSent && diag.execPolls >= 5) {
-            offlineDiagSent = true
-            bridge.note('offline:watch-diag', {
-              value:
-                `cell=${hit ? hit.index : '-'} execPolls=${diag.execPolls} kernel=${diag.kernel} ` +
-                `outLen=${diag.outLen} others=${diag.others} waited=${diag.waitedMs}ms phase=${diag.phase}`,
-            })
-          }
-        }, 1000)
+  if (offline !== null)
+    lc.every(1000, () => {
+      const start = offline.poll()
+      const hit = offline.detected()
+      const diag = offline.diag()
+      if (diag.execPolls === 0) offlineDiagSent = false
+      if (hit && !offlineNoted) {
+        offlineNoted = true
+        bridge.note('offline:detected', {
+          value: `cell=${hit.index} id=${hit.id} kernel=${diag.kernel} outLen=${diag.outLen}`,
+        })
+      }
+      if (start) {
+        bridge.note('offline:cell-start', {
+          value: `cell=${start.cell.index} id=${start.cell.id} waited=${start.waitedMs}ms evidence=${start.evidence} kernel=${diag.kernel} outLen=${diag.outLen}`,
+        })
+        return
+      }
+      // 连续 5 拍执行中却没上报 ⇒ 打一行读数（一次执行周期只一行）。
+      if (!offlineDiagSent && diag.execPolls >= 5) {
+        offlineDiagSent = true
+        bridge.note('offline:watch-diag', {
+          value:
+            `cell=${hit ? hit.index : '-'} execPolls=${diag.execPolls} kernel=${diag.kernel} ` +
+            `outLen=${diag.outLen} others=${diag.others} waited=${diag.waitedMs}ms phase=${diag.phase}`,
+        })
+      }
+    })
 
   // 有 code cell 在执行 ⇒ 外层标签页 favicon 换 🔥（帧自己的图标不进标签栏，只有 host 能改）。
   // 只在变化时发，另每 5 拍补一条心跳：host 的桥短暂出错时会清掉状态，不能等到 cell 停掉才恢复。
   let lastCellsBusy: boolean | null = null
   let cellTicks = 0
-  const cellsTimer = setInterval(() => {
+  lc.every(1000, () => {
     cellTicks += 1
     // 还没有 attach（单独打开帧）时没有回报对象；别把心跳堆进 pendingNotes。
     if (!bridge.nonce) return
@@ -344,7 +284,7 @@ function startFrame(
     forceCellReport = false
     lastCellsBusy = busy
     bridge.note('status:cells', { value: busy ? '1' : '0' })
-  }, 1000)
+  })
 
   // 页首同步 CFG['hub_url']：hub 的 cloudflared 隧道换了 URL，notebook 里的配置跟着换。
   // 页面开着时隧道也可能被 hub 重启换掉 ⇒ 周期复查（值没变就一次写都不发）。
@@ -369,7 +309,7 @@ function startFrame(
   // 自动清空的「近 10s 有交互」闸：捕获阶段，不改页面行为。
   const touch = (): void => loop.lastInteractionAt(Date.now())
   for (const ev of ['keydown', 'pointerdown', 'wheel', 'scroll'] as const) {
-    win.addEventListener(ev, touch, { capture: true, passive: true })
+    lc.listen(win, ev, touch, { capture: true, passive: true })
   }
 
   runtime.registerMenuCommand('Notebook: 保存并清空', () => {
@@ -384,9 +324,7 @@ function startFrame(
   )
 
   return () => {
-    clearTimeout(startFallback)
-    if (offlineTimer !== null) clearInterval(offlineTimer)
-    clearInterval(cellsTimer)
+    lc.dispose()
     hubSync?.cancel()
     loop.stop()
     bridge.destroy()
@@ -401,12 +339,13 @@ function startHost(
   runtime: Runtime,
   log: (msg: string) => void,
 ): () => void {
+  const lc = createLifecycle(win)
   const session = parseKaggleSession(href)
   const sessionAdapter = new KaggleSessionAdapter(doc, href)
   const notebookKey = parseKaggleNotebookKey(href)
   /** 状态告警读数（`Starting` 不算中止；也许落成「限额 / 断开」的站点判据更准，见适配器）。 */
   const sessionMarkState = (): 'running' | 'idle' | 'stopped' | 'unknown' =>
-    sessionAdapter.markState?.() ?? sessionAdapter.sessionState()
+    sessionAdapter.markState()
 
   // 状态图标走 favicon（🔥 在跑 / ⛔ 已停 / ⏰ 有定时）：人在后台标签也能看见异常。
   const favicon = createFaviconReporter(doc)
@@ -834,27 +773,27 @@ function startHost(
         onDue: (due) => void onIdleDue(due),
       })
     : null
-  const idleTimer = idleStop ? setInterval(() => void idleStop.poll(), IDLE_POLL_MS) : null
+  if (idleStop) lc.every(IDLE_POLL_MS, () => void idleStop.poll())
 
   // 倒计时只上 cell 徽标：每秒把「运行 cell」的剩余时间刷进帧内（不占面板）；
   // 同一拍把标题纠回 notebook 名、刷 favicon 的定时/执行态，并每 5s 读一次会话状态
   // （限额关机 / 平台闲时关机不会经过我们的停会话路径，只能看页面自己的状态）。
   let sessionPollTick = 0
-  const markTimer = setInterval(() => {
+  lc.every(1000, () => {
     titleName() // Kaggle 每秒把标题覆写回通用文案，这一拍纠回 notebook 名
     syncMarks()
     favicon.setScheduled(hasScheduledTasks())
     favicon.refresh()
     sessionPollTick += 1
     if (sessionPollTick % 5 === 0) favicon.observeSession(sessionMarkState())
-  }, 1000)
+  })
   const onVisibility = (): void => {
     void sched?.tick()
     titleName()
     // 切回这一页时立刻对一次状态，不等下一个 5s 拍。
     favicon.observeSession(sessionMarkState())
   }
-  doc.addEventListener('visibilitychange', onVisibility)
+  lc.listen(doc, 'visibilitychange', onVisibility)
 
   // 外层 iframe 可能在 open shadow root 里（探针同款 deepQuery）；只查 light DOM 会漏。
   const findFrame = (): HTMLIFrameElement | null => {
@@ -888,7 +827,7 @@ function startHost(
       current = frame
       ready = false
       favicon.setRunning(false) // 新帧要重新回报执行态（旧帧的 🔥 不能留着）
-      frame.addEventListener('load', () => {
+      lc.listen(frame, 'load', () => {
         ready = false
         favicon.setRunning(false)
         log('iframe load → 重新 attach')
@@ -899,17 +838,14 @@ function startHost(
   }
   attach()
   // iframe 出现/更换是常事（换 run 会重建）；1s 轮询只在未就绪时真的发 attach。
-  const timer = setInterval(attach, 1000)
+  lc.every(1000, attach)
   return () => {
-    clearInterval(timer)
-    clearInterval(markTimer)
-    if (idleTimer !== null) clearInterval(idleTimer)
+    lc.dispose()
     autoContinue.dispose()
     quotaBanner.destroy()
     favicon.destroy()
     stopCmd?.stop()
     sched?.stop()
-    doc.removeEventListener('visibilitychange', onVisibility)
     bridge.destroy()
     panel?.destroy()
     op('dispose')
@@ -931,6 +867,7 @@ function startSingle(
 ): () => void {
   // 同文档站点：Colab、AI Studio（BML Codelab）、魔搭 Web IDE 的 notebook 帧。cell 都在本帧里 ——
   // 不建桥，差别只在适配器、日志键与会话实现。
+  const lc = createLifecycle(win)
   const site = singleSite(href) ?? 'colab'
   const adapter: FrameAdapter =
     site === 'aistudio'
@@ -946,7 +883,7 @@ function startSingle(
         : new ColabSessionAdapter(doc, href)
   /** 状态告警读数（适配器可覆写；缺省同 `sessionState`）。 */
   const sessionMarkState = (): 'running' | 'idle' | 'stopped' | 'unknown' =>
-    sessionAdapter.markState?.() ?? sessionAdapter.sessionState()
+    sessionAdapter.markState()
   // favicon 状态图标（🔥 在跑 / ⛔ 已停 / ⏰ 有定时）与 host 同口径；标题不碰。
   const favicon = createFaviconReporter(doc)
   favicon.refresh()
@@ -1268,28 +1205,28 @@ function startSingle(
         onDue: (due) => void onIdleDue(due),
       })
     : null
-  const idleTimer = idleStop ? setInterval(() => void idleStop.poll(), IDLE_POLL_MS) : null
+  if (idleStop) lc.every(IDLE_POLL_MS, () => void idleStop.poll())
 
   // 魔搭的 notebook 身份在 URL 里没有（帧地址只有 `?t=&lang=`），只能等工作台把标签渲染出来；
   // 读到就换日志键/任务桶，最多等 30s（换键 = 换一份日志，与 host 的 attach 同口径）。
-  let identityTimer: ReturnType<typeof setInterval> | null = null
+  let stopIdentity: (() => void) | null = null
   if (site === 'modelscope' && !notebookKey) {
     const deadline = Date.now() + 30_000
-    identityTimer = setInterval(() => {
+    stopIdentity = lc.every(1000, () => {
       const key = parseModelscopeNotebookKey(doc)
       if (!key) {
         if (Date.now() < deadline) return
-        if (identityTimer !== null) clearInterval(identityTimer)
-        identityTimer = null
+        stopIdentity?.()
+        stopIdentity = null
         return
       }
       notebookKey = key
       loop.setSessionBase(parseModelscopeSession(doc))
       panel?.setSession(`notebook:${loop.session}`)
       op('identity', `notebook=${key} session=${loop.session}`)
-      if (identityTimer !== null) clearInterval(identityTimer)
-      identityTimer = null
-    }, 1000)
+      stopIdentity?.()
+      stopIdentity = null
+    })
   }
 
   // 离线训练页（battle.offline.ipynb）：训练 cell 从排队转真正执行时上报一次。
@@ -1308,45 +1245,43 @@ function startSingle(
   let offlineNoted = false
   // 诊断一行（与帧内那条同口径）：判据卡住时把读数留在 op 日志里。
   let offlineDiagSent = false
-  const offlineTimer =
-    offline === null
-      ? null
-      : setInterval(() => {
-          const start = offline.poll()
-          const hit = offline.detected()
-          const diag = offline.diag()
-          if (diag.execPolls === 0) offlineDiagSent = false
-          if (hit && !offlineNoted) {
-            offlineNoted = true
-            offlineDetected = true
-            panel?.setStopPpoVisible(true)
-            op(
-              'offline:detected',
-              `cell=${hit.index} id=${hit.id} kernel=${diag.kernel} outLen=${diag.outLen}`,
-            )
-          }
-          if (start) {
-            const stopOthers = loadStopPpo(runtime, page, false)
-            const detail =
-              `cell=${start.cell.index} id=${start.cell.id} waited=${start.waitedMs}ms ` +
-              `evidence=${start.evidence} stopOthers=${stopOthers ? 1 : 0} ` +
-              `kernel=${diag.kernel} outLen=${diag.outLen}`
-            op('offline:cell-start', detail)
-            void ops.flush()
-            panel?.setStatus(
-              stopOthers ? '离线训练已开始（已上报：停其它 PPO）' : '离线训练已开始（已上报）',
-              'ok',
-            )
-            return
-          }
-          if (!offlineDiagSent && diag.execPolls >= 5) {
-            offlineDiagSent = true
-            const diagLine =
-              `cell=${hit ? hit.index : '-'} execPolls=${diag.execPolls} kernel=${diag.kernel} ` +
-              `outLen=${diag.outLen} others=${diag.others} waited=${diag.waitedMs}ms phase=${diag.phase}`
-            op('offline:watch-diag', diagLine)
-          }
-        }, 1000)
+  if (offline !== null)
+    lc.every(1000, () => {
+      const start = offline.poll()
+      const hit = offline.detected()
+      const diag = offline.diag()
+      if (diag.execPolls === 0) offlineDiagSent = false
+      if (hit && !offlineNoted) {
+        offlineNoted = true
+        offlineDetected = true
+        panel?.setStopPpoVisible(true)
+        op(
+          'offline:detected',
+          `cell=${hit.index} id=${hit.id} kernel=${diag.kernel} outLen=${diag.outLen}`,
+        )
+      }
+      if (start) {
+        const stopOthers = loadStopPpo(runtime, page, false)
+        const detail =
+          `cell=${start.cell.index} id=${start.cell.id} waited=${start.waitedMs}ms ` +
+          `evidence=${start.evidence} stopOthers=${stopOthers ? 1 : 0} ` +
+          `kernel=${diag.kernel} outLen=${diag.outLen}`
+        op('offline:cell-start', detail)
+        void ops.flush()
+        panel?.setStatus(
+          stopOthers ? '离线训练已开始（已上报：停其它 PPO）' : '离线训练已开始（已上报）',
+          'ok',
+        )
+        return
+      }
+      if (!offlineDiagSent && diag.execPolls >= 5) {
+        offlineDiagSent = true
+        const diagLine =
+          `cell=${hit ? hit.index : '-'} execPolls=${diag.execPolls} kernel=${diag.kernel} ` +
+          `outLen=${diag.outLen} others=${diag.others} waited=${diag.waitedMs}ms phase=${diag.phase}`
+        op('offline:watch-diag', diagLine)
+      }
+    })
 
   sched = createScheduler({
     store: runtime,
@@ -1400,25 +1335,25 @@ function startSingle(
   favicon.setScheduled(hasScheduledTasks())
   // 同一 1s 拍：定时徽标 + favicon（cell 执行态直接读本页 DOM），会话状态每 5s 对一次。
   let sessionPollTick = 0
-  const markTimer = setInterval(() => {
+  lc.every(1000, () => {
     syncMarks()
     favicon.setRunning(cellsExecuting(adapter))
     favicon.setScheduled(hasScheduledTasks())
     favicon.refresh()
     sessionPollTick += 1
     if (sessionPollTick % 5 === 0) favicon.observeSession(sessionMarkState())
-  }, 1000)
+  })
   const onVisibility = (): void => {
     void sched?.tick()
     favicon.setRunning(cellsExecuting(adapter))
     favicon.observeSession(sessionMarkState())
   }
-  doc.addEventListener('visibilitychange', onVisibility)
+  lc.listen(doc, 'visibilitychange', onVisibility)
 
   // 自动清空的「近 10s 有交互」闸：捕获阶段，不改页面行为。
   const touch = (): void => loop.lastInteractionAt(Date.now())
   const EVENTS = ['keydown', 'pointerdown', 'wheel', 'scroll'] as const
-  for (const ev of EVENTS) win.addEventListener(ev, touch, { capture: true, passive: true })
+  for (const ev of EVENTS) lc.listen(win, ev, touch, { capture: true, passive: true })
 
   runtime.registerMenuCommand('Notebook: 保存并清空', () => {
     void loop.saveAndClear().then((r) => {
@@ -1434,15 +1369,10 @@ function startSingle(
   log(`single 启动（session=notebook:${loop.session} ready=${adapter.ready ? 'yes' : 'waiting'}）`)
 
   return () => {
-    clearInterval(markTimer)
-    if (idleTimer !== null) clearInterval(idleTimer)
-    if (offlineTimer !== null) clearInterval(offlineTimer)
-    if (identityTimer !== null) clearInterval(identityTimer)
+    lc.dispose()
     favicon.destroy()
     stopCmd?.stop()
     hubSync?.cancel()
-    doc.removeEventListener('visibilitychange', onVisibility)
-    for (const ev of EVENTS) win.removeEventListener(ev, touch, { capture: true })
     sched?.stop()
     loop.stop()
     panel?.destroy()

@@ -64,10 +64,11 @@ export interface SessionAdapter {
   readonly site: SiteId
   sessionState(): 'running' | 'idle' | 'stopped' | 'unknown'
   /**
-   * 状态告警口径（favicon 用，可选）：默认同 `sessionState`。区别只在「正在起会话」（Kaggle 的
+   * 状态告警口径（favicon 用）：默认同 `sessionState`。区别只在「正在起会话」（Kaggle 的
    * `Starting`）——停会话的后置条件把它当 done 是对的，但告警不能把「正在起」报成「已中止」。
+   * 必选：新站点漏实现要在编译期红（站点自己写一行委托）。
    */
-  markState?(): 'running' | 'idle' | 'stopped' | 'unknown'
+  markState(): 'running' | 'idle' | 'stopped' | 'unknown'
   stopSession(): Promise<CmdResult>
   sessionId(): string
 }

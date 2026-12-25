@@ -175,6 +175,11 @@ export class AistudioSessionAdapter implements SessionAdapter {
     return parseAistudioSession(this.href)
   }
 
+  /** 状态告警口径：默认同 `sessionState`。 */
+  markState(): 'running' | 'idle' | 'stopped' | 'unknown' {
+    return this.sessionState()
+  }
+
   /**
    * 工具栏的执行指示器：`data-status="busy" | "idle"`；认不出的状态一律 unknown（不猜）。
    * 「内核段在、但一个内核都没有」⇒ stopped（AI Studio 停会话 = 关内核，见 stopSession）。

@@ -27,7 +27,8 @@ describe('空闲停会话：接线', () => {
   it('两个角色都挂了判决器 + 定时拍，卸载时都收掉', () => {
     expect(count(BOOT, /createIdleStop\(\{/g)).toBe(2)
     expect(count(BOOT, /idleStop\.poll\(\)/g)).toBe(2)
-    expect(count(BOOT, /clearInterval\(idleTimer\)/g)).toBe(2)
+    // W1b：计时器改由 lifecycle 统一收（不再手写 clearInterval）
+    expect(count(BOOT, /lc\.every\(IDLE_POLL_MS/g)).toBe(2)
     // 面板改完立刻生效：开关每拍从存储读（不是创建时快照）——面板初值 + 判决器各一次 × 两角色
     expect(count(BOOT, /loadIdleStop\(runtime, false\)/g)).toBe(4)
     // 关掉开关 / 取消倒计时都要重新武装（否则那次判决之后再也不会喊）：每角色两处

@@ -810,6 +810,11 @@ export class ModelscopeAdapter implements FrameAdapter {
 export class ModelscopeSessionAdapter implements SessionAdapter {
   readonly site = 'modelscope' as const
 
+  /** 状态告警口径：默认同 `sessionState`。 */
+  markState(): 'running' | 'idle' | 'stopped' | 'unknown' {
+    return this.sessionState()
+  }
+
   constructor(private readonly doc: Document) {}
 
   sessionId(): string {

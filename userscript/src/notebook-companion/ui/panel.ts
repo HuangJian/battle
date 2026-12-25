@@ -6,6 +6,7 @@
  */
 import type { Runtime } from '../../runtime'
 import { clamp } from '../../utils'
+import { clampToViewport } from './viewport'
 
 export type PanelAction =
   | 'saveAndClear'
@@ -152,24 +153,6 @@ const GROUPS: Array<{ label?: string; buttons: ButtonSpec[] }> = [
     ],
   },
 ]
-
-const DRAG_MARGIN = 6
-
-/** 视口内夹取：拖出边界时留一条可抓的边，窗口缩小时也不会把面板藏到屏幕外。 */
-function clampToViewport(
-  panelEl: HTMLElement,
-  view: Window | null,
-  left: number,
-  top: number,
-): { left: number; top: number } {
-  const vw = view?.innerWidth ?? 0
-  const vh = view?.innerHeight ?? 0
-  if (vw <= 0 || vh <= 0) return { left, top }
-  return {
-    left: clamp(left, DRAG_MARGIN, Math.max(DRAG_MARGIN, vw - panelEl.offsetWidth - DRAG_MARGIN)),
-    top: clamp(top, DRAG_MARGIN, Math.max(DRAG_MARGIN, vh - panelEl.offsetHeight - DRAG_MARGIN)),
-  }
-}
 
 /**
  * 浮窗要压在页面原生弹窗之上：32 位有符号整数上限。面板住 Shadow DOM、position: fixed，

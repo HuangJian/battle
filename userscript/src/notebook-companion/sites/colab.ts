@@ -1021,6 +1021,11 @@ export class ColabSessionAdapter implements SessionAdapter {
       .trim()
   }
 
+  /** 状态告警口径：默认同 `sessionState`（Colab 没有「正在起」的单独文案）。 */
+  markState(): 'running' | 'idle' | 'stopped' | 'unknown' {
+    return this.sessionState()
+  }
+
   /** 文案没实测过的状态一律 unknown，不猜。 */
   sessionState(): 'running' | 'idle' | 'stopped' | 'unknown' {
     const text = this.connectText()

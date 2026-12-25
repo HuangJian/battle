@@ -98,6 +98,12 @@ describe('dashboardFetch：唯一 HTTP 出口', () => {
 
   it('网络错误/超时照旧抛（各调用方自己决定回退还是带原因）', async () => {
     const { runtime } = stubRuntime(new Error('GM_xmlhttpRequest timeout'))
-    await expect(dashboardFetch(runtime, BASE, { path: API.hubQueue })).rejects.toThrow('timeout')
+    let err: unknown = null
+    try {
+      await dashboardFetch(runtime, BASE, { path: API.hubQueue })
+    } catch (e) {
+      err = e
+    }
+    expect(String(err)).toContain('timeout')
   })
 })
