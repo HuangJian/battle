@@ -9,6 +9,7 @@
 import type { Direction } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
+import { OPPOSITE } from '../contracts/tuning'
 import { baseSealProposal } from './base-seal'
 import { baseInterceptProposal } from './base-intercept'
 import { evadeProposal } from './evade'
@@ -71,7 +72,20 @@ export function applyHoldGate(
     state.heldTicks = 0
     return null
   }
-  if (state.heldDir !== null && state.heldDir !== dir && state.heldTicks < turnHoldTicks) {
+  // turnDefer=true 时上面的 deferTurn 已按引擎真实换向冷却（lastTurnMs）决定本拍能否转向；
+  // 此时再用 heldTicks 强制沿用旧方向会在「停步后重新起步、2 拍后就要拐弯」时冲过拐点：
+  // 硬拼 hard-s20 t1264：停射后右移 2px 到拐角，路径首步 down 被 held=right 扣住 13 拍
+  // 冲过转角 → 重规划要 left → 又被扣 13 拍，在 row9 中路来回晃到基地被拆。
+  // 仅放行「停步后刚起步（heldTicks ≤ 2）的垂直路径转弯」；相反方向急回头与已连续
+  // 行走后的保持闸仍保留，避免中段扰动（g93 契约）。turnDefer=false 保持旧语义。
+  const reversing = state.heldDir !== null && OPPOSITE[state.heldDir] === dir
+  const freshStart = state.heldTicks <= 2
+  if (
+    (!turnDefer || reversing || !freshStart) &&
+    state.heldDir !== null &&
+    state.heldDir !== dir &&
+    state.heldTicks < turnHoldTicks
+  ) {
     state.heldTicks += 1
     return state.heldDir
   }

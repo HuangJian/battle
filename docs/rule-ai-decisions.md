@@ -799,3 +799,15 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
   - **满池 2100 官方 AOT**（`--seed0 43895720`，`tmp/rule-hard-s08-l2-fix5.jsonl` vs 1850 基线 `tmp/rule-hard-s08-fix.jsonl`）：**1855/2100（+5，WL 159 / LW 164，WW 1691 / LL 86）**，胜率回到基线之上；`gameover` 250→**245（−5）**、`playerDead` 31→**22（−9）**、`baseDead` 219→223（+4）、`baseAlive` 1881→1877（−4）、`beHit` 96969→97794（+0.85%）、承伤 539,374→**517,654（−4.0%）**、击杀 39,684→**39,854（+170）**、道具 12,329→12,270（−59）。
   - **调优轨迹 / 归因**：上一版 `tmp/rule-hard-s08-l2-fix.jsonl` 1841（WL144/LW135）→ 精确命中框 + 站定+hop latch `tmp/rule-hard-s08-l2-fix3.jsonl` 1849（−1，WL185/LW184）→ 收窄 latch 到仅站定 `GOAL_SHOOT`（hop 保持基线 cd45/hold4）`tmp/rule-hard-s08-l2-fix4.jsonl` 1859（+9，但 g19 契约红：snap carveCell 让转向冷却中旧朝向开火暴露）→ 加 `turnWillCommit` 门后 `tmp/rule-hard-s08-l2-fix5.jsonl` **1855（+5）**（4 局差异属翻转噪声，契约必须保留）。早期单臂（上一版形状）：关 PICKUP 躲火线 1828（−13，保留）；关中路凿穿守位 1839（−2，保留）。保留 `requireBox` 精确触发（snap 命中框）与 `carveCell` snap 对齐修正（id=187 在 t613 起 carve 时机不同即由此修正引起，属同类根因）。
 - **未提交**：按用户提交纪律改动留在工作区，待用户审查同意后再 commit。
+
+### 2026-12-25 hard-s20-base-l3-t30 回放：停步起步保持闸锁死路径转弯（t1264）
+
+- **录像**：`reports/replays/hard-s20-base-l3-t30-seed43895732.replay`（stageIndex=19 / stageId=2019 Bastion / seed=43895732 / 满池 id=439）；`verify-replay` = `OK`、`hash=ok`、`gameover@1808 kills=3 lives=3 baseAlive=false`。
+- **现象与定位（tick 1264）**：西侧 basic #2 南下触发 `southStrikeThreat`，目标层已正确切为 `t8:id2`（`goalCell={9,24}`，策略 `south-rush-block`），drive 路径首步 `down`、草稿 `draftDir=down`；但玩家停射后在 row9 刚右移 2px（`heldDir=right / heldTicks=2`），`applyHoldGate` 在 `turnDefer=true` 时仍用 `heldTicks < TURN_HOLD_TICKS(13)` 把方向锁回 `right`，冲过拐角 10+px；重规划要 `left` 又被锁 13 拍，于是 `right→left` 来回晃到 t1808 基地被拆。引擎换向冷却 `lastTurnMs=19583`、当时 `frame*TICK_MS≈21067` 早已过 200ms，`deferTurn` 本身已放行 `down`，是保持闸叠了第二道锁。
+- **修复**：`src/ai/rule/survival/survival.ts::applyHoldGate` —— `turnDefer=true` 且 `heldTicks ≤ 2`（停步/清空 `heldDir` 后刚起步）时，放行垂直路径转弯（`reversing = OPPOSITE[heldDir]===dir` 排除）；相反方向急回头、已连续行走后的保持闸、以及 `turnDefer=false` 的旧 13 拍契约全部保留。
+- **否决臂 / 满池归因（`--seed0 43895720`，基线 `tmp/rule-hard-s08-l2-fix5.jsonl` 1855）**：
+  - `turnDefer=true` 全量绕过保持闸 + `controller.ts` draftPreview 同步：**1834（−21，WL214/LW193）**；仅绕过保持闸（不改 preview）：**1842（−13，WL196/LW183）**。
+  - 仅放行垂直转弯（不限刚起步）：**1849（−6）**，但 `tests/nn/rule-ai-g93-fixes.test.ts` 红（提前转左后到 col5 向下开枪，测试 sawDownShot）；保留已连续行走保持闸后 g93 绿。
+  - 最终「刚起步 ≤2 拍 + 垂直转弯」：**1855/2100（净 0，WL107/LW107；`tmp/rule-hard-s20-fresh.jsonl`）**；id=439 由 `gameover@1808 k3 lives3` → `stage_clear@6357 k20 lives3 baseAlive=true damage=172 powerUps=7`，`tmp/trace-s20-fresh.jsonl` 同读数。
+- **回归**：`tests/nn/rule-ai-s20-base-fixes.test.ts` 3 条（改前 HEAD 工作树 2 fail/1 pass 复现，修复后 3/3 绿）；覆盖冷却已过刚起步垂直转弯放行、相反/已连续行走/冷却中仍锁、`turnDefer=false` 旧契约、t1264 Bastion 几何（清砖表 + 残留 `heldDir=right/heldTicks=2`）下目标为 HUNT #2 且立即下底拦截。`bun run check` = 3781 pass / 9 skip / 0 fail；`bun run build` 绿。
+- **提交**：改动仅 `src/ai/rule/survival/survival.ts` + `tests/nn/rule-ai-s20-base-fixes.test.ts` + 本文档条目；已提交，未 push。
