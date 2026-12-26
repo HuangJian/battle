@@ -73,6 +73,64 @@ export function bottomRowInterceptCell(
       const laneRow = Math.floor((threat.y + threat.h / 2 - 2) / CELL)
       coverRow = Math.max(0, Math.min(GRID - 2, laneRow))
     }
+    // 所有 Rule AI 坦克在底行上方且被移动中的底行横车威胁：选一个「敌车先过去、再够时间
+    // 干净落位」的底行格（离自己列最近者），不追着移动车换格。
+    // s34-base-l3-t84 t4893：guard 在 x=128,y=312.7，armor 沿底行右行经过其下方；
+    // 旧逻辑追「威胁-基地之间」的移动候选 → 在 y=351.5 顶着车身反复侧移，从未进底行。
+    // 现在：提前对齐目标列，在敌车经过时原地等/对枪，车过去后直下进入底行同一弹丸行
+    // （对枪或挡枪）。arrival 安全要求「敌车至少提前一个车长清格」，避免卡着车尾/车头
+    // 被 lookahead 挡在底行上方。静止敌车保留旧选位（威胁与基地之间的封路格）。
+    if (horizontal && pc.row < coverRow && coverRow * CELL - player.y <= 5 * CELL) {
+      let evx = threat.vx
+      let evy = threat.vy
+      if (Math.hypot(evx, evy) < 0.05 && threat.moving) {
+        const ev = DIR_VECTORS[threat.dir]
+        evx = ev.dx * threat.speed
+        evy = ev.dy * threat.speed
+      }
+      const moving = Math.hypot(evx, evy) >= 0.05
+      const side0 = ec.col < BASE_POS.col ? -1 : ec.col > BASE_POS.col + 1 ? 1 : 0
+      if (moving && side0 !== 0 && Math.abs(evy) <= 0.3) {
+        // 候选固定在威胁所在一侧、环墙之外（不随敌车前进把已选目标列挤掉，也不选基地另一侧）。
+        const lo = side0 < 0 ? 0 : BASE_POS.col + 3
+        const hi = side0 < 0 ? BASE_POS.col - 3 : GRID - 2
+        const pcol = Math.floor(player.x / CELL)
+        const marginTicks = CELL / Math.max(0.5, player.speed)
+        const blockedAt = (col: number, ticks: number): boolean => {
+          const ex = threat.x + evx * ticks
+          const ey = threat.y + evy * ticks
+          const px = col * CELL
+          const py = coverRow * CELL
+          return (
+            ex < px + player.w && ex + threat.w > px && ey < py + player.h && ey + threat.h > py
+          )
+        }
+        let safe: { col: number; row: number } | null = null
+        let safeD = Infinity
+        let near: { col: number; row: number } | null = null
+        let nearD = Infinity
+        for (let col = lo; col <= hi; col++) {
+          if (col < 0 || col + 1 >= GRID) continue
+          if (footprintTouchesRing(col, coverRow)) continue
+          if (!isPassable(tm, col, coverRow, false)) continue
+          const wd = walk[coverRow * 25 + col]!
+          if (wd < 0) continue
+          const d = Math.abs(col - pcol)
+          if (d < nearD) {
+            nearD = d
+            near = { col, row: coverRow }
+          }
+          const eta = (wd * CELL) / Math.max(0.5, player.speed)
+          if (blockedAt(col, eta) || blockedAt(col, Math.max(0, eta - marginTicks))) continue
+          if (d < safeD) {
+            safeD = d
+            safe = { col, row: coverRow }
+          }
+        }
+        if (safe) return safe
+        if (near) return near
+      }
+    }
     // 哪一侧以「威胁相对基地的位置」为准，不看它当前朝哪：底行右行车仍会回头打基地
     // （g19 k=1320：688 在基地右侧朝右，旧的 v.dx 判据得出 side=-1，候选区间为空）。
     const side = ec.col < BASE_POS.col ? -1 : ec.col > BASE_POS.col + 1 ? 1 : 0
@@ -115,6 +173,28 @@ export function bottomRowInterceptCell(
         }
       }
       if (bestOpen) return bestOpen
+      // ①c 底行保底：敌车已压到基地旁、前侧没有标准封路格时，不放弃底行退到
+      // 基地带上方（那样会悬在敌车上方 1 格，既不进底行也不对齐弹道）。改选
+      // 最近可达的底行格（靠基地一侧），先进入/留在同一弹丸行，再对枪或挡枪
+      // （s34-base-l3-t84 t4893）。
+      if (horizontal) {
+        let tail: { col: number; row: number } | null = null
+        let tailScore = Infinity
+        // 只在本侧（同 side 口径、环墙外）找保底格；跨到基地另一侧会被环墙挡住火线。
+        const tailLo = side < 0 ? 0 : BASE_POS.col + 3
+        const tailHi = side < 0 ? BASE_POS.col - 3 : GRID - 2
+        for (let col = tailLo; col <= tailHi; col++) {
+          if (!usable(col, coverRow, walk)) continue
+          const wd = walk[coverRow * 25 + col]!
+          const dBase = Math.abs(col + 1 - BASE_POS.col) + Math.abs(coverRow + 1 - BASE_POS.row)
+          const score = preferBase ? wd + 2 * dBase : wd + 0.5 * dBase
+          if (score < tailScore) {
+            tailScore = score
+            tail = { col, row: coverRow }
+          }
+        }
+        if (tail) return tail
+      }
     }
   }
   // ② 退化：基地带内可开火格（能打到威胁优先），否则带内最近可达格（留在/回到基地带）。

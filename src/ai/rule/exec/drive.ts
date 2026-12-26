@@ -1326,6 +1326,39 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
       ctl.setMove(null)
       return
     }
+    // 所有 Rule AI 坦克沿底行横车下方直落底行：车身挡路时原地等它开过去，不侧移。
+    // s34-base-l3-t84 t4893：guard 在 y=351.5 两格上方被底行 armor 挡住，旧逻辑无射击解就
+    // sidestep 追着移动 stance 换列，永远进不了底行。等待期间 tryDirectFire 仍会在炮口对准
+    // 经过车体时向下开火（对枪）；车过去后直下进入底行同一弹丸行（挡枪/对枪）。
+    if (
+      dir === 'down' &&
+      ctl.stanceSelector.state.lastStrategy === 'bottom-row-lane' &&
+      ctl.trackedEnemyId === blocker.id &&
+      ctl.stanceCell !== null &&
+      ctl.stanceCell.row >= GRID - 2 &&
+      cell.row < ctl.stanceCell.row &&
+      tankCell(blocker).row >= GRID - 2
+    ) {
+      // 先在当前高度横向对齐守卫的目标列（等车时完成对列），再原地等它开过去。
+      const targetX = ctl.stanceCell.col * CELL
+      if (Math.abs(player.x - targetX) > 0.5) {
+        const hdir: Direction = player.x < targetX ? 'right' : 'left'
+        if (
+          stepStatus(world, player, hdir) === 'free' &&
+          !tankBlockingStep(world, player, hdir) &&
+          !allyBlockingStep(world, player, hdir) &&
+          turnWillCommit(world, player, hdir)
+        ) {
+          ctl.setMove(hdir)
+          ctl.replanTimer = 0
+          return
+        }
+        // 无法横向对齐时不硬等（会停在敌车上方看它打基地）→ 交回旧逻辑绕行/侧击。
+      } else {
+        ctl.setMove(null)
+        return
+      }
+    }
     // 空间目标与攻击目标都**顶住打**：实测「绕行」在 550 个 pickup 场景里掉 1.5pp
     // （99.1%→97.6%，振荡 0→6）—— 绕行改变格位、触发重规划，得不偿失。
     // g67 类「350HP 装甲车打不完预算」是代价问题，不是走位问题。

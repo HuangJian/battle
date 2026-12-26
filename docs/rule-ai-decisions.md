@@ -865,3 +865,16 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 - **单局验证（id=523，`tmp/trace-523-t4.jsonl`）**：`stage_clear@6684 kills=20/20 lives=3 baseAlive=true damage=372 powerUps=4`；基线 t509/t716 两次交换伤害消失（改后最早受击在 t2729）。
 - **调优轨迹（满池 2100 AOT `--seed0 43895720`，基线 1867 `tmp/rule-hard-s28-l1-final.jsonl`）**：v1（两修无门）1852 → p2only 1862 → v2（+fireTimer≤24/守家门）1855 → t1（真实 fireTimer≤12+hop 排除）1850 → t2（南下 power 限定+守家门）1857 → t3（+standingAtGoal）1857 → t4（+snap 落位复核）**1861/2100（−6，−0.32%；负翻转 17 / 正翻转 11；`tmp/rule-hard-s34-t47-t4.jsonl`）**；kills 39825（基线 39858）、beHit 1208（基线 1214）、承伤 484,878（基线 484,982）。−6 在机制修复 ≤1% 容差内；剩余负翻转（如 id=1099 t1125 对齐 3 拍后遇阻回退）为单局混沌分叉，未再叠加特判。
 - **测试/门禁**：新增 `tests/nn/rule-ai-s34-t47-fixes.test.ts` 7 条（5 条版本在基线 worktree 3 fail / 2 pass 正例对照；修复后 7/7 绿，含「敌车下一发 >12 拍不对齐」「snap 后本来同 x 不对齐」两条对照）；`bun run check` **3831 pass / 9 skip / 0 fail**（432 files）；`bun run build` 绿；`bun fmt` 过。**未 commit / 未 push**。
+
+
+### 2026-12-26 hard-s34-base-l3-t84 天降神兵守卫潜入底行对齐弹道（未提交）
+
+- **录像**：`reports/replays/hard-s34-base-l3-t84-seed43895743.replay`（stage 33 Battlement / hard / seed 43895743 / 满池 id=838）；`verify-replay` = `OK`、`hash=ok`；基线 HEAD `b5e87e3c` 复现 `gameover@5046 base_destroyed`（kills=17 lives=3 baseAlive=0）。
+- **根因（t4893）**：天降神兵守卫 `G#622:basic`（allegiance=ally，Rule AI）在 x=128,y=312.7 沿 col7/8 下落，底行 armor `#519` 沿 row24 右行经过其下方。旧 `bottomRowInterceptCell` 按「威胁-基地之间」选移动中的候选格（stance (9,24)），守卫到 y=351.5 被敌车车身挡住；无射击解后 `sidestepAround` 追着换列右移（x→144/160），随后 `defend-fallback`/粘滞吊在 row22，从未进入底行 row24；power `#602` 的底行致命弹 t5045 拆家。
+- **修复（所有 Rule AI 坦克，含玩家与守卫；按用户口径移除 ally 限制）**：
+  - `goals/goal-defend.ts::bottomRowInterceptCell`：底行上方（距底行 ≤5 格）被**移动中的**底行横车威胁时，在威胁所在一侧、环墙外候选列中选离自己列最近、且按当前威胁速度在到达前至少提前一个车长清格的安全列（`walkDistField` ETA + 威胁位移预测），否则退回最近可站列；敌车经过时目标列不随其前进跳列。静止敌车保留旧选位（g5/g17 测试不变）。①c 底行保底只在本侧（同 side 口径、环墙外）找可达底行格，避免跨侧被环墙挡火线（修复 player 停在环墙左侧看底行右侧敌车拆家）。
+  - `exec/drive.ts` blocker 分支：`lastStrategy==='bottom-row-lane'`、下步 `down` 被跟踪底行敌车挡住且在底行上方时，先横移到目标列（`stepStatus==='free'` 且无车挡/可转向才走），已对齐则 `setMove(null)` 原地等敌车开过，不再 `sidestepAround`；等待期间 `tryDirectFire` 仍会在炮口对准经过车体时向下开火（对枪），车过后直下进入底行同一弹丸行（挡枪/对枪）。无法横向对齐时交回旧 blocker 逻辑，不硬等。
+- **调参记录（全坦克放宽后掉 221 胜的根因逐项修）**：无条件全列安全格 → 1642/2100（玩家在基地另一侧/后方选位、在底行边界抖动）；改为威胁侧 + 环墙外候选 + ≤5 格门 → 1844；①c 不限侧导致玩家被环墙挡死 → 1849；①c 限侧 + 无法横移不硬等 → **1859/2100**。
+- **单局验证（id=838）**：`gameover@5046 kills=17 baseAlive=0` → `stage_clear@6707 kills=21 lives=3 baseAlive=1`（`tmp/rule-hard-s34-all4.jsonl`）。
+- **满池 2100 AOT**（`--seed0 43895720`，基线 1861 `tmp/rule-hard-s34-t47-t4.jsonl`）：**1859/2100（−2，WL 77 / LW 75；`tmp/rule-hard-s34-all4.jsonl`）**；仅 ally 范围时为 1863（+2，`tmp/rule-hard-s34-guard-fix.jsonl`），全坦克口径按用户要求覆盖玩家，净差在 ±0.1% 波动内。
+- **测试/门禁**：`tests/nn/rule-ai-s34-guard-bottom-lane.test.ts` 3 条（守卫选位安全列 + 玩家同样生效 + 闭环进底行同弹丸行对枪掉血）；基线 worktree（`b5e87e3c`）2 fail，修复后 3 pass；`bun run check` **3834 pass / 9 skip / 0 fail**（433 files）；`bun run build` 绿；未 commit / 未 push。
