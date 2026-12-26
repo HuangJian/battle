@@ -476,4 +476,70 @@ describe('PlaybackController.stepTicks', () => {
     refAt.pb.seekTo(refAt.world, refAt.sim, at / refAt.total())
     expect(played.stats()).toEqual(refAt.stats())
   })
+
+  // ================================================================
+  // Rewind FROM the ended state — ← on the end overlay must scrub back.
+  //
+  // Bug: handlePlaybackInput gated frame-stepping on `isPaused && !isEnded`,
+  // and PlaybackController.stepTicks no-oped unless phase === 'paused', so
+  // once the replay finished the arrow keys were dead — the only way back
+  // was dragging the progress bar. The end overlay stays up, blocking the
+  // field. Fix: a backward step revives the transport (ended → paused),
+  // mirroring what a seek already does.
+  // ================================================================
+
+  it('backward step from ended revives paused and lands on the seek-equivalent world', () => {
+    const rec = recordSingle(2, 777, 3000)
+    const f = fresh(rec)
+    let guard = 0
+    while (!f.pb.isEnded && guard++ < 5000) f.pb.update(1000 / 60)
+    expect(f.pb.isEnded).toBe(true)
+    expect(f.cursor()).toBe(f.total())
+
+    // Mirror production: finishPlayback hands the sim back to the live input.
+    f.pb.exit(f.sim, new IdleInput())
+
+    f.pb.stepTicks(f.world, f.sim, -15)
+    expect(f.pb.isEnded).toBe(false)
+    expect(f.pb.isPaused).toBe(true)
+    const target = f.total() - 15
+    expect(f.cursor()).toBe(target)
+
+    // Midpoint fraction so floor(p * total) lands exactly on `target`.
+    const ref = fresh(rec)
+    ref.pb.seekTo(ref.world, ref.sim, (target + 0.5) / ref.total())
+    expect(ref.cursor()).toBe(target)
+    expect(f.stats()).toEqual(ref.stats())
+  })
+
+  it('forward steps are a no-op while ended (already on the last frame)', () => {
+    const rec = recordSingle(2, 777, 3000)
+    const f = fresh(rec)
+    let guard = 0
+    while (!f.pb.isEnded && guard++ < 5000) f.pb.update(1000 / 60)
+    const at = f.cursor()
+    f.pb.stepTicks(f.world, f.sim, 15)
+    expect(f.pb.isEnded).toBe(true)
+    expect(f.cursor()).toBe(at)
+  })
+
+  it('resuming after a rewind-from-end reproduces the original ending', () => {
+    const rec = recordSingle(2, 777, 3000)
+    // Clean reference: play untouched to the end.
+    const ref = fresh(rec)
+    let guard = 0
+    while (!ref.pb.isEnded && guard++ < 5000) ref.pb.update(1000 / 60)
+    const refStats = ref.stats()
+
+    // Ended → step back → resume: the timeline must reconverge exactly.
+    const f = fresh(rec)
+    guard = 0
+    while (!f.pb.isEnded && guard++ < 5000) f.pb.update(1000 / 60)
+    f.pb.exit(f.sim, new IdleInput())
+    f.pb.stepTicks(f.world, f.sim, -15)
+    f.pb.togglePause() // resume
+    guard = 0
+    while (!f.pb.isEnded && guard++ < 5000) f.pb.update(1000 / 60)
+    expect(f.stats()).toEqual(refStats)
+  })
 })

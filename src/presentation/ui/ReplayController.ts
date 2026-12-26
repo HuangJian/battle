@@ -6,6 +6,7 @@
  * thumbnail preview on hover, auto-hide during idle playback.
  */
 import { REPLAY_SPEEDS } from '../../replay/playbackSpeed'
+import { t } from '../../i18n'
 
 export interface ReplayControllerCallbacks {
   onPlayPause: () => void
@@ -18,6 +19,8 @@ export interface ReplayControllerCallbacks {
   onReplayAgain: () => void
   onBackToMenu: () => void
   onExport: () => void
+  /** Tick pill clicked; `text` = unpadded tick digits, `ok` = clipboard result. */
+  onTickCopy?: (text: string, ok: boolean) => void
 }
 
 /** Auto-hide delay (ms) — controller fades out after this idle period. */
@@ -102,7 +105,7 @@ export class ReplayController {
           <button class="rc-btn rc-exit" type="button" aria-label="Exit replay">✕</button>
         </div>
       </div>
-      <div class="rc-tick-pill" style="display:none" aria-hidden="true">
+      <div class="rc-tick-pill" style="display:none">
         <span class="rc-tick-icon">▶</span>
         <span class="rc-tick-value">000000</span>
       </div>
@@ -152,6 +155,7 @@ export class ReplayController {
     this.tickPill = this.el.querySelector('.rc-tick-pill')!
     this.tickIcon = this.el.querySelector('.rc-tick-icon')!
     this.tickValue = this.el.querySelector('.rc-tick-value')!
+    this.tickPill.title = t('replay.ctrl.tickCopyHint')
 
     this.setupEventListeners()
   }
@@ -289,6 +293,14 @@ export class ReplayController {
       this.callbacks?.onBackToMenu()
     })
 
+    // Tick pill — click copies the current tick number (unpadded) to the
+    // clipboard. The readout itself stays a passive display otherwise.
+    this.tickPill.addEventListener('click', () => {
+      const raw = this.tickValue.textContent ?? ''
+      const text = raw.replace(/^0+(?=\d)/, '')
+      void this.copyTick(text)
+    })
+
     // Mouse movement on controller — reset auto-hide timer
     this.el.addEventListener('mousemove', () => {
       this._resetHideTimer()
@@ -402,6 +414,38 @@ export class ReplayController {
   /** Whether the tick pill is pinned for this replay. */
   get tickPillVisible(): boolean {
     return this._tickPillVisible
+  }
+
+  /**
+   * Copy `text` to the clipboard, preferring the async Clipboard API and
+   * falling back to a hidden-textarea `execCommand('copy')` on engines without
+   * it (or non-secure contexts). Reports the outcome via {@link onTickCopy}.
+   */
+  private async copyTick(text: string): Promise<void> {
+    let ok = false
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text)
+        ok = true
+      }
+    } catch {
+      /* fall through to the legacy path */
+    }
+    if (!ok) {
+      try {
+        const ta = document.createElement('textarea')
+        ta.value = text
+        ta.style.position = 'fixed'
+        ta.style.opacity = '0'
+        document.body.appendChild(ta)
+        ta.select()
+        ok = document.execCommand('copy')
+        ta.remove()
+      } catch {
+        ok = false
+      }
+    }
+    this.callbacks?.onTickCopy?.(text, ok)
   }
 
   /**

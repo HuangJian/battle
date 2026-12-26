@@ -307,9 +307,20 @@ export class PlaybackController {
    * seekTo(), including one `advance()` per tick and a per-tick event drain
    * so no audio backlog accumulates. Ends paused (or `ended` when the last
    * frame is reached, matching update()).
+   *
+   * The `ended` phase parks on the last frame: a BACKWARD step revives the
+   * transport (phase → paused) so ← can scrub away from the end overlay,
+   * mirroring what seekTo() already does. Forward steps clamp to that final
+   * frame and stay a no-op.
    */
   stepTicks(world: World, simulation: Simulation, ticks: number): void {
-    if (!this.input || this.phase !== 'paused' || ticks === 0) return
+    if (!this.input || ticks === 0) return
+    if (this.phase === 'ended') {
+      if (ticks >= 0) return
+      this.phase = 'paused'
+    } else if (this.phase !== 'paused') {
+      return
+    }
     const totalFrames = this.input.totalFrames
     // Use the exact cursor, not `progress * total` — the latter can land a
     // hair below an integer (cursor/total is not exact in floating point),

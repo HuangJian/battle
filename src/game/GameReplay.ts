@@ -38,6 +38,8 @@ export class ReplayController {
   /** Held-arrow repeat state (direction -1/+1, or 0 when not holding). */
   private _stepHoldDir = 0
   private _stepHoldNextAt = 0
+  /** The tick pill was surfaced by the Tab debug overlay (so Tab-off may hide it). */
+  private _tabRevealedPill = false
 
   // ---- Replay System (plan/replay.md) ----
 
@@ -197,6 +199,13 @@ export class ReplayController {
       onExport: () => {
         this.exportReplay(this.g.playback?.replay)
       },
+      onTickCopy: (text, ok) => {
+        // Tick pill click → clipboard. Toast confirms the digits (or warns).
+        this.g.presentation.ui.notify(
+          ok ? t('toast.tickCopied', { tick: text }) : t('toast.tickCopyFailed'),
+          ok ? 'info' : 'warn',
+        )
+      },
       onProgressHover: (progress: number) => {
         // Instant thumbnail from pre-computed keyframes — no simulation replay
         if (!this.g.playback || this.g.playback.isEnded) return
@@ -318,6 +327,10 @@ export class ReplayController {
     this.g.rearmSpectateAI()
     // Hide the persistent REPLAY badge from the HUD
     this.g.presentation.ui.setReplayMode(false)
+    // Drop the replay-paused label debug overlay (and its Tab-revealed tick
+    // pill) — never leak either into live play / thumbnails.
+    this.g.presentation.renderer.debugLabelsVisible = false
+    this._tabRevealedPill = false
     // Drop the HUD Take Over callback — replay mode is over.
     this.g.presentation.ui.onReplayTakeover = null
     // Remove canvas listeners
@@ -443,9 +456,31 @@ export class ReplayController {
       this.g.resetToMenu()
       return
     }
+    // Debug overlay: Tab toggles every live tank's / power-up's id + grid
+    // cell on the canvas, and surfaces the transport tick pill alongside.
+    // Only while PAUSED — it annotates a frozen frame (the same frame the user
+    // then scrubs with ← / →). Toggling forces a repaint because no World
+    // field changes when the flag flips (on-demand render gate). The pill is
+    // only auto-hidden again if Tab itself revealed it; a pill pinned earlier
+    // by ← / → stepping stays (that pin is permanent for the session).
+    if (this.g.playback.isPaused && this.g.input.wasPressed('Tab')) {
+      const renderer = this.g.presentation.renderer
+      renderer.debugLabelsVisible = !renderer.debugLabelsVisible
+      const rc = this.g.presentation.ui.replayController
+      if (renderer.debugLabelsVisible) {
+        rc.showTickPill()
+        this._tabRevealedPill = true
+      } else if (this._tabRevealedPill) {
+        rc.hideTickPill()
+        this._tabRevealedPill = false
+      }
+      this.g.presentation.markNeedsRender()
+    }
     // Frame-stepping: ← / → nudge ±15 ticks per press while paused; holding a
-    // direction keeps nudging (continuous rewind / fast-forward).
-    if (this.g.playback.isPaused && !this.g.playback.isEnded) {
+    // direction keeps nudging (continuous rewind / fast-forward). The ENDED
+    // state accepts ← too — it revives the transport and dismisses the end
+    // overlay (see stepReplay), matching the progress-bar scrub-back.
+    if (this.g.playback.isPaused || this.g.playback.isEnded) {
       const leftEdge = this.g.input.wasPressed('ArrowLeft')
       const rightEdge = this.g.input.wasPressed('ArrowRight')
       const dir = leftEdge && !rightEdge ? -1 : rightEdge && !leftEdge ? 1 : 0
@@ -493,11 +528,18 @@ export class ReplayController {
   /**
    * Nudge the paused replay cursor by `dir * REPLAY_STEP_TICKS` ticks.
    * Also pins the tick-readout pill on first use (per replay session).
+   *
+   * The ENDED state is included so ← scrubs away from the end overlay: the
+   * backward step revives the transport and setReplayMode() below hides the
+   * overlay — exactly what a progress-bar seek already does. Forward steps
+   * at the last frame move nothing and are dropped before any UI churn.
    */
   private stepReplay(dir: number): void {
     const pb = this.g.playback
-    if (!pb || !pb.isPaused || pb.isEnded) return
+    if (!pb || (!pb.isPaused && !pb.isEnded)) return
+    const before = pb.frame
     pb.stepTicks(this.g.world, this.g.simulation, dir * REPLAY_STEP_TICKS)
+    if (pb.frame === before) return
     this.g.presentation.ui.replayController.showTickPill()
     // Stepping can consume the last frame → the loop runs finishPlayback()
     // and shows the end overlay; don't fight it here.
@@ -540,6 +582,19 @@ export class ReplayController {
     const ui = this.g.presentation.ui
 
     this.wireWindowReplayDrop()
+
+    // Tab toggles the tank-label debug overlay while a replay is paused, so it
+    // must never trigger the browser's default focus navigation (which would
+    // silently steal keyboard focus mid-session). Capture phase +
+    // preventDefault only — propagation continues, so Input still records the
+    // press into `justPressed` and the polled Tab handler sees it.
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.code === 'Tab' && this.g.playback) e.preventDefault()
+      },
+      true,
+    )
 
     ui.replayBrowser.init({
       getReplays: () => this.g.replays.getAll(),

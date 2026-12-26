@@ -62,6 +62,14 @@ export class GameRendererCore {
    */
   lowQuality = false
 
+  /**
+   * Replay-paused debug overlay: draw every live tank's / power-up's id +
+   * grid cell on the field (Tab toggles while a replay is paused). View-only
+   * state — cleared when playback stops so labels can never leak into live
+   * play / thumbnails.
+   */
+  debugLabelsVisible = false
+
   // ---- Dev draw-call counter (Performance Observatory, Alt+D overlay) ----
   /** Count of drawImage/fill/strokeRect calls in the most recent frame. */
   debugDrawCalls = 0
@@ -373,7 +381,8 @@ export class GameRendererCore {
     this.terrainSlice.renderWater(world)
 
     // 4. Tanks
-    this.entitySlice.renderTanks(world, tanks ?? world.allTanks)
+    const tankList = tanks ?? world.allTanks
+    this.entitySlice.renderTanks(world, tankList)
 
     // 5. Bullets (rebuild the theme-colored bullet bitmap if the theme changed)
     if (this.bulletSpriteDirty) {
@@ -401,6 +410,13 @@ export class GameRendererCore {
 
     // 10. Score popups
     this.effectsSlice.renderPopups(world)
+
+    // 10b. Tank / power-up id+cell labels — replay-paused Tab overlay.
+    // Drawn last in world space so labels stay readable above forest canopy,
+    // explosions and particles.
+    if (this.debugLabelsVisible) {
+      this.entitySlice.renderDebugLabels(world, tankList)
+    }
 
     // Reset transform for screen-space effects
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)

@@ -147,6 +147,8 @@ export const en: Catalog = {
   'toast.replayVersionMismatch': 'Recorded on v{version} — playback may desync',
   'toast.replayEscExit': 'REPLAY — Esc exit',
   'toast.replayFinished': 'Replay finished',
+  'toast.tickCopied': 'Tick {tick} copied',
+  'toast.tickCopyFailed': 'Failed to copy tick',
   'toast.replayDeleted': 'Replay deleted',
   'toast.replayDeletedMany': '{n} replays deleted',
   'toast.favoritesFull': 'Favorites are full — unfavorite some replays first',
@@ -231,6 +233,7 @@ export const en: Catalog = {
   // ---- Replay Controller (in-playback video controls) ----
   'replay.ctrl.replayAgain': '↻ REPLAY',
   'replay.ctrl.backToMenu': '✕ MENU',
+  'replay.ctrl.tickCopyHint': 'Click to copy tick',
   'replay.endStage': 'Stage {n}: {name}',
   'replay.result.victory': 'VICTORY',
   'replay.result.defeat': 'DEFEAT',

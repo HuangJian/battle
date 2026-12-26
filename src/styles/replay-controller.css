@@ -481,11 +481,18 @@
   background: rgba(0, 0, 0, 0.62);
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 9px;
-  pointer-events: none;
+  /* Clickable: copies the tick number to the clipboard (see ReplayController). */
+  pointer-events: auto;
+  cursor: pointer;
   font-family: var(--font-mono, monospace);
   font-size: 10px;
   color: rgba(255, 255, 255, 0.9);
   white-space: nowrap;
+}
+
+.rc-tick-pill:hover {
+  background: rgba(0, 0, 0, 0.85);
+  border-color: rgba(255, 255, 255, 0.35);
 }
 
 .rc-tick-icon {

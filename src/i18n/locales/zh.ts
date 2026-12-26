@@ -143,6 +143,8 @@ export const zh: Catalog = {
   'toast.replayVersionMismatch': '录制于 v{version} —— 回放可能不同步',
   'toast.replayEscExit': '回放 —— Esc 退出',
   'toast.replayFinished': '回放结束',
+  'toast.tickCopied': '已复制 tick {tick}',
+  'toast.tickCopyFailed': 'tick 复制失败',
   'toast.replayDeleted': '回放已删除',
   'toast.replayDeletedMany': '已删除 {n} 个回放',
   'toast.favoritesFull': '收藏已满 —— 请先取消部分收藏',
@@ -227,6 +229,7 @@ export const zh: Catalog = {
   // ---- Replay Controller (in-playback video controls) ----
   'replay.ctrl.replayAgain': '↻ 重播',
   'replay.ctrl.backToMenu': '✕ 菜单',
+  'replay.ctrl.tickCopyHint': '点击复制 tick',
   'replay.endStage': '第 {n} 关：{name}',
   'replay.result.victory': '胜利',
   'replay.result.defeat': '失败',
