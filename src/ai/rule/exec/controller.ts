@@ -458,8 +458,9 @@ export class GoalController extends ControllerDelegates implements InputLike {
       if (fd !== this.fireAimDir) this.firing = false
     }
     const baseInterceptFire = this.applyBaseIntercept(player)
-    // 南下拦截面（用户口径 2026-12-19 g17）：玩家尚在赶往底行、列处于底行敌车与基地之间 ⇒
-    // 能算出对消拍就等到该拍再开火，否则持续开火压制。
+    // 南下拦截面（用户口径 2026-12-26 修订，取代 2026-12-19 盲射压制）：玩家尚在赶往底行、
+    // 列处于底行敌车与基地之间 ⇒ 只对场上真实来袭弹算对消拍（到拍开火 / 等 N 拍）；
+    // 无来袭弹或已错过拦截窗口返回 -1 交回正常开火（有真实命中才打，不盲射封锁空耗冷却）。
     // g11 入列追击期：开火只走对目标的前向枪，不在此处沿任意方向压制。
     const fieldChase =
       this.stanceSelector.state.lastStrategy === 'south-column-chase' ||

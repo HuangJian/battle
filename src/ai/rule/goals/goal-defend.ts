@@ -109,8 +109,14 @@ export function bottomRowInterceptCell(
         let safeD = Infinity
         let near: { col: number; row: number } | null = null
         let nearD = Infinity
+        const holdColumn = evx !== 0 && pcol >= lo && pcol <= hi && player.damage >= threat.hp
         for (let col = lo; col <= hi; col++) {
           if (col < 0 || col + 1 >= GRID) continue
+          // 一炮可杀的移动底行横车：绕到玩家后方尾随列（逆敌车行进方向退到 col 后侧）会让 A* 首步
+          // 横向背离正南迎击走廊，在冰面触发横向换轴锁存把车头拧离射界、放任敌车连续轰基地
+          // （s28-t16 t897 玩家 x=96 被追退到 col5→4→3 西逃至 x=57）。一炮可杀时只需守正南/迎击列
+          // 等它驶入射界击杀；`near` 不查 blockedAt，安全格全被占时自然落回正南同列 col=pcol。
+          if (holdColumn && ((evx > 0 && col < pcol) || (evx < 0 && col > pcol))) continue
           if (footprintTouchesRing(col, coverRow)) continue
           if (!isPassable(tm, col, coverRow, false)) continue
           const wd = walk[coverRow * 25 + col]!

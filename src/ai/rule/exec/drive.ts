@@ -645,7 +645,8 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
           // 直接请求路径方向：冷却内引擎 moving=false 只滑行残余速度不泵横速，冷却一到立即向南。
           ctl.iceLaneCommitDir = null
           const iceWant = ctl.path[0] ?? ctl.draftDir
-          if (iceWant !== null) ctl.forceMove(iceWant)
+          // path 在账本重规划后可能为空（已到位）⇒ iceWant 为 undefined，!= null 同时挡 null/undefined。
+          if (iceWant != null) ctl.forceMove(iceWant)
         }
       }
       return

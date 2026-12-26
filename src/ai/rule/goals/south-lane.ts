@@ -1034,8 +1034,12 @@ function downShotPathClear(world: World, ownX: number, fromY: number, toY: numbe
  * 玩家尚在赶往底行、且位于底行敌车列与基地列之间时的开火裁决（g17）。
  *
  * 返回值：
- *   `-1` 不适用（不在南下拦截面/未朝下/已在底行）；
- *   `0`  「本拍开火」（无可对消弹道 ⇒ 持续压制；或对消拍就是本拍）；
+ * 2026-12-26 起（s28-t16 用户口径）：不再做无来袭弹/错过窗口的盲射压制——只针对场上**真实在飞**的
+ * 来袭基地弹计算对消；没有可对的弹时返回 `-1`，让控制器保留 cooldown 打真实命中或做真实拦截。
+ *
+ * 返回值：
+ *   `-1` 不适用或无可对消弹（不在南下拦截面/未朝下/已在底行/无来袭弹/来袭弹已错过对消窗口）；
+ *   `0`  「本拍开火对消」（对消拍就是本拍 `d=0`）；
  *   `>0` 「等 N 拍再开火」（存在可对消的来袭基地弹，且最佳开火拍在 N 拍后）。
  *
  * 纯查询、零分配；对来袭基地弹用与引擎同口径的逐拍位移求可用碰撞拍。
@@ -1072,7 +1076,7 @@ export function southLaneShotWait(world: World, player: Tank): number {
   if (!inLane) return -1
 
   const bullets = world.bullets
-  if (bullets.length === 0) return 0
+  if (bullets.length === 0) return -1
   const ownX = shotSpawnAtX(player.x, player.w, 'down')
   const bv = player.bulletSpeed > 0.1 ? player.bulletSpeed : 1
   const vy = player.moving && player.dir === 'down' ? Math.max(0, player.speed) : 0
@@ -1107,10 +1111,14 @@ export function southLaneShotWait(world: World, player: Tank): number {
       if (bestWait === 0) return 0
     }
   }
-  if (!haveBullet) return 0
+  if (!haveBullet) return -1
   if (bestWait !== Infinity) return bestWait
-  // 有在飞来袭弹但当前列/时机无法对消 ⇒ 持续压制。
-  return 0
+  // 用户口径 2026-12-26（s28-t16 方案1，覆盖 2026-12-19「否则持续开火压制」）：
+  // 上一发来袭弹已越过拦截线（对消窗口错过），或目标敌车冷却未好根本发不出下一发时，
+  // 不得返回 0 盲射封锁空耗冷却（弹带驻留仅 ~3 拍，拦不到几十拍后的下一发）；
+  // 返回 -1 交回 tryDirectFire（有真实命中才打以击伤敌人）与 applyBaseIntercept（真实拦截）。
+  // 远处/冷却未好车的下一发等其真正开火入图（haveBullet）后再在此算 bestWait 截击时机。
+  return -1
 }
 
 /** 玩家比敌车早到落点的最小拍数余量（避免「刚好同时到」时抢位失败）。 */

@@ -1049,3 +1049,46 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 
 - `bun run check` **exit 0（3886 pass / 9 skip / 0 fail，439 文件）**；`bun run build` **exit 0**（`bun lint --max-warnings=0` 0 warning/1738 文件、`bun check` 0 type errors/1075 文件、vite build 过）；`bun fmt --no-script` 过；`bun run freeze:check` **`FROZEN-SIGNATURE OK`（`e963eb044b72…` 逐字不变，God AI 零扰动）**。
 - 未 commit / 未 push / 未 `git add`；未改 `DECISIONS.md`（按 AGENTS §6.3 Rule AI 例外）。`tmp/` 主要诊断脚本：`tmp/deep-trace-43895747.ts`（内部方法栈埋点）、`tmp/stack-right-901.ts`（f899–914 逐拍写入栈）、`tmp/takeover-t19-diag.ts`（接管区间与掉血归因）、`tmp/t19-takeover-metrics.ts`（可移植前后对比指标脚本）、`tmp/run-t19-grid.ts`（24 组合接管网格）。
+
+---
+
+## 2026-12-26 hard-s28-base-l3-t16（tick 897 盲射封锁 + tick 914 西转放任底行敌车拆家）根因与最小机制修复
+
+> 录像 `reports/replays/hard-s28-base-l3-t16-seed43895748.replay`（stage 27 Thicket / seed 43895748 / `idCounterAtStart=2` / `verify-replay` OK `hash=ok`；对应满池 `id=1007`，stageLocal 27）。回放内底行敌车 `#7`（basic，40 HP，弹伤/血量口径下玩家单发 `damage=105` 可一炮击杀）在底行 `y=384` 向右（朝基地侧）移动并水平向右发射 `y=397` 弹丸（基地 `BASE_POS={col:12,row:24}`）。本条只涉及 Rule AI，不进 `DECISIONS.md`。
+
+### 现象与真实机制根因（逐拍 + 调用栈证据；修正「躲北边远车 #594 炮口火线」的初始猜测）
+
+- **问题1（tick 895/897 盲射空耗冷却）**：`#7` 在 t887（`lastFire≈14800ms`）刚发射第一发横弹 `B125`（`y=397, dir=right`），下一发冷却（`nextFireInterval≈850ms≈51拍`）还剩 ~43 拍；玩家在 `x≈96`（南向弹带 `x≈109..115`）向下射出的 `P#127`（t895）下落至 `y=397` 需 ~9 拍，而 `B125` 以 ~4.1px/拍在第 895 拍已到达 `x=111`、随即越过玩家弹带直飞基地——`southLaneShotWait` 在 `bullets.length===0` 或无对消解时返回 `0` 强制 `firing=true` 盲射封锁（g17 旧「持续压制」口径），白白消耗满膛冷却，使后续 `#7` 驶入下方时玩家无弹可打。且 `B125` 于 **t914** 就命中基地（基地 70→20），玩家距底行落点尚有 ~50 拍行程，物理上不可能靠下底行身体拦住这一发。
+- **问题2（tick 904–960 玩家持续向西逃、背对 `#7`，基地 t966 被第二炮拆掉）**：逐拍埋点证明 **t904 的西转不是 `evade` 远炮口规避**（该段 `survivalProposals` 全为 `triggered=false`，`props=[]`），真实链条是两段叠加：
+  1. **源头选格（`goals/goal-defend.ts:83–132` `bottomRowInterceptCell` 的「敌车先过去再落位」分支）**：对移动底行横车用 `eta = wd*CELL/player.speed`（本例正南列 `wd=4` 算得 `eta=64` 拍）与 `eta-margin`（48 拍）两点做 `blockedAt` 矩形重叠排除。结果玩家正南迎击列 `col=6`（第 48 拍敌车在 x≈105、第 64 拍 x≈121 擦边 0.8px）与东侧所有下游封路列 `col 7/8/9` 全部被 `blockedAt` 判「占据」，候选只剩西侧敌后尾随列 `col=5`；玩家往西挪一步后 `pcol` 变小，`chosen` 又从 5 退到 4、再退到 3（**向西追尾的正反馈**），把 `stanceCell` 一路往西拖。
+  2. **执行放大器（`exec/drive.ts:1083–1153` `iceCorridor` + `:1245` `safetyMove`）**：A* 去西侧 `stanceCell` 首步为 `left`（`lddd`），冰面轴锁 `|vy|>|vx|` 触发横向走廊锁存（`iceLaneCommitUntil = frame + 80`），t904–t924 每拍 `forceMove('left')`（栈：`drive.ts:1137`）提前 return，把车头拧向西、在冰面往西推进到 x≈57；随后 `safetyMove`（`pickSafeEntryDir`）续给 `left`，玩家炮口朝西背对 `#7`，f945 冷却转好也打不到已东移到 x=105+ 的 `#7`。`#7` 于 f955 射出第二发 `B136`，f966 打爆基地（残血 20）。
+
+### 交付的最小机制修复（5 个 `src/ai/rule` 文件，diff 极小、无跨模块可变状态）
+
+1. **`goals/south-lane.ts:1047`（`southLaneShotWait`，问题1 口径修订）**：只在场上有真实来袭弹能算对消窗口时返回 `0`（到拍开火）或 `>0`（等 N 拍）；无来袭弹（`bullets.length===0`）或算不出可对消窗口（`!haveBullet` / `bestWait===Infinity`）一律返回 `-1` 交回正常开火逻辑，不再强置盲射压制。旧「持续压制」口径经用户 2026-12-26 明确覆盖（同步更新 `exec/controller.ts` 调用点注释与 `tests/nn/rule-ai-g17-fixes.test.ts` 问题1b 断言）。
+2. **`goals/goal-defend.ts:112–119`（`holdColumn`，问题2 选格源头修复）**：在移动底行横车「等车先过」选格循环里，仅当**威胁可被玩家一炮击杀（`player.damage >= threat.hp`）且玩家列 `pcol∈[lo,hi]`** 时，排除逆敌车行进方向退到玩家后方的尾随列（`evx>0` 时不取 `col<pcol`，`evx<0` 对称不取 `col>pcol`）。`near` 不查 `blockedAt`，前方安全格全被占据时自然落回正南同列 `col=pcol`（本例 `(6,24)`），A* 首步直接为 `down`、不再触发横向换轴。厚血非一炮可杀目标（如 s34-t84 350 HP armor）保持旧尾随列选位与契约完全不变。
+3. **`survival/evade.ts:52–92, 254–257`（用户方案② 精确落地：DEFEND 非致命守位不闪）**：在 `evadeDir` 给出闪避方向 `d` 后，仅当四条件同时满足才 `return` 放弃本次闪避：① `ctx.defendPeriod`；② `d!==null`（本次确为在飞弹闪避）；③ `canOneShotDirectThreatOnFacing`：当前站位沿**当前朝向 `player.dir`**（不转身）对某直击基地敌车（`laneAhead==='base'` 或 `cellShootsBase`）有 `predictHitTick>=0` 射击解且 `player.damage>=t.hp`（一炮可击杀）；④ 未来 48 拍内会撞上当前站位的敌弹**单发最大伤害** `>0` 且 `<player.hp`（非一击毙命；单发口径，不把多弹累计当一击毙命）。直击威胁一清除条件立即失效、恢复正常闪避。只 import `core/*`，模块边界合规，未给 `SurvivalContext` 加跨层字段。
+4. **`exec/drive.ts:647–649`（防空崩溃修复）**：`runPathLedger` 重规划后 `path` 合法为空时 `iceWant = ctl.path[0] ?? ctl.draftDir` 可能为 `undefined`，旧 `if (iceWant !== null)` 对 `undefined` 为真会把 `committedMoveDir` 写成 `undefined` 并在 `moveBlocksBaseShot` 触发 `v.dx` TypeError（满池实测崩溃复现）；改为 `if (iceWant != null)` 同时挡 `null`/`undefined`（`iceWant` 顺序保持 HEAD 的 `path[0] ?? draftDir`，避免引入额外行为差）。
+
+### 验证读数
+
+- **先红后绿（§7 硬门）**：`tests/nn/rule-ai-s28-t16-fixes.test.ts` **10 条**（纯手工固定 seed 布景、零 `Math.random()`、不依赖本地未跟踪录像）+ `rule-ai-g17-fixes.test.ts` 更新 1 条。在 `git archive HEAD`（`1def3cf9`）干净树（拷入测试文件）跑：**6 红 10 正例对照绿**（红的 6 条恰为问题1 两条 + g17 一条 + ②a 选格两条 + ②b 守位一条；10 个正例对照全绿——含 350 HP 厚血仍走尾随列、对称向左、**一击毙命 hp=90 照闪**、非 DEFEND 照闪、敌 hp=250 一炮打不死照闪、有可对消弹仍等到对消拍，证明测试非 vacuous）。工作树 **16/16 全绿**。
+- **同世界固定帧接管（每起点独立 bun 子进程跑，规避进程级 `genId()` 计数器污染——重要坑：同一进程第二次 `restoreWorld` 后新生成敌车 id 不再从 2 起，找 `id===7` 会假死）**：
+  - 接管起点 `t0 ∈ {875,880,885,890,895,897,900}`、1200 拍视界：**7/7 全部 `end=playing` 且基地 `baseEnd=20, baseMin=20`（零额外掉血）**；875–895 起点 `#7` 于 **f918** 被秒杀（P1 保留的冷却在 f916 经 `tryDirectFire` 打出，栈 `fire-control.ts:1155`），897/900 起点（历史 f895 空炮已打出）`#7` 于 **f947** 被秒杀（方案②在 f942–f946 按住非致命左闪 `B131`，玩家停 `(96,351.2)` 朝南待冷却转好开火；`#7` 死后 f948 起 `evade` 恢复，玩家成功闪开 `B131` 未再中弹）。对比基线/P1-only 在 t0=897 接管均为 f904 西逃 54 拍、`#7` 不死、`gameover@967 base=0`。
+- **闭环目标局 `id=1007`（满池内同源）**：提交基线 `gameover@967 k=2 baseAlive=0` → 终稿 **`stage_clear@4508 k=20 baseAlive=1`**（比 P1-only 的 `stage_clear@6195` 还提前 1687 拍通关）。
+- **满池 2100 AOT（`--seed0 43895720 --games 2100`，AOT 本地池）**：
+  - 提交基线（`tmp/rule-hard-s28-t19-final.jsonl`）**1890/2100** → 终稿（`tmp/rule-hard-s28-t16-fix.jsonl`）**1908/2100（净 +18 / +0.86%）**；相对仅问题1 单臂 `tmp/rule-hard-s28-t16-p1only.jsonl`（1905）亦 **净 +3**（WL 17 / LW 20），未吃掉问题1 收益。
+  - 配对指标（vs 提交基线）：`gameover` **209→191（−18）**、玩家受击 `playerHits/beHit` **1239→1188（−51）**、击杀 40,097→40,381（+284）；翻转 WL 83 / LW 101。问题1 单臂本身为 1890→1905（净 +15、`gameover` 209→194）。
+
+### 已否决 / 实测无效的字面执行臂（临时开关 `T16_ABLATION` 等全部移除，源码零残留）
+
+- **把问题2 三条用户字面猜想各自写成独立规则叠加初版**：满池一度崩到 **1787/2100**（`gameover` 194→313，205 局 W→L），头号原因是 `bottom-row-lane` 强覆盖 `dir='down'`（`dirForce`）与 A* 绕行 `up` 在冰面 `id=1485` 造成 `y=368↔382`、周期恰为 13 拍（= `TURN_HOLD_TICKS`）的上下极限环空转 220+ 拍零开火拆家。5 因子（`farMuzzle, nonLethalHold, eastDodge, iceSkip, dirForce`）32 组合全交叉隔离证实：
+  - `dirForce` 是唯一让旧 t0=897 接管不死的开关，但所有含 `dirForce` 组合 8 个闭环探针局仅赢 0–1/8，**毒源确认，否决**。
+  - `iceSkip`（底行下潜跳过 `iceCorridor`）不解决西移源头（t0=897 仍 `gameover@967`），且与 `farMuzzle` 同开时探针闭环 7/8（1520 翻负），**否决**。
+  - `farMuzzle`（DEFEND 提前躲枪口只限弹 ETA ≤24 拍）：在旧轨迹上对 t0=897 西移 `L`（54 拍）**毫无影响**（证明西移本非远炮口规避引起），反使探针闭环从 8/8 掉 7/8，**否决**。
+  - 旧版 `nonLethalHold` / `eastDodge`（宽判据四向可击中即算守位 + 强制换向）：在 32 组合中对结果**完全无影响**（被 `iceCorridor` 压在 x=57 的位置本就不满足守位条件，且旧 `eastDodge` 有穿弹风险）；终稿用精确「一炮可杀 + 当前朝向有解 + 单发非致命」方案②在正确的 `holdColumn` 位置上触发，实现真实收益。
+
+### 门禁与交付状态
+
+- `bun run check` **exit 0（3901 pass / 9 skip / 0 fail，441 文件；含 lint/fmt/decisions/agents budget）**；`bun run build` **exit 0**（lint 0 warning、typecheck、vite build 全过）；`bun run freeze:check` **`FROZEN-SIGNATURE OK`（`e963eb04…` 不变）**；`verify-replay` OK。相关旧测试（s34-guard-bottom-lane、s34-t58、g19、auto-goal、mechanism、g106、s19、module-boundaries 等 131 条）全绿。
+- 未 commit / 未 push / 未 `git add`；未改 `DECISIONS.md`。

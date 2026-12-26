@@ -90,7 +90,7 @@ describe('g17 replay fixes', () => {
     expect(stance!.col).toBe(BASE_POS.col - 2)
   })
 
-  it('问题1b：玩家列在敌底行列与基地列之间且无可对消时机 ⇒ 持续开火压制', () => {
+  it('问题1b：玩家列在敌底行列与基地列之间但场上无来袭弹 ⇒ 不盲射压制（2026-12-26 口径覆盖旧压制）', () => {
     const w = makeWorld(120)
     positionPlayer(w, 10, 20, 'down')
     const p = w.player!
@@ -99,11 +99,12 @@ describe('g17 replay fixes', () => {
     p.bulletSpeed = 4.4666667
     p.nextFireInterval = 400
     p.lastFire = -1_000_000
-    placeEnemy(w, 4, 24, 'basic', 'right') // 底行西侧、朝西侧推进（基地在 col12）
+    placeEnemy(w, 4, 24, 'basic', 'right') // 底行西侧、朝东推进（基地在 col12），场上无敌弹
     const ctl = new GoalController(w, { replanEvery: 30 })
     ctl.setGoals([{ type: GOAL_NAVIGATE, targetKind: 1, cell: cellIndex(10, 24) }])
     expect(ctl.getMoveDirection()).toBe('down')
-    expect(ctl.isFiring()).toBe(true)
+    // 2026-12-26 用户方案1（s28-t16）：无真实来袭弹时不盲射封锁，留着 cooldown 击伤敌人或真正拦截。
+    expect(ctl.isFiring()).toBe(false)
   })
 
   it('问题1b：能计算出对消拍 ⇒ 不在当前拍乱开，等到对消拍再开火', () => {

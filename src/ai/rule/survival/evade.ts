@@ -2,10 +2,13 @@
  * survival/evade.ts — 横扫脱离弹道 + 枪口预判（priority 20，gate='force'）。
  * 只读 baseMove（采样动作/预判偏好方向均取 baseMove.dir，不读前层输出）。
  */
-import { BULLET, TICK_MS, type Direction } from '../../../constants'
+import { BULLET, CELL, GRID, TICK_MS, type Direction } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
-import { isShielded, pixelMoveBlocked, stepStatus, tankCell } from '../core/grid'
+import { centerCell, isShielded, pixelMoveBlocked, stepStatus, tankCell } from '../core/grid'
+import { cellShootsBase } from '../core/base-threat'
+import { laneAhead } from '../core/seal'
+import { predictHitTick } from '../core/shot-model'
 import {
   alignedDuelShotEnemy,
   closeAlignedDuelEnemy,
@@ -45,6 +48,56 @@ import { type BaseMove, type MoveProposal, type SurvivalContext, SURVIVAL_REASON
 const HUNT_ENTRY_HOT_TICKS = 24
 /** SHOOT/hop 枪口脱离 latch 的最长保持拍数（≈15px 横移 + 转向余量；超时释放）。 */
 const MUZZLE_EVADE_LATCH_TICKS = 30
+/** 非致命守位判断来袭弹的单发伤害窗口（拍）：覆盖在飞弹飞抵当前车体的全程。 */
+const NON_LETHAL_HOLD_WINDOW_TICKS = 48
+
+/** 当前站位沿当前朝向（不转身）能一炮击杀某辆直击基地的敌车（射击几何解 + 单发伤害 ≥ 目标 HP）。 */
+function canOneShotDirectThreatOnFacing(world: World, player: Tank): boolean {
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+    if (player.damage < t.hp) continue
+    const cc = centerCell(t)
+    if (laneAhead(world, t) !== 'base' && !cellShootsBase(world, cc.col, cc.row)) continue
+    if (
+      predictHitTick(world, player, player.bulletSpeed, t, player.dir, world.freezeTimer > 0) >= 0
+    )
+      return true
+  }
+  return false
+}
+
+/** 未来 horizonTicks 拍内会撞上玩家当前站位的敌弹单发最大伤害（0 表示无弹会打中；只按单发判一击毙命）。 */
+function maxIncomingBulletDamageOnStay(world: World, player: Tank, horizonTicks: number): number {
+  let maxDmg = 0
+  const bullets = world.bullets
+  for (let i = 0; i < bullets.length; i++) {
+    const b = bullets[i]!
+    if (!b.alive || b.isPlayer || b.allegiance !== 'enemy') continue
+    const v = DIR_VECTORS[b.dir]
+    const bs = b.speed > 0.1 ? b.speed : 1
+    let bx = b.x
+    let by = b.y
+    for (let t = 1; t <= horizonTicks; t++) {
+      bx += v.dx * bs
+      by += v.dy * bs
+      if (bx < 0 || by < 0 || bx >= GRID * CELL || by >= GRID * CELL) break
+      const tile = world.tileMap.grid[(by / CELL) | 0]![(bx / CELL) | 0]!
+      if (tile === 'brick' || tile === 'steel' || tile === 'base') break
+      if (
+        bx < player.x + player.w &&
+        bx + b.w > player.x &&
+        by < player.y + player.h &&
+        by + b.h > player.y
+      ) {
+        if (b.damage > maxDmg) maxDmg = b.damage
+        break
+      }
+    }
+  }
+  return maxDmg
+}
 
 export function evadeProposal(
   out: MoveProposal,
@@ -193,6 +246,14 @@ export function evadeProposal(
       // g100 0:31：横向切不出来且开火对消也来不及 ⇒ 无效躲避，继续走位追击目标。
       if (!canCancel) d = null
     }
+  }
+  // 用户口径 2026-12-26（s28-t16 方案2b）：DEFEND 时段当前站位（当前朝向）能一炮击杀直击基地敌车时，
+  // 只要来袭在飞弹单发不足以致死（非一击毙命）就不横向闪躲、不放弃已架好的击杀位置与炮口
+  // （s28-t16 t942：玩家已停在 x=96 朝南对上 #7、冷却 f945 转好即可秒杀，若被北侧 #118 的非致命弹
+  // B131 往西闪开并拧转炮口，f945 便打不到东移的 #7，基地 f966 挨第二炮爆）。一击毙命仍照常闪避。
+  if (d !== null && ctx.defendPeriod && canOneShotDirectThreatOnFacing(world, player)) {
+    const incomingMax = maxIncomingBulletDamageOnStay(world, player, NON_LETHAL_HOLD_WINDOW_TICKS)
+    if (incomingMax > 0 && incomingMax < player.hp) return
   }
   // 规则 4：单辆非 power 对枪时，不因「快开火」而提前横向躲开其炮口（已有的在飞弹仍会躲）。
   // hard-s08 问题1 t649 深层根因（2026-12-25 复审）：上一版对 isShoot 无限免 `muzzleEvadeAt`
