@@ -353,6 +353,66 @@ export function drive(ctl: GoalController, player: Tank): BaseMove {
   return ctl.currentBaseMove()
 }
 
+/**
+ * 路径消费与重规划账本（进新格 shift / stuck / replanTimer / mustReplan）。
+ * 返回 false 表示顺路目的地重规划失败、本拍已清路径需直接 return。
+ * 任何 `driveImpl` 早退分支（含非开火的 tryDirectFire 截停）都不得跳过这段，否则路径账本停在旧格上。
+ */
+function runPathLedger(ctl: GoalController, cell: Cell, goal: Cell): boolean {
+  // 路径消费口径：**进新格才 shift 一步**。
+  const enteredNewCell =
+    !ctl.lastCell || ctl.lastCell.col !== cell.col || ctl.lastCell.row !== cell.row
+  if (enteredNewCell) {
+    const prev = ctl.lastCell
+    const stepDir = ctl.path[0]
+    // G1 bug 修（gemini P0-3）：只有「新格 == 上一格 + path[0]」才是沿路走了一步。
+    // dodge 横移 / 滑墙的格变化不能消耗路径首步，否则未走的那一步被静默丢掉，
+    // 之后沿错位路径顶墙（配 replanEvery=30 时 30 拍才自愈）。偏离 ⇒ 立即重规划。
+    const followedPath =
+      prev !== null &&
+      stepDir !== undefined &&
+      cell.col === prev.col + DIR_VECTORS[stepDir].dx &&
+      cell.row === prev.row + DIR_VECTORS[stepDir].dy
+    if (followedPath) ctl.path.shift()
+    else if (prev !== null) ctl.replanTimer = 0
+    ctl.lastCell = cell
+    ctl.stuck = 0
+  } else if (ctl.moveDir !== null) {
+    ctl.stuck += 1
+    // 出口被堵（贴墙/贴角/被地形卡住）：先重规划；长时间没进展就判不可达、弹槽。
+    if (ctl.stuck === 40) ctl.replanTimer = 0 // 触发 mustReplan
+    if (ctl.stuck >= 120) {
+      ctl.stats.unreachable += 1
+      ctl.stats.switches += 1
+      ctl.stuck = 0
+      advanceGoal(ctl)
+      return false
+    }
+  }
+  ctl.replanTimer -= 1
+  const revision = ctl.world.tileMap.revision
+  const mustReplan =
+    ctl.path.length === 0 ||
+    ctl.plannedGoalSeq !== ctl.goalSeq ||
+    ctl.plannedRevision !== revision ||
+    ctl.replanTimer <= 0
+  if (mustReplan) {
+    const detour = ctl.detourCell
+    const ok = ctl.replan(cell, detour ?? goal, detour !== null)
+    if (!ok) {
+      // 顺路目的地不可达：丢掉这次顺路，本拍不走（下一拍按主线重规划），不动主线目标。
+      ctl.setDetour(null)
+      ctl.path = []
+      return false
+    }
+    ctl.plannedGoalSeq = ctl.goalSeq
+    ctl.plannedRevision = revision
+    ctl.replanTimer = ctl.replanEvery
+    ctl.lastCell = cell
+  }
+  return true
+}
+
 export function driveImpl(ctl: GoalController, player: Tank): void {
   ctl.moveSrc = 'drive'
   const world = ctl.world
@@ -574,14 +634,23 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     }
   } else if (posShootTransit && !posShootTransitFree) {
     if (ctl.tryDirectFire(player, goalType) && ctl.firing) return
-  } else if (
-    !posShootTransitFree &&
-    !landingDuelMove &&
-    !southDash &&
-    !southChase &&
-    ctl.tryDirectFire(player, goalType)
-  )
-    return
+  } else if (!posShootTransitFree && !landingDuelMove && !southDash && !southChase) {
+    if (ctl.tryDirectFire(player, goalType)) {
+      if (!ctl.firing) {
+        // 非开火截停（如 !turnWillCommit 的 setMove 转向 defer）：先推进路径账本并释放旧横向冰面锁存。
+        if (!runPathLedger(ctl, cell, goal)) return
+        if (world.isTankOnIce(player)) {
+          // 冰面上 deferTurn 回退 prevMoveDir 不是「免费滑行」，而是 wantX=speed 持续给旧轴加速、
+          // 后续还要 ~20 拍把这段横向惯性衰减完才能换轴（s28-t19 用户窗口 f900–f909 连续 10 拍输出 right）。
+          // 直接请求路径方向：冷却内引擎 moving=false 只滑行残余速度不泵横速，冷却一到立即向南。
+          ctl.iceLaneCommitDir = null
+          const iceWant = ctl.path[0] ?? ctl.draftDir
+          if (iceWant !== null) ctl.forceMove(iceWant)
+        }
+      }
+      return
+    }
+  }
   // 冰冻期 HUNT（用户口径 2026-12-17 g20 二次回放）：当前能打到目标就不换位；
   // 例外 = 沿炮口方向（始终朝向目标）前进一格且距离目标/下一目标/道具缩短。
   if (ctl.world.freezeTimer > 0 && (goalType === GOAL_HUNT || goalType === GOAL_ATTACK)) {
@@ -930,58 +999,8 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     }
   }
 
-  // 路径消费口径：**进新格才 shift 一步**。
-  const enteredNewCell =
-    !ctl.lastCell || ctl.lastCell.col !== cell.col || ctl.lastCell.row !== cell.row
-  if (enteredNewCell) {
-    const prev = ctl.lastCell
-    const stepDir = ctl.path[0]
-    // G1 bug 修（gemini P0-3）：只有「新格 == 上一格 + path[0]」才是沿路走了一步。
-    // dodge 横移 / 滑墙的格变化不能消耗路径首步，否则未走的那一步被静默丢掉，
-    // 之后沿错位路径顶墙（配 replanEvery=30 时 30 拍才自愈）。偏离 ⇒ 立即重规划。
-    const followedPath =
-      prev !== null &&
-      stepDir !== undefined &&
-      cell.col === prev.col + DIR_VECTORS[stepDir].dx &&
-      cell.row === prev.row + DIR_VECTORS[stepDir].dy
-    if (followedPath) ctl.path.shift()
-    else if (prev !== null) ctl.replanTimer = 0
-    ctl.lastCell = cell
-    ctl.stuck = 0
-  } else if (ctl.moveDir !== null) {
-    ctl.stuck += 1
-    // 出口被堵（贴墙/贴角/被地形卡住）：先重规划；长时间没进展就判不可达、弹槽。
-    // 没有这条，路径永不变短 ⇒ 停在原地直到超时（2026-12-08 实测：3000 拍也不动）。
-    if (ctl.stuck === 40) ctl.replanTimer = 0 // 触发 mustReplan
-    if (ctl.stuck >= 120) {
-      ctl.stats.unreachable += 1
-      ctl.stats.switches += 1
-      ctl.stuck = 0
-      advanceGoal(ctl)
-      return
-    }
-  }
-  ctl.replanTimer -= 1
-  const revision = world.tileMap.revision
-  const mustReplan =
-    ctl.path.length === 0 ||
-    ctl.plannedGoalSeq !== ctl.goalSeq ||
-    ctl.plannedRevision !== revision ||
-    ctl.replanTimer <= 0
-  if (mustReplan) {
-    const detour = ctl.detourCell
-    const ok = ctl.replan(cell, detour ?? goal, detour !== null)
-    if (!ok) {
-      // 顺路目的地不可达：丢掉这次顺路，本拍不走（下一拍按主线重规划），不动主线目标。
-      ctl.setDetour(null)
-      ctl.path = []
-      return
-    }
-    ctl.plannedGoalSeq = ctl.goalSeq
-    ctl.plannedRevision = revision
-    ctl.replanTimer = ctl.replanEvery
-    ctl.lastCell = cell
-  }
+  // 路径消费与重规划账本（进新格才 shift 一步；偏离即重规划）。
+  if (!runPathLedger(ctl, cell, goal)) return
   // 火力优势对枪预对齐步（tryDirectFire 写入 pendingLaneAlignDir 并返回 false）：路径 shift/replan
   // 簿记已在上面正常完成，这里提交对齐方向并截停后续威胁/凿砖微调；外部生存仲裁照常覆盖本拍 baseMove。
   if (ctl.pendingLaneAlignDir !== null) {
@@ -1417,7 +1436,18 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
   //    阻挡移动 ⇒ 开火和顶进都是白费。此时原地等它落地（最长 ~60 拍），落地后按活敌处理
   //    （开火 + 继续顶/滑）。旧版把它当「没有阻挡」（`tankBlocksStep` 跳过 spawnTimer>0），
   //    于是顶着空转整段预算（g67-k05：304/304 拍卡死，113 拍是生成中）。
-  const blocker = tankBlockingStep(world, player, dir)
+  // 底行封路下潜段（bottom-row-lane）：挡路探针用本拍真实位移（speed 与冰面残余 vy 较大者），
+  // 不用整格 CELL——否则玩家车底离底行敌车还有 ~15px（物理可自由下走 ~14 拍）时就被判「挡路」，
+  // 提前触发 setMove(null)/横移对齐/sidestep，反复打断冰面换轴所需的连续 ~21 拍 down 输入，
+  // 把车钉死在 y=336（y+16+32=384）极限环上看底行敌车拆家（s28-t19 实测）。仅本分支显式传 px，
+  // 不改 tankBlockingStep 缺省 CELL 语义（其它调用点逐字节不变）。
+  const bottomLaneDescent =
+    dir === 'down' &&
+    ctl.stanceSelector.state.lastStrategy === 'bottom-row-lane' &&
+    cell.row < GRID - 2
+  const blocker = bottomLaneDescent
+    ? tankBlockingStep(world, player, dir, Math.max(player.speed, Math.abs(player.vy)))
+    : tankBlockingStep(world, player, dir)
   if (blocker) {
     if (blocker.spawnTimer > 0) {
       ctl.setMove(null)

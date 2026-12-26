@@ -984,3 +984,68 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
   - 新增 `tests/nn/rule-ai-s28-t106-fixes.test.ts` **5 条**（只 import 基线已有符号，`Simulation`+`RuleAIInput` 闭环行为断言，无新导出函数 import）：在 `git archive HEAD`（`aa36d43f`）干净导出树上实测 **2 红（W1 `minX=240`、W2 `playerHits=1`）/ 3 正例对照绿（已对齐立即开火、平滑横移不拐头、一枪可击杀不拖延）**；修后 **5/5 绿**。`rule-ai-g174-fixes.test.ts` **5/5 绿**。
   - 终稿串行无并发验收：`bun run check` **exit 0（3871 pass / 9 skip / 0 fail，147135 expect()，437 文件）**、`bun run build` **exit 0**（`bun lint` 0 warning / 0 error、`bun check` 0 type errors、vite build 过）、`freeze:check`（Git Bash `tools/probe-det-baseline.sh --golden`）**`FROZEN-SIGNATURE OK`（`e963eb04…` 逐字不变）**。
   - **未 commit / 未 push / 未 git add**（工作区原本存在的未跟踪 `plan/*shelved*.plan.md` 保持原样不触碰）。
+
+## 2026-12-26 hard-s28-base-l3-t19-seed43895747 追击 southStrikeThreat 两次无谓东转 + 多次停顿拆家：机制根因链修复（未 commit）
+
+- **录像与身份映射**：`reports/replays/hard-s28-base-l3-t19-seed43895747.replay`（stage 27 Thicket / hard / seed `43895747`，满池 `stageLocal=27, id=27*35+27=972`；文件名 `t19` = 19 秒非 tick 19）；`verify-replay` = `OK`、`hash=ok`。纯播放与当时 HEAD（`bd9bcb4d`）`runRuleTraceOne` 闭环逐拍一致（`gameover@1141 kills=3 lives=3 baseAlive=0`）。浏览器长会话 `genId` 计数器偏移 `+2099`（并行提交 `3988e43f` 独立实证）：用户报的 **`#2146`（南下威胁）= 本进程 `#47`**、`#2113`（底行右行连射拆家车）= 本进程 `#14`。会话起点代码 `bd9bcb4d`；收尾时并行会话提交 `3988e43f`（仅回放 `idCounterAtStart` 记录与回放抬升，`peekNextId` 纯只读，闭环零扰动——终稿满池 `tmp/rule-hard-s28-t19-final.jsonl` 与 `bd9bcb4d` 上的 `cand1` **逐字节一致**）。
+- **原始逐拍症状区间（`trace` tick，`frame = tick+1`）**：
+  - 东转/转向搅动：`t873–884 right`（冰面 `x=144` 零横移）→ `t885–893 down` → `t894–908 right`（用户窗口 901 落在第二次东转里；`t909` 才转 `down` 开枪）；
+  - 停顿①（最大）：`t911–987` **连续 77 拍 `move=null`（`st=defend-hold`）**，玩家在冰上缓滑 `y:190→205` 几乎不动，目标 `#47` 从 `(160,291)` 南下逃到底行附近才被击杀（t987）；
+  - 停顿②：`t1092–1117` **26 拍 `move=null`（`st=defend-hold`）**，覆盖正在底行 `y=384` 右行的 `#14`，期间基地 `70→20`（f1102）；`t1134–1140` 再进 `defend-hold` 7 拍至基地 `20→0`（f1141）；
+  - 全程玩家从未进到底行 `y=384`（最南仅到 `y=344.94`），基地三发被拆：`120→70@f1061`（`#14`）、`70→20@f1102`（`#14`）、`20→0@f1141`（`#14`）。
+
+### 为什么反复改反复犯：四处机制缺陷 + 两处历史契约被违反（逐拍/调用栈铁证）
+
+1. **`southBackstabPlan` 的 `guideCol` 跨率相等开关振荡**（`src/ai/rule/goals/south-lane.ts:703–720`）：
+   - 原代码在 `pr === r && safeBehind` 时给 `guideCol = ec`，否则给 `guideCol = best.stageCol`（origin 方案 `stageCol = pc`）。`pr=floor(player.y/16)` 随玩家冰面滑行推进，`r=best.row` 随敌车 `y` 逐拍重算且按 `|r*16-oy|` 最小在相邻整格线间跳动，两者速率不同反复交叉：实测 `pr=10,r=10` → `pr=10,r=11` → `pr=11,r=11` → `pr=11,r=12`，使 `guideCol` 在 `10 ↔ 9` 来回跳（16px 横向往返）。
+   - 且 `pr === r` 是整数行号相等：玩家 `y=177.94` 时 `pr=11` 被判「已到 `r=11`」，而引导目标 `y = r*16 = 176` 其实在玩家**北侧 1.94px**。
+2. **冰面 `trySouthBackstab` 套用了普通地面恒速模型**（`backstabTryOrigin` `south-lane.ts:454–563` + `stance-selector.ts:998`）：
+   - `tv=|endY-oy|/ps`、`th=|endX-ox|/ps` 假设瞬时变速。引擎冰面（`SimulationCombat.integrateVelocity`）每拍先把较小速度分量清零、横向只以 `0.35*speed≈0.385` 起步而残余 `vy` 只按 `0.05` 衰减 ⇒ 从满速纵滑换横轴需连续 **~21–33 拍同向输入**，期间纵向减速滑行。恒速模型给的并道行程与引导行在冰上不可达，把玩家从 col 9 一路拉东到 `x=176`（col 11，**正压自家基地环墙北侧禁射走廊**），后续 77 拍沿 `x=176` 直下时炮口对自家环墙/基地 `baseOrRingInLine` 禁射。
+3. **`tryDirectFire` 非开火早退让 `driveImpl` 跳过路径账本，且冰面 `deferTurn` 把南向输入扭成东向 `right`**（`drive.ts` 原 `:577–584` + `:933–984`，`fire-control.ts:1143–1153`）：
+   - 用户窗口 **`f900–f909`（tick 899–908）调用栈实证**：`path[0]='down'`、`tryDirectFire` `bestDir='down'`、`setMove('down')` 参数也是 `'down'`，但 `fire-control.ts:1150` 的 `setMove(bestDir)` 内部 `deferTurn('down')` 因 200ms（12 拍）转向冷却返回 `committed = prevMoveDir = 'right'`，`commitSurvival` 里 `applyHoldGateRule` 再调一次 `deferTurn` 并锁 `heldDir='right'` ⇒ 连续 10 拍引擎收到 `'right'` 并在冰上给横向 `vx` 加速，随后还要 ~16 拍才能把 `vx` 衰减完恢复纵向移动。
+   - 同时 `drive.ts` 原 `:582–584` 拿到 `tryDirectFire===true` 直接 `return`，**跳过路径 shift/`replanTimer`/`mustReplan`（原 `:933–984`）并跳过 `iceCorridor` 锁存维护/释放**：`t903` `gc` 已变 `(9,12)`，`path` 仍停在旧 `[right]`、`iceLaneCommitDir` 残留 `'right'`。这与本仓库已修过两次的早退脏账本问题同类（`hopFireStall` 注释 `drive.ts:558–565`、W2 `pendingLaneAlignDir` 注释 `fire-control.ts:1089–1090`），但只修了那两处没修 `tryDirectFire` 尾段。
+4. **`defend-hold` 把「短期站位锁」做成无限自续，且威胁判据与足迹锚点双双错位**（`stance-selector.ts` `tryDefendHold` / `holdDefendShotCell`）：
+   - **自续锁**：`tryDefendHold` 每拍命中都把 `stanceLockUntil = frame + 24`、`stanceTick = 0` 重置 ⇒ trace 里 `lock` 恒为 24 永不倒数，名义「24 拍站位锁」实际 **77 拍自续不停**；返回 `tankCell(player)` 使 `path=[]`、`standingAtGoal` ⇒ 直接早退停在原地。
+   - **跳过 tracked 威胁自身 + 漏认 `southStrikeThreat`**：`holdDefendShotCell` 对其他敌车循环跳过 `t.id === enemy.id`，只查 `laneAhead base/ring / cellShootsBase / bottomRowLaneThreat`（不含 `southStrikeThreat`）；而 `tryDefendHold` 仅有的门又只认 `baseHp<=70 && southLanePriorityThreat`。结果：
+     - `baseHp=120` 满血时追 `#47`（`southStrikeThreat=true`、玩家在敌北侧后方 `pdRows=13`）不受门控，连停 77 拍；
+     - `t1092` 目标 `#14` 自己就 `bottomRowLaneThreat=true, laneAhead='base', cellShootsBase=true, sst=true`（若它是「别的敌车」早就被判不可守位），却因被排除循环而压过了 `tryBottomRowLane`——**直接违反 `tryBottomRowLane` 自身注释（原 `:1353`「必须排在站位粘滞/锁之前：旧守位缓存会把玩家钉在基地上方格，永远下不到底行」）和 `docs/rule-ai.md:1176–1183` 已写明的教训「被挡就停/侧移会钉死；HUNT 停拍=丢节拍」**。`g24b` 当年只把残血 `baseHp<=70` 加门，满血用例「hold 保持」反而把半扇门钉死；但 `g24b` 满血正例玩家在敌车**南侧**（已在敌车与基地之间，`p.y=304 > e.y=288`），与本次玩家在敌北侧后方追击完全不同。
+   - **足迹锚点恒差一整格**（`stance-selector.ts:511`）：`centerCell`（`floor((x+16)/16)`）对任意 `x` 恒等于 `tankCell+(1,1)`，`footprintCells` 收左上角格，旧写法 `footprintCells(centerCell(player))` 检查的 2×2 恒为 `{cols c+1,c+2}×{rows r+1,r+2}`，返回的却是 `tankCell(player)`（`{cols c,c+1}×{rows r,r+1}`）——**漏查左列、多查无关右列**，把暴露在敌火线里的站位判成安全。
+5. **`bottom-row-lane` 下潜被整格探针提前 16px 判挡，打断冰面换轴极限环**（`drive.ts:1444–1449` 原 `tankBlockingStep`）：
+   - `tankBlockingStep` 探 `+CELL`（16px）前方，玩家 `y=336` 时 `y+16+32=384` 恰好压到 `y=384` 底行敌车顶（真实车底 `368` 距敌车顶还差 **16px**，够自由下走 ~14 拍）⇒ 每次到 `y=336` 就被判挡路触发 `setMove(null)`（`drive.ts` 原 `:1455` 等待分支）/ `sidestepAround` 横移（`applyHoldGate` `heldDir` 又扣 13 拍），把冰面上需要 ~21 拍连续 `down` 的换轴打断，`y` 反复 snap 回 `336`，`mv` 在 `left`/`down`/`null` 间循环 60+ 拍看敌车拆家。这是 `t106` 修 `x=240` 横向钉死时没覆盖到的**纵向 `bottom-row-lane` 下潜**同款轴锁问题。
+
+### 交付的最小机制修复（共 4 个 `src/ai/rule` 文件，无跨调用模块可变状态）
+
+1. **`goals/south-lane.ts:703–720`（`guideCol` 去 `pr===r` 开关）**：纵向先行腿只在目标并道行明显高于玩家（`pr - r >= 2`，保留 `g151` `pr=9→r=7` 先北移契约）时取 `stageCol`；side 阶段只在 `pc !== sideCol` 时走 `sideCol`；其余直接给计划已验证并道格 `ec`（`guideCol = ec` 恒定不再横向跳格），`pc === ec` 跟随段 `guideRow` 对 `pr` 单调不减。
+2. **`exec/stance-selector.ts:1009–1012`（`trySouthBackstab` 冰面模型门）**：`world.isTankOnIce(player)` 时不采用普通地面恒速背击计划，交回南下回防/常规追击（纯几何函数 `southBackstabPlan` 本身不动）。
+3. **`exec/drive.ts`（`runPathLedger` 抽出共用 + 冰面非开火 defer 走纵向）**：
+   - 原 `:933–984` 路径账本抽成模块内函数 `runPathLedger`（`drive.ts:361`），主流程原位调用（`:1003`），语义逐字不变；
+   - `tryDirectFire` 返回 true 但 `!ctl.firing` 的非开火截停分支（`:637–651`）：先 `runPathLedger` 推进路径/重规划账本、清 `iceLaneCommitDir`，且在 `world.isTankOnIce(player)` 时 `forceMove(ctl.path[0] ?? ctl.draftDir)`——冰面上冷却内引擎 `moving=false` 只滑行残余速度、不泵旧轴 `vx`，冷却一到立即转纵向（`s24` 普通地面 `tryDirectFire` 单元契约不动）。
+4. **`exec/stance-selector.ts`（`defend-hold` 足迹与南下车门）**：
+   - `holdDefendShotCell`（`:511`）足迹改 `footprintCells(tankCell(player))`，与返回守位格同一 2×2 锚点；
+   - `tryDefendHold`（`:1206–1216`）保留原 `baseHp<=70 && southLanePriorityThreat` 门不动，**新增并集**：玩家在 `southStrikeThreat` 敌车北侧（`tankCell(player).row < tankCell(enemy).row`）或目标为底行横车（`bottomRowLaneThreat`）且玩家未到底行（`southRowsToBottom(player) > 0`）时不守位，放行 `bottom-row-*` 封路逻辑。`g24b` 满血正例（玩家在敌南侧）继续走 `defend-hold`，未改旧测试。
+5. **`exec/drive.ts:1444–1450` + `core/grid.ts::tankBlockingStep`（可选 `px = CELL`）**：`tankBlockingStep` 增可选第四参 `px`（**缺省 `CELL` 保持全部其它调用方与 `goal-blocker-geometry.test.ts` 契约逐字节不变**）；仅在 `bottom-row-lane` 且 `dir==='down'` 且 `cell.row < GRID-2` 的下潜段传 `px = max(player.speed, |player.vy|)`（本拍真实位移），不被 16px 外的底行车身提前叫停打断换轴。
+
+### 验证读数
+
+- **§5.1 机制类 bug 三门槛**：① 机械/自身契约铁证（`centerCell ≡ tankCell+(1,1)` 恒等式锚点错位、跳过 tracked 威胁自身导致压过 `tryBottomRowLane` 注释契约、24 拍锁每拍自续成无限、早退跳路径账本违反 `hopFireStall`/W2 已立契约、`pr===r` 跨率开关、冰面套用地面恒速行程）；② 逐拍/调用栈确定性证据（上文 tick 区间与 `setMove`/`deferTurn` 栈）；③ 先红测试 `tests/nn/rule-ai-s28-t19-fixes.test.ts` **10 条**（只 import 基线已有符号）：在 `git archive HEAD`（`3988e43f`）干净树上 **7 红（全部机制行为断言）/ 3 正例对照绿**，终稿树 **10/10 绿**。
+- **同世界固定帧 `RuleAIInput` 接管（同一脚本在 `git archive bd9bcb4d` 干净树与终稿树跑同一 `.replay`，`rule.endFrame()` 对齐）**：
+  - **t0=901（用户窗口起点，600 拍视界至 `frame=1501`）**：基线 `eastTurns(901..1080)=1`（`right` 持续到 909）、停止输入 `move=null` **74 拍（最长连续 74）**、首次到底行 **从未**、t1102 基地 `70→20`、**`gameover@1141`（只撑 240 拍、总击杀 3）**；终稿 `eastTurns(901..1080)=0`（实际零 `right`）、停止输入 **0 拍（最长 0）**、**t=1088 首次到达底行 `y=384`**、基地 f1061 掉到 70 后稳定保持、满 600 拍结束仍 **`playing`（`base=70, lives=3`）**。
+  - **长窗 2500 拍接管（同脚本）**：基线 t0∈{895,900,901} 全部 `gameover@1141 base=0 killCount=3`；终稿 **t0=895 满 2500 拍仍 `playing@3395`、基地直到 f2844 才首次掉血（此前 120 满血）、killCount=10、end base=70**；终稿 **t0=900 与 t0=901 撑到 `gameover@3222`（比基线多活 2081 拍 ≈ 34.7 秒）、`killCount=9`、基地 f1061–f3164 一直稳在 70**。t0=880 接管 600 拍窗 `baseMin=120` 零掉血、`killCount` 较接管起点 +6、`firstBottom=1101`、`eastTurns(901..1080)=0`、`maxNullRun=1`。
+  - **单局闭环自跑 `id=972`（如实记录，不作判案依据）**：`gameover@1141 k3` → `gameover@1146 k2`（早期轨迹蝴蝶效应，闭环未在本例转胜；按方法论与上一轮 `s28-t106` 既定口径，本修复以同世界固定拍接管症状消除 + §5.1 机制 bug 满池条款定案）。
+- **满池 2100 AOT（`--seed0 43895720 --games 2100`，基线 `tmp/rule-hard-s28-t106-candC.jsonl` 1894 已核 2100 行不重复跑）**：
+  - 终稿 `tmp/rule-hard-s28-t19-final.jsonl`：**1890/2100**（**净 −4 / −0.19%**，WL 122 / LW 118，WW 1772 / LL 88）——按 §5.1 用户裁定机制类 bug 微降 ≤1%（21 局）照收，−4 远低于深挖线。
+  - 配对指标：`!baseAlive`（基地被毁）**196→196（不变）**、`gameover` 206→209（+3）、`max_ticks` 1→1（不变）、**本关 S28（`stageLocal 27`）40→41（+1）**；玩家受击次数 `beHit` 1251→1239（−12）、承伤 `playerDamageTaken` 488,944→483,832（−5,112）、击杀 40,207→40,097（−110）、道具拾取 12,009→12,031（+22）。
+
+### 已否决 / 中间臂记录（防重开；临时环境开关已全部移除，源码零残留）
+
+- **去掉 `tryDefendHold` 新门（`OFF_DEFHOLD`）**：满池翻转子集上看似 +30、闭环 `id=972` 能 `stage_clear@5421 k20`，但接管 `t0=900/901` 立刻回到 74–75 拍 `defend-hold` 空路径停顿并 `gameover@1141` ⇒ **否决，该门必须保留**。
+- **把新门按敌车距底行行数收窄（`southRowsToBottom(enemy) <= N`）**：`N=5` 接管用 `t913` 起步 `rowB=6` 漏门、随后连停 56–75 拍 ⇒ 接管复败；`N=6`（Combo A）接管虽全过，但满池实测 **1885（−9）** 比宽门 `cand1`（1890）差（非翻转集扰动更大）⇒ 否决阈值收窄。教训再次验证：**240 翻转子集净胜不能外推满池 2100**（`N=6` 子集 −3 满池 −9；`brp=0` 子集 +8 满池反而 −5 vs cand1），终稿放行只认满池。
+- **`defend-hold` 有界守位上限（CAP∈{24,36,40} 拍 + 释放窗口）**：`tryDefendHold` 放行后 `trySticky` 接住未清的 `stanceCell` 继续 `mv=null`（如 `t937–953` 连续 17 拍 `NULL|sticky`），且中间 1 拍换策略就把 `lastStrategy!=='defend-hold'` 计数器清零 ⇒ 三档接管 `maxNullRun` 仍 51–75 拍、效果几乎不随 CAP 变 ⇒ 撤掉不留残码。
+- **只禁轴锁态（`|vy|>|vx|`）冰面背击（`NARROW_ICEBB`）**：24 组合网格中无法像全冰禁那样通过 t0=880 等接管窗（`DH_ROWS=6` 下 `t0=880` 需宽 `iceBB` 才能 600 拍基地满血/早进底行）⇒ 保留 `isTankOnIce(player)` 门，并用 `trySouthBackstab` 单点测试钉住。
+- **去掉 `bottomLaneDescent` 1 拍探针（`brp=0`）**：接管结果与 `cand1` 逐拍一致，但满池实测 **1885（−9）**，比保留它的 1890（−4）多丢 5 胜且 `gameover` 更多（215 vs 209）⇒ 保留 `brp`（真实数据否决了「少改一处更好」的先验假设）。
+- **24 组合全网格结论**：`DH_WIDE × ICEBB{off, narrow, blanket} × BRPROBE × ICE_DEFER` 共 24 种组合中，只有 `DH=on + ICEBB=blanket + ICE_DEFER=on` 的两档（`BRPROBE` 开/关）能同时满足四个接管窗（t0=880/895/900/901）`eastTurns(901..1080)=0、maxNullRun≤5、进底行、baseMin≥70 且 600 拍存活`；满池取其中更高的 1890 档。
+
+### 门禁与交付状态
+
+- `bun run check` **exit 0（3886 pass / 9 skip / 0 fail，439 文件）**；`bun run build` **exit 0**（`bun lint --max-warnings=0` 0 warning/1738 文件、`bun check` 0 type errors/1075 文件、vite build 过）；`bun fmt --no-script` 过；`bun run freeze:check` **`FROZEN-SIGNATURE OK`（`e963eb044b72…` 逐字不变，God AI 零扰动）**。
+- 未 commit / 未 push / 未 `git add`；未改 `DECISIONS.md`（按 AGENTS §6.3 Rule AI 例外）。`tmp/` 主要诊断脚本：`tmp/deep-trace-43895747.ts`（内部方法栈埋点）、`tmp/stack-right-901.ts`（f899–914 逐拍写入栈）、`tmp/takeover-t19-diag.ts`（接管区间与掉血归因）、`tmp/t19-takeover-metrics.ts`（可移植前后对比指标脚本）、`tmp/run-t19-grid.ts`（24 组合接管网格）。

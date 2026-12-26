@@ -48,6 +48,7 @@ import {
   southReturnWorthy,
   southRowsToBottom,
   southRushBlockCell,
+  southStrikeThreat,
 } from '../goals/south-lane'
 import {
   bottomRowLaneThreat,
@@ -504,8 +505,10 @@ export class StanceSelector {
     }
     if (!canHit) return { cell: null, miss: 'nohit' }
     // 预测未来 60 拍敌车位置：6px 弹丸带全程被地形挡住才算安全（不是只看此刻）。
+    // 足迹锚点必须与下面返回的守位格 `tankCell(player)` 同一 2×2 左上角格：centerCell 恒等于
+    // tankCell+(1,1)，旧写法把暴露检查整体右下偏移一格（漏查左列、多查无关右列）。
     const path = predictEnemyPath(enemy, 60, this.world)
-    const foot = footprintCells(centerCell(player))
+    const foot = footprintCells(tankCell(player))
     for (let i = 0; i < path.length; i++) {
       const p = path[i]!
       for (let j = 0; j < foot.length; j++) {
@@ -1002,7 +1005,11 @@ export class StanceSelector {
       this.world.freezeTimer > 0 ||
       this.deps.fenceActive() ||
       !player.alive ||
-      southRowsToBottom(player) <= 0
+      southRowsToBottom(player) <= 0 ||
+      // 冰面禁用恒速背击计划：southBackstabPlan 的 tv/th 按普通地面恒速算（16px 横移按 ~14 拍估），
+      // 而冰面低牵引 + 轴锁换轴需连续 ~21–33 拍同向输入且期间纵向减速滑行，模型行程与引导格在冰上
+      // 物理不可达（s28-t19 在冰面反复东转 x 零位移并被拉到自家环墙北侧禁射走廊）。交回南下回防/常规追击。
+      this.world.isTankOnIce(player)
     ) {
       return null
     }
@@ -1198,9 +1205,11 @@ export class StanceSelector {
       const wDef = this.world
       if (
         wDef.baseHp > 0 &&
-        wDef.baseHp <= 70 &&
         southRowsToBottom(player) > 0 &&
-        southLanePriorityThreat(wDef, enemy)
+        ((wDef.baseHp <= 70 && southLanePriorityThreat(wDef, enemy)) ||
+          (southStrikeThreat(wDef, enemy) &&
+            (tankCell(player).row < tankCell(enemy).row ||
+              bottomRowLaneThreat(wDef.tileMap, enemy, wDef.frame))))
       ) {
         this.state.holdStanceCell = null
         return null

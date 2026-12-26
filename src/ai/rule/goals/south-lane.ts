@@ -700,35 +700,21 @@ export function southBackstabPlan(
     }
   }
   if (!best) return null
-  // 引导格：按选中最优路线的阶段先走错开/对齐格，等到敌车前行到安全线后才并入敌车列。
+  // 引导格：按 backstabTryOrigin 计价的路线阶段给引导格。纵向先行腿只在目标并道行明显在玩家上方
+  // （`pr - r >= 2`，如 g151 从 row9 北移 row7 错身位）时保留；不用 `pr === r` 当开关——`pr` 随玩家
+  // 冰面滑行推进、`r` 随敌车位置逐拍重算，两者速率不同反复交叉，相邻 1 行内翻转 `pr === r` 会让 guideCol
+  // 在 ec 与 stageCol(=pc) 之间来回跳（s28-t19 t873–908 两次东转夹一次南行、x 零位移）。
   const r = best.row
-  const safeBehind = threat.y >= (r + 2) * CELL - BACKSTAB_EPS
   let guideCol = ec
   let guideRow = r
   if (pc === ec) {
-    // 已在敌车列且位于北侧后方：随敌车下行保持背击距离。
+    // 已在敌车列且位于北侧后方：随敌车下行保持背击距离（guideRow 对 pr 单调不减）。
     guideRow = Math.max(pr, Math.min(GRID - 2, Math.floor(threat.y / CELL) - 2))
-  } else if (
-    best.sideCol >= 0 &&
-    pc !== best.sideCol &&
-    !(
-      safeBehind &&
-      pr === r &&
-      pc >= Math.min(best.sideCol, ec) &&
-      pc <= Math.max(best.sideCol, ec)
-    )
-  ) {
-    // 先横向错开身位到安全列（仍停留当前行）。
+  } else if (best.sideCol >= 0 && pc !== best.sideCol) {
+    // 先横向错开身位到 sideCol（仍停留当前行），到列后 pc === sideCol 自然进入并道分支。
     guideCol = best.sideCol
     guideRow = pr
-  } else if (
-    safeBehind &&
-    pr === r &&
-    pc >= Math.min(best.stageCol, ec) &&
-    pc <= Math.max(best.stageCol, ec)
-  ) {
-    guideCol = ec
-  } else {
+  } else if (pr - r >= 2) {
     guideCol = best.stageCol
     guideRow = r
   }

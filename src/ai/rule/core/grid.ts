@@ -681,11 +681,13 @@ export function tankBlockingStep(
   world: World,
   player: Tank,
   dir: 'up' | 'down' | 'left' | 'right',
+  /** 探针步长（px）：缺省 CELL（整格规划口径，保持旧调用不变）；单拍下潜防早停传本拍真实位移。 */
+  px: number = CELL,
 ): Tank | null {
   const s = snapPerp(player, dir)
   const di = dirIdx(dir)
-  const nx = s.x + DIR_DX[di]! * CELL
-  const ny = s.y + DIR_DY[di]! * CELL
+  const nx = s.x + DIR_DX[di]! * px
+  const ny = s.y + DIR_DY[di]! * px
   const w = player.w
   const h = player.h
   for (const t of world.allTanks) {
