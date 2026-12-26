@@ -9,7 +9,7 @@
  * 只读 World、零 RNG、不做决策：`survival`/`exec` 用它生成「转向对消开火」。
  * 与 `planBaseIntercept` 的分工：本模块只看**会命中玩家车身**的在飞弹；直击基地的弹仍归 base-intercept。
  */
-import { BULLET, CELL, DIR_VECTORS, GRID, type Direction } from '../../../constants'
+import { BULLET, CELL, DIR_VECTORS, GRID, TICK_MS, type Direction } from '../../../constants'
 import type { Bullet, Tank } from '../../../types'
 import type { World } from '../../../game/World'
 import { OPPOSITE } from '../contracts/tuning'
@@ -151,4 +151,121 @@ export function planPlayerBulletIntercept(world: World, player: Tank): PlayerInt
     if (t >= 1 && t < bestHit) fireTick = t
   }
   return { bullet: best, faceDir, hitTick: bestHit, fireTick, escape: false }
+}
+
+/** 对枪对消计划：留在当前弹带位置等 `fireInTicks` 拍后朝 `faceDir` 开火，可在敌弹命中前与其相撞。 */
+export interface DuelShotCancelPlan {
+  bullet: Bullet
+  faceDir: Direction
+  /** 从本拍起算还需等几拍才能开火（0 = 本拍冷却已就绪，立即开火）。 */
+  fireInTicks: number
+  /** 原地不动时被该敌弹命中的拍（1 = 本拍）。 */
+  hitTick: number
+  /** 开火后第几拍与敌弹相撞（从开火拍起算）。 */
+  cancelAfter: number
+}
+
+/** 对消安全余量（拍）：吸收双方炮弹速度 ±5% 抖动与数组结算顺序。 */
+export const DUEL_CANCEL_MARGIN_TICKS = 4
+/** 最多等待冷却的拍数上限（防止为等一发对消在原地站太久）。 */
+export const DUEL_CANCEL_MAX_WAIT_TICKS = 40
+
+/**
+ * 「对齐弹道以对枪抵消伤害」的切入时机规划（hard-s28-l1 t2938 用户口径）：
+ *   · 不为了横向切出而切出——如果原地（保持当前弹带位置）等到冷却/转向冷却就绪后朝 `faceDir`
+ *     开出一枪，能在敌弹命中玩家**之前留足余量**与其对撞，那么等待比横跳更优（横跳会破坏弹带对齐
+ *     并造成左右摇摆）。
+ *   · 判定严格按引擎顺序逐拍模拟：敌弹从本拍起每拍移动；玩家子弹在 `fireInTicks` 拍后开火，
+ *     从开火当拍起每拍移动，逐拍判 6×6 AABB 相交（速度 <12px/拍不会隧穿）。
+ */
+export function planDuelShotCancel(
+  world: World,
+  player: Tank,
+  opts?: { maxWaitTicks?: number; marginTicks?: number },
+): DuelShotCancelPlan | null {
+  if (world.state !== 'playing' || !player.alive) return null
+  const bullets = world.bullets
+  if (bullets.length === 0) return null
+  const maxWait = opts?.maxWaitTicks ?? DUEL_CANCEL_MAX_WAIT_TICKS
+  const margin = opts?.marginTicks ?? DUEL_CANCEL_MARGIN_TICKS
+
+  const nowMs = world.frame * TICK_MS
+  const iv = player.nextFireInterval ?? 0
+  let readyIn = 0
+  if (iv > 0) {
+    const since = nowMs - (player.lastFire ?? -9999)
+    if (since < iv) readyIn = Math.max(0, Math.ceil((iv - since) / TICK_MS))
+  }
+  const turnCd = world.rules?.turnCooldownMs ?? 0
+  const sinceTurn = nowMs - (player.lastTurnMs ?? -1e9)
+  let turnIn = 0
+  if (turnCd > 0 && sinceTurn < turnCd) {
+    turnIn = Math.max(0, Math.ceil((turnCd - sinceTurn) / TICK_MS))
+  }
+  // 玩家本拍位置（若冰面滑行由调用方保证静止/近似；在飞弹命中拍上限取 60 拍内）。
+  if (world.isTankOnIce(player)) return null
+  const mySpeed = player.bulletSpeed > 0.1 ? player.bulletSpeed : 4
+  const myX = player.x + player.w / 2 - BULLET / 2
+
+  let best: DuelShotCancelPlan | null = null
+  for (let i = 0; i < bullets.length; i++) {
+    const b = bullets[i]!
+    if (!b.alive || b.isPlayer || b.allegiance !== 'enemy') continue
+    if (isBaseBoundBullet(world, b)) continue
+    const bv = DIR_VECTORS[b.dir]
+    const bs = b.speed > 0.1 ? b.speed : 1
+    const hitTick = bulletHitsPlayerTick(world, player, b, 60)
+    if (hitTick <= 0 || hitTick <= margin) continue
+    // 横向切得出来就交给 evade（与 planPlayerBulletIntercept 同口径）：只在无闪躲位置时对枪对消。
+    if (lateralEscapeFeasible(world, player, b, hitTick)) continue
+    const faceDir = OPPOSITE[b.dir]
+    if (!shotBandOverlapsBullet(player, b, faceDir)) continue
+    // 转向面是否朝向该来袭弹：faceDir 必须与 b.dir 同轴（OPPOSITE 保证），检查冷却拍数。
+    const earliestFire = Math.max(readyIn, turnIn)
+    const latestFire = Math.min(maxWait, hitTick - margin - 1)
+    for (let k = earliestFire; k <= latestFire; k++) {
+      // 在 fireInTicks = k 拍后开火：敌弹已经多飞了 k 拍；若敌弹在等到第 k 拍前就会先撞墙/命中则跳过。
+      // 先模拟本拍（t=1）起敌弹轨迹与玩家子弹（t >= k+1 时存在）的逐拍位置。
+      const p0x = myX
+      const p0y = shotSpawnAtY(player.y, player.h, faceDir)
+      const pv = DIR_VECTORS[faceDir]
+      let foundCancel = -1
+      for (let t = 1; t <= hitTick - margin; t++) {
+        const bx = b.x + bv.dx * bs * t
+        const by = b.y + bv.dy * bs * t
+        if (t < k + 1) {
+          // 敌弹在玩家开火前已越过玩家所在位置则不会再从正面相遇（保险判断）。
+          if (
+            Math.abs(bx + BULLET / 2 - (player.x + player.w / 2)) < 1 &&
+            bv.dy !== 0 &&
+            (by - player.y) * bv.dy > 0
+          ) {
+            break
+          }
+          continue
+        }
+        const age = t - k // 玩家子弹已移动的拍数（开火当拍移动 1 次，age>=1）
+        const px = p0x + pv.dx * mySpeed * age
+        const py = p0y + pv.dy * mySpeed * age
+        if (px < 0 || py < 0 || px > GRID * CELL || py > GRID * CELL) break
+        if (px < bx + BULLET && px + BULLET > bx && py < by + BULLET && py + BULLET > by) {
+          foundCancel = t - k
+          break
+        }
+        // 玩家弹已飞过敌弹前方（分离且无相交）⇒ 不会相撞
+        if (pv.dx !== 0 && ((pv.dx > 0 && px > bx + BULLET) || (pv.dx < 0 && px + BULLET < bx))) {
+          break
+        }
+        if (pv.dy !== 0 && ((pv.dy > 0 && py > by + BULLET) || (pv.dy < 0 && py + BULLET < by))) {
+          break
+        }
+      }
+      if (foundCancel > 0) {
+        best = { bullet: b, faceDir, fireInTicks: k, hitTick, cancelAfter: foundCancel }
+        break
+      }
+    }
+    if (best) break
+  }
+  return best
 }

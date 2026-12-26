@@ -134,7 +134,7 @@ describe('idx22 huntEvadeMuzzle 缺省契约', () => {
     expect(ctl.huntEvadeMuzzleHold).toBe(HUNT_MUZZLE_HOLD_TICKS)
   })
 
-  it('缺省触发：就绪枪口 + 正横穿轴线（mode any）⇒ force 躲弹，cd45/hold4/replan=false，冷却内不重复', () => {
+  it('缺省触发：就绪枪口 + 正横穿轴线（mode any）⇒ HUNT 逃向 0 覆盖口袋（latch + clearHeld + cd45）', () => {
     const world = makeWorld(41)
     // 距敌车 4 格（> 3 格近距对枪门）：仍在其炮口横轴线上，走常规枪口躲弹分支。
     positionPlayer(world, 14, 12, 'up')
@@ -149,13 +149,18 @@ describe('idx22 huntEvadeMuzzle 缺省契约', () => {
     expect(out.triggered).toBe(true)
     expect(out.reasonCode).toBe(SURVIVAL_REASON.MUZZLE_EVADE)
     expect(out.gate).toBe('force')
-    expect(out.holdTicks).toBe(HUNT_MUZZLE_HOLD_TICKS)
-    expect(out.replan).toBe(false)
+    expect(out.dir === 'up' || out.dir === 'down').toBe(true)
+    expect(out.holdTicks).toBe(0)
+    expect(out.clearHeld).toBe(true)
+    expect(out.replan).toBe(true)
     expect(ctx.state.muzzleEvadeAt).toBe(world.frame + HUNT_MUZZLE_CD_DEFAULT)
-    // 同一拍再调用：复躲冷却未到 ⇒ 不再触发（横扫/对齐分支本例都不成立）。
+    expect(ctx.state.muzzleEvadeDir).toBe(out.dir)
+    expect(ctx.state.muzzleSafeUntil).toBeGreaterThan(world.frame)
+    // 同一拍再调用：latch 仍按住同一脱离方向（不是重新选向，也不消耗新冷却）。
     const out2 = resetProposalSlot([], 0, 'evade')
     evadeProposal(out2, world, world.player!, STEP, ctx)
-    expect(out2.triggered).toBe(false)
+    expect(out2.triggered).toBe(true)
+    expect(out2.dir).toBe(out.dir)
   })
 })
 

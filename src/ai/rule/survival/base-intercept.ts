@@ -72,7 +72,9 @@ export function baseInterceptProposal(
     return
   }
   const tol = Math.max(1.5, Math.max(0.5, player.speed) * 1.2)
-  const dir = stepToward(world, player, plan.targetCol * CELL, plan.targetRow * CELL, tol)
+  const dir = plan.pixelAlign
+    ? stepToward(world, player, plan.pixelX, plan.pixelY, 0.05)
+    : stepToward(world, player, plan.targetCol * CELL, plan.targetRow * CELL, tol)
   out.dir = dir
   out.reasonCode = dir ? SURVIVAL_REASON.BASE_INTERCEPT_STEP : SURVIVAL_REASON.BASE_INTERCEPT_HOLD
   if (!dir) out.replan = false

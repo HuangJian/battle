@@ -93,6 +93,8 @@ export interface SurvivalState {
   /** 就绪枪口脱离 latch（SHOOT/hop）：按住的方向与截止拍；null = 无。 */
   muzzleEvadeDir: Direction | null
   muzzleEvadeUntil: number
+  /** P1′：到达 0 覆盖口袋后阻止 drive 立刻走回热炮口弹带的截止拍（敌车开火即失效）。 */
+  muzzleSafeUntil: number
   heldDir: Direction | null
   heldTicks: number
 }
@@ -104,6 +106,7 @@ export function emptySurvivalState(): SurvivalState {
     muzzleEvadeAt: -1,
     muzzleEvadeDir: null,
     muzzleEvadeUntil: -1,
+    muzzleSafeUntil: -1,
     heldDir: null,
     heldTicks: 0,
   }

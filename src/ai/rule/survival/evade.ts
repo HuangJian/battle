@@ -10,6 +10,7 @@ import {
   alignedDuelShotEnemy,
   closeAlignedDuelEnemy,
   duelAlignDir,
+  existingBulletWouldHitStep,
   existingBulletWouldHitStay,
   evadeDir,
   facingSingleLaneCover,
@@ -27,7 +28,13 @@ import { fireReady } from '../predict/aim'
 import { turnWillCommit } from '../../../utils/turn-gate'
 import { TURN_HOLD_TICKS } from '../contracts/tuning'
 import { GOAL_HUNT, GOAL_NAVIGATE, GOAL_PICKUP, GOAL_SHOOT } from '../contracts/types'
-import { planPlayerBulletIntercept } from '../core/bullet-intercept'
+import { planDuelShotCancel, planPlayerBulletIntercept } from '../core/bullet-intercept'
+import {
+  hotMuzzleCoverCountAt,
+  muzzleCoverCountAt,
+  muzzlePocketEscapeDir,
+  stepEntersHotMuzzle,
+} from '../predict/duel-timing'
 import { type BaseMove, type MoveProposal, type SurvivalContext, SURVIVAL_REASON } from './proposal'
 
 /** 入口门只防「即将开火」的敌车：离下一次开火 > 该拍数视为冷线，不绕路。 */
@@ -65,6 +72,10 @@ export function evadeProposal(
   if (ctx.turnFireDir || ctx.carveCell) return
   const canStep = (dir: Direction): boolean =>
     stepStatus(world, player, dir) === 'free' && turnWillCommit(world, player, dir)
+  // 在飞弹横移躲避按真实像素步（2px + snap 垂直轴）判可走：只剩几像素就能清出弹带时
+  // 不被 16px 整格 `stepStatus` 误杀；砖本身挡车，仍算物理阻挡。
+  const evadeCanStep = (dir: Direction): boolean =>
+    !pixelMoveBlocked(world, player, dir, 2) && turnWillCommit(world, player, dir)
   // 规则 4/5 只在站定（守位/到位）时改写走位：行进中仍由站位选择避开火线，
   // 避免每拍强制横移打断路线/开火节奏（A/B 实测全时触发掉胜率）。
   const atStance = ctx.standingAtGoal || baseMove.dir === null
@@ -72,6 +83,11 @@ export function evadeProposal(
   // （规则 4 对齐 / 规则 5 脱离 / 枪口预判都只看炮口朝向；冰面上再躲只会把射击节奏
   // 拧成上下抖动并烧掉转向冷却）；剩余 <60 拍仍保留预判以防解冻。
   const freezeFarFromThaw = world.freezeTimer >= 60 * TICK_MS
+  // 无横向切出位置时，若当前位置存在可行的「等对消窗口」（等冷却/转向冷却后在敌弹命中前撞掉它）⇒
+  // 保持弹带位置不横向摇摆/躲离，交给 controller 的 applyDuelShotCancel 按时机停住并开火。
+  if (isCombat && !isShoot && !ctx.defendPeriod && planDuelShotCancel(world, player) !== null) {
+    return
+  }
   // 规则 5：已进入 ≥2 个炮口覆盖 ⇒ 横向脱离（垂直于炮口轴线，优先减少覆盖数）。
   if (isCombat && !ctx.defendPeriod && atStance && !freezeFarFromThaw) {
     const multi = multiLaneEscapeDir(world, player, canStep)
@@ -89,7 +105,14 @@ export function evadeProposal(
     // 规则 4：单个非 power 敌车炮口覆盖时，先把车体对齐到同一像素列/行（对枪）；
     // 已对齐时返回 null，保持站定对枪。只用于 HUNT（SHOOT 的钢墙/火线门由自身逻辑守卫）。
     if (!isShoot) {
-      const align = duelAlignDir(world, player, canStep)
+      // 有在飞弹可横向切出时，规则 4 对齐不得抢占闪避（hard-s28-l1 t2965 横摆）。
+      const activeEvade = evadeDir(world, player, {
+        clearancePx: cfg.huntEvadeClearance,
+        minTicks: cfg.huntEvadeMinTicks,
+        canStep: evadeCanStep,
+        noInward: true,
+      })
+      const align = activeEvade ? null : duelAlignDir(world, player, canStep)
       if (align) {
         out.triggered = true
         out.dir = align
@@ -148,10 +171,6 @@ export function evadeProposal(
   // 守家站定 + 单辆非 power 对齐对枪（s34-t87 t4780 用户口径）：来袭弹躲开会继续飞进
   // 自家环墙/基地 ⇒ 站住与其对枪（冷却赶得及则开枪对消），不横向躲闪。
   if (isCombat && !isShoot && ctx.defendPeriod && atStance && defendDuelHold(world, player)) return
-  // 在飞弹横移躲避按真实像素步（2px + snap 垂直轴）判可走：只剩几像素就能清出弹带时
-  // 不被 16px 整格 `stepStatus` 误杀；砖本身挡车，仍算物理阻挡。
-  const evadeCanStep = (dir: Direction): boolean =>
-    !pixelMoveBlocked(world, player, dir, 2) && turnWillCommit(world, player, dir)
   let d = evadeDir(world, player, {
     clearancePx: cfg.huntEvadeClearance,
     minTicks: cfg.huntEvadeMinTicks,
@@ -183,6 +202,82 @@ export function evadeProposal(
     !freezeFarFromThaw &&
     !(isCombat && atStance && !isShoot && singleNonPowerLaneCover(world, player))
   if (!d && muzzleAllowed) {
+    // P1′（HUNT 专用；SHOOT/hop 保持原 latch）：清到 0 覆盖安全口袋即松、clearHeld 不留保持尾，
+    // 并在短暂窗口内阻止 drive 立刻走回热炮口弹带。
+    if (ctx.goalType === GOAL_HUNT) {
+      const st = ctx.state
+      const maxCells = cfg.huntEvadeMuzzleCells
+      let pocketDir: Direction | null = null
+      if (st.muzzleEvadeDir !== null && world.frame <= st.muzzleEvadeUntil) {
+        if (
+          muzzleCoverCountAt(world, player, player.x, player.y, maxCells) === 0 ||
+          !canStep(st.muzzleEvadeDir)
+        ) {
+          st.muzzleEvadeDir = null
+          st.muzzleEvadeUntil = -1
+        } else {
+          pocketDir = st.muzzleEvadeDir
+        }
+      } else {
+        st.muzzleEvadeDir = null
+        st.muzzleEvadeUntil = -1
+      }
+      if (
+        pocketDir === null &&
+        world.frame >= st.muzzleEvadeAt &&
+        hotMuzzleCoverCountAt(
+          world,
+          player,
+          player.x,
+          player.y,
+          maxCells,
+          cfg.huntEvadeMuzzleReady,
+        ) > 0
+      ) {
+        const cand = muzzlePocketEscapeDir(world, player, maxCells, 40, canStep)
+        if (cand !== null) {
+          pocketDir = cand
+          st.muzzleEvadeDir = cand
+          st.muzzleEvadeUntil = world.frame + MUZZLE_EVADE_LATCH_TICKS
+        }
+      }
+      if (pocketDir !== null) {
+        st.muzzleEvadeAt = world.frame + cfg.huntEvadeMuzzleCd
+        st.muzzleSafeUntil = world.frame + 45
+        out.triggered = true
+        out.dir = pocketDir
+        out.gate = 'force'
+        out.holdTicks = 0
+        out.clearHeld = true
+        out.replan = true
+        out.cancelFire = false
+        out.moveSrc = 'dodge'
+        out.reasonCode = SURVIVAL_REASON.MUZZLE_EVADE
+        return
+      }
+      // 已在安全口袋：阻止本拍沿 drive 方向走回仍热的炮口弹带（有界窗口内）。
+      // 敌车刚开火时冷却已重置 → hot 失效，但那一发正在弹带里飞；入步同样会被命中，必须一并拦住。
+      if (
+        baseMove.dir !== null &&
+        world.frame <= st.muzzleSafeUntil &&
+        muzzleCoverCountAt(world, player, player.x, player.y, maxCells) === 0 &&
+        !existingBulletWouldHitStay(world, player, 20) &&
+        (stepEntersHotMuzzle(world, player, baseMove.dir, maxCells, cfg.huntEvadeMuzzleReady, 20) ||
+          existingBulletWouldHitStep(world, player, baseMove.dir, 20))
+      ) {
+        out.triggered = true
+        out.dir = null
+        out.gate = 'force'
+        out.holdTicks = 0
+        out.clearHeld = true
+        out.replan = false
+        out.cancelFire = false
+        out.moveSrc = 'dodge'
+        out.reasonCode = SURVIVAL_REASON.MUZZLE_EVADE
+        return
+      }
+      return
+    }
     let muzzleDir: Direction | null = null
     if (
       isShootStation &&

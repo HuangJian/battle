@@ -825,3 +825,31 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 - **调优/对照臂**：cand1/cand2（仅拾取降级）单局 `gameover@5864 k16 lives1`；全量 `tier==='defend'` 提权 cand3/cand4 单局 `stage_clear@6361` 但 g165 测试 1 红（非威胁横向 defend 被提权）；仅 `threatensBase` 门 cand5 `gameover@5864`；最终 `threatensBase || spawnTimer>0` `stage_clear@6362` 且 g165 绿。
 - **满池 2100 AOT**（`--seed0 43895720`，`tmp/rule-hard-s28.jsonl` vs 基线 `tmp/rule-hard-s20-fresh.jsonl`）：**1855/2100（净 0，WL 111 / LW 111，WW 1744 / LL 134）**；`gameover` 245→245、kills 39,868→39,936（+68）、`playerDamageTaken` 529,348→529,200（−148）；id=2092 由 `gameover@2287 k4` 转为 `stage_clear@6362 k20`。
 - **测试/门禁**：新增 `tests/nn/rule-ai-s28-base-fixes.test.ts` 4 条（HEAD worktree 3 fail / 1 pass 高价值 fence 正例对照；修复后 4/4 绿）；g165 8 条绿；`bun run check` **3785 pass / 9 skip / 0 fail**（3794 tests / 425 files）；`bun run build` 绿；`bun fmt` 过；未 commit/push。
+
+### 2026-12-26 hard-s28-base-l1-t53-seed43895761 回放四问题（未提交）
+
+**来源**：`reports/replays/hard-s28-base-l1-t53-seed43895761.replay`（stage 27 Thicket / hard / seed 43895761 / 满池 id=1462）。`verify-replay` = `OK`、`hash=ok`；基线 HEAD `a7c13bee` 逐局复现 `gameover@3190 kills=7 lives=1 baseAlive=false damage=400`（非 DESYNC）。
+
+**根因与修复**：
+- **① t351 暴露炮口下不闪避**：HUNT 被敌炮口弹带盖住时，旧枪口脱离只触发一拍（`hold=4`）并立即进 45 拍冷却，实挪 1~2px 仍留弹带；且 `muzzlePocketEscapeDir` 轴向过滤写反（纵向炮口应横向逃），已到安全口袋后的护栏只认热炮口、不认敌车刚开火冷却重置后仍在飞的弹带。修复：新增 `predict/duel-timing.ts` 纯几何（按实际覆盖数找最短行程 0 覆盖口袋、轴向修正、热炮口/在飞弹护栏）；`survival/evade.ts` 对 HUNT 使用口袋逃逸 latch（`clearHeld=true` 不留保持尾，`muzzleSafeUntil` 护栏叠加 `existingBulletWouldHitStep`，敌车开火冷却重置也拦住回踩）；`proposal.ts` 增 `muzzleSafeUntil`。
+- **② t516 追击 southStrikeThreat 转向开空枪**：目标是南下移动车（`southStrikeThreat`），子弹飞到已经走出 6px 弹带、无匀速解，却在 frozen 兜底分支白耗一拍且打断追击。修复：`exec/fire-control.ts` 在 frozen 兜底门内跳过 `GOAL_HUNT + dir===player.dir + 跟踪目标本身 + southStrikeThreat + !frozenSafe + live<0` 这一枪。`dir===player.dir` 必须保留：试过去掉该限制（b39 满池 1871/+16），但会误拦 s34-t87「开阔地 snap 后仍有 frozen 火线 ⇒ 保留预瞄转向」对照测试；恢复后 t516 仍不空枪（trace t515-517 f=false），满池 1867/+12。
+- **③ t1710 冰面转向过早错半格**：旧思路 P3A「让位提前开火」反而在 t1709 提前开火命中敌车边缘但未取消来弹、耗掉冷却，t1722 仍中弹（hp 63）。根因是冰面横向滑行（vx≈1.08）后车体弹带与来袭弹带差 0.2px 未对齐；整格对齐位赶到时已来不及。修复：`core/base-intercept.ts` 增像素级判定 `shotBandOverlapPx>=0.2` 与 `pixelAlignPlan`（沿垂直轴滑到最近重叠像素点、到达拍 ≤ blockTick-2、冰面要求朝该方向全速滑行且不把加速估成瞬时；清除 `pixelMoveBlocked` 地形阻挡）；`survival/base-intercept.ts` 按像素落点 `stepToward(...,0.05)` 滑行；到点由 `controller.applyBaseIntercept` 转向开火对消。
+- **④ t2938 北面南下威胁下横向摇摆**：基线 t2953-2964 已向右横移闪避，但 t2965 转向冷却结束后规则 4 `duelAlignDir` 强行向左对齐炮口，抢占在飞弹闪避并形成左右横摆，t2980 被击毙。旧宽 P4 用「有对消窗口就冻结横移」使大量本可横移的局变差（满池 1848，−7）。修复（P4C）：`survival/evade.ts` 规则 4 先算 `activeEvade`，有在飞弹可横向切出时让位闪避；`core/bullet-intercept.ts::planDuelShotCancel` 内置 `lateralEscapeFeasible` 过滤（横向切得出就返回 null），只在无闪躲位置时算出等待/到点开火对消计划；`controller.applyDuelShotCancel` 在 HUNT 非 DEFEND 下保持弹带位置并在到点/可开火时转向撞弹，豁免「转向射击须命中」门。
+
+**行为证据（单臂 trace）**：
+- P1：`tmp/wt-exp/tmp/new-1462-b1.jsonl` t357-358 左移 2px 到 x=140.8 清掉敌弹带，t367-375 护栏挡住回踩，不再出现基线 t368 的 `player_damage`。
+- P2：`tmp/wt-exp/tmp/tr-1462-b2-dir.jsonl`（带 `dir===player.dir` 门）t515-517 沿 right 继续且 f=false，无 `bullet_fired:P`；终局 `stage_clear@5546`。
+- P3：`tmp/wt-exp/tmp/new2-1462-b4.jsonl` t1709-1720 沿冰面滑到 x=202.30，t1721 转向 up 开火触发 `bullet_fired:P#1` + `bullet_cancelled:260/254`，hp 保持 163。
+- P4C：`tmp/wt-exp/tmp/tr-1462-b32.jsonl`（P4C 单臂）t2953-2977 持续右移，t2980 来弹越过且无 `player_damage`（基线同一时刻被击毙）；旧宽 P4 会把 id=1068/27 冻结或按停致负翻转，P4C 已恢复。
+- 定稿组合（P1+P2+P3+P4C）id=1462 轨迹在 t351 后提前分叉（`tmp/main-1462-final2.jsonl`）：终局 `gameover@3667 kills=12 lives=3`（基线 `@3190 kills=7 lives=1`），四机制由单臂 trace 与 11 条回归测试覆盖。
+
+**满池 2100 AOT 与消融**（`--seed0 43895720`，基线 `tmp/rule-hard-s28.jsonl` 1855）：
+- P1 单独 1863（+8）；P2 单独 1861（+6）；P3 单独 1855（0）；旧宽 P4 1848（−7）；旧 P4B 叠加后全旧收 1843（−12）；P1+P2+P3 1869（+14）；P4 收紧后全旧 1858（+3）。
+- P4C 试验臂（P2 未加 `dir===player.dir`）：1871/2100（+16，`tmp/wt-exp/tmp/rule-s28-b39.jsonl`）；恢复 P2 方向门后 **定稿主仓库：1867/2100（+12，`tmp/rule-hard-s28-l1-final.jsonl`；负翻转 118 / 正翻转 130）**。定稿指标：kills 39,858（基线 39,936）、beHit 1,214（基线 1,424）、承伤 484,982（基线 529,200）、shots 132,756（基线 133,583）。
+
+**否决/回退方案**：
+- 旧 P3A「有提交开火解时让位」：让 t1709 提前开枪命中边缘但不取消来弹且耗冷却，满池无收益；已删。
+- 旧宽 P4「有对消窗口就冻结横移 + Rule4 让位 fireAimDir」：误伤 id=1068（远距水平弹冻结 6 拍）、id=27（P4B noTurnCdAway 停住）等，满池 1848/1858；已被 P4C 取代（规则 4 让位 activeEvade + 仅无横向切出时对消）。
+- P1 旧版同拍防重 `muzzleEvadeSetFrame` 已去掉：HUNT 改为口袋 latch 后同拍重复调用应保持同一脱离方向（不是重新选向）；更新 hunt-gates idx22 契约。
+
+**测试/门禁**：新增 `tests/nn/rule-ai-s28-l1-fixes.test.ts` 11 条（P1 轴向/口袋护栏/在飞弹护栏；P2 必空枪+对照；P3 像素对齐/到点 alignedNow/冰面方向；P4C 可切出返回 null/不可切出给计划/规则4 让位闪避）；`tests/nn/rule-ai-hunt-gates.test.ts` idx22 更新为新 HUNT latch 契约；`tests/nn/rule-ai-g36-fixes.test.ts` / `rule-ai-s34-t87-fixes.test.ts` 原期望均通过；`bun run check` **3817 pass / 16 skip / 0 fail**（431 files）；`bun run build` 绿；未 commit/push。

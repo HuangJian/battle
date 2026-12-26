@@ -28,6 +28,7 @@ import type { World } from '../../../game/World'
 import { isPassable } from '../../../utils/grid-search'
 import { isBaseRingCell } from '../../../utils/base-ring'
 import { OPPOSITE } from '../contracts/tuning'
+import { pixelMoveBlocked } from './grid'
 
 /** 拦截候选格的搜索半径（曼哈顿格数，围绕玩家当前左上角格）。 */
 export const BASE_INTERCEPT_MAX_CELLS = 8
@@ -57,6 +58,14 @@ export interface BaseInterceptPlan {
   arrived: boolean
   /** 子弹中心沿轴仍在玩家前方（朝向玩家飞来）。 */
   bulletAhead: boolean
+  /**
+   * 像素级对齐切入（hard-s28-l1 t1710）：来不及到整格对齐位时，沿来袭弹垂直轴滑到
+   * 两弹带真正重叠的最近像素点，到点再由控制器转向开火对消。
+   */
+  pixelAlign: boolean
+  /** 像素对齐落点（玩家左上角，仅 pixelAlign 时有效；另一轴保持不动）。 */
+  pixelX: number
+  pixelY: number
 }
 
 /**
@@ -197,6 +206,75 @@ function shootAlignedAt(b: Bullet, x: number, y: number): boolean {
   return Math.abs(y + SHOT_SPAWN_OFFSET - b.y) < tol
 }
 
+/** 像素对齐判定的最小弹带重叠量（px）：引擎 AABB 要求严格 >0，留一点浮点余量。 */
+const PIXEL_ALIGN_MIN_OVERLAP = 0.2
+
+/** 玩家子弹带与来袭敌弹在轴上的实际重叠宽度（px，<=0 = 不重叠、撞不上）。 */
+function shotBandOverlapPx(b: Bullet, x: number, y: number, faceDir: Direction): number {
+  const vertical = b.dir === 'up' || b.dir === 'down'
+  if (vertical) {
+    if (faceDir !== 'up' && faceDir !== 'down') return 0
+    const lo = x + SHOT_SPAWN_OFFSET
+    return Math.min(lo + BULLET, b.x + BULLET) - Math.max(lo, b.x)
+  }
+  if (faceDir !== 'left' && faceDir !== 'right') return 0
+  const lo = y + SHOT_SPAWN_OFFSET
+  return Math.min(lo + BULLET, b.y + BULLET) - Math.max(lo, b.y)
+}
+
+/**
+ * 像素级对齐计划：玩家已在来袭弹车身路径上（onPath）但还没到整格对齐位时，
+ * 计算沿垂直轴滑到最近「弹带重叠 ≥ PIXEL_ALIGN_MIN_OVERLAP」像素点的方向/落点，
+ * 以及是否赶得上在命中前一拍开火对消（引擎命中拍先判坦克再判弹弹碰撞，必须早一拍）。
+ * 只读 World、零分配；冰面仅在已朝该方向全速滑行时启用（避免把加速估成瞬时）。
+ */
+function pixelAlignPlan(
+  world: World,
+  player: Tank,
+  b: Bullet,
+  blockTick: number,
+): { dir: Direction; x: number; y: number } | null {
+  if (blockTick < 3) return null
+  const vertical = b.dir === 'up' || b.dir === 'down'
+  const p = vertical ? player.x : player.y
+  const bpos = vertical ? b.x : b.y
+  // 两弹带重叠区间：p + OFF < bpos + BULLET 且 p + OFF + BULLET > bpos。
+  const lower = bpos - (SHOT_SPAWN_OFFSET + BULLET) + PIXEL_ALIGN_MIN_OVERLAP
+  const upper = bpos + BULLET - SHOT_SPAWN_OFFSET - PIXEL_ALIGN_MIN_OVERLAP
+  let dir: Direction
+  let target: number
+  if (p <= lower) {
+    dir = vertical ? 'right' : 'down'
+    target = lower
+  } else if (p >= upper) {
+    dir = vertical ? 'left' : 'up'
+    target = upper
+  } else {
+    return null
+  }
+  const speed = Math.max(0.5, player.speed)
+  if (world.isTankOnIce(player)) {
+    if (player.dir !== dir) return null
+    const vAlong = vertical
+      ? dir === 'right'
+        ? player.vx
+        : -player.vx
+      : dir === 'down'
+        ? player.vy
+        : -player.vy
+    if (vAlong < speed * 0.8) return null
+  }
+  const dist = Math.abs(target - p)
+  // 走 N 拍后最早下一拍（N+1）能开火；必须严格早于命中拍 blockTick。
+  if (Math.ceil(dist / speed) > blockTick - 2) return null
+  if (pixelMoveBlocked(world, player, dir, dist + speed)) return null
+  return {
+    dir,
+    x: vertical ? target : player.x,
+    y: vertical ? player.y : target,
+  }
+}
+
 function cellShootAligned(b: Bullet, col: number, row: number): boolean {
   return shootAlignedAt(b, col * CELL, row * CELL)
 }
@@ -228,6 +306,9 @@ export function planBaseIntercept(world: World, player: Tank): BaseInterceptPlan
   let bestAlignedNow = false
   let bestArrived = false
   let bestAhead = false
+  let bestPixelAlign = false
+  let bestPixelX = 0
+  let bestPixelY = 0
 
   for (let i = 0; i < bullets.length; i++) {
     const b = bullets[i]!
@@ -245,9 +326,12 @@ export function planBaseIntercept(world: World, player: Tank): BaseInterceptPlan
           : b.dir === 'right'
             ? pCx > bCx
             : pCx < bCx
-    const alignedNow = shootAlignedAt(b, player.x, player.y)
+    const faceDir = OPPOSITE[b.dir]
     const blockTick = bulletReachesBoxTick(b, impact, player.x, player.y, player.w, player.h)
     const onPath = blockTick > 0
+    const bandNow =
+      onPath && shotBandOverlapPx(b, player.x, player.y, faceDir) >= PIXEL_ALIGN_MIN_OVERLAP
+    const alignedNow = shootAlignedAt(b, player.x, player.y) || bandNow
 
     // 已压线且已对齐：直接原地保持 + 控制器开火对消。
     if (onPath && alignedNow) {
@@ -313,6 +397,9 @@ export function planBaseIntercept(world: World, player: Tank): BaseInterceptPlan
     let targetTick
     let targetAligned
     let arrived
+    let pixelAlign = false
+    let pixelX = 0
+    let pixelY = 0
     if (bestAlignCol >= 0) {
       targetCol = bestAlignCol
       targetRow = bestAlignRow
@@ -322,12 +409,24 @@ export function planBaseIntercept(world: World, player: Tank): BaseInterceptPlan
         Math.abs(targetCol * CELL - player.x) <= arriveTol &&
         Math.abs(targetRow * CELL - player.y) <= arriveTol
     } else if (onPath) {
-      // 已经压线但不对齐，且来不及挪到对齐列：保持当前压线位置硬扛。
-      targetCol = curCol
-      targetRow = curRow
-      targetTick = blockTick
-      targetAligned = false
-      arrived = true
+      // 已经压线但还没对齐：能在命中前滑到像素重叠点就对枪对消，否则保持当前压线位置硬扛。
+      const pixel = pixelAlignPlan(world, player, b, blockTick)
+      if (pixel) {
+        targetCol = curCol
+        targetRow = curRow
+        targetTick = blockTick
+        targetAligned = true
+        arrived = false
+        pixelAlign = true
+        pixelX = pixel.x
+        pixelY = pixel.y
+      } else {
+        targetCol = curCol
+        targetRow = curRow
+        targetTick = blockTick
+        targetAligned = false
+        arrived = true
+      }
     } else if (bestBlockCol >= 0) {
       targetCol = bestBlockCol
       targetRow = bestBlockRow
@@ -353,6 +452,9 @@ export function planBaseIntercept(world: World, player: Tank): BaseInterceptPlan
       bestAlignedNow = alignedNow
       bestArrived = arrived
       bestAhead = ahead
+      bestPixelAlign = pixelAlign
+      bestPixelX = pixelX
+      bestPixelY = pixelY
     }
   }
   if (!found || !bestBullet) return null
@@ -368,5 +470,8 @@ export function planBaseIntercept(world: World, player: Tank): BaseInterceptPlan
     alignedNow: bestAlignedNow,
     arrived: bestArrived,
     bulletAhead: bestAhead,
+    pixelAlign: bestPixelAlign,
+    pixelX: bestPixelX,
+    pixelY: bestPixelY,
   }
 }

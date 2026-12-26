@@ -861,6 +861,20 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
         }
         if (ctl.dodgedShotHitsBase(player, dir, enemy)) continue
         if (noTurn && dir !== player.dir) continue
+        // P2′：追击 southStrikeThreat 途中，只有 frozen 兜底解（目标在弹飞行时间内已走出弹带、
+        // 且无匀速拦截解）⇒ 这一枪必空，不为它耗弹耗冷却浪费追击时间。含冰面转向后 dir===player.dir
+        // 但车体仍在原向滑行的情况。
+        if (
+          goalType === GOAL_HUNT &&
+          dir === player.dir &&
+          tracked !== undefined &&
+          tracked.id === enemy.id &&
+          southStrikeThreat(ctl.world, enemy) &&
+          !frozenSafe &&
+          live < 0
+        ) {
+          continue
+        }
         // 敌人会走出冻结框、又没有匀速解：仍按当面打（低概率），不白丢这一拍。
         tick = frozen
         prob = 0.3

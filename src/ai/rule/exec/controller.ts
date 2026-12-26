@@ -24,7 +24,7 @@ import { predictHitTick } from '../core/shot-model'
 import { AIM_DIRS } from '../contracts/tuning'
 import { sealsLaneAt } from '../core/seal'
 import { bulletBaseImpactTicks, planBaseIntercept } from '../core/base-intercept'
-import { planPlayerBulletIntercept } from '../core/bullet-intercept'
+import { planDuelShotCancel, planPlayerBulletIntercept } from '../core/bullet-intercept'
 import { southLandingDuelCell, southLaneShotWait } from '../goals/south-lane'
 import { bottomLaneAlignPending } from '../goals/defend-threat'
 import {
@@ -487,6 +487,8 @@ export class GoalController extends ControllerDelegates implements InputLike {
       this.firing = true
       this.fireAimDir = this.moveDir ?? player.dir
     }
+    // P4′：对枪对消窗口（等冷却保持弹带位置 / 到点开火对撞敌弹），放在最后避免被 southLane 等覆盖。
+    const duelCancelFire = this.applyDuelShotCancel(player)
     // 硬门（用户口径 2026-12-17）：**严禁向自家基地开火**。按本拍子弹真正会飞的方向
     // （`moveDir` 为空 = 不转向，沿当前朝向 `player.dir`）再判一次基地弹道，堵住所有分支。
     if (this.firing) {
@@ -498,6 +500,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
         // 不能就取消（旧版可能按旧朝向判定开火，转向后炮弹打到墙/空地，白耗冷却）。
         !baseInterceptFire &&
         !playerInterceptFire &&
+        !duelCancelFire &&
         !overlapDeadlockFire &&
         this.moveDir !== null &&
         this.moveDir !== player.dir &&
@@ -830,6 +833,46 @@ export class GoalController extends ControllerDelegates implements InputLike {
       this.firing = true
       this.fireAimDir = plan.faceDir
       return true
+    }
+    return false
+  }
+
+  /**
+   * 对枪对消（hard-s28-l1 t2938 用户口径「对齐弹道以对枪抵消伤害」）：
+   *   · 有可行对消窗口但冷却未好：停住并保持当前弹带位置（不横跳离开弹带），清保持闸；
+   *   · 到点开火拍：提交 `faceDir` 与 `firing`，豁免「转向射击须打中敌车」门（这发是撞敌弹的）。
+   */
+  private applyDuelShotCancel(player: Tank): boolean {
+    if (isShielded(player)) return false
+    if ((this.goals[this.goalIdx]?.type ?? 0) !== GOAL_HUNT) return false
+    if (this.inDefendPeriod()) return false
+    const plan = planDuelShotCancel(this.world, player)
+    if (!plan) return false
+    if (
+      plan.fireInTicks <= 0 &&
+      fireReady(this.world, player) &&
+      turnWillCommit(this.world, player, plan.faceDir) &&
+      !baseInLine(this.world, player, plan.faceDir) &&
+      !ownBaseBlocked(this.world, player, plan.faceDir)
+    ) {
+      this.committedMoveDir = plan.faceDir
+      this.committedMoveSrc = 'force'
+      this.survivalState.heldDir = null
+      this.survivalState.heldTicks = 0
+      this.firing = true
+      this.fireAimDir = plan.faceDir
+      return true
+    }
+    // 等待窗口：只拦住会偏离弹带轴线的横移，保留沿轴赶路（up/down 对垂直来弹）。
+    if (!this.firing && plan.fireInTicks > 0 && this.committedMoveDir !== null) {
+      const vertical = plan.faceDir === 'up' || plan.faceDir === 'down'
+      const moveVertical = this.committedMoveDir === 'up' || this.committedMoveDir === 'down'
+      if (vertical !== moveVertical) {
+        this.committedMoveDir = null
+        this.committedMoveSrc = 'force'
+        this.survivalState.heldDir = null
+        this.survivalState.heldTicks = 0
+      }
     }
     return false
   }
