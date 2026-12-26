@@ -26,6 +26,18 @@ export function genId(): number {
 }
 
 /**
+ * Read the counter WITHOUT consuming an id.
+ *
+ * Intake for cross-session identity continuity: InputRecorder stamps the value
+ * at recording start into ReplayMetadata.idCounterAtStart, so playback can
+ * re-base the allocator and reproduce the recorded session's entity ids (see
+ * reserveNextId). Pure observation — never mutates the sequence.
+ */
+export function peekNextId(): number {
+  return nextId
+}
+
+/**
  * Guarantee that every future `genId()` is greater than `maxId` — call after
  * restoring a snapshot whose ids were issued by another process/allocator.
  * Monotonic: never lowers the counter.

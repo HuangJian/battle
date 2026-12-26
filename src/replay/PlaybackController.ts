@@ -3,6 +3,7 @@ import type { Simulation } from '../game/Simulation'
 import type { World } from '../game/World'
 import { TICK_MS } from '../constants'
 import { restoreWorld, cloneWorld } from '../snapshot/WorldSerializer'
+import { reserveNextId, withFrozenIdCounterForDiagnostics } from '../game/ids'
 import type { WorldSnapshot } from '../snapshot/types'
 import type { Replay } from './types'
 import { ReplayInput } from './ReplayInput'
@@ -73,6 +74,16 @@ export class PlaybackController {
   start(world: World, simulation: Simulation): void {
     this.simulation = simulation
     restoreWorld(world, this._replay.initialSnapshot)
+    // Cross-session entity-id continuity: re-base the process-global genId
+    // counter to where the recording started, so the replay mints the SAME
+    // ids for the same spawns as the original session (without this, a fresh
+    // session shows #47 where the recorded run had #2146). reserveNextId is
+    // monotonic — a legacy/smaller baseline never lowers the counter, and a
+    // live session that has drifted PAST the baseline simply keeps its own.
+    // (`metadata` is typed required, but hand-built test replays / legacy
+    // callers may omit it — never let the continuity nicety throw.)
+    const base = this._replay.metadata?.idCounterAtStart
+    if (typeof base === 'number' && base > 0) reserveNextId(base - 1)
     this.input = new ReplayInput(this._replay.frames)
     simulation.input = this.input // swap input source
     // Lie-Back-Win-Mode: wire replay input2 for coop replays.
@@ -115,46 +126,58 @@ export class PlaybackController {
     const savedAccum = this.accumulator
     const currentFrame = Math.floor(this.input.progress * totalFrames)
 
-    // Restore world from initial snapshot
-    restoreWorld(world, this._replay.initialSnapshot)
-    const buildInput = new ReplayInput(this._replay.frames)
-    simulation.input = buildInput
-    // Lie-Back-Win-Mode: wire replay input2 for coop replays.
-    simulation.input2 = buildInput.input2 ?? null
+    // The whole pass below RE-SIMULATES the run purely to derive thumbnail
+    // pixels; every entity it allocates is discarded afterwards. Freeze the
+    // id allocator around it so this derived-data pass cannot push genId past
+    // the recording baseline — otherwise even straight-through playback would
+    // mint different tank/power-up ids than the recorded session (defeating
+    // ReplayMetadata.idCounterAtStart before the user ever scrubs).
+    // Safe per withFrozenIdCounterForDiagnostics' contract: the only caller
+    // invokes this at progress 0 (GameReplay.startPlayback), so the tail
+    // restore loop mints nothing and no live entity outlives the freeze with
+    // an id above the entry value.
+    withFrozenIdCounterForDiagnostics(() => {
+      // Restore world from initial snapshot
+      restoreWorld(world, this._replay.initialSnapshot)
+      const buildInput = new ReplayInput(this._replay.frames)
+      simulation.input = buildInput
+      // Lie-Back-Win-Mode: wire replay input2 for coop replays.
+      simulation.input2 = buildInput.input2 ?? null
 
-    // Replay the entire simulation and capture keyframes
-    let lastCapturedFrame = -this._keyframeInterval // force frame 0 capture
-    for (let frame = 0; frame < totalFrames; frame++) {
-      simulation.tick()
-      buildInput.advance()
-      // #78: silent catch-up — drain events so the keyframe pass never leaves
-      // an audio/presentation backlog for the render loop to fire at once.
-      world.consumeEvents()
+      // Replay the entire simulation and capture keyframes
+      let lastCapturedFrame = -this._keyframeInterval // force frame 0 capture
+      for (let frame = 0; frame < totalFrames; frame++) {
+        simulation.tick()
+        buildInput.advance()
+        // #78: silent catch-up — drain events so the keyframe pass never leaves
+        // an audio/presentation backlog for the render loop to fire at once.
+        world.consumeEvents()
 
-      if (frame - lastCapturedFrame >= this._keyframeInterval || frame === totalFrames - 1) {
-        // Render and capture
-        renderFn(world)
-        this._keyframes.set(frame, captureFn())
-        lastCapturedFrame = frame
-        onProgress?.(frame, totalFrames)
+        if (frame - lastCapturedFrame >= this._keyframeInterval || frame === totalFrames - 1) {
+          // Render and capture
+          renderFn(world)
+          this._keyframes.set(frame, captureFn())
+          lastCapturedFrame = frame
+          onProgress?.(frame, totalFrames)
+        }
       }
-    }
 
-    // Restore to current playback position
-    restoreWorld(world, this._replay.initialSnapshot)
-    const restoredInput = new ReplayInput(this._replay.frames)
-    this.input = restoredInput
-    simulation.input = restoredInput
-    // Lie-Back-Win-Mode: restore input2 for coop replays.
-    simulation.input2 = restoredInput.input2 ?? null
-    // Replay frames 0..currentFrame-1 (advance each tick) so the world matches
-    // the cursor — same contract as seekTo()/update().
-    for (let i = 0; i < currentFrame; i++) {
-      simulation.tick()
-      restoredInput.advance()
-      // #78: drain so the restored position has no pending audio backlog.
-      world.consumeEvents()
-    }
+      // Restore to current playback position
+      restoreWorld(world, this._replay.initialSnapshot)
+      const restoredInput = new ReplayInput(this._replay.frames)
+      this.input = restoredInput
+      simulation.input = restoredInput
+      // Lie-Back-Win-Mode: restore input2 for coop replays.
+      simulation.input2 = restoredInput.input2 ?? null
+      // Replay frames 0..currentFrame-1 (advance each tick) so the world matches
+      // the cursor — same contract as seekTo()/update().
+      for (let i = 0; i < currentFrame; i++) {
+        simulation.tick()
+        restoredInput.advance()
+        // #78: drain so the restored position has no pending audio backlog.
+        world.consumeEvents()
+      }
+    })
     this.phase = savedPhase
     this.accumulator = savedAccum
   }

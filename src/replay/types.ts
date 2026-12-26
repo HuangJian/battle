@@ -92,6 +92,17 @@ export interface ReplayMetadata {
   spectate?: boolean
   /** 督战双玩家: whether both P1 and P2 were controlled by Rule AI. */
   spectateDual?: boolean
+  /**
+   * genId() counter value when recording STARTED — the id the run's first
+   * spawn would have minted. Entity ids come from a process-global sequence
+   * that keeps drifting across games in one browser session, so replaying a
+   * recording in a fresh session re-mints every spawn under different ids
+   * (observed: live #2146/#2113 vs fresh replay #47/#14 on the same game).
+   * Playback re-bases its allocator to this value and thereby reproduces the
+   * recorded session's exact entity ids. Absent in legacy .replay files —
+   * playback then keeps its snapshot-max behaviour (no regression).
+   */
+  idCounterAtStart?: number
 }
 
 /**

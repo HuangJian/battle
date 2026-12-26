@@ -1591,6 +1591,7 @@ export function runLast100(task: Last100Task): Last100Row | null {
             killCount: w.killCount,
             enemiesTotal: w.enemiesTotal,
             playTimeMs: rec.tickCount * TICK_MS,
+            idCounterAtStart: rec.idCounterAtStart,
           },
           tickHashes: rec.tickHashes,
         }),

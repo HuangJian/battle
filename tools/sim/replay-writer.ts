@@ -81,6 +81,7 @@ export async function writeReplayFile(opts: WriteReplayOptions): Promise<string 
       killCount: result.finalState.killCount,
       enemiesTotal: 20,
       playTimeMs: result.finalState.playTimeMs,
+      idCounterAtStart: result.replay.idCounterAtStart,
     },
   })
 

@@ -77,7 +77,13 @@ interface RunOut {
   lives: number
   playerLevel: number
   decisions: ReturnType<typeof decisionReadout>
-  replay: { initialSnapshot: unknown; frames: Uint8Array; tickCount: number }
+  replay: {
+    initialSnapshot: unknown
+    frames: Uint8Array
+    tickCount: number
+    /** genId() counter at recording start — playback re-bases ids to it. */
+    idCounterAtStart?: number
+  }
 }
 
 function runOne(
@@ -169,6 +175,7 @@ function runOne(
       initialSnapshot: rec.snapshot,
       frames: rec.frames,
       tickCount: rec.tickCount,
+      idCounterAtStart: rec.idCounterAtStart,
     },
   }
 }

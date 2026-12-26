@@ -225,6 +225,8 @@ export interface SimResult {
     initialSnapshot: import('../../src/snapshot/types').WorldSnapshot
     frames: Uint8Array
     tickCount: number
+    /** genId() counter at recording start — playback re-bases ids to it. */
+    idCounterAtStart?: number
   }
 }
 
@@ -1412,6 +1414,7 @@ export function runSimulation(opts: RunOptions): SimResult {
         initialSnapshot: rec.snapshot,
         frames: rec.frames,
         tickCount: rec.tickCount,
+        idCounterAtStart: rec.idCounterAtStart,
       }
     }
   }

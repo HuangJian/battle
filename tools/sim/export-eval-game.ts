@@ -3572,6 +3572,7 @@ export function runEvalOne(
             killCount: world.killCount,
             enemiesTotal: tel.enemyTotal,
             playTimeMs: t * TICK_MS,
+            idCounterAtStart: rec.idCounterAtStart,
           },
           tickHashes: rec.tickHashes,
         }),

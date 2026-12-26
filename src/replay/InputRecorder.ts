@@ -6,6 +6,7 @@ import { cloneWorld } from '../snapshot/WorldSerializer'
 import { packFrames } from './pack'
 import { REPLAY_HASH_INTERVAL } from './config'
 import { worldTickHash } from './tickHash'
+import { peekNextId } from '../game/ids'
 import type { InputFrame } from './types'
 
 // ================================================================
@@ -36,6 +37,15 @@ export interface RecorderResult {
    * Written into the .replay file as the desync-locator chain.
    */
   tickHashes: string[]
+  /**
+   * genId() counter at recording start — the id the first spawn of this run
+   * would have minted. Entity ids come from a PROCESS-GLOBAL sequence, so a
+   * replay played in a fresh session otherwise re-mints every spawn under
+   * different ids than the recorded session (observed on a long browser
+   * session: live #2146/#2113 vs fresh-process replay #47/#14). Written into
+   * ReplayMetadata.idCounterAtStart; playback re-bases its allocator with it.
+   */
+  idCounterAtStart: number
 }
 
 /**
@@ -78,6 +88,8 @@ export class InputRecorder {
   /** Whether each stream's input declared the v3 hold/fire(3) contract. */
   private p1HoldFire3 = false
   private p2HoldFire3 = false
+  /** genId() value at startNew() — see RecorderResult.idCounterAtStart. */
+  private idCounterAtStart = 0
 
   /** Begin a new recording session. */
   startNew(world: World): void {
@@ -91,6 +103,9 @@ export class InputRecorder {
     this.spectateDualAtStart = world.spectateDual
     this.p1HoldFire3 = false
     this.p2HoldFire3 = false
+    // AFTER cloneWorld (which mints no ids) and before the first recordFrame:
+    // exactly the counter state the recorded timeline starts from.
+    this.idCounterAtStart = peekNextId()
   }
 
   /**
@@ -176,7 +191,14 @@ export class InputRecorder {
     this.initialSnapshot = null
     this.world = null
 
-    return { snapshot, frames, frames2, tickCount, tickHashes: this.tickHashes }
+    return {
+      snapshot,
+      frames,
+      frames2,
+      tickCount,
+      tickHashes: this.tickHashes,
+      idCounterAtStart: this.idCounterAtStart,
+    }
   }
 
   reset(): void {
@@ -186,6 +208,7 @@ export class InputRecorder {
     this.active = false
     this.initialSnapshot = null
     this.world = null
+    this.idCounterAtStart = 0
   }
 
   get isActive(): boolean {

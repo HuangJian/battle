@@ -439,6 +439,7 @@ export function runOne(
             killCount: world.killCount,
             enemiesTotal: tel.enemyTotal,
             playTimeMs: rec.tickCount * (1000 / 60),
+            idCounterAtStart: rec.idCounterAtStart,
           },
           tickHashes: rec.tickHashes,
         }),

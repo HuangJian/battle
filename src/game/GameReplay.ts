@@ -19,6 +19,7 @@ import {
 } from '../replay/file'
 import { REPLAY_HASH_INTERVAL } from '../replay/config'
 import { cloneWorld, restoreWorld } from '../snapshot/WorldSerializer'
+import { withFrozenIdCounterForDiagnostics } from './ids'
 import { STAGES, localizedStageName } from '../config/stages'
 import { isReplayBrowserBlocked } from './uiFlowGates'
 import { t } from '../i18n'
@@ -65,6 +66,10 @@ export class ReplayController {
       coop: w.coop,
       spectate: w.spectate,
       spectateDual: w.spectateDual,
+      // Cross-session entity-id continuity — playback re-bases genId to this
+      // so a replayed run shows the same tank/power-up ids as the live session
+      // (see ReplayMetadata.idCounterAtStart).
+      idCounterAtStart: result.idCounterAtStart,
     }
     const replay = this.g.replays.create(
       type,
@@ -278,21 +283,26 @@ export class ReplayController {
 
     let thumb: string | null = null
     try {
-      // Restore the replay's starting world and swap to its recorded input.
-      restoreWorld(this.g.world, replay.initialSnapshot)
-      const input = new ReplayInput(replay.frames)
-      this.g.simulation.input = input
-      // Lie-Back-Win-Mode: wire replay input2 for coop replays.
-      this.g.simulation.input2 = input.input2 ?? null
-      this.g.world.state = 'playing'
-      // Fast-forward to the final frame (no rendering during the loop).
-      while (!input.isFinished) {
-        this.g.simulation.tick()
-        input.advance()
-      }
-      // Paint the final frame and capture it as a thumbnail data URL.
-      this.g.presentation.render(this.g.world, 0)
-      thumb = this.g.presentation.captureThumbnail()
+      // Derived-data pass: every entity allocated below is discarded when the
+      // live world is handed back. Freeze the id allocator so rendering a
+      // thumbnail cannot push genId forward for the rest of the session.
+      withFrozenIdCounterForDiagnostics(() => {
+        // Restore the replay's starting world and swap to its recorded input.
+        restoreWorld(this.g.world, replay.initialSnapshot)
+        const input = new ReplayInput(replay.frames)
+        this.g.simulation.input = input
+        // Lie-Back-Win-Mode: wire replay input2 for coop replays.
+        this.g.simulation.input2 = input.input2 ?? null
+        this.g.world.state = 'playing'
+        // Fast-forward to the final frame (no rendering during the loop).
+        while (!input.isFinished) {
+          this.g.simulation.tick()
+          input.advance()
+        }
+        // Paint the final frame and capture it as a thumbnail data URL.
+        this.g.presentation.render(this.g.world, 0)
+        thumb = this.g.presentation.captureThumbnail()
+      })
     } catch (err) {
       console.warn('[replay] thumbnail render failed:', err)
     } finally {

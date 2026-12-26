@@ -294,6 +294,7 @@ async function verifyScenario(scenario: Scenario, outDir: string): Promise<boole
       killCount: world.killCount,
       enemiesTotal: 20,
       playTimeMs: world.playTimeMs,
+      idCounterAtStart: rec.idCounterAtStart,
     },
   })
   const path = `${outDir}/${filename}`

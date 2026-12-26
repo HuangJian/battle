@@ -343,6 +343,12 @@ function buildReplay(
       killCount: metadata.killCount ?? 0,
       enemiesTotal: metadata.enemiesTotal ?? 20,
       playTimeMs: metadata.playTimeMs ?? durationMs,
+      // Cross-session entity-id continuity — preserved verbatim (validated)
+      // for imported .replay files; absent stays absent (legacy behaviour).
+      idCounterAtStart:
+        typeof metadata.idCounterAtStart === 'number' && metadata.idCounterAtStart > 0
+          ? Math.floor(metadata.idCounterAtStart)
+          : undefined,
     },
     thumbnail: null,
     isFavorite: false,
