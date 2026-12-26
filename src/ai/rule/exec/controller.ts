@@ -189,6 +189,12 @@ export class GoalController extends ControllerDelegates implements InputLike {
     this.travelTurnFireReturnDir = null
     this.travelTurnFireTicks = 0
     this.travelTurnFireCd = 0
+    this.laneDuelAlignStep = false
+    this.pendingLaneAlignDir = null
+    this.iceLaneCommitDir = null
+    this.iceLaneCommitUntil = -1
+    this.iceLaneCommitGoalSeq = -1
+    this.iceLaneCommitGoalIdx = -1
     this.holdFireRun = 0
     this.hopFireStall = 0
     this.stuck = 0
@@ -275,6 +281,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
     this.draftApplyHoldGate = false
     this.safeEntryStep = null
     this.firing = false
+    this.laneDuelAlignStep = false
     this.fireAimDir = null
     this.opfireFired = false
     if (this.world.state !== 'playing') return
@@ -479,7 +486,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
       }
     }
     const southLaneWait =
-      fieldChase || (bottomLaneAligning && !incomingBaseHoriz)
+      this.laneDuelAlignStep || fieldChase || (bottomLaneAligning && !incomingBaseHoriz)
         ? -1
         : southLaneShotWait(this.world, player)
     if (southLaneWait > 0) {

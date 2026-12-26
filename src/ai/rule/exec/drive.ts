@@ -1,4 +1,5 @@
 import { frontIsBrick } from '../core/grid'
+import { iceCorridorStep } from '../nav/ice-corridor'
 import { carvePlan } from '../nav/motion'
 import { slideAlongWall } from '../nav/motion'
 import { hasShotSolution } from '../predict/aim'
@@ -8,7 +9,12 @@ import { THREAT_BULLET_PENALTY } from '../predict/threat'
 import { threatAt } from '../predict/threat'
 import { N } from '../contracts/tuning'
 import { THREAT_STEP_MAX_HOLDS } from '../predict/threat'
-import { OPPOSITE, TANK_PIN_ESCAPE_TICKS, TANK_PIN_STALL_TICKS } from '../contracts/tuning'
+import {
+  OPPOSITE,
+  TANK_PIN_ESCAPE_TICKS,
+  TANK_PIN_STALL_TICKS,
+  TURN_HOLD_TICKS,
+} from '../contracts/tuning'
 import { fireReady } from '../predict/aim'
 import { STOP_FIRE_MAX_RUN } from '../contracts/tuning'
 import { HOLD_FIRE_MIN_PATH_CELLS } from '../contracts/tuning'
@@ -976,6 +982,17 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     ctl.replanTimer = ctl.replanEvery
     ctl.lastCell = cell
   }
+  // 火力优势对枪预对齐步（tryDirectFire 写入 pendingLaneAlignDir 并返回 false）：路径 shift/replan
+  // 簿记已在上面正常完成，这里提交对齐方向并截停后续威胁/凿砖微调；外部生存仲裁照常覆盖本拍 baseMove。
+  if (ctl.pendingLaneAlignDir !== null) {
+    const ad = ctl.pendingLaneAlignDir
+    ctl.pendingLaneAlignDir = null
+    ctl.forceMove(ad)
+    ctl.laneDuelAlignStep = true
+    ctl.firing = false
+    ctl.fireAimDir = null
+    return
+  }
   if (ctl.path.length === 0) {
     if (posShootTactical) {
       const ad = exactPosShootAlignDir(ctl, player, goal)
@@ -1023,6 +1040,86 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
         ctl.setMove(null)
         return
       }
+    }
+  }
+
+  // 冰面横向走廊换轴提交（hard-s28-t106 问题1）：冰面轴锁下横向起步需连续 ~21 拍按住横向才能让
+  // vx 压过 vy，而保持闸 13 拍与 row20/row22 的 A* 首步 down/up 每十余拍把方向切回纵向，反复给 vy
+  // 重新加速 ⇒ x 钉死原地几百拍。只在 A* 路径首步本身为横向且受阻时启动一次换轴锁存（不抢垂直选位或
+  // 健康横移），锁存期内按引擎同构物理把 y 预对齐进净空横向带并连续提交横向；到目标列、离冰、目标/槽位
+  // 变更、超时、无可行净空跑道或拟提交方向会滑入火线/命中轨迹立即释放交回原 A*/安全避火线逻辑
+  // （g174 ②/⑤ 冰面避火线契约不绕过；返回 baseMove 后外部生存仲裁也照常运行）。
+  if (!world.isTankOnIce(player) && ctl.iceLaneCommitDir !== null) {
+    ctl.iceLaneCommitDir = null
+  }
+  if (
+    world.isTankOnIce(player) &&
+    !ctl.carveCell &&
+    goalType !== GOAL_CARVE &&
+    goalType !== GOAL_SHOOT &&
+    curToken?.exactCell !== true &&
+    ctl.turnFireDir === null &&
+    !landingDuelMove
+  ) {
+    const goalX = goal.col * CELL
+    let wantH: Direction | null = null
+    if (
+      ctl.iceLaneCommitDir !== null &&
+      ctl.iceLaneCommitGoalSeq === ctl.goalSeq &&
+      ctl.iceLaneCommitGoalIdx === ctl.goalIdx &&
+      world.frame <= ctl.iceLaneCommitUntil
+    ) {
+      wantH = ctl.iceLaneCommitDir
+    } else {
+      ctl.iceLaneCommitDir = null
+      const p0 = ctl.path[0]
+      if (p0 === 'left' || p0 === 'right') {
+        const dGoal = p0 === 'left' ? player.x - goalX : goalX - player.x
+        // 只在横向推进确实受阻时介入：轴锁残余 vy 压着 vx、保持闸扣垂直 heldDir、或 snapPerp 步判非 free。
+        const hd = ctl.survivalState.heldDir
+        const heldPerp =
+          hd !== null &&
+          (hd === 'up' || hd === 'down') &&
+          ctl.survivalState.heldTicks < TURN_HOLD_TICKS
+        const contested =
+          Math.abs(player.vy) > Math.abs(player.vx) ||
+          heldPerp ||
+          stepStatus(world, player, p0) !== 'free'
+        if (dGoal >= 6 && contested) wantH = p0
+      }
+    }
+    if (wantH !== null) {
+      const dAlong = wantH === 'left' ? player.x - goalX : goalX - player.x
+      const rawIceDir = dAlong > 8 ? iceCorridorStep(world, player, wantH, goal) : null
+      const iceLaneGuardNow = world.freezeTimer <= 0
+      const iceDir =
+        rawIceDir !== null &&
+        !(iceLaneGuardNow && stepEntersEnemyFireLane(world, player, rawIceDir)) &&
+        !stepWouldBeHit(world, player, rawIceDir)
+          ? rawIceDir
+          : null
+      if (iceDir !== null) {
+        if (ctl.iceLaneCommitDir === null) {
+          ctl.iceLaneCommitDir = wantH
+          ctl.iceLaneCommitUntil = world.frame + 80
+          ctl.iceLaneCommitGoalSeq = ctl.goalSeq
+          ctl.iceLaneCommitGoalIdx = ctl.goalIdx
+        }
+        ctl.forceMove(iceDir)
+        // 顺路开火口径与下方路径段一致：只在提交方向与当前朝向一致时顺手开火，不朝错向放空枪。
+        if (
+          iceDir === player.dir &&
+          goalType !== GOAL_ATTACK &&
+          (goalType !== GOAL_HUNT || ctl.opfireHunt) &&
+          !baseInLine(world, player, iceDir) &&
+          ctl.opportunisticFire(player)
+        ) {
+          ctl.firing = true
+          ctl.fireAimDir = iceDir
+        }
+        return
+      }
+      ctl.iceLaneCommitDir = null
     }
   }
 

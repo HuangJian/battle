@@ -329,3 +329,13 @@ export const TURNFIRE_MIN_PATH_CELLS = 4
  * 40 ≈ 半张图的最短路，足够让 A* 宁愿多走几格。
  */
 export const TANK_BODY_PENALTY = 40
+
+// ---- 2026-12-26 火力优势对枪预对齐与转向时机（hard-s28-t106 问题2）----
+/** 双方炮口弹带最小重叠（px）：低于它认为当前弹带对消不可靠，先对齐再开。 */
+export const LANE_DUEL_ALIGN_MIN_OVERLAP = 2
+/** 预对齐移动最长拍数（超过说明不在近侧车道，交回原走位/闪避）。 */
+export const LANE_DUEL_ALIGN_MAX_TICKS = 16
+/** 对齐到位后为等对消窗口最多多等的拍数。 */
+export const LANE_DUEL_ALIGN_HOLD_MAX = 8
+/** 对消安全模拟视窗（拍）：覆盖对齐 + 双方弹丸相遇全程。 */
+export const LANE_DUEL_ALIGN_HORIZON = 60

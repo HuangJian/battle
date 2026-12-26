@@ -23,7 +23,7 @@ import { baseOrRingInLine } from '../core/grid'
 import { canBreakSteel, isProtectedBrickCell, isProtectedSteelCell } from '../core/breakable'
 import { bottomLaneAlignPending, bottomRowLaneThreat } from '../goals/defend-threat'
 import { closeDuelAlignDir, laneAlignDir } from '../predict/threat'
-import { enemyNextFireTicks } from '../predict/duel-timing'
+import { enemyNextFireTicks, planLaneDuelAlign } from '../predict/duel-timing'
 import { southRowsToBottom, southStrikeThreat } from '../goals/south-lane'
 import { laneAhead } from '../core/seal'
 import { leadProbability } from '../predict/lead'
@@ -582,6 +582,7 @@ function findTankById(tanks: readonly Tank[], id: number): Tank | undefined {
 }
 
 export function tryDirectFire(ctl: GoalController, player: Tank, goalType: number): boolean {
+  ctl.pendingLaneAlignDir = null
   if (goalType !== GOAL_SHOOT && goalType !== GOAL_HUNT && goalType !== GOAL_ATTACK) return false
   const tracked =
     ctl.trackedId === null ? undefined : findTankById(ctl.world.allTanks, ctl.trackedId)
@@ -1065,6 +1066,32 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
       }
     } else {
       ctl.faceWaitRun = 0
+    }
+  }
+
+  // 火力优势下的对枪预对齐与转向时机（hard-s28-t106 问题2 用户口径）：
+  // 即将转向开火、当前弹带与敌车炮口弹带错开无法对消，且立即开枪会被敌方回弹命中时，
+  // 先沿车道垂直向对齐弹道（本拍只走位不开火）；一旦对齐重叠达标，planLaneDuelAlign 返回 null，
+  // 由下方原开火段在当前拍立即转向开火对消。近距 ≤5 格限制不适用本场景（W2 双方相距约 144px），
+  // 也不把守家期排除在外——守家底行对枪恰恰是最需要弹道抵消而不是交换伤害的场景。
+  if (
+    bestEnemy &&
+    bestDir &&
+    bestDir !== player.dir &&
+    goalType !== GOAL_SHOOT &&
+    !ctl.carveCell &&
+    ctl.turnFireDir === null &&
+    ctl.goals[ctl.goalIdx]?.exactCell !== true &&
+    fireReady(ctl.world, player)
+  ) {
+    const laneAlign = planLaneDuelAlign(ctl.world, player, bestEnemy, bestDir)
+    if (laneAlign !== null) {
+      // 不在此直接 forceMove/return true：返回 false 让 driveImpl 先照常跑完进格 shift 与周期
+      // 重规划簿记（否则对齐几拍期间路径账本停更、之后沿脏路径走），再由 driveImpl 在簿记后统一提交本方向。
+      ctl.pendingLaneAlignDir = laneAlign.dir
+      ctl.firing = false
+      ctl.fireAimDir = null
+      return false
     }
   }
 

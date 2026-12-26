@@ -279,6 +279,15 @@ export class ControllerState {
   travelTurnFireReturnDir: Direction | null = null
   travelTurnFireTicks = 0
   travelTurnFireCd = 0
+  /** 本拍正在执行火力优势对枪预对齐步（瞬时标记，refresh 开头清零）：抑制 southLaneShotWait 压枪空放。 */
+  laneDuelAlignStep = false
+  /** tryDirectFire 提议的对枪预对齐方向（瞬时）：交 driveImpl 在路径 shift/replan 簿记后统一 forceMove。 */
+  pendingLaneAlignDir: Direction | null = null
+  /** 冰面横向走廊换轴锁存（仅控制器实例状态，非模块单例）：绑 goalSeq + 帧上限，释放后回到 A*。 */
+  iceLaneCommitDir: Direction | null = null
+  iceLaneCommitUntil = -1
+  iceLaneCommitGoalSeq = -1
+  iceLaneCommitGoalIdx = -1
   /** 本次转头是否已经开出那一发（「打完整发就收」用）。 */
   turnFireFired = false
   /** true = 打完整发立刻回原路径方向（引擎在冷却内自动 halt）；false = 保持到冷却满。 */
