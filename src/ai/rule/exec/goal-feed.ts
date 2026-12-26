@@ -72,6 +72,7 @@ function pickShootPrev(full: readonly GoalTokenLike[]): GoalTokenLike[] {
 export class GoalFeed {
   private fullPrev: GoalTokenLike[] = []
   private lastSig = ''
+  private lastRacePickup: GoalTokenLike | null = null
   private lastDecisionFrame = -100000
   private lastDefendFrame = -1
   private lastShootFrame = -1
@@ -88,6 +89,7 @@ export class GoalFeed {
   reset(): void {
     this.fullPrev = []
     this.lastSig = ''
+    this.lastRacePickup = null
     this.lastDecisionFrame = -100000
     this.lastDefendFrame = -1
     this.lastShootFrame = -1
@@ -128,20 +130,24 @@ export class GoalFeed {
     // 才重规划 = 空站 0–11 拍不开火）。V3 下目标集被消费空时立即重规划。
     const v3NoGoal = (opts.shootAlignV3 ?? 0) > 0 && this.everDecided && ctl.goalCell === null
     if (isFirst || rel >= interval || this.holdRun >= HOLD_REINJECT_TICKS || v3NoGoal) {
-      const goals = planGoals(
+      const plan = planGoals(
         world,
         {
           ...opts,
           // 关键：不传全量 `prev`（保持非 SHOOT 分支的 `opts.prev === undefined` 基线语义），SHOOT 用 `shootPrev`。
           prev: undefined,
           shootPrev: pickShootPrev(this.fullPrev),
+          // 高价值竞速承诺窗口回传（独立元数据通道，既不进 `opts.prev`，也不进 `goals` 污染 `pickShootPrev`）。
+          prevRacePickup: this.lastRacePickup,
           lastDefendFrame: this.lastDefendFrame,
           lastShootFrame: this.lastShootFrame,
           lastShotFrame: this.lastShotFrame,
           lastHitFrame: this.lastHitFrame,
         },
         { planner: 'auto', tank: ctl.selfTank() },
-      ).goals
+      )
+      const goals = plan.goals
+      this.lastRacePickup = plan.racePickup ?? null
       this.lastGoals = goals
       for (let i = 0; i < goals.length; i++) {
         const g = goals[i]!

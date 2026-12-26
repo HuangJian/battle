@@ -611,7 +611,12 @@ export function setRuleExecOverride(o: Partial<GoalControllerOptions> | null): v
   ruleExecOverride = o
 }
 export function buildRuleController(world: World): GoalController {
-  return new GoalController(world, { ...PANEL_EXECUTOR_OPTIONS, ...ruleExecOverride })
+  return new GoalController(world, {
+    ...PANEL_EXECUTOR_OPTIONS,
+    // 玩家自跑显式接线：急救 HUNT 不被同 priority PICKUP 顶到槽位 1（守卫不走本函数，保持旧缺省）。
+    baseFallbackPriority: 2,
+    ...ruleExecOverride,
+  })
 }
 
 /**

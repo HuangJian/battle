@@ -79,11 +79,16 @@ export class RuleAIInput implements InputLike {
     this.goalExplicit = opts.goal !== undefined
     this.goal = opts.goal ?? PANEL_GOAL_OPTIONS
     const tank = controlledTank ?? opts.controlledTank
+    const playerSelf =
+      tank === undefined ||
+      (typeof tank !== 'function' && (tank === world.player || tank === world.player2))
     // 有解析器 ⇒ 可能是 P2/守卫：只对玩家坦克（P1/P2）开放道具目标；守卫不捡地上道具。
     this.pickupsForPlayersOnly = tank !== undefined
     this.ctl = new GoalController(world, {
       ...PANEL_EXECUTOR_OPTIONS,
       ...opts,
+      // 玩家自跑/代驾接线；守卫（非玩家坦克解析器）显式保持 1 以逐字节保 freeze golden。
+      baseFallbackPriority: opts.baseFallbackPriority ?? (playerSelf ? 2 : 1),
       controlledTank: tank,
       // 超道具库存分 P1/P2 两池，而规则层只读 P1 库存；非 P1 一律不许按。
       superItems: tank === undefined,

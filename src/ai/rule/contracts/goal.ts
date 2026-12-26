@@ -90,6 +90,12 @@ export interface GoalPlan {
   /** 冰期兼容字段（GoalDispatcher 需要）：phase / detour 原样保留。 */
   phase?: FreezePhase
   detour?: { cell: number; itemId: number }
+  /**
+   * 目标层元数据：本拍选中的 DEFEND 高价值竞速承诺 PICKUP（携带 `untilFrame` 承诺窗口）。
+   * 只供 `GoalFeed` 存入私有字段并在下次规划时经 `opts.prevRacePickup` 回传；**不进入 `goals` 数组**，
+   * 避免 `pickShootPrev` 把非 SHOOT token 的 `untilFrame` 误当「SHOOT 站定冷却期」禁射。
+   */
+  racePickup?: GoalTokenLike
 }
 
 export interface GoalPlanInput {

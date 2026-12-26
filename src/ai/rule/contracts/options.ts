@@ -1286,6 +1286,15 @@ export interface GoalOptions {
   shootPrev?: GoalTokenLike[]
 
   /**
+   * DEFEND 期全部高防守价值道具（`DEFEND_VALUE_PICKUPS`：freeze/bomb/fence/emp）竞速必捡 + 承诺窗口锁存：
+   * 仅当赶路耗时 < 守家敌击毁基地耗时时进入（`priority=1`），窗口内保持同格同优先级不反复掉头。
+   * 仅玩家自跑面板开启（守卫 `PANEL_GUARD_GOAL_OPTIONS` 不开）。
+   */
+  defendHighRace?: boolean
+  /** 上一段高价值竞速 PICKUP token（携带 `untilFrame` 承诺期），由 `GoalFeed` 显式回传，不走 `opts.prev`。 */
+  prevRacePickup?: GoalTokenLike | null
+
+  /**
    * 上一次 DEFEND 生效的拍（缺省 `-1` = 从未防守）。由调用方逐拍维护（返回目标集里带 DEFEND/defend 的拍）。
    * 用它开「防守刚结束 2–3 秒」的窗口；`prev` 只活一次重规划，盖不住这么长。
    */

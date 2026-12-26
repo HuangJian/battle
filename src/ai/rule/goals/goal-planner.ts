@@ -85,6 +85,7 @@ import {
   southHalfPickupWindow,
   isCriticalBaseDuel,
   mandatoryFreezePickup,
+  selectDefendHighValueRace,
   safeDefendPickup,
   safeShootPickup,
   safeValuePickup,
@@ -272,7 +273,22 @@ export function planGoals(
       detour: plan.detour,
     }
   }
-  const normal = normalizeGoals(inferGoalsInner(world, opts, tank))
+  // 把竞速承诺窗口元数据从对外 `goals` 剥离到 `GoalPlan.racePickup`，避免非 SHOOT token 携带 `untilFrame`
+  // 被 `pickShootPrev` 当成 SHOOT 退出冷却期禁射（负翻转 id=1475 t1826 放弃 SHOOT 去追 HUNT 根因）。
+  const rawInner = inferGoalsInner(world, opts, tank)
+  let racePickupMeta: GoalTokenLike | undefined
+  const cleanInner: GoalTokenLike[] = []
+  for (let i = 0; i < rawInner.length; i++) {
+    const g = rawInner[i]!
+    if (g.type === GOAL_PICKUP && g.untilFrame !== undefined) {
+      racePickupMeta = { ...g }
+      const { untilFrame: _drop, ...rest } = g
+      cleanInner.push(rest)
+    } else {
+      cleanInner.push(g)
+    }
+  }
+  const normal = normalizeGoals(cleanInner)
   if (planner === 'allHunt' || (planner === 'auto' && world.freezeTimer > 0)) {
     const goals = normalizeGoals(freezeAllHuntGoals(world, opts, normal, tank))
     const phase = freezePhaseOf(freezeRemaining(world), input.freezePolicy ?? {})
@@ -314,6 +330,7 @@ export function planGoals(
       : normal.length > 0
         ? 'engage'
         : 'none',
+    ...(racePickupMeta !== undefined ? { racePickup: racePickupMeta } : {}),
   }
 }
 
@@ -324,7 +341,11 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
   // 等价于 planGoals(..., {planner:'auto'}).goals，但跳过 signature/reason 元数据计算
   // （eval 热路径每 12 拍调用一次，只消费 goals；signature 分支由 planGoals 仍保留）。
   const tank = world.player
-  const normal = normalizeGoals(inferGoalsInner(world, opts, tank))
+  const normal = normalizeGoals(
+    inferGoalsInner(world, opts, tank).map((g) =>
+      g.type === GOAL_PICKUP && g.untilFrame !== undefined ? { ...g, untilFrame: undefined } : g,
+    ),
+  )
   if (world.freezeTimer > 0) return normalizeGoals(freezeAllHuntGoals(world, opts, normal, tank))
   if (world.enemiesRemaining > 0 && world.enemiesRemaining <= ENDGAME_ENEMIES) {
     return normalizeGoals(endgameGoals(world, opts, normal, tank))
@@ -1022,6 +1043,16 @@ function inferGoalsInner(
     player && pickupRadius > 0
       ? mandatoryFreezePickup(world, player, freezeDefendTanks, defending)
       : null
+  // DEFEND 期全高防守价值道具竞速 + 承诺窗口锁存（用户口径：耗时 < 击毁基地耗时则义无反顾去捡）。
+  const highRace =
+    opts.defendHighRace && player && pickupRadius > 0
+      ? selectDefendHighValueRace(
+          world,
+          player,
+          freezeDefendTanks ?? [],
+          opts.prevRacePickup ?? null,
+        )
+      : null
   let racePick = false
   if (
     player &&
@@ -1186,7 +1217,23 @@ function inferGoalsInner(
       southPriority = true
     }
     // g101 0:02：高优先级道具的赶路时间 < 敌方拆家时间 ⇒ 直接胜出（priority=1）。
-    if (racePickup && !freezeOverride) {
+    // DEFEND 期统一高价值竞速出口（`defendHighRace` 开启且 `defending` 时）：高价值道具只由「物理竞速赢 /
+    // 承诺窗口锁存」给 priority=1；竞速未赢时不再让旧 defendPick / racePickup 另起半截高价值行程
+    // （否则稍后旧 `d<=8` 锯齿 kill 翻 p-1/p0 照样掉头——用户口径「只有耗时 < 击毁耗时才去捡」）。
+    // 非 `defending` 或开关关闭时保持纯叠加，完全不改基线出口。
+    if (opts.defendHighRace && defending) {
+      if (highRace) {
+        target = highRace.target
+      } else if (target !== null && DEFEND_VALUE_PICKUPS.has(target.type)) {
+        target = null
+      } else if (racePickup !== null && DEFEND_VALUE_PICKUPS.has(racePickup.type)) {
+        target = null
+      }
+      racePick = false
+    } else if (highRace) {
+      target = highRace.target
+      racePick = false
+    } else if (racePickup && !freezeOverride) {
       target = racePickup
       racePick = true
     }
@@ -1199,6 +1246,7 @@ function inferGoalsInner(
     if (
       target !== null &&
       !freezeOverride &&
+      !highRace &&
       target.d <= 8 &&
       (defending || southDirectThreat || quickReturn) &&
       !racePickup &&
@@ -1253,7 +1301,10 @@ function inferGoalsInner(
       target !== null && southStrikeGuardActive && isMediumOrLowValuePickup(target.type)
     if (target) {
       pickup = { type: GOAL_PICKUP, targetKind: 1, cell: target.cell, slot: 0 }
-      if (freezeOverride) {
+      if (highRace) {
+        pickup.priority = 1
+        pickup.untilFrame = highRace.untilFrame
+      } else if (freezeOverride) {
         pickup.priority = 1
       } else if (defendValueNoRace) {
         pickup.priority = -1

@@ -18,12 +18,14 @@ import { centerCell, centerRow, tankCell, tankLaneCoversCellAt } from '../core/g
 import { laneAhead, sealsLane } from '../core/seal'
 import { predictEnemyPath } from '../predict/predict'
 import { resolveRuleEnv } from '../contracts/options'
+import type { GoalTokenLike } from '../contracts/types'
 import { isPassable } from '../../../utils/grid-search'
 import { planPath } from '../nav/navigation'
 import { isCarveableCell } from '../core/breakable'
 import {
   bonusPickupRank,
   enemyBaseKillTicks,
+  enemyDefendKillTicks,
   pickupAllowedForTank,
   LOW_VALUE_PICKUPS,
   MEDIUM_VALUE_PICKUPS,
@@ -771,6 +773,93 @@ export function mandatoryFreezePickup(
     best = { cell: route.cell, type: pu.type, d: route.d }
   }
   return best
+}
+
+export interface DefendHighRaceSelection {
+  target: PickupTarget
+  untilFrame: number
+}
+
+/**
+ * DEFEND 期高防守价值道具竞速必捡 + 承诺窗口锁存（用户口径：捡道具耗时 < 敌车击毁基地耗时就义无反顾去捡）。
+ *
+ * 针对反复改仍复发的根因：
+ *   1. 不像 `mandatoryFreezePickup` 只认 `freeze`，覆盖全部 `DEFEND_VALUE_PICKUPS`（含 emp）；
+ *   2. `kill` 用专用物理估算 `enemyDefendKillTicks`（真实对基地 `firepower` 算发数含装填、含原地转向代价、
+ *      只在真正守家敌 `raceTanks` 上取最小），不被远端侧向打墙车拉低的全坦克非精确估算否决，也不受
+ *      ≤12 / `d≤8` / 基地必须已掉血窄门限制；
+ *   3. 用 `prevRace.untilFrame` 承诺窗口维持同格同优先级（锁存期内不因 `kill` 估计随敌车转头跳变而撤下，
+ *      也不换 2×2 顶点 `cell` ⇒ 不触发 `setGoals` 清路径掉头）；窗口到期且未捡到才重新竞速评估。
+ *
+ * 纯只读、零 RNG。承诺期内的真正基地急救由执行器 `baseFallbackPriority=2` HUNT 接管。
+ */
+export function selectDefendHighValueRace(
+  world: World,
+  player: Tank,
+  raceTanks: readonly Tank[],
+  prevRace: GoalTokenLike | null | undefined,
+): DefendHighRaceSelection | null {
+  if (!player.alive || world.baseHp <= 0 || raceTanks.length === 0) return null
+
+  // ① 承诺窗口锁存：窗口未到期且道具仍存活、仍能在过期前赶到 ⇒ 沿用原 token.cell 与原 untilFrame。
+  if (
+    prevRace &&
+    prevRace.cell !== undefined &&
+    prevRace.cell >= 0 &&
+    prevRace.untilFrame !== undefined &&
+    world.frame < prevRace.untilFrame
+  ) {
+    const vc = prevRace.cell % 25
+    const vr = Math.floor(prevRace.cell / 25)
+    for (let i = 0; i < world.powerUps.length; i++) {
+      const pu = world.powerUps[i]!
+      if (!pu.alive || !DEFEND_VALUE_PICKUPS.has(pu.type)) continue
+      if (!pickupAllowedForTank(player, pu.type)) continue
+      const col = Math.floor((pu.x + pu.w / 2) / CELL)
+      const row = Math.floor((pu.y + pu.h / 2) / CELL)
+      if (col !== vc && col !== vc + 1) continue
+      if (row !== vr && row !== vr + 1) continue
+      const route = bestPickupRoute(world, player, col, row)
+      if (route === null) break
+      const lifeTicks = Math.max(0, (POWERUP_TIMEOUT_MS - pu.lifeTimer) / TICK_MS)
+      if (route.ticks >= lifeTicks) break
+      return {
+        target: { cell: prevRace.cell, type: pu.type, d: route.d },
+        untilFrame: prevRace.untilFrame,
+      }
+    }
+  }
+
+  // ② 新竞速：守家敌精确击毁基地耗时 > 赶路拾取耗时（严格小于），且道具在到达前不过期。
+  const kill = enemyDefendKillTicks(world, raceTanks)
+  if (!Number.isFinite(kill) || kill <= 0) return null
+  let best: PickupTarget | null = null
+  let bestTicks = Infinity
+  let bestD = Infinity
+  let bestId = Infinity
+  for (let i = 0; i < world.powerUps.length; i++) {
+    const pu = world.powerUps[i]!
+    if (!pu.alive || !DEFEND_VALUE_PICKUPS.has(pu.type)) continue
+    if (!pickupAllowedForTank(player, pu.type)) continue
+    const col = Math.floor((pu.x + pu.w / 2) / CELL)
+    const row = Math.floor((pu.y + pu.h / 2) / CELL)
+    const route = bestPickupRoute(world, player, col, row)
+    if (!route) continue
+    const lifeTicks = Math.max(0, (POWERUP_TIMEOUT_MS - pu.lifeTimer) / TICK_MS)
+    if (route.ticks >= lifeTicks) continue
+    if (route.ticks >= kill) continue
+    const better =
+      route.ticks < bestTicks ||
+      (route.ticks === bestTicks && (route.d < bestD || (route.d === bestD && pu.id < bestId)))
+    if (!better) continue
+    bestTicks = route.ticks
+    bestD = route.d
+    bestId = pu.id
+    best = { cell: route.cell, type: pu.type, d: route.d }
+  }
+  if (best === null) return null
+  const commitTicks = Math.ceil(bestTicks * 1.15) + 15
+  return { target: best, untilFrame: world.frame + commitTicks }
 }
 
 function safePickupOfTypes(

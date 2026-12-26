@@ -100,6 +100,8 @@ export const PANEL_GOAL_OPTIONS: AutoGoalOptions = {
   shoot: true,
   shootStand: true,
   shootMode: 'spot',
+  // DEFEND 期高价值道具竞速必捡（全 DEFEND_VALUE_PICKUPS，带承诺窗口锁存）：只进玩家自跑目标层。
+  defendHighRace: true,
   shootWithHunt: false,
   shootMaxHitTicks: 12,
   shootAlignTakeoverOnly: false,
