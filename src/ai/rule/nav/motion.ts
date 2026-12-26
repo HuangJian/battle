@@ -18,6 +18,8 @@ export interface MotionIO {
   readonly world: World
   /** 本拍是否开火（函数会置 true）。 */
   firing: boolean
+  /** 开火瞄准方向：凿砖枪同步写 dir，供执行器后置改向/停步门校验实际出膛方向，防止改朝旧朝向乱放。 */
+  fireAimDir?: Direction | null
   /** 重规划倒计时（拍）；置 0 = 下一拍必须重算。 */
   replanTimer: number
   readonly stats: { carves: number }
@@ -68,6 +70,7 @@ export function carvePlan(
     if (baseInLine(world, player, dir)) return false // 中线是砖但会打到基地 ⇒ 交给上层判死
     io.setMove(dir)
     io.firing = true
+    io.fireAimDir = dir
     io.stats.carves += 1
     return true
   }
@@ -77,6 +80,7 @@ export function carvePlan(
     if (baseInLine(world, player, dir)) return false
     io.setMove(dir)
     io.firing = true
+    io.fireAimDir = dir
     io.stats.carves += 1
     return true
   }
@@ -96,6 +100,7 @@ export function carvePlan(
   // 横移不了（贴地图边/被挡）⇒ 朝另一列补一枪（子弹只清中线，仍会卡住，交看门狗）
   io.setMove(dir)
   io.firing = true
+  io.fireAimDir = dir
   io.stats.carves += 1
   return true
 }

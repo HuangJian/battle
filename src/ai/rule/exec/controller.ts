@@ -984,20 +984,11 @@ export class GoalController extends ControllerDelegates implements InputLike {
     }
     let dir = decision.moveDir
     let moveSrc: MoveSrc = decision.moveSrc
-    // 1) drive 草稿的 setMove 闸先落盘（等价旧 refresh：drive 的 setMove 先于 survival 层执行）。
+    // 1) drive 草稿的 setMove 闸只在真正采用草稿时求值（等价旧 refresh：drive 的 setMove 先于 survival 层执行）。
+    //    applyHoldGateRule 会改写 st.heldDir/heldTicks：若提前对 hold/force 赢家也调用，既让 hold
+    //    分支一拍累加两次 heldTicks，又在 ice-commit（preserveIceHeld）期间写入输掉的草稿 heldDir，
+    //    事后再劫持走位（s24 t1505–1516 path0=right 被残留 heldDir=up 顶进环墙砖）。
     const driveGate = this.draftGateActive
-    let driveGated: Direction | null = null
-    if (driveGate) {
-      driveGated = applyHoldGateRule(
-        this.world,
-        self,
-        this.draftGateDir,
-        st,
-        this.turnDefer,
-        (d) => this.deferTurn(d),
-        TURN_HOLD_TICKS,
-      )
-    }
     // 2) survival 赢家按其 gate 语义提交。
     if (decision.gate === 'hold') {
       if (decision.moveDir !== null) moveSrc = moveSrc || 'step'
@@ -1026,6 +1017,15 @@ export class GoalController extends ControllerDelegates implements InputLike {
         }
       }
     } else if (driveGate) {
+      const driveGated = applyHoldGateRule(
+        this.world,
+        self,
+        this.draftGateDir,
+        st,
+        this.turnDefer,
+        (d) => this.deferTurn(d),
+        TURN_HOLD_TICKS,
+      )
       dir = this.draftOverridden ? decision.moveDir : driveGated
       if (!this.draftOverridden && this.draftGateDir !== null) moveSrc = moveSrc || 'step'
     } else if (decision.force) {

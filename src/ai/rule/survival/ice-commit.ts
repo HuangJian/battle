@@ -2,7 +2,7 @@
  * survival/ice-commit.ts — 冰面横向提交（priority 30，gate='force'，不改 heldDir/heldTicks）。
  * 跨拍状态 `iceCommitDir/Until` 住在 SurvivalState；只读 baseMove。
  */
-import { CELL } from '../../../constants'
+import { CELL, ICE_ACCEL_TRACTION, ICE_DECEL_TRACTION } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { pixelStepBlocked } from '../core/grid'
@@ -45,6 +45,25 @@ export function iceCommitProposal(
             ? pr - goal.row <= 1
             : goal.row - pr <= 1
       : true
+    // 横向提交的本职是赢过冰面轴锁期（|vx| 未建起前被垂直纠偏翻回 y 轴）。轴锁已赢下、
+    // 且沿 d 速度足以扛住一次垂直按向（积分模型：v*(1-decel) ≥ speed*accel 则轴不翻）时，
+    // baseMove/path 若已改垂直方向，继续 force 只会把车身推过拐点（s24 t1458–1502 沿底行
+    // 硬推 45 拍撞进基地东侧）⇒ 交回 baseMove。
+    const wantNow = baseMove.dir
+    const perpWant =
+      wantNow !== null &&
+      (d === 'left' || d === 'right'
+        ? wantNow === 'up' || wantNow === 'down'
+        : wantNow === 'left' || wantNow === 'right')
+    const vAlong =
+      d === 'left' ? -player.vx : d === 'right' ? player.vx : d === 'up' ? -player.vy : player.vy
+    const axisLockWon =
+      perpWant && vAlong * (1 - ICE_DECEL_TRACTION) >= player.speed * ICE_ACCEL_TRACTION
+    if (axisLockWon) {
+      ctx.state.iceCommitDir = null
+      ctx.state.iceCommitUntil = -1
+      return
+    }
     if (arrived || f >= ctx.state.iceCommitUntil || pixelStepBlocked(world, player, d, 0.5)) {
       ctx.state.iceCommitDir = null
       ctx.state.iceCommitUntil = -1

@@ -6,7 +6,7 @@
  *      造成永久 AABB 重叠死锁；必须识别并向反方向（远离敌车）移动脱离。
  */
 import { describe, expect, it } from 'bun:test'
-import { GRID } from '../../src/constants'
+import { CELL, GRID } from '../../src/constants'
 import type { StageData } from '../../src/types'
 import type { World } from '../../src/game/World'
 import { Simulation } from '../../src/game/Simulation'
@@ -107,13 +107,13 @@ describe('Rule AI g93 炮口校验与边角互卡', () => {
 
   it('转向会 snap 进敌车边角时改向反方向移动，避免永久互卡且不对钢墙开火', () => {
     // g93 k=920 前：player y=154.9 尚未重叠；水平转向会 snap y=160 压进敌车 188.4..220.4
-    const { world, ctl, enemy } = makeCase(154.9)
+    const { world, ctl } = makeCase(154.9)
     const p = world.player!
     expect(snappedOverlapTank(world, p, 'left')).not.toBeNull()
     expect(overlappingTank(world, p)).toBeNull()
     const sim = new Simulation(world, ctl)
     let sawOverlap = false
-    let sawDownShot = false
+    let sawSteelBandDownShot = false
     let minY = p.y
     for (let i = 0; i < 40; i++) {
       sim.tick()
@@ -122,12 +122,20 @@ describe('Rule AI g93 炮口校验与边角互卡', () => {
         /* drain */
       }
       if (overlappingTank(world, p)) sawOverlap = true
-      if (world.bullets.some((b) => b.isPlayer && b.dir === 'down')) sawDownShot = true
+      // 契约是「不对钢墙 (6,12) 开火」：按 6px 弹丸带是否压住钢墙列 col6 判。
+      // （s24 起玩家脱离后可换位到 x≈64 的干净列向下打敌车，弹带 80.7..86.7 离钢墙左缘 x=96 差 9px；
+      //   旧代理「40 拍内无任何 down 弹 + 敌车不死」依赖旧版在原地僵站 16 拍错窗的被动行为。）
+      if (
+        world.bullets.some(
+          (b) => b.isPlayer && b.dir === 'down' && b.x < 7 * CELL && b.x + 6 > 6 * CELL,
+        )
+      )
+        sawSteelBandDownShot = true
       if (p.y < minY) minY = p.y
     }
     expect(sawOverlap).toBe(false)
-    expect(sawDownShot).toBe(false)
-    expect(enemy.alive).toBe(true)
+    expect(sawSteelBandDownShot).toBe(false)
+    expect(world.tileMap.grid[12]![6]).toBe('steel')
     expect(minY).toBeLessThan(154.9) // 已向反方向（上）脱离
   })
 })

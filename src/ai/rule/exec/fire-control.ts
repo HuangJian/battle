@@ -1113,6 +1113,17 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
     else ctl.setDraftMoveDir(null)
     ctl.survivalState.heldDir = null
     ctl.survivalState.heldTicks = 0
+  } else if (
+    (goalType === GOAL_HUNT || goalType === GOAL_ATTACK) &&
+    !turnWillCommit(ctl.world, player, bestDir)
+  ) {
+    // 转向冷却未过（本拍转向必被引擎回退、清 moving 并 fireBlockedTurn）：按上方契约走 setMove
+    // 的 deferTurn 沿当前可提交朝向继续走、不置 firing 把这一枪留到可提交拍，不再 forceMove
+    // 让车在原地僵住不转不射（s24 t1520–1528 连续 9 拍零动作）。
+    ctl.setMove(bestDir)
+    ctl.firing = false
+    ctl.fireAimDir = null
+    return true
   } else {
     ctl.forceMove(bestDir)
   }

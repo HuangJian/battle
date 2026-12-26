@@ -1515,14 +1515,9 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     (committed === dir ||
       (committed !== null &&
         !baseInLine(world, player, committed) &&
-        (ctl.shotAlongHasEnemy(player, committed) ||
-          shootClassAt(
-            world,
-            muzzleOf(player, committed).x,
-            muzzleOf(player, committed).y,
-            committed,
-            player,
-          ) === 'carve')))
+        // 契约是「旧朝向自己前缘也有砖」：shootClassAt 只要射线上任意远处（如 9 格外）
+        // 有砖就返回 carve，导致 committed 与路径首步反向、正前无砖时朝空地盲凿空枪。
+        (ctl.shotAlongHasEnemy(player, committed) || frontIsBrick(world, player, committed))))
   ) {
     ctl.firing = true
     ctl.fireAimDir = committed
