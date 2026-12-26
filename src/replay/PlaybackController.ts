@@ -64,6 +64,29 @@ export class PlaybackController {
   }
 
   /**
+   * Restore a snapshot for REPLAY purposes while keeping the viewing session's
+   * visual theme.
+   *
+   * Theme is presentation-only (see probe/setup.ts ③ 「presentation-only
+   * theme」): a .replay's snapshot merely DESCRIBES the recording environment,
+   * and the tool chain stamps every exported replay with DEFAULT_THEME
+   * ('modern'). Letting the snapshot's themeKey through made opening — or
+   * scrubbing with the progress bar / ← frame-step, which internally restore
+   * checkpoints and the initial snapshot — visibly reset the viewer's chosen
+   * theme back to Modern Retro (user report 2026-12-26).
+   *
+   * Difficulty intentionally still comes from the snapshot: it drives rules,
+   * scoring and therefore determinism, so it must stay hash-faithful.
+   */
+  private restoreKeepingViewTheme(world: World, snap: WorldSnapshot): void {
+    const themeKey = world.themeKey
+    const theme = world.theme
+    restoreWorld(world, snap)
+    world.themeKey = themeKey
+    world.theme = theme
+  }
+
+  /**
    * Start playback. Operates on Game's own world and simulation.
    *
    * 1. Restore world from replay.initialSnapshot (via restoreWorld)
@@ -73,7 +96,7 @@ export class PlaybackController {
    */
   start(world: World, simulation: Simulation): void {
     this.simulation = simulation
-    restoreWorld(world, this._replay.initialSnapshot)
+    this.restoreKeepingViewTheme(world, this._replay.initialSnapshot)
     // Cross-session entity-id continuity: re-base the process-global genId
     // counter to where the recording started, so the replay mints the SAME
     // ids for the same spawns as the original session (without this, a fresh
@@ -138,7 +161,7 @@ export class PlaybackController {
     // an id above the entry value.
     withFrozenIdCounterForDiagnostics(() => {
       // Restore world from initial snapshot
-      restoreWorld(world, this._replay.initialSnapshot)
+      this.restoreKeepingViewTheme(world, this._replay.initialSnapshot)
       const buildInput = new ReplayInput(this._replay.frames)
       simulation.input = buildInput
       // Lie-Back-Win-Mode: wire replay input2 for coop replays.
@@ -163,7 +186,7 @@ export class PlaybackController {
       }
 
       // Restore to current playback position
-      restoreWorld(world, this._replay.initialSnapshot)
+      this.restoreKeepingViewTheme(world, this._replay.initialSnapshot)
       const restoredInput = new ReplayInput(this._replay.frames)
       this.input = restoredInput
       simulation.input = restoredInput
@@ -293,7 +316,7 @@ export class PlaybackController {
    */
   private _restoreToFrame(world: World, simulation: Simulation, targetFrame: number): void {
     const cp = this._checkpointAtOrBefore(targetFrame)
-    restoreWorld(world, cp ? cp.snap : this._replay.initialSnapshot)
+    this.restoreKeepingViewTheme(world, cp ? cp.snap : this._replay.initialSnapshot)
     this.input = new ReplayInput(this._replay.frames)
     this.input.seekTo(cp ? cp.frame : 0)
     simulation.input = this.input
