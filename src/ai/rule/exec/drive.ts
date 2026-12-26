@@ -542,7 +542,8 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
   const hopShootFire =
     goalType === GOAL_NAVIGATE && curToken?.stanceHop === true && curToken?.exactCell === true
   if (hopShootFire) {
-    if (ctl.tryDirectFire(player, GOAL_SHOOT) && ctl.firing) {
+    const hopFired = ctl.tryDirectFire(player, GOAL_SHOOT)
+    if (hopFired && ctl.firing) {
       // 本拍已拿到移动提交（转向/追击）⇒ 正常截停开火。
       if (ctl.moveDir !== null) {
         ctl.hopFireStall = 0
@@ -558,6 +559,10 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
         return
       }
       ctl.hopFireStall = 0
+    } else if (hopFired && ctl.moveDir !== null && ctl.draftMoveSrc === 'force') {
+      // 近距对枪前的弹道对齐步（tryDirectFire 未开火、给出横移）：保留该步，不让 A* 覆盖。
+      ctl.hopFireStall = 0
+      return
     } else {
       ctl.hopFireStall = 0
     }

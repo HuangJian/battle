@@ -95,6 +95,8 @@ export interface SurvivalState {
   muzzleEvadeUntil: number
   /** P1′：到达 0 覆盖口袋后阻止 drive 立刻走回热炮口弹带的截止拍（敌车开火即失效）。 */
   muzzleSafeUntil: number
+  /** power 专用：P1′ 从 power 火线撤出后，保持等待它南下越过的护栏（越过/远离后清除）。 */
+  muzzlePowerHold: boolean
   heldDir: Direction | null
   heldTicks: number
 }
@@ -107,6 +109,7 @@ export function emptySurvivalState(): SurvivalState {
     muzzleEvadeDir: null,
     muzzleEvadeUntil: -1,
     muzzleSafeUntil: -1,
+    muzzlePowerHold: false,
     heldDir: null,
     heldTicks: 0,
   }

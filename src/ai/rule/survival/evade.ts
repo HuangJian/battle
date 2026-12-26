@@ -33,7 +33,11 @@ import {
   hotMuzzleCoverCountAt,
   muzzleCoverCountAt,
   muzzlePocketEscapeDir,
+  powerLaneCoversAt,
+  powerLaneThreatAt,
+  powerNearAheadAt,
   stepEntersHotMuzzle,
+  stepEntersPowerLane,
 } from '../predict/duel-timing'
 import { type BaseMove, type MoveProposal, type SurvivalContext, SURVIVAL_REASON } from './proposal'
 
@@ -207,12 +211,30 @@ export function evadeProposal(
     if (ctx.goalType === GOAL_HUNT) {
       const st = ctx.state
       const maxCells = cfg.huntEvadeMuzzleCells
+      // power 横向清出火线到 clearance 安全口袋（hard-s34-base-l2-t47 问题2）：
+      // 旧口袋只要求 0 覆盖，x=173 仅擦边离开弹带，转向 snap 后马上又回到火线。
+      // 守家期（DEFEND）保基地优先：power 专用 clear/hold 一律不启用，走回旧 P1′ 契约；
+      // 否则玩家可能为躲 power 火线拒绝回防/封路，反而丢基地（v2 满池负翻转归因）。
+      const powerClearance = ctx.defendPeriod ? 0 : cfg.huntEvadeClearance
+      const coverCount = muzzleCoverCountAt(world, player, player.x, player.y, maxCells)
+      const powerCoverNow =
+        powerClearance > 0 && powerLaneCoversAt(world, player, player.x, player.y, maxCells)
+      // 仅当从 power 火线撤出过（muzzlePowerHold）才要求 power clearance 安全口袋；
+      // 非 power 的旧 P1′ 口袋契约逐字节不变，避免全池 power 路过时过度绕行。
+      if (
+        st.muzzlePowerHold &&
+        (powerClearance <= 0 ||
+          !powerNearAheadAt(world, player, player.x, player.y, maxCells, powerClearance))
+      ) {
+        st.muzzlePowerHold = false
+      }
+      const powerThreat =
+        st.muzzlePowerHold &&
+        powerLaneThreatAt(world, player, player.x, player.y, maxCells, powerClearance)
+      const pocketSafe = coverCount === 0 && !powerThreat
       let pocketDir: Direction | null = null
       if (st.muzzleEvadeDir !== null && world.frame <= st.muzzleEvadeUntil) {
-        if (
-          muzzleCoverCountAt(world, player, player.x, player.y, maxCells) === 0 ||
-          !canStep(st.muzzleEvadeDir)
-        ) {
+        if (pocketSafe || !canStep(st.muzzleEvadeDir)) {
           st.muzzleEvadeDir = null
           st.muzzleEvadeUntil = -1
         } else {
@@ -234,11 +256,14 @@ export function evadeProposal(
           cfg.huntEvadeMuzzleReady,
         ) > 0
       ) {
-        const cand = muzzlePocketEscapeDir(world, player, maxCells, 40, canStep)
+        const cand = muzzlePocketEscapeDir(world, player, maxCells, 40, canStep, {
+          powerClearancePx: powerCoverNow ? powerClearance : 0,
+        })
         if (cand !== null) {
           pocketDir = cand
           st.muzzleEvadeDir = cand
           st.muzzleEvadeUntil = world.frame + MUZZLE_EVADE_LATCH_TICKS
+          st.muzzlePowerHold = powerCoverNow
         }
       }
       if (pocketDir !== null) {
@@ -255,15 +280,23 @@ export function evadeProposal(
         out.reasonCode = SURVIVAL_REASON.MUZZLE_EVADE
         return
       }
-      // 已在安全口袋：阻止本拍沿 drive 方向走回仍热的炮口弹带（有界窗口内）。
-      // 敌车刚开火时冷却已重置 → hot 失效，但那一发正在弹带里飞；入步同样会被命中，必须一并拦住。
+      // 已在安全口袋：对仍在自己前方的 power，禁止走回它的火线（等它南下越过后再侧击）；
+      // 同时对仍热的其它炮口弹带/在飞弹保持旧护栏（有界窗口内）。
       if (
         baseMove.dir !== null &&
-        world.frame <= st.muzzleSafeUntil &&
-        muzzleCoverCountAt(world, player, player.x, player.y, maxCells) === 0 &&
+        coverCount === 0 &&
         !existingBulletWouldHitStay(world, player, 20) &&
-        (stepEntersHotMuzzle(world, player, baseMove.dir, maxCells, cfg.huntEvadeMuzzleReady, 20) ||
-          existingBulletWouldHitStep(world, player, baseMove.dir, 20))
+        ((world.frame <= st.muzzleSafeUntil &&
+          (stepEntersHotMuzzle(
+            world,
+            player,
+            baseMove.dir,
+            maxCells,
+            cfg.huntEvadeMuzzleReady,
+            20,
+          ) ||
+            existingBulletWouldHitStep(world, player, baseMove.dir, 20))) ||
+          (st.muzzlePowerHold && stepEntersPowerLane(world, player, baseMove.dir, maxCells, 20)))
       ) {
         out.triggered = true
         out.dir = null

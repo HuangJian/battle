@@ -18,11 +18,12 @@ import {
 import { SOUTH_CHASE_MIN_DIST } from '../goals/defend-threat'
 import { southLanePriorityThreat } from '../goals/defend-threat'
 import { GOAL_ATTACK } from '../contracts/types'
-import { GOAL_SHOOT } from '../contracts/types'
+import { GOAL_NAVIGATE, GOAL_SHOOT } from '../contracts/types'
 import { baseOrRingInLine } from '../core/grid'
 import { canBreakSteel, isProtectedBrickCell, isProtectedSteelCell } from '../core/breakable'
 import { bottomLaneAlignPending, bottomRowLaneThreat } from '../goals/defend-threat'
-import { laneAlignDir } from '../predict/threat'
+import { closeDuelAlignDir, laneAlignDir } from '../predict/threat'
+import { enemyNextFireTicks } from '../predict/duel-timing'
 import { southRowsToBottom, southStrikeThreat } from '../goals/south-lane'
 import { laneAhead } from '../core/seal'
 import { leadProbability } from '../predict/lead'
@@ -642,6 +643,7 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
 
   const bv = nextShotSpeed(ctl.world, player)
   let bestDir: Direction | null = null
+  let bestEnemy: Tank | null = null
   let bestScore = -1
   let bestTick = Infinity
   let bestProb = 0
@@ -925,6 +927,7 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
         bestScore = face
         bestTick = tick
         bestDir = dir
+        bestEnemy = enemy
       }
     }
   }
@@ -1065,6 +1068,35 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
     }
   }
 
+  // 近距对峙错开半格（hard-s34-base-l2-t47 问题1）：即将转向朝近距（≤5 格）非 power 目标
+  // 开火、而敌车炮口弹带正压着玩家且两车垂直轴错开 >2px ⇒ 先沿垂直轴对齐弹道（对齐后
+  // 双方弹带重合可对枪对消），不转过去从半格错位交换伤害。
+  // 只对「近距对峙且敌方下一发在 12 拍内开火」生效（读真实 aiState.fireTimer），
+  // 不打断守家期、不走位赶路（只在已站定对峙时触发；行进中强停会把顺手枪变成
+  // 长横移），也不抢 SHOOT V3 在途 hop 的节奏；敌车冷却还长时直接开枪即可
+  // （满池 A/B：无此门 −10，旧 lastFire 口径 + ≤24 拍 −7；12 拍门 + 非 hop 见同日记录）。
+  const inHopTransit = ctl.goals[ctl.goalIdx]?.type === GOAL_NAVIGATE
+  if (
+    bestEnemy &&
+    bestDir &&
+    bestDir !== player.dir &&
+    !inHopTransit &&
+    ctl.standingAtGoal(player) &&
+    !ctl.inDefendPeriod() &&
+    enemyNextFireTicks(ctl.world, bestEnemy) <= 12
+  ) {
+    const align = closeDuelAlignDir(ctl.world, player, bestEnemy)
+    if (
+      align !== null &&
+      turnWillCommit(ctl.world, player, align) &&
+      stepStatus(ctl.world, player, align) === 'free'
+    ) {
+      ctl.forceMove(align)
+      ctl.firing = false
+      ctl.fireAimDir = null
+      return true
+    }
+  }
   ctl.noSolRun = 0
   // 引擎在「本拍请求的转向被拒」时会回退朝向并**取消玩家的开火**
   // （`SimulationCombat.applyTurnCooldown`：`!turnAccepted && isPlayer ⇒ return`）。

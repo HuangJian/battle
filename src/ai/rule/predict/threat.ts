@@ -1814,6 +1814,44 @@ export function laneAlignDir(player: Tank, enemy: Tank): Direction | null {
   return vertical ? (delta > 0 ? 'right' : 'left') : delta > 0 ? 'down' : 'up'
 }
 
+/**
+ * 近距对峙（hard-s34-base-l2-t47 问题1 用户口径）：玩家准备转向朝近距离（≤5 格）
+ * 非 power 敌车开火、且敌车炮口弹带正压着玩家车体时，若两车炮口垂直轴错开 >2px，
+ * 应先沿垂直轴对齐到敌车同一 x/y（对齐后双方弹带重合，可对枪对消），而不是错开半格交换伤害。
+ * 只读、零分配；已对齐 / 超距 / power / 未压线 ⇒ null。
+ */
+export function closeDuelAlignDir(
+  world: World,
+  player: Tank,
+  enemy: Tank,
+  maxGapCells = 5,
+  maxCells = THREAT_LANE_MAX_CELLS,
+): Direction | null {
+  if (!player.alive || !enemy.alive || enemy.allegiance !== 'enemy' || enemy.spawnTimer > 0)
+    return null
+  if (enemy.kind === 'power') return null
+  if ((player.shieldTimer ?? 0) > 0 || world.freezeTimer > 0) return null
+  const dx = enemy.x + enemy.w / 2 - (player.x + player.w / 2)
+  const dy = enemy.y + enemy.h / 2 - (player.y + player.h / 2)
+  const maxPx = maxGapCells * CELL
+  if (dx * dx + dy * dy > maxPx * maxPx) return null
+  if (!enemyLaneCoversBox(world, enemy, player.x, player.y, player.w, player.h, maxCells))
+    return null
+  // 引擎在转向/沿轴移动时把垂直轴 snap 到 16px 整格：按 snap 后的落位复核。
+  // ① snap 后已与敌车对齐（差值 ≤2px）⇒ 直接转向开火即可，不需要横移；
+  // ② snap 后已离开敌车 6px 弹带 ⇒ 不会中弹，也不需要先对齐。
+  // （否则「转向本来就会对齐/离开」的对峙被误改成原地横移：id 1567 t426 满池回归。）
+  const v = DIR_VECTORS[enemy.dir]
+  const vertical = v.dx === 0
+  const sx = vertical ? Math.round(player.x / CELL) * CELL : player.x
+  const sy = vertical ? player.y : Math.round(player.y / CELL) * CELL
+  const target = vertical ? enemy.x : enemy.y
+  const snappedCur = vertical ? sx : sy
+  if (Math.abs(target - snappedCur) <= 2) return null
+  if (!enemyLaneCoversBox(world, enemy, sx, sy, player.w, player.h, maxCells)) return null
+  return laneAlignDir(player, enemy)
+}
+
 /** 静止矩形在 [fromTick, toTick] 内是否会被敌弹（已有在飞弹 + 敌车下一发）击中。 */
 function boxHitInWindow(
   world: World,

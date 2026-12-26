@@ -853,3 +853,15 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 - P1 旧版同拍防重 `muzzleEvadeSetFrame` 已去掉：HUNT 改为口袋 latch 后同拍重复调用应保持同一脱离方向（不是重新选向）；更新 hunt-gates idx22 契约。
 
 **测试/门禁**：新增 `tests/nn/rule-ai-s28-l1-fixes.test.ts` 11 条（P1 轴向/口袋护栏/在飞弹护栏；P2 必空枪+对照；P3 像素对齐/到点 alignedNow/冰面方向；P4C 可切出返回 null/不可切出给计划/规则4 让位闪避）；`tests/nn/rule-ai-hunt-gates.test.ts` idx22 更新为新 HUNT latch 契约；`tests/nn/rule-ai-g36-fixes.test.ts` / `rule-ai-s34-t87-fixes.test.ts` 原期望均通过；`bun run check` **3817 pass / 16 skip / 0 fail**（431 files）；`bun run build` 绿；未 commit/push。
+
+### 2026-12-26 hard-s34-base-l2-t47 回放两问题（近距对齐弹道 / 南下 power 切出火线）（未提交）
+
+- **录像**：`reports/replays/hard-s34-base-l2-t47-seed43895734.replay`（stage 33 Battlement / hard / seed 43895734 / 满池 id=523）；`verify-replay` = `OK`、`hash=ok`；基线 HEAD `60e17d51` 逐局复现 `gameover@2826 kills=7 lives=2 baseAlive=false`（`tmp/trace-s34-t47-before.jsonl`），伤害事件 t509:72（fast#6）、t716:128（power#81）。
+- **问题1（t485）根因与修复**：玩家在 HUNT 目标 fast#6 近距（≤5 格）侧上方、准备转北开火时 x 与敌车错开 16px，敌车朝下弹带（6px）压住玩家右缘；玩家转向后引擎换向冷却挡住横移，与敌车交换伤害。修复：
+  - `predict/threat.ts::closeDuelAlignDir`：近距（≤5 格）非 power 敌车、其弹带压住玩家车体时给出垂直轴对齐方向；按转向/沿轴移动的 16px snap 落位复核（snap 后已对齐或已离开弹带 ⇒ 不需对齐，避免误伤「转向本来就会对齐」的局）。
+  - `exec/fire-control.ts::tryDirectFire` P1：仅当 `standingAtGoal`、非 hop 在途、非守家期、且 `enemyNextFireTicks ≤ 12`（`predict/duel-timing.ts::enemyNextFireTicks` 读真实 `aiState.fireTimer`，替代旧 `lastFire` 推算）时，延迟转向开火、先 `forceMove(alignDir)` 对齐；`exec/drive.ts` 保留 hop 刚开火时的强制对齐移动。
+- **问题2（t642）根因与修复**：中路南下 power 沿火线压近，玩家 HUNT 口袋逃脱只横移 3px 到「0 覆盖但转向 snap 后仍回到火线」的位置，护栏过期后又回火线摇摆对枪。修复：
+  - `predict/duel-timing.ts`：新增 power 专用 6px 弹带/覆盖/最短安全口袋（clearance）与 `stepEntersPowerLane`，仅对南下 power（`e.dir === 'down'`）生效；`survival/evade.ts` HUNT 口袋块用 `huntEvadeClearance` 按住 `left` 直到 x≤160 清出火线，`muzzlePowerHold` 护栏在 power 仍在前方时禁止 baseMove 走回火线，守家期 `defendPeriod` 关闭该专用改向；`survival/proposal.ts` + `exec/controller.ts` 增加/重置 `muzzlePowerHold`。
+- **单局验证（id=523，`tmp/trace-523-t4.jsonl`）**：`stage_clear@6684 kills=20/20 lives=3 baseAlive=true damage=372 powerUps=4`；基线 t509/t716 两次交换伤害消失（改后最早受击在 t2729）。
+- **调优轨迹（满池 2100 AOT `--seed0 43895720`，基线 1867 `tmp/rule-hard-s28-l1-final.jsonl`）**：v1（两修无门）1852 → p2only 1862 → v2（+fireTimer≤24/守家门）1855 → t1（真实 fireTimer≤12+hop 排除）1850 → t2（南下 power 限定+守家门）1857 → t3（+standingAtGoal）1857 → t4（+snap 落位复核）**1861/2100（−6，−0.32%；负翻转 17 / 正翻转 11；`tmp/rule-hard-s34-t47-t4.jsonl`）**；kills 39825（基线 39858）、beHit 1208（基线 1214）、承伤 484,878（基线 484,982）。−6 在机制修复 ≤1% 容差内；剩余负翻转（如 id=1099 t1125 对齐 3 拍后遇阻回退）为单局混沌分叉，未再叠加特判。
+- **测试/门禁**：新增 `tests/nn/rule-ai-s34-t47-fixes.test.ts` 7 条（5 条版本在基线 worktree 3 fail / 2 pass 正例对照；修复后 7/7 绿，含「敌车下一发 >12 拍不对齐」「snap 后本来同 x 不对齐」两条对照）；`bun run check` **3831 pass / 9 skip / 0 fail**（432 files）；`bun run build` 绿；`bun fmt` 过。**未 commit / 未 push**。
