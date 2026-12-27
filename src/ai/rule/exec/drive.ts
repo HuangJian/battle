@@ -1083,11 +1083,17 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
   ) {
     const goalX = goal.col * CELL
     let wantH: Direction | null = null
+    // 自身契约（见上方 doc「只在 A* 路径首步本身为横向……不抢垂直选位」）：锁存期内若 A* 路径首步
+    // 已变回纵向（横向对齐完成或绕路改纵向），立即释放横向锁存交回原 A*，不再继续横推锁满 80 拍
+    // （s28 seed43895720：锁存 right 在 path 首步已变 down 后仍每拍 forceMove('right') 21 拍横推）。
+    const p0ForLock = ctl.path[0]
     if (
       ctl.iceLaneCommitDir !== null &&
       ctl.iceLaneCommitGoalSeq === ctl.goalSeq &&
       ctl.iceLaneCommitGoalIdx === ctl.goalIdx &&
-      world.frame <= ctl.iceLaneCommitUntil
+      world.frame <= ctl.iceLaneCommitUntil &&
+      p0ForLock !== 'up' &&
+      p0ForLock !== 'down'
     ) {
       wantH = ctl.iceLaneCommitDir
     } else {

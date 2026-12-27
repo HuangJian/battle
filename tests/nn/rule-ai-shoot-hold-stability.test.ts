@@ -350,7 +350,10 @@ describe('Rule AI 位置型 SHOOT 驻留稳定契约', () => {
   it('shootMuzzleExitTicks 炮口持续确认：单拍炮口扫过不秒退（>N 拍才退），0 保持旧即时退出', () => {
     const w = makeWorld()
     positionPlayer(w, 6, 18, 'up')
-    placeEnemy(w, 6, 10, 'basic', 'down') // 正北同列朝下炮口扫到玩家盒
+    placeEnemy(w, 6, 10, 'basic', 'down')
+    // 隔离 southStrikeThreat（用户 2026-12-27 有 southStrikeThreat 立即中止 SHOOT）：玩家在 row18（y288..320），
+    // 在玩家以南 row21 放钢墙使 downLaneFiringThreat=false，但正北炮口弹线仍先命中玩家盒（muzzledBox 不变）。
+    w.tileMap.grid[21]![6] = 'steel' // 正北同列朝下炮口扫到玩家盒
     w.tileMap.rebuildBaseCache()
     const spotCell = 6 + 25 * 18
     const p = w.player!
@@ -507,6 +510,9 @@ describe('Rule AI 位置型 SHOOT 驻留稳定契约', () => {
     // 玩家 (6,18) 朝北炮口被 (6,10) 朝下敌车扫到（spotMuzzled=true），目标位在正北 4 格 (6,14)（玩家未覆盖 = 在途）。
     positionPlayer(w, 6, 18, 'up')
     placeEnemy(w, 6, 10, 'basic', 'down')
+    // 隔离 southStrikeThreat（用户 2026-12-27 有 southStrikeThreat 立即中止 SHOOT）：玩家在 row18（y288..320），
+    // 在玩家以南 row21 放钢墙使 downLaneFiringThreat=false，但正北炮口弹线仍先命中玩家盒（muzzledBox 不变）。
+    w.tileMap.grid[21]![6] = 'steel'
     w.tileMap.rebuildBaseCache()
     const p = w.player!
     const muzzledBox = w.allTanks.some(
@@ -651,6 +657,9 @@ describe('Rule AI 位置型 SHOOT 驻留稳定契约', () => {
     w.frame = 500
     positionPlayer(w, 6, 18, 'up')
     placeEnemy(w, 6, 10, 'basic', 'down')
+    // 隔离 southStrikeThreat（用户 2026-12-27 有 southStrikeThreat 立即中止 SHOOT）：玩家在 row18（y288..320），
+    // 在玩家以南 row21 放钢墙使 downLaneFiringThreat=false，但正北炮口弹线仍先命中玩家盒（muzzledBox 不变）。
+    w.tileMap.grid[21]![6] = 'steel'
     w.tileMap.rebuildBaseCache()
     const spotCell = 6 + 25 * 18
     const baseOpts = {

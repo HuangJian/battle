@@ -1092,3 +1092,74 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 
 - `bun run check` **exit 0（3901 pass / 9 skip / 0 fail，441 文件；含 lint/fmt/decisions/agents budget）**；`bun run build` **exit 0**（lint 0 warning、typecheck、vite build 全过）；`bun run freeze:check` **`FROZEN-SIGNATURE OK`（`e963eb04…` 不变）**；`verify-replay` OK。相关旧测试（s34-guard-bottom-lane、s34-t58、g19、auto-goal、mechanism、g106、s19、module-boundaries 等 131 条）全绿。
 - 未 commit / 未 push / 未 `git add`；未改 `DECISIONS.md`。
+
+---
+
+## 2026-12-27 hard-s28-base-l3-t19-seed43895720（t589 起放任 `#13` 南下发呆 + 路上多次转弯 + 未封底行被拆家）根因与最小修复
+
+> 录像 `reports/replays/hard-s28-base-l3-t19-seed43895720.replay`（stage 27 Thicket / seed 43895720 / `verify-replay` OK `hash=ok` `gameover@1117 k=2 lives=3 baseAlive=false`）。与满池 `id=27`（stageLocal 27、seed 43895720）**逐字节同一局**：在提交基线 `544a3ef0`（满池 1908）中记录正是 `gameover@1117 k2 lives3 baseAlive0`；它是任务2（1908）相对任务1（1890，该局曾 `stage_clear@6539`）的负翻转局之一。本条按 `docs/rule-ai-debugging-methodology.md` 与 `§6.6` 查机制，不回退任务2 的正收益修复；不 commit、不进 `DECISIONS.md`。
+
+### 拆家者与完整事件链（`damageBase` 运行时钩子 + `runRuleTraceOne`/`GoalController` 原型栈埋点实证）
+
+- **拆家者就是 `#13`（basic 250 HP）**：在左上角出生后在顶行游荡，t≈480 起沿 `x=32`（左上角 `col=2`）一路正南直行：f589 `(32,128)`、f698 `(32,236)`、**f850 下到底行 `y=384` 并转 `right`（朝基地方向东进）**，随后底行横向开炮命中基地（f973 120→70、f1020 70→20、f1117 拆爆基地）。
+- **① 玩家原地不动约 210 拍（f490–f700），远长于用户看到的 589–698，分三段独立原因**：
+  1. **f458–f555（有 defend 目标期）**：`defIds=[7]`（`#7` 是 defend 目标，但 `#7` 一路向东远离基地到 `(16,10)`），玩家被 `defend-hold` 钉在守格 `(6,10)` 不动。
+  2. **f556–f677（无 defend 目标 `defIds=[]` 的 SHOOT 段，共 118 拍）**：目标变成玩家脚下格的位置型 `GOAL_SHOOT`（`cell=256`），玩家面朝北 `up` 原地扫射。**为什么 `southStrikeThreat` 拦不住 SHOOT**：`goal-planner.ts` 的禁 SHOOT 门 `southDirectThreat` 在满血基地（`baseHp=120`）下依赖 `southUrgentStrikeTarget` → `southReturnUrgent`（要求敌距底行 ≤4 行或 `pd >= 2*ed`），而本段玩家与 `#13` 同在中段并肩南下（玩家 `pd≈14`、`#13` `ed≈14`）不满足 `pd>=2*ed`；同时 `normalizeGoals`（`goal-normalize.ts:27–37`）`hasShoot` 时无条件删除所有 `GOAL_HUNT`（「SHOOT 赢删 HUNT」），即便 HUNT 候选有 `#13` 也被删光。
+  3. **f678–f710（已切 `HUNT #13` 却仍停 33 拍）**：`crossWait`（`fire-control.ts`）无站定门，按玩家残留的朝北朝向 `up` 计算北边横穿敌车，`best.dir===player.dir` 时 `setDraftMoveDir(null)` 原地站住等北边车进线（直等到 f710 开出一枪、f711 才往南走）。**注：该 `crossWait` 赶路站定门在后续满池消融中为负（见否决节），未纳入终稿。**
+- **② 路上多次转弯与磨蹭（t711–t985，275 拍才从 `y=158` 挪到 `y=384`）**：
+  - 前段 `sticky`/`pick-stance` 与 `sc` 切换（`stanceCell` 在 `t589–1117` 间跳变 **21 次**，策略切换 **11 次**：`defend-hold→sticky→pick-stance→south-rush-block→defend-fallback→bottom-row-lane`）。
+  - f751 切入 `south-rush-block` 把落点定到东侧底行 `(9,24)`（`#13` 与基地之间的大方向，但距当时玩家甚远且路经冰带），`stanceLock` 锁住长达 **97 拍**。
+  - **侧向开火强转 + 引擎 200ms 转向冷却横推**：f848 `tryDirectFire` 侧向开火 `forceMove('left')` 使玩家换向进入 12 拍冷却，随后 f849–859 `deferTurn('down')` 因冷却未过返回 `prevMoveDir='left'`，玩家继续往西被推 11 拍（不是 `heldDir` 本身扣 24 拍，而是引擎 `turnCooldownMs` 内 `deferTurn` 只能沿旧方向走）。f747–764 还有 `evade` 给 `up` 北退与 `dir=null` 按停。
+  - **冰面 `iceCorridor` 锁存违反自身契约强横推/回拉**：玩家途经冰面时 `iceCorridor` 锁存 `iceLaneCommitDir='right'`（期限 `frame+80`），锁存条件只看 `goalSeq/goalIdx` 与超时、**不看 `ctl.path[0]` 是否已变回纵向**——f873–893 在 A* 路径首步已为 `down`（`path=ddrr`）的情况下仍每拍 `forceMove('right')`（栈 `drive.ts:1128`）强推玩家往东 21 拍；f995 在底行 `y=384` 还用 `iceCorridorStep` 预对齐步 `forceMove('up')` 把车往离底行方向拉。
+- **③ 到底行却落在敌车屁股后且不杀 40 HP 残血 `#13`**：玩家磨蹭到底行 `y=384` 时 `#13` 已东移到 `x≈160`；`bottom-row-lane` 在 f894 把 `stanceCell` 设为玩家当时正南 `(6,24)`（落在 `#13` 西侧后方），落底行后 `bottomRowInterceptCell` 通用 ① 分支（`goal-defend.ts:139–152`）随敌车折返与玩家位移每 10–30 拍在 col 6/7/9/10 重选最优列（零承诺），叠加上面的冰面走廊与冷却横推，玩家在底行 `x≈80–110` 来回打转，`#13` 在东侧 40–60px 只剩 40 HP（玩家单发 105 可一炮秒杀）却未被收掉，反被持续开火拆家。
+- **对照控制实验（只固定目标为 `HUNT #13` 排除目标摇摆）**：从同一 t0=589 世界出发，每拍只注入追踪 `#13` 的 `GOAL_HUNT` 后，执行器走 `south-backstab` 贴身背击，**在半路 `y≈291`（`#13` 尚未到底行）就击杀 `#13`，左右翻转 `lrFlips=0`，基地满血 120**——证明执行器本身具备半路拦截能力，失败主因是目标/策略层没让它持续追 `#13` 并在路上叠加了冰面横向锁存越权。
+
+### 交付的最小修复（仅 2 个 `src/ai/rule` 文件，+20 / −1 行）
+
+1. **`goals/goal-planner.ts:1398–1409, 1420, 1651`（用户 2026-12-27 拍板硬指令：有 `southStrikeThreat` 立即中止 SHOOT）**：
+   - 新增纯局部零分配扫描 `hasSouthStrikeThreat`（逐辆调 `southStrikeThreat(world, t)` 判定，与该函数自身的存活/阵营口径完全一致）。
+   - 加入 `SHOOT` 仅有的两个入口（`:1420` 的 postDef SHOOT 块与 `:1651` 的 SHOOT 总入口，覆盖全部 5 处 `GOAL_SHOOT` token 生成点，含 prevShoot 保持态）：有 `southStrikeThreat` 时立即跳过 SHOOT 落到函数尾部 `goals.push(hunt)`。
+   - `hunt` 来自既有 `rankTargets` 首选 `best`（无 defend 目标时 `southStrikeThreat` 所在 `south_lane` tier 高于 `passer/close/general` 非 defend 候选），因此自动满足「无 defend 目标时 `southStrikeThreat` 为最高 HUNT 优先级处理」，不另造排序事实源。
+   - `GoalFeed` 每拍重算 `planGoals`、签名一变立即 `setGoals` ⇒ **下一拍（≤1 拍）立即中止执行中的 SHOOT**，不受 `untilFrame`/`shootHoldHorizon` 承诺期限制。`goal-runtime.ts` 不生成/锁存 SHOOT，无旁路。
+   - **不改 `southDirectThreat`**（它还管拾取与冲刺门），不动 `SOUTH_LANE_MIN_ROW=10` 剂量门（该门有防北端车抢主目标的满池教训）。
+2. **`exec/drive.ts:1086–1097`（`iceCorridor` 锁存期兑现自身契约：A* 首步变纵向立即释放）**：
+   - 在 `iceLaneCommitDir` 锁存延续条件里加 `p0ForLock !== 'up' && p0ForLock !== 'down'`（`p0ForLock = ctl.path[0]`）。
+   - 锁存期内一旦 A* 首步变纵向（横向对齐完成或绕路改纵向），立即清 `iceLaneCommitDir` 走 `else` 分支交回原 A* 路径段，不再盲锁 80 拍横推/回拉；A* 首步仍为横向时保持原锁存与换轴保护（`s28-t106` W1 契约不动）。
+
+### 测试与旧测试夹具兼容（`§7` 先红后绿）
+
+- 新测试 `tests/nn/rule-ai-s28-t20-fixes.test.ts` **5 条**（纯手工固定 seed 布景、无 `Math.random()`、不读本地未跟踪录像）：
+  - ① 3 条：SHOOT 态下出现非 defend 的 `southStrikeThreat` ⇒ `planGoals` 立刻无 `GOAL_SHOOT` 且 HUNT `trackId` 为该威胁；控制器已注入 SHOOT 后再现 `southStrikeThreat` ⇒ 下一次规划 `setGoals` 立即脱离 SHOOT 到 HUNT；正例（同一几何敌车转 `up` 非 `southStrikeThreat`）⇒ 位置型 `GOAL_SHOOT` 照常生成。
+  - ② 2 条：冰面锁存 `right` 且 `path[0]='down'`（用 `GOAL_NAVIGATE` 绕开 `tryDirectFire` 非开火早退清锁存分支隔离变量，`runPathLedger` 5 条件防重规划）⇒ 锁存释放且沿 `down`；正例 `path[0]='right'` ⇒ 锁存保持 `right` 并沿 `right` 推进。
+  - **验证**：`git archive HEAD`（`544a3ef0`）干净树 **3 红 2 正例绿**（非 vacuous），终稿工作树 **5/5 绿**。
+- **4 条旧 SHOOT 契约测试夹具隔离（不改任何原断言强度）**：`rule-ai-shoot-hold-stability.test.ts` 3 条（测 `shootMuzzleExitTicks` 炮口覆盖宽限）与 `rule-ai-shoot-los-pick.test.ts` 1 条（测 `shootLosMinCross` 入口）原夹具在空地/走廊列放 `dir='down'` 敌车顺带满足了 `southStrikeThreat`，被新硬指令立即中止而红。处理：
+  - hold-stability：保留 `(6,10)down` 炮口仍覆盖玩家盒，在玩家车底以南的 `row 21, col 6` 放一格 `'steel'` 使 `downLaneFiringThreat=false`（`southStrikeThreat=false`），原断言 `muzzledBox===true`、`defendThreats===0` 及全部驻留宽限断言原样通过。
+  - los-pick：`placeEnemy(w, 6, 5, 'basic', 'down')` 的 `dir` 改 `'up'`（`createTank` 后 `vx/vy=0`、位置不变，`predictHitTickAt` LOS 解不变，仅炮口不朝南使 `southStrikeThreat=false`），原断言全过。
+
+### 验证读数
+
+- **满池 2100 AOT（`--seed0 43895720 --games 2100`）**：提交基线 `544a3ef0` **1908/2100**（`tmp/rule-hard-s28-t16-fix.jsonl`）→ **终稿（SHOOT 中止门 + E1）1918/2100（净 +10 / +0.48%）**（`tmp/rule-hard-s28t20-se1.jsonl`）。`gameover` **191→182（−9）**、`max_ticks` **1→0**、击杀 40,381→**40,527（+146）**、`beHit` 1188→1192（+4，基本持平）、`avgTicks` 5417→5315（−102）。任务2 目标局 `id=1007` 保持 `stage_clear@4662 20/20 baseAlive=1` 不变。
+- **目标局 `id=27` 满池内闭环**：基线 `gameover@967..@1117`（`@1117 k=2 lives=3 baseAlive=0`）→ **终稿 `stage_clear@4768 k=20 lives=3 baseAlive=1`**（20/20 全杀、满命 3、基地满活通关）。
+- **同世界固定帧接管（`RuleAIInput` 接管原录像世界，独立子进程逐起点跑避开 `genId` 污染；指标只统计 t0 到 `#13` 死亡/逃远的处理窗口）**：
+  - **t0=589（用户指定窗口起点）**：基线 `#13` 耗时 **+674 拍**才死、期间**下到了底行 row24**、停步 43 拍、**左右翻转 6 次 / 上下折返 7 次**、基地 `baseMin=120`；终稿 **+171 拍即击杀 `#13`**、`#13` 最深只到 **row 18（根本没进底行）**、停步 14 拍、**左右翻转 0 次（lrFlips=0）、上下折返仅 1 次**、**基地满血 `baseMin=120`**。
+  - **t0=610（`southStrikeThreat` 刚成立点）**：终稿 `#13` 最深 row22 未进底行、基地 `baseMin=120` 满血（停步较基线下降）。
+
+### 已消融否决臂（数字 + 机制，防重开；临时代码已全部剥离，`src` 零残留）
+
+- **E3：普通南下追车 `southHuntTravel` 扩用 `travelTurnFireDir`「原地停住等转回」latch**（叠在 SHOOT 门上）：
+  - 满池 **1913/2100**（比 SHOOT-only 1912 只 +1），但 **`beHit` 1180→1285（+105，+8.9%）、承伤 +22,262、击杀 −61**；固定世界接管 t0=589 停步 50→178、最长连停 76 拍。
+  - 机制：它把「转向冷却内沿错误横向推 12px」换成「原地停住挨弹 12 拍」，位置偏移变成原地挨打。**否决，不保留。**
+- **E2：HUNT 赶路 `crossWait` 加 `standingAtGoal` 站定门**（叠在 SHOOT+E1 上）：
+  - 消融对比较：SHOOT+E1（无 E2）满池 **1918**；SHOOT+E1+E2 满池 **1917（−1，WL 136 / LW 141 波动大）**，且 `beHit` 1192→1251（+59）、击杀 40,527→40,375（−152）。E2 还改变了非威胁场景的正常 HUNT 站停对枪节奏，启发式收窄净效应为负 ⇒ **按 §5 否决剥离**（`fire-control.ts` 已还原 HEAD）。
+  - 教训：赶路中侧向/横穿相关的顺手枪与停等涉及历史 −36 全局收紧教训（`fire-control.ts:607`），不能靠一刀切禁转向枪或一律原地停等来消除视觉横推；消除横推应走「让敌车早死、减少进入被动追击」与「释放违反契约的越权锁存」。
+
+### 边界与需用户知晓的不确定点（如实标注，未擅自扩定义）
+
+- 用户描述「第 589 tick `#13` 是 southStrikeThreat」与代码 `southStrikeThreat()` 真值有一个阈值时间差：`#13` 在 `col 2`（中心列 `cc≈3`，不在走廊 `[7,18]`），需 `southLanePriorityThreat` 的中心行 `cr >= SOUTH_LANE_MIN_ROW(10)`（像素 `y≈144+16` 中心行到 10）才成立——**代码真值在 f610 起为 `true`**，f589 时仍为 `false`。
+- 按字面「有 `southStrikeThreat` 立即中止 SHOOT」门：在原录像连续轨迹中于 **f610 下一拍（f611）即生效**（而非等到 f678）；t0=589 固定世界接管下新驾驶员也在 +30 拍内锁定 `HUNT #13`、+171 拍将其半路击杀。
+- **未擅自把 `SOUTH_LANE_MIN_ROW` 从 10 降到 9 或扩大走廊宽度**：那会改变所有 `southStrikeThreat` 消费者（目标优先级、fire-control、stance-selector 等）的口径并触发北端车抢目标旧风险。若希望连 f589–609 这 ~20 拍也按 `southStrikeThreat` 对待，需要单独拍板调整判据并满池扫档。
+
+### 门禁与交付状态
+
+- `bun run check` **exit 0（3906 pass / 9 skip / 0 fail，442 文件）**；`bun run build` **exit 0**；`bun run freeze:check` **`FROZEN-SIGNATURE OK`（`e963eb04…` 不变）**；`verify-replay` OK；改动文件 `bun fmt --no-script` 已跑。
+- 未 commit / 未 push / 未 `git add`；未改 `DECISIONS.md`。并行会话两个未跟踪 `plan/*-shelved.plan.md` 未动。

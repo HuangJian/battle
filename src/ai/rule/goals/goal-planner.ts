@@ -1395,6 +1395,17 @@ function inferGoalsInner(
       }
     }
   }
+  // 用户口径 2026-12-27（hard-s28 seed43895720 t589）：场上有 southStrikeThreat（南下/底行直击威胁）时
+  // 立即中止 SHOOT 且不新入 SHOOT（无 defend 目标时由既有 rankTargets 排序把 south_lane 层顶到最高 HUNT）。
+  // 只门 SHOOT 两处入口，不改 southDirectThreat（它另管拾取/冲刺门，且满血基地受 southReturnUrgent 限制）。
+  let hasSouthStrikeThreat = false
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (t.alive && t.allegiance === 'enemy' && southStrikeThreat(world, t)) {
+      hasSouthStrikeThreat = true
+      break
+    }
+  }
   if (
     lastDef >= 0 &&
     world.frame - lastDef <= 180 &&
@@ -1406,6 +1417,7 @@ function inferGoalsInner(
     !(shootPostDefMinHp > 0 && player.hp < shootPostDefMinHp) &&
     baseThreatTank(world) === null &&
     !southDirectThreat &&
+    !hasSouthStrikeThreat &&
     !quickReturn &&
     postDefBaseQuiet &&
     shootTickAt(world, player, best) >= 0
@@ -1636,6 +1648,7 @@ function inferGoalsInner(
         (opts.shootEntryMinKills ?? DEFAULT_GOAL_OPTIONS.shootEntryMinKills)) &&
     baseThreatTank(world) === null &&
     !southDirectThreat &&
+    !hasSouthStrikeThreat &&
     !quickReturn
   ) {
     if (shootStand) {

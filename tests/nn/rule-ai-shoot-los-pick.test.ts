@@ -206,7 +206,8 @@ describe('Rule AI 位置 SHOOT 真实弹道视线选位', () => {
   it('shootLosMinCross 入口门：候选格 cross 低于阈值拒绝开段（minCross=99 必 0 SHOOT），满足时发位置 SHOOT', () => {
     const w = makeWorld()
     positionPlayer(w, 6, 18, 'up')
-    placeEnemy(w, 6, 5, 'basic', 'down')
+    // 朝向用 up（vx/vy 仍 0 位置不变，玩家 LOS 射击解不变），避免炮口朝下顺带满足 southStrikeThreat 触发立即中止 SHOOT
+    placeEnemy(w, 6, 5, 'basic', 'up')
     placeEnemy(w, 6, 9, 'basic', 'up')
     w.tileMap.rebuildBaseCache()
 
