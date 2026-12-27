@@ -6,12 +6,13 @@
  *   · `enemyBaseKillTicks`：敌方最早可能击毁基地的拍数估算（供高价值拾取竞速 / 冰期必捡
  *     的「基地将先被毁则让位守家」安全门复用）。
  */
-import { BASE_POS, CELL, TICK_MS, type Direction } from '../../../constants'
+import { BASE_POS, BULLET, CELL, GRID, TICK_MS, type Direction } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { resolveProfile } from '../../../config/combat'
 import { centerCell } from '../core/grid'
 import { laneAhead } from '../core/seal'
+import { shotSpawnAtX, shotSpawnAtY } from '../core/shot-model'
 
 const KILL_DIRS: readonly Direction[] = ['up', 'down', 'left', 'right']
 
@@ -41,6 +42,65 @@ export function isMediumOrLowValuePickup(type: string): boolean {
 export function pickupAllowedForTank(player: Tank, type: string): boolean {
   if (type === 'repair' && player.hp >= player.maxHp) return false
   return true
+}
+
+/**
+ * 沿敌车在方向 `dir` 的 6px 弹丸矩形弹道，数「打穿到基地前要打掉的砖层数」。
+ * 每层 = 同一行（纵向）或同一列（横向）被弹带覆盖的格；一次开火清掉该层全部砖。
+ * 遇到钢墙按一层计并终止（沿用旧的保守口径，不假设敌车能穿钢）。
+ * 纯只读、零分配；`dir` 显式传入，不修改 `enemy.dir`。
+ */
+export function laneWallShots(world: World, enemy: Tank, dir: Direction): number {
+  const sx = shotSpawnAtX(enemy.x, enemy.w, dir)
+  const sy = shotSpawnAtY(enemy.y, enemy.h, dir)
+  const c0 = Math.floor(sx / CELL)
+  const c1 = Math.floor((sx + BULLET - 1) / CELL)
+  const r0 = Math.floor(sy / CELL)
+  const r1 = Math.floor((sy + BULLET - 1) / CELL)
+  const grid = world.tileMap.grid
+  let layers = 0
+  if (dir === 'up' || dir === 'down') {
+    const dy = dir === 'down' ? 1 : -1
+    let row = r0 + dy
+    for (let k = 0; k < 40 && row >= 0 && row < GRID; k++, row += dy) {
+      let brick = false
+      let steel = false
+      let base = false
+      for (let c = c0; c <= c1; c++) {
+        if (c < 0 || c >= GRID) continue
+        const t = grid[row]![c]!
+        if (t === 'brick') brick = true
+        else if (t === 'steel') steel = true
+        else if (t === 'base') base = true
+      }
+      if (brick || steel) {
+        layers += 1
+        if (steel) break
+      }
+      if (base) break
+    }
+    return layers
+  }
+  const dx = dir === 'right' ? 1 : -1
+  let col = c0 + dx
+  for (let k = 0; k < 40 && col >= 0 && col < GRID; k++, col += dx) {
+    let brick = false
+    let steel = false
+    let base = false
+    for (let r = r0; r <= r1; r++) {
+      if (r < 0 || r >= GRID) continue
+      const t = grid[r]![col]!
+      if (t === 'brick') brick = true
+      else if (t === 'steel') steel = true
+      else if (t === 'base') base = true
+    }
+    if (brick || steel) {
+      layers += 1
+      if (steel) break
+    }
+    if (base) break
+  }
+  return layers
 }
 
 /** 清场 bonus time 拾取档位（越小越优先；others = 6）。 */
@@ -107,8 +167,9 @@ export function enemyBaseKillTicks(
     if (lane === 'base') {
       approachTicks = 0
     } else if (lane === 'ring' || (lane === 'wall' && wallLeadsToBase)) {
-      // 先打掉挡路的墙（环墙/砖）
-      shots += 1
+      // 先打掉挡路的墙（环墙/砖）；accurate 模式按真实砖层数计发数（t4334：3 层砖
+      // 旧口径只加 1 发，把拆家耗时 174 拍估成 78 拍，竞速误判捡道具来不及）。
+      shots += accurate ? Math.max(1, laneWallShots(world, e, e.dir)) : 1
       approachTicks = 0
     } else {
       const speed = Math.max(0.3, e.speed || 1)
@@ -184,7 +245,7 @@ export function enemyDefendKillTicks(world: World, only: readonly Tank[]): numbe
       const direct = lD === 'base' || wallShot
       const turnAdd = d === e.dir ? 0 : turnTicks
       const approachD = direct ? turnAdd : travelTicks + turnAdd
-      const sShots = baseShots + (wallShot ? 1 : 0)
+      const sShots = baseShots + (wallShot ? Math.max(1, laneWallShots(world, e, d)) : 0)
       const etaD = spawnTicks + freezeTicks + approachD + flightTicks + (sShots - 1) * fireTicks
       if (etaD < tankMin) tankMin = etaD
     }

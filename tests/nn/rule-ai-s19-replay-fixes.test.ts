@@ -100,11 +100,17 @@ describe('s19 ① 下半区道具全拾取与高价值 vs DEFEND 竞速', () => 
     expect(pk!.cell).toBe(vertexForCell(w, 23, 21))
   })
 
-  it('DEFEND 期 8 格内高价值：defend 目标拆家更快（23 拍 < 拾取）⇒ 不升 priority=1，先守家', () => {
+  it('DEFEND 期 8 格内高价值：defend 目标拆家更快（73 拍 < 拾取）⇒ 不升 priority=1，先守家', () => {
     const w = makeWorld(13, 34)
     positionPlayer(w, 10, 16, 'up') // 中心 (11,17)
-    placeEnemy(w, BASE_POS.col, BASE_POS.row - 6, 'fast', 'down') // 一发拆家，23 拍
-    w.powerUps.push(makePowerUp(12, 15, 'emp')) // 距玩家 3 格
+    const e = placeEnemy(w, BASE_POS.col, BASE_POS.row - 6, 'fast', 'down')
+    // 新口径（s34-t75）：southStrikeThreat ≥1 时高价值防守道具优先；这里保留
+    // “无 ST 且仅 1 辆下半区敌车”的旧竞速契约对照（钢墙挡住南下直击 ⇒ 不构成 ST；
+    // 拆家估算多一发破墙 = 73 拍）。
+    w.tileMap.grid[BASE_POS.row - 3]![BASE_POS.col] = 'steel'
+    w.tileMap.rebuildBaseCache()
+    expect(southStrikeThreat(w, e)).toBe(false)
+    w.powerUps.push(makePowerUp(3, 17, 'emp')) // 距玩家中心 8 格
     const goals = inferGoals(w, PICKUP_OPTS)
     expect(goals.some((g) => g.type === GOAL_DEFEND)).toBe(true)
     expect(goals.some((g) => g.type === GOAL_PICKUP && g.priority === 1)).toBe(false)

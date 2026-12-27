@@ -293,11 +293,13 @@ export function sealsLane(world: World, player: Tank, enemy: Tank): boolean {
   if (dy !== 0) {
     const overlap = px <= sx + BULLET - 1 && px + pw >= sx
     const along = dy > 0 ? py >= enemy.y + enemy.h : py + ph <= enemy.y
-    return overlap && along
+    const beforeBase = dy > 0 ? py + ph <= BASE_POS.row * CELL : py >= (BASE_POS.row + 2) * CELL
+    return overlap && along && beforeBase
   }
   const overlap = py <= sy + BULLET - 1 && py + ph >= sy
   const along = dx > 0 ? px >= enemy.x + enemy.w : px + pw <= enemy.x
-  return overlap && along
+  const beforeBase = dx > 0 ? px + pw <= BASE_POS.col * CELL : px >= (BASE_POS.col + 2) * CELL
+  return overlap && along && beforeBase
 }
 
 /**

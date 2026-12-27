@@ -813,9 +813,14 @@ describe('auto-goal 纯规则目标识别', () => {
     }
   })
 
-  it('DEFEND 期 6–12 格 freeze：defend 目标拆家更快（23 拍 < 拾取）⇒ 不升 priority=1，守完再捡（2026-12-22 口径）', () => {
+  it('DEFEND 期 6–12 格 freeze：无 ST 单辆压家且拆家更快（73 拍 < 拾取）⇒ 不升 priority=1，守完再捡（2026-12-22 口径）', () => {
     const w = makeWorld()
-    placeEnemy(w, BASE_POS.col, BASE_POS.row - 6, 'fast', 'down')
+    const threat = placeEnemy(w, BASE_POS.col, BASE_POS.row - 6, 'fast', 'down')
+    // 新口径（s34-t75）：southStrikeThreat ≥1 时高价值防守道具优先；此处用钢墙
+    // 挡住南下直击，保留“无 ST 且仅 1 辆下半区敌车”的旧竞速契约对照。
+    w.tileMap.set(BASE_POS.col, BASE_POS.row - 3, 'steel')
+    w.tileMap.rebuildBaseCache()
+    expect(threat.alive).toBe(true)
     placeItem(w, 10, 20, 9004, 'freeze') // 玩家 (3,20) ⇒ 7 格
     const goals = inferGoals(w)
     expect(goals.map((g) => g.type)).toEqual([GOAL_DEFEND, GOAL_HUNT, GOAL_PICKUP])
@@ -916,6 +921,9 @@ describe('auto-goal 纯规则目标识别', () => {
     placeItem(w, 11, 20, 9002, 'bomb') // 玩家 (3,20) ⇒ 8 格内
     placeEnemy(w, 1, 1, 'basic', 'up') // 远车：基地安静时仍有主目标
     const threat = placeEnemy(w, BASE_POS.col, BASE_POS.row - 6, 'fast', 'down')
+    // 钢墙挡住南下直击 ⇒ 不构成 ST，验证“无 ST 且仅 1 辆下半区敌车”的旧竞速契约。
+    w.tileMap.set(BASE_POS.col, BASE_POS.row - 3, 'steel')
+    w.tileMap.rebuildBaseCache()
     const opts = {
       ringDanger: -1,
       pickupRadius: 4,

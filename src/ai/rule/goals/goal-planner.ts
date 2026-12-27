@@ -1015,16 +1015,19 @@ function inferGoalsInner(
     findDirectBaseLaneThreat(world) !== null || findMidLaneBreachThreat(world) !== null
   // 用户口径 2026-12-25（hard-s28）：场上有 southStrikeThreat 时，中低价值拾取不得压过 HUNT；
   // 仅降为 priority=-1（HUNT 之后仍可顺路/清敌后执行），不改高价值拾取与无南下车局。
+  // 用户口径 2026-12-27（hard-s34 t4334）：下半区 ≥2 辆敌车，或 southStrikeThreat ≥1 时，
+  // 高价值防守道具（freeze/bomb/fence/emp）优先拾取，不被 DEFEND 竞速未赢清空。
   let southStrikeGuardActive = false
+  let lowerHalfEnemyCount = 0
   if (player) {
     for (let i = 0; i < tanks.length; i++) {
       const t = tanks[i]!
-      if (t.alive && t.allegiance === 'enemy' && southStrikeThreat(world, t)) {
-        southStrikeGuardActive = true
-        break
-      }
+      if (!t.alive || t.allegiance !== 'enemy') continue
+      if (centerRow(t) >= LOWER_HALF_ROW) lowerHalfEnemyCount += 1
+      if (!southStrikeGuardActive && southStrikeThreat(world, t)) southStrikeGuardActive = true
     }
   }
+  const defendValueUrgent = southStrikeGuardActive || lowerHalfEnemyCount >= 2
   // `pickupRadius: 0` = 战斗期拾取全关：所有分支（近半径 / 高价值 / 顺路）都不进候选。
   // 旧实现只把 `near` / `far` 置 0，`highRadius` 在基地不安静时仍回退到 `pickupFirstRadius`，
   // 于是 `pickupValueBonus > 0` 时「关闭拾取」的 A/B 仍会返回 PICKUP。
@@ -1222,39 +1225,28 @@ function inferGoalsInner(
     // 承诺窗口锁存」给 priority=1；竞速未赢时不再让旧 defendPick / racePickup 另起半截高价值行程
     // （否则稍后旧 `d<=8` 锯齿 kill 翻 p-1/p0 照样掉头——用户口径「只有耗时 < 击毁耗时才去捡」）。
     // 非 `defending` 或开关关闭时保持纯叠加，完全不改基线出口。
-    if (opts.defendHighRace && defending) {
-      if (highRace) {
-        target = highRace.target
-      } else if (target !== null && DEFEND_VALUE_PICKUPS.has(target.type)) {
-        target = null
-      } else if (racePickup !== null && DEFEND_VALUE_PICKUPS.has(racePickup.type)) {
-        target = null
-      }
-      racePick = false
-    } else if (highRace) {
-      target = highRace.target
-      racePick = false
-    } else if (racePickup && !freezeOverride) {
-      target = racePickup
-      racePick = true
-    }
     // 用户口径 2026-12-22：DEFEND 期 8 格内高价值道具优先级高于 defend，
     // **除非** defend 目标拆毁基地的耗时 < 玩家拣到该道具耗时。
+    // 用户口径 2026-12-27（t4334 追问）：紧急局面（下半区 ≥2 敌车或 southStrikeThreat ≥1）
+    // 与 DEFEND 阶段一样先做耗时竞速——只有能赶在敌车拆家前拿到才值得拿；竞速未赢不捡。
     // 竞速对象 = 真正的 defend 目标（defendList；否则 rush/quick 目标；再否则主目标）；
-    // 拆家耗时含冰冻期（敌人被冻住不能推进）；拾取耗时按允许拆砖的路径估算。
+    // 拆家耗时含冰冻期与真实砖层数；拾取耗时按允许拆砖的路径估算。
     let defendValueNoRace = false
     let defendValueRaceWin = false
+    const urgentValueCandidate =
+      defendValueUrgent && target !== null && DEFEND_VALUE_PICKUPS.has(target.type)
     if (
       target !== null &&
       !freezeOverride &&
       !highRace &&
-      target.d <= 8 &&
-      (defending || southDirectThreat || quickReturn) &&
-      !racePickup &&
-      DEFEND_VALUE_PICKUPS.has(target.type) &&
-      // 只在基地已实际受损时覆盖既有优先级（满血 DEFEND 多属预防性标记，旧口径
-      // baseSafe/pickupWide 已能处理；实测满血时强推/强降 G2 净 −6，#81/#44 均满血）。
-      world.baseHp < world.baseMaxHp &&
+      (urgentValueCandidate ||
+        (target.d <= 8 &&
+          (defending || southDirectThreat || quickReturn) &&
+          !racePickup &&
+          DEFEND_VALUE_PICKUPS.has(target.type) &&
+          // 只在基地已实际受损时覆盖既有优先级（满血 DEFEND 多属预防性标记，旧口径
+          // baseSafe/pickupWide 已能处理；实测满血时强推/强降 G2 净 −6，#81/#44 均满血）。
+          world.baseHp < world.baseMaxHp)) &&
       player
     ) {
       let tcol = target.cell % 25
@@ -1283,9 +1275,6 @@ function inferGoalsInner(
       }
       const kill = enemyBaseKillTicks(world, raceTanks, true)
       const pickTicks = pickupReachTicks(world, player, tcol, trow)
-      // 迟滞门（2026-12-22）：两个估算都只是数量级近似，差值 ≤16 拍（~0.27s）时判为
-      // 势均力敌，保持既有优先级口径；否则在边界上逐拍 p1 ↔ p-1 抖动（#509 f1875：
-      // kill=111 vs pick=112 一拍翻一次，玩家在守位与炸弹之间来回折返）。
       // 迟滞门（2026-12-22）：两个估算都只是数量级近似，差值很小（≤ max(4, 5%) 拍）时
       // 判为势均力敌，保持既有优先级口径；否则在边界上逐拍 p1 ↔ p-1 抖动（#509 f1875：
       // kill=111 vs pick=112 一拍翻一次，玩家在守位与炸弹之间来回折返）。
@@ -1293,6 +1282,29 @@ function inferGoalsInner(
       if (kill + margin < pickTicks) defendValueNoRace = true
       else if (kill > pickTicks + margin) defendValueRaceWin = true
     }
+    if (urgentValueCandidate && !highRace && !freezeOverride && !defendValueRaceWin) {
+      // 紧急局面但拿不到：不抢高价值道具（留给守家）。
+      target = null
+    }
+    if (opts.defendHighRace && defending) {
+      if (highRace) {
+        target = highRace.target
+      } else if (target !== null && DEFEND_VALUE_PICKUPS.has(target.type)) {
+        // 紧急局面已由上面的竞速门筛选；非紧急保持旧 DEFEND 口径清空。
+        if (!defendValueUrgent) target = null
+      } else if (racePickup !== null && DEFEND_VALUE_PICKUPS.has(racePickup.type)) {
+        target = null
+      }
+      racePick = false
+    } else if (highRace) {
+      target = highRace.target
+      racePick = false
+    } else if (racePickup && !freezeOverride && !(defendValueUrgent && !defendValueRaceWin)) {
+      target = racePickup
+      racePick = true
+    }
+    const urgentDefendPickup =
+      defendValueUrgent && target !== null && DEFEND_VALUE_PICKUPS.has(target.type)
     if (target && midLaneGuardActive && isMediumOrLowValuePickup(target.type)) {
       // 直击位敌车在场：repair 等中低价值道具不得把玩家从「敌车—基地之间」守位拉走
       // （hard-s08 问题3：t2060 repair@9,3 把玩家从中路 #162 面前拉向西边，基地随后被 #162 拆毁）。
@@ -1306,6 +1318,8 @@ function inferGoalsInner(
         pickup.priority = 1
         pickup.untilFrame = highRace.untilFrame
       } else if (freezeOverride) {
+        pickup.priority = 1
+      } else if (urgentDefendPickup) {
         pickup.priority = 1
       } else if (defendValueNoRace) {
         pickup.priority = -1

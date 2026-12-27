@@ -135,6 +135,17 @@ describe('sealsLane：车身压在弹道上', () => {
     p.x -= 32
     expect(sealsLane(world, p, e)).toBe(false)
   })
+
+  it('底行横车：玩家必须在敌车与基地之间；越过基地（基地另一侧）不算封路', () => {
+    const world = makeWorld()
+    const e = placeEnemy(world, 2, BASE_POS.row, 'basic', 'right')
+    const p = world.player!
+    p.y = e.y
+    p.x = (BASE_POS.col - 4) * CELL // 敌车与基地之间（基地左侧）
+    expect(sealsLane(world, p, e)).toBe(true)
+    p.x = (BASE_POS.col + 6) * CELL // 已越过基地（基地右侧）
+    expect(sealsLane(world, p, e)).toBe(false)
+  })
 })
 
 describe('acuteSealTarget / ringBricksLeft', () => {

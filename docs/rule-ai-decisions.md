@@ -1342,3 +1342,23 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 - **门禁与交付状态**：
   - `bun run check` **exit 0（3934 pass / 16 skip / 0 fail，447 文件，148,120 expect）**；`bun run build` **exit 0**；`bun run freeze:check` **`FROZEN-SIGNATURE OK`（`e963eb04…` 不变）**；聚焦 8 文件 **57 pass / 0 fail**；改动文件 `bun fmt --no-script` 已过。
   - 未 commit / 未 push / 未 `git add`；未改 `DECISIONS.md`；`tmp/` 探针与消融临时文件未入库。
+
+---
+
+## 2026-12-27 hard-s34-base-l3-t75-seed43895742 回放：ST≥1 / 下半区 ≥2 时高价值防守道具竞速优先拾取（未 commit）
+
+- **录像与基线**：`reports/replays/hard-s34-base-l3-t75-seed43895742.replay`（stage 33 Battlement / hard / seed=43895742 / 满池 `id=803`）；`verify-replay` **OK / hash=ok**；改前满池 `gameover@4514 kills=11 lives=3 baseAlive=false`。HEAD `14ba5503`；基线 `tmp/rule-hard-s20-tweak2.jsonl` **1936/2100**。
+- **问题与口径（用户 2026-12-27）**：t4334 西侧有 `southStrikeThreat`（#508/#656/#730）、东侧有 fence#729，player 不捡。口径：有 ≥2 辆敌车在下半区（中心行 ≥13）或 `southStrikeThreat ≥1` 时，player 应优先拾取高价值防守道具（freeze/bomb/fence/emp）。**用户追问补充**：与 DEFEND 阶段一样必须先评估「拿道具耗时 vs 敌车拆家耗时」，能安全拿到才值得拿；不是无条件抢捡。
+- **根因**：
+  1. 拆家耗时低估多层砖墙：t4334 #656（power，下）炮线到基地前实际有 3 层砖（(12,20)/(12,21)/环墙 row23），旧 `enemyDefendKillTicks` / `accurate` 模式 `enemyBaseKillTicks` 的 `wallShot` 只加 1 发，把 ~174 拍估成 78 拍；拾取 fence 需 ~148 拍 ⇒ `selectDefendHighValueRace` 误判竞速未赢返回 null，`defendHighRace` 分支把 `safeDefendPickup` 选到的 fence 清空，PICKUP 消失。
+  2. 首版无条件紧急提权（urgent 跳过竞速并强制 priority=1）会把基地残血/裸奔时来不及拿的远道具也强推，满池 −2（8 个负翻转全为拆家）。
+  3. 接管验证发现：玩家走向东侧 fence 时，`sealsLane` 在底行只判“在敌车行驶方向前方 + 弹带重叠”，未判“仍在敌车与基地之间”；玩家越过基地到基地东侧仍被判封路 ⇒ `isCriticalBaseDuel` 在 f4415 瞬闪为 true，PICKUP 掉一拍后折返（y353↔369 振荡），400 拍内捡不到 fence。
+- **实现**（3 个 src 文件，只读 World、零 RNG）：
+  - `goals/pickup-policy.ts`：新增 `laneWallShots(world, enemy, dir)`——沿 6px 弹丸矩形弹道数到基地前的真实砖层数（每层一次开火清掉；遇钢按 1 层计并终止）；`enemyDefendKillTicks` 与 `accurate` 模式 `enemyBaseKillTicks` 用真实层数计拆家发数（t4334 拆家 78→174 拍）。
+  - `goals/goal-planner.ts`：统计存活敌车 `lowerHalfEnemyCount`（`centerRow(t) >= LOWER_HALF_ROW`），`defendValueUrgent = southStrikeGuardActive || lowerHalfEnemyCount >= 2`；竞速门提前：紧急局面也按 `kill > pickTicks + margin` 判定，未赢则清空高价值目标、不抢捡（交给守家）；赢则 `urgentDefendPickup` 置 `priority=1`；`highRace` 仍优先。
+  - `core/seal.ts`：`sealsLane` 增加 `beforeBase` 约束（竖直/水平双向：玩家 2×2 足迹必须在基地朝向的一侧），修正“越过基地仍算封路”的几何误判。
+- **门 A（回放接管）**：改前 t4334 接管 400 拍 `END 4734 playing base 5 kills 11 lives 3`（fence 未捡）；改后同接管 **t4448 `powerup_collected:fence`**，400 拍 `END 4734 playing base 48 kills 11 lives 3`；t4334 估算 `kill=174`、`pickReach=148`、`highRace=fence`。
+- **门 B（翻转局 rerun）**：`--ref tmp/rule-hard-s20-tweak2.jsonl`（1936）vs 首版 `tmp/rule-hard-s34-t75.jsonl`（1934）的 14 个翻转局重跑：`fixed=5 still_lost=3 held_gain=6 regressed=0`，**net_vs_ref=+3**。
+- **门 C（满池 2100，`--seed0 43895720 --jobs 8`，复用翻转缓存）**：`tmp/rule-hard-s34-t75-race.jsonl` **1939/2100（净 +3 vs 基线 1936；WL 16 / LW 19）**；`gameover` 165→161；目标 `id=803` 由 `gameover@4514 k11` 转 `stage_clear@6452 k20 lives3 baseAlive`。
+- **测试**：新增 `tests/nn/rule-ai-s34-t75-fixes.test.ts` 8 条（4 类高价值道具 ST≥1 竞速可赢 + ST≥1 竞速不可赢不抢捡 + 下半区≥2 无 ST 竞速可赢 + 仅 1 辆无 ST 负例 + 集合成员）；`tests/nn/rule-ai-s19-replay-fixes.test.ts` 旧竞速夹具改为钢墙挡下非 ST 单辆压家（拆家 73 < 拾取）；`tests/nn/auto-goal.test.ts` 两个旧 DEFEND 竞速夹具同样钢墙挡下非 ST；`tests/nn/goal-seal.test.ts` 新增底行横车越过基地不算封路用例。聚焦 s34/s19/s28-l3/s34-t98/auto-goal/goal-seal 6 文件 **611 pass / 0 fail**。
+- **门禁**：`bun run check` **exit 0（3950 pass / 9 skip / 0 fail，448 files，148270 expect）**；`bun run build` **exit 0**；`bun run freeze:check` **FROZEN-SIGNATURE OK（e963eb04…）**。未 commit / 未 push / 未 git add；未改 `DECISIONS.md`。
