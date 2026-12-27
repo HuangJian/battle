@@ -16,6 +16,7 @@ import {
 } from './defend-threat'
 import { dBaseOf } from '../core/goal-geom'
 import { centerCell, centerCol, centerRow, tankCell } from '../core/grid'
+import { walkDistField } from '../core/distance-field'
 import { predictEnemyPath } from '../predict/predict'
 import { laneAhead } from '../core/seal'
 import { threatScore } from './goal-threat-score'
@@ -106,6 +107,22 @@ export interface TargetContext {
 /** 当前即可直射基地 / 沿基地列裸奔。 */
 export function baseShooterNow(world: World, t: Tank): boolean {
   return laneAhead(world, t) === 'base' || cellShootsBase(world, centerCol(t), centerRow(t))
+}
+
+/**
+ * 当前正直接威胁基地的敌车（2026-12-27 hard-s28 l3 t29 多车同时直击基地就近接管口径）：
+ *   · 当前炮口弹道直击基地（`laneAhead==='base'`）；
+ *   · 或贴脸（底行 `centerRow >= GRID - 2`、`dBaseOf <= 2`）且所站格可直射基地
+ *     （`cellShootsBase`，即使此刻朝向未对正，一步转向即可开火）。
+ * 不把远处仅「站在可直射格上但背向/远离基地」的底行横车算作同时直击（否则会过早抽走守位）。
+ */
+export function directBaseStriker(world: World, t: Tank): boolean {
+  return (
+    laneAhead(world, t) === 'base' ||
+    (centerRow(t) >= GRID - 2 &&
+      dBaseOf(t) <= 2 &&
+      cellShootsBase(world, centerCol(t), centerRow(t)))
+  )
 }
 
 /** 旧 `bestThreatensBase` 口径。 */
@@ -462,6 +479,37 @@ export function rankTargets(
         const [def] = out.splice(i, 1)
         out.unshift(def!)
         break
+      }
+    }
+  }
+  // 用户口径 2026-12-27（hard-s28 l3 t29）：多辆敌车**同时直击基地**（`directBaseStriker`：
+  // 当前炮口直击基地，或贴脸 ≤2 格且所站格可直射基地）⇒ 就近处理：按玩家实际步行距离
+  // （walkDistField，基地位于玩家与远侧目标之间时绕行代价计入）选最近的直击车当主目标，
+  // 而不是只看离基地距离 / 威胁分。仅在 ≥2 辆同时直击基地时触发；步行距离相等或不可达时
+  // 保持既有威胁分顺序（确定性）。`baseNow:false`（终局 allHunt）不改。
+  if (player && ctx.baseNow !== false && out.length > 1) {
+    let strikers = 0
+    for (let i = 0; i < out.length; i++) {
+      if (directBaseStriker(world, out[i]!.tank)) strikers += 1
+    }
+    if (strikers >= 2) {
+      const pc = tankCell(player)
+      const walk = walkDistField(world.tileMap, pc, 24)
+      let bestIdx = -1
+      let bestWalk = Infinity
+      for (let i = 0; i < out.length; i++) {
+        const t = out[i]!.tank
+        if (!directBaseStriker(world, t)) continue
+        const tc = tankCell(t)
+        const d = walk[tc.row * 25 + tc.col]!
+        if (d >= 0 && d < bestWalk) {
+          bestWalk = d
+          bestIdx = i
+        }
+      }
+      if (bestIdx > 0) {
+        const [near] = out.splice(bestIdx, 1)
+        out.unshift(near!)
       }
     }
   }

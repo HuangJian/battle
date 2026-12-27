@@ -1248,3 +1248,16 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 - `bun run check` **exit 0（3921 pass / 9 skip / 0 fail，444 文件）**；`bun run build` **exit 0**；`bun run freeze:check` **`FROZEN-SIGNATURE OK`（`e963eb04…` 不变）**；`verify-replay` **OK / `hash=ok`**；改动文件 lint/typecheck/fmt 全过。临时消融 worktrees 已全部 `git worktree remove`。
 - 未 commit / 未 push / 未 `git add`；未改 `DECISIONS.md`。工作区原有的 `src/game/ids.ts`、`PlaybackController.ts`、`WorldSerializer.ts`、`tests/replay-id-baseline.test.ts` 未提交改动保持原样未动。
 - **调试环境坑备查**：Bun 1.5 `bun test <非绝对路径>` 会把参数当子串过滤器，匹配到 `tmp/wt-*/tests/nn/...` 旧工作树同名测试造成假红；验证主仓测试文件一律传 `D:/github/battle2/tests/...` 绝对路径（或用官方 `bun tools/run-root-tests.ts`）。
+
+## 2026-12-27 hard-s28-base-l3-t29-seed43895759（t1609 多车同时直击基地就近处理）（未 commit）
+
+- **回放**：`reports/replays/hard-s28-base-l3-t29-seed43895759.replay`（stage 27 Thicket / hard / seed 43895759，满池 id=1392）；`verify-replay` OK / `hash=ok`；改前 `gameover@1744 kills=5 lives=3 baseAlive=false damage=200`。
+- **问题与用户口径**：t1609 基地两侧底行各有一辆敌车直击基地——西侧旧目标 #74（离基地更近，dBase 5）与东侧刚转头回来的 #18（同侧、玩家步行更近）。旧 `rankTargets` 同 tier（`base_now`）只按 `threatScore`（离基地距离 + 裸奔/直射/近底加权）排序，主目标一直是 #74；玩家在基地东侧却向西绕基地追 #74，t1617 吃 #74 旧弹、t1731 吃 #18 弹，基地被拆。用户方案：**多辆敌车同时直击基地时，player 应就近处理**。
+- **实现**（仅 `src/ai/rule/goals/target-priority.ts`）：
+  - 新增 `directBaseStriker(world, t)` = 当前炮口弹道直击基地（`laneAhead==='base'`）**或** 贴脸底行（`centerRow >= GRID-2`、`dBase <= 2`）且所站格可直射基地（`cellShootsBase`，即使此刻朝向未对正，一步转向即可开火）；不把远处仅「站在可直射格上但背向/远离基地」的底行横车算进来（否则会过早抽走守位）。
+  - `rankTargets` 末尾（`baseNow !== false` 的常规路径）：`out` 中 `directBaseStriker` ≥2 辆时，用 `walkDistField(tileMap, tankCell(player), 24)` 按玩家**实际步行距离**（基地挡在玩家与远侧目标之间时绕行代价计入）选最近直击车提到队首；步行距离相等/不可达保持原威胁分顺序（确定性）。`walkDistField` 只在触发时调用且有 memo，不破坏热路径。
+  - 不重排 `defendList` / 不改 `extraHunts`（曾试过无条件重排，负翻转 id=93/id=640 因旧 `best!=defendList[0]` 路径的副目标顺序被改而翻转，已撤回；只保留 rankTargets 主目标就近接管）。
+- **调优/消融轨迹**（单局 id=1392）：仅 `laneAhead==='base'` 口径 `gameover@5250 kills=19`（t1650 #74 转上后失去直击资格，主目标回跳 #74）；改用 `baseShooterNow`（含远处 cellShootsBase）会从 t1564 过早抽走守位 `gameover@2590 kills=9`；贴脸门限 `dBase<=2` + 底行限制 → **`stage_clear@6460 kills=20 lives=2 baseAlive=true damage=500 powerUps=7`**（t1606 起 activeGoal=#18、goalCell=(15,24) 东侧；t1650 #74 贴脸转上仍计入同时直击，不再回跳）。`dBase<=1` 会丢失 id=688/686 的收益。
+- **测试**：新增 `tests/nn/rule-ai-s28-l3-t29-fixes.test.ts` 3 条（两侧底行直击车同在选同侧近车 / planner 主 HUNT 同步选同侧近车 / 仅一辆直击时正例对照不触发）；干净 HEAD 上 2 fail（机制正向）+ 1 pass（对照）→ 修后 3 pass。`auto-goal` 的 DEFEND 全威胁排队用例保持绿（底行限制避免误把 row21 纵射位算成贴脸）。
+- **满池验收**（`--seed0 43895720 --games 2100`，`tmp/rule-hard-s28-l3-t29-final.jsonl`）：**1927/2100（vs 基线 `tmp/rule-hard-s28-t89-narrow-full.jsonl` 1924，净 +3；翻转 gained 4 / lost 1）**；`gameover` 176→173、`baseDead` 159→156、`kills` 40524→40567、`beHit` 1191→1190、承伤 485544→485774、`max_ticks` 1→1。目标局 id=1392 由 `gameover@1744 k5` 转 **`stage_clear@6460 k20 lives2 baseAlive`**；另获 id=400/688/686 三局转胜。
+- **唯一负翻转 id=93（Labyrinth）机制**：t1219–1220 东侧 #2（laneAhead base）与西侧贴脸 #61（底行 dBase 2、转上贴环墙）同时满足直击口径，规则按步行距离选更近的 #2（旧代码按 threatScore 转选 #61），后续轨迹分叉成 `gameover@4450`（基线 `stage_clear@5311`）；属新口径的预期权衡，净胜 +3 且拆家/胜负/击杀均改善，按 §5.1 不因单个混沌负翻转回退机制。未 commit/push。
