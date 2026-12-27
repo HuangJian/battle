@@ -24,7 +24,7 @@ import { stepEntersEnemyFireLane, stepWouldBeHit } from '../predict/threat'
 import { basePressure } from '../goals/goal-shoot'
 import { ALIGN_MAX_TICKS } from '../contracts/tuning'
 import { southLanePriorityThreat } from '../goals/defend-threat'
-import { landingCellDist, southLandingDuelCell } from '../goals/south-lane'
+import { landingCellDist, southLandingDuelCell, southStrikeThreat } from '../goals/south-lane'
 import { boxHitWithin, landingEntrySafeDelay, laneAlignDir } from '../predict/threat'
 import { turnWillCommit } from '../../../utils/turn-gate'
 import { SHOOT_NEXT_LEAD_TAKE } from '../contracts/tuning'
@@ -1261,6 +1261,46 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
       }
     } else {
       ctl.safeEntryHoldRun = 0
+    }
+  }
+
+  // SHOOT / 自由 HUNT 移动期间不进入敌车当前炮口火线（用户口径 2026-12-27，hard-s20 t2114）：
+  // 玩家据守的安全格未被覆盖、但路径下一步会进入某辆敌车的前向弹带时，改走不进火线的方向
+  // （再绕到侧击位），无安全方向则短暂原地等敌车经过（上限 24 拍）。
+  // 南下冲刺/拦截/背击等专门策略与 tracking 目标本身为 southStrikeThreat 的紧急回防不拦。
+  const laneEntryGuard =
+    ctl.safeEntry &&
+    !landingDuelMove &&
+    !southDash &&
+    !southChase &&
+    !southBackstab &&
+    !ctl.carveCell &&
+    !ctl.turnFireDir &&
+    !ctl.shielded(player) &&
+    world.freezeTimer <= 0 &&
+    (goalType === GOAL_SHOOT ||
+      (goalType === GOAL_HUNT && !(tracked !== undefined && southStrikeThreat(world, tracked))))
+  if (laneEntryGuard) {
+    const laneEntryUnsafe = (d: Direction): boolean => stepEntersEnemyFireLane(world, player, d)
+    if (laneEntryUnsafe(dir)) {
+      ctl.laneEntryHoldRun += 1
+      const alt = ctl.pickSafeEntryDir(player, dir, goal, laneEntryUnsafe)
+      if (alt !== null) {
+        dir = alt
+        ctl.laneEntryHoldRun = 0
+        ctl.replanTimer = 0
+      } else if (ctl.laneEntryHoldRun <= 24) {
+        ctl.setMove(null)
+        if (ctl.opportunisticFire(player)) {
+          ctl.firing = true
+          ctl.fireAimDir = player.dir
+        }
+        return
+      } else {
+        ctl.laneEntryHoldRun = 0
+      }
+    } else {
+      ctl.laneEntryHoldRun = 0
     }
   }
 

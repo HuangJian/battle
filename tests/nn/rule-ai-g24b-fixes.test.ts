@@ -49,7 +49,9 @@ describe('g24 0:34 目标层：nearLead 跨阈值滞回', () => {
     // 南下转直射威胁：中心 (16,21)，dBase 7，southLanePriorityThreat。
     const south = placeEnemy(w, 15, 20, 'basic', 'down')
 
-    const ctx = { defendIds: new Set([far.id]), defending: true }
+    // 2026-12-27 hard-s20 t2249 上半区 ST 中断规则在 baseNow 默认开启时会先于 nearLead 把
+    // south 提到第一；本用例隔离 nearLead 层，固定 baseNow:false 保持既有分层对照。
+    const ctx = { defendIds: new Set([far.id]), defending: true, baseNow: false }
     // 对照：不带滞回时 dBase(best)=17 < 18 ⇒ nearLead 不触发，defend 排第一（即摇摆的来源）。
     const plain: TargetCandidate[] = []
     rankTargets(w, w.player, ctx, plain)

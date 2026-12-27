@@ -21,13 +21,7 @@ import { walkDistField } from '../core/distance-field'
 import { predictEnemyPath } from '../predict/predict'
 import { laneAhead } from '../core/seal'
 import { threatScore } from './goal-threat-score'
-import { SOUTH_BOTTOM_WARN_ROWS } from './south-lane'
-import {
-  southDeepPriorityThreat,
-  southMultiStrikeSouthmost,
-  southRowsToBottom,
-  southStrikeThreat,
-} from './south-lane'
+import { southDeepPriorityThreat, southRowsToBottom, southStrikeThreat } from './south-lane'
 
 /** 南下直击车进 south_lane tier 的最低中心行（与 SOUTH_LANE_MIN_ROW 同口径：刚进下半区/
  *  还在顶部的车不抢主目标；#688 的 row9 走廊边车会把主 HUNT 从基地旁拉走）。 */
@@ -103,6 +97,8 @@ export interface TargetContext {
   nearLeadStickyId?: number
   /** loose 兜底（southUrgent，仅非 defending 准入）。 */
   southUrgent?: (t: Tank) => boolean
+  /** 上一份主 HUNT 目标 id：多辆 southStrikeThreat 就近处理的滞回锚（2026-12-27 hard-s20 t2774）。 */
+  prevHuntId?: number
 }
 
 /** 当前即可直射基地 / 沿基地列裸奔。 */
@@ -384,71 +380,8 @@ export function rankTargets(
       }
     }
   }
-  // g165 0:36（用户口径）：地图上同时有多辆「南下转直击」敌车时，优先处理最南端的一辆；
-  // 必须放在 R1/nearLead 之后，避免 closeBonus / nearLead 把更北端的车顶回第一。
-  const topLane = out.length > 0 ? laneAhead(world, out[0]!.tank) : 'none'
-  const topLaneBlocks = out.length > 0 && (topLane === 'wall' || topLane === 'base')
-  if (player && out.length > 0 && out[0]!.tier !== 'base_now' && !topLaneBlocks) {
-    // base_now 优先级最高；south_lane 里当前第一已有实墙弹道（lane='wall'）时也保留旧排序
-    // （g217 0:06：col13 下行的 basic 比南边的车更北，但只有它已压在有效弹道上）。
-    // `defend` 层（含 lane='ring'）仍允许最南端接管——g165 0:36 的症状正是 defend 车抢主目标。
-    // 另外要求最南端比当前第一**明显更逼近底行（≥2 行）**：g217 0:06 两车只差 1 行，
-    // 北车在 base 侧车道且 lane='ring'，旧的威胁分排序更优，不能让「最南端」无差别抢主目标。
-    const southmost = southMultiStrikeSouthmost(world, player)
-    let northSouthRows = 999
-    if (southmost) {
-      for (let i = 0; i < out.length; i++) {
-        const cand = out[i]!
-        if (
-          cand.id === southmost.id ||
-          cand.tier !== 'south_lane' ||
-          !southStrikeThreat(world, cand.tank)
-        )
-          continue
-        const rows = southRowsToBottom(cand.tank)
-        if (rows < northSouthRows) northSouthRows = rows
-      }
-    }
-    // 一发即死的南下车（g1283 的 fast hp45）不能被更南的厚血车挤掉：先收人头。
-    let oneShotPeer = false
-    if (southmost && player && player.damage > 0) {
-      for (let i = 0; i < out.length; i++) {
-        const cand = out[i]!
-        if (cand.id === southmost.id || !southStrikeThreat(world, cand.tank)) continue
-        if (cand.tank.hp <= player.damage) {
-          oneShotPeer = true
-          break
-        }
-      }
-    }
-    const southmostLane = southmost ? laneAhead(world, southmost) : 'none'
-    if (
-      southmost &&
-      !oneShotPeer &&
-      southmostLane !== 'wall' &&
-      // 只管真正逼近底行的多车场景（g165 0:36 南车距底行 2–3 行）；中段车辆仍走旧排序，
-      // 避免 g217/g1310 这类「北车已压环墙、南车还在半路」的局被无差别抢主目标。
-      // 例外：南车因剂量门落在 general 层（被 defend 车抢主目标）时仍接管（g165 k=1665）。
-      (southRowsToBottom(southmost) <= SOUTH_BOTTOM_WARN_ROWS * 2 ||
-        out.some((c) => c.id === southmost.id && c.tier === 'general')) &&
-      southRowsToBottom(southmost) + 2 <= northSouthRows
-    ) {
-      for (let i = 0; i < out.length; i++) {
-        if (out[i]!.tank.id === southmost.id) {
-          // 两车都已在 DEFEND 队列时保留既有威胁分排序（g1898 0:12：两辆环墙直击车，
-          // 北车分数更低且赢局；无差别让最南端插队会放走它）。
-          if (i > 0 && !(out[0]!.defend && out[i]!.defend)) {
-            const [sm] = out.splice(i, 1)
-            out.unshift(sm!)
-          }
-          break
-        }
-      }
-    }
-  }
   // 用户口径 2026-12-22（hard-s34 0:43）：defend 目标 HUNT 优先级远大于上半区游荡敌车。
-  // R1 / nearLead / southmost 等排序后特例不得把上半区非 defend 游荡车顶到 defend 目标之前；
-  // 逼近底行的南下直击/底行横向（g165 0:36）仍按既有最南端接管口径。
+  // R1 / nearLead 等排序后特例不得把上半区非 defend 游荡车顶到 defend 目标之前。
   if (out.length > 1 && out[0]!.tier !== 'defend' && out[0]!.tier !== 'base_now') {
     const top = out[0]!
     const topRow = centerCell(top.tank).row
@@ -511,6 +444,98 @@ export function rankTargets(
       if (bestIdx > 0) {
         const [near] = out.splice(bestIdx, 1)
         out.unshift(near!)
+      }
+    }
+  }
+  // 用户口径 2026-12-27（hard-s20 t2774）：多辆 southStrikeThreat 同时在场 ⇒ 就近处理，
+  // 按玩家实际步行距离（walkDistField）选最近的一辆，不再按最南端/威胁分偏袒远端车。
+  // 以上一份主 HUNT 目标（prevHuntId）作滞回：仍在场且步行距离比最近车多 ≤2 格就保持，
+  // 避免敌车在 DEFEND/south_lane 层切换或玩家移动时来回振荡浪费时间。
+  // 仅在 >=2 辆有效（south_lane/defend 层）ST 时生效；base_now 与真切 defend
+  // （含非 ST 如贴家非南下目标）保持原优先级（滞回锚有效时 t2824 例外）。
+  if (player && ctx.baseNow !== false && out.length > 1 && out[0]!.tier !== 'base_now') {
+    let stCount = 0
+    let minRows = 999
+    for (let i = 0; i < out.length; i++) {
+      const c = out[i]!
+      if (southStrikeThreat(world, c.tank) && (c.tier === 'south_lane' || c.tier === 'defend')) {
+        stCount += 1
+        const rows = southRowsToBottom(c.tank)
+        if (rows < minRows) minRows = rows
+      }
+    }
+    if (stCount >= 2) {
+      const pc = tankCell(player)
+      // 玩家还在上半区（远离基地）：优先最贴近底行的紧迫带（距最靠底的车 ≤2 行），
+      // 避免为了就近去追 row11 的侧翼 ST 而放走 row20 已快到底行的 ST（id1717 回归）；
+      // 玩家已在下半区/基地一侧（本录像 t2774）：纯按步行距离就近。
+      const playerUpperHalf = centerCell(player).row < Math.ceil(GRID / 2)
+      const walk = walkDistField(world.tileMap, pc, 24)
+      const distWalk = (t: Tank): number => {
+        const tc = tankCell(t)
+        const w = walk[tc.row * 25 + tc.col]!
+        if (w >= 0) return w
+        return Math.abs(tc.col - pc.col) + Math.abs(tc.row - pc.row)
+      }
+      let bestIdx = -1
+      let bestWalk = Infinity
+      let bestRows = 999
+      let stickyIdx = -1
+      let stickyWalk = Infinity
+      for (let i = 0; i < out.length; i++) {
+        const c = out[i]!
+        if (!southStrikeThreat(world, c.tank) || (c.tier !== 'south_lane' && c.tier !== 'defend'))
+          continue
+        const rows = southRowsToBottom(c.tank)
+        if (playerUpperHalf && rows > minRows + 2) continue
+        const d = distWalk(c.tank)
+        if (ctx.prevHuntId !== undefined && c.tank.id === ctx.prevHuntId) {
+          stickyIdx = i
+          stickyWalk = d
+        }
+        if (
+          d < bestWalk ||
+          (d === bestWalk &&
+            (rows < bestRows || (rows === bestRows && c.tank.id < out[bestIdx]!.tank.id)))
+        ) {
+          bestWalk = d
+          bestRows = rows
+          bestIdx = i
+        }
+      }
+      const stickyKeep = stickyIdx >= 0 && stickyWalk <= bestWalk + 2
+      if (stickyKeep) bestIdx = stickyIdx
+      // 跨过真切 defend 队首只在滞回锚仍有效时发生（t2824 不切回东侧）；无滞回锚时
+      // 保留既有「真 defend 优先于南下车」契约（hard-s28；含非 ST 的
+      // 真 defend：上面的 s28 护栏刚把它提到队首，这里不得又被多车就近换掉）。
+      const topTrueDefend =
+        out[0]!.tier === 'defend' && (out[0]!.threatensBase || (out[0]!.tank.spawnTimer ?? 0) > 0)
+      if (bestIdx > 0 && (!topTrueDefend || stickyKeep)) {
+        const [near] = out.splice(bestIdx, 1)
+        out.unshift(near!)
+      }
+    }
+  }
+  // 用户口径 2026-12-27（hard-s20 t2249）：southStrikeThreat 应中断上半区 HUNT（含
+  // defend 标记但位于上半区的目标，如 row 7 的 #290）。队首是上半区非 ST 目标时，
+  // 把最高的有效 ST 候选提为第一；队首已是 south_lane 南下车（如 row11 将南下）不抢。
+  if (
+    player &&
+    ctx.baseNow !== false &&
+    out.length > 1 &&
+    out[0]!.tier !== 'base_now' &&
+    // 队首已是 south_lane 的南下车（即使此刻未满足 instant ST）不抢：旧排序在先杀它，
+    // 强制换另一辆 ST 反而放过这辆将南下的车（id1717 回归）。真正的上半区 defend/close/general 才中断。
+    out[0]!.tier !== 'south_lane' &&
+    !southStrikeThreat(world, out[0]!.tank) &&
+    centerCell(out[0]!.tank).row < Math.ceil(GRID / 2) - 1
+  ) {
+    for (let i = 1; i < out.length; i++) {
+      const c = out[i]!
+      if (southStrikeThreat(world, c.tank) && (c.tier === 'south_lane' || c.tier === 'defend')) {
+        const [st] = out.splice(i, 1)
+        out.unshift(st!)
+        break
       }
     }
   }

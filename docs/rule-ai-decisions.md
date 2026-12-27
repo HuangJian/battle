@@ -1320,3 +1320,25 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 
 - `verify-replay` OK/`hash=ok`；`bun run check` **exit 0（3935 pass / 9 skip / 0 fail，446 文件，148,197 expect）**；`bun run build` **exit 0**；`bun run freeze:check` **`FROZEN-SIGNATURE OK`（`e963eb04…` 不变）**；改动文件 `bun fmt --no-script` 已跑。
 - **未 commit / 未 push / 未 `git add`**（用户本次未要求 commit）；未改 `DECISIONS.md`。并行会话原有的两个未跟踪 `plan/rule-ai-*-shelved.plan.md` 保持原样未动。本次创建的 4 个临时 worktree 已全部移除。
+
+---
+
+## 2026-12-27 hard-s20-base-l3-t48-seed43895726 回放三问题修复（多 ST 就近/滞回、上半区 ST 中断、SHOOT/自由 HUNT 火线进入守卫；未 commit）
+
+- **录像与基线**：`reports/replays/hard-s20-base-l3-t48-seed43895726.replay`（stage 19 Bastion / hard / `seed=43895726` / 满池 `id=229`）；`verify-replay` **OK / `hash=ok`**；改前满池 `gameover@2909 kills=6 lives=3 baseAlive=false damage=86`。终稿闭环探针（原录像 snapshot 接管）：**`stage_clear@6023 kills=20/20 lives=3 baseHp=120`**（powerUps=4）。
+- **问题与口径**：
+  1. **t2774 多辆 `southStrikeThreat` 同时在场**：东西两侧 #290/#318 同处 `south_lane`（row19/18），玩家在基地西侧却按旧威胁分/最南端盯东侧 #290，来回跑被 #318 拆家。口径：多辆有效 ST 同时在场 ⇒ 用 `walkDistField` 按玩家实际步行距离就近；`prevHuntId` 滞回（上一份主 HUNT 仍在场且步行距离 ≤ 最近车 +2 格就保持），不来回振荡。
+  2. **t2249 上半区作战被南下 ST 偷家**：#207 南下成为 `southStrikeThreat`，玩家却在上半区打 #290（`defend` 标记、row7）。口径：ST 中断 SHOOT 和上半区 HUNT（含上半区 defend 标记目标）。
+  3. **t2114 SHOOT/自由 HUNT 进入敌车火线**：玩家据守安全路口，路径下一步 `up` 会进入 #290 横向炮口火线被击伤。口径：SHOOT / 自由 HUNT 移动期间不进入敌车当前炮口火线，改走安全方向，无解则原地短暂等待（等敌车经过侧击）。
+- **实现**（5 个 `src/ai/rule` 文件 + 回归测试；纯只读 World、零 RNG、无模块级可变玩法状态）：
+  - `goals/target-priority.ts`：`TargetContext.prevHuntId`；多 ST 就近块替换旧最南端逻辑，并做三道收窄——① 威胁基地/出生闪烁的真切 `defend` 队首（含非 ST）保留优先，仅滞回锚有效时 t2824 可跨过；② 玩家仍在上半区（中心行 `< ceil(GRID/2)`）时只在距底行最靠前车 `≤2` 行的紧迫带内就近（避免 row11 侧翼 ST 抢走 row20 近底 ST，id1717 回归）；③ 玩家在下半区/基地一侧时纯步行距离就近。上半区中断块：队首为上半区非 ST 目标（中心行 `< ceil(GRID/2)-1`）且非 `south_lane`（不抢已排队的将南下目标）、非 `base_now` 时，把最高有效 ST 候选提到队首。
+  - `goals/south-lane.ts`：删除已无调用者的 `southMultiStrikeSouthmost`。
+  - `goals/goal-planner.ts`：`rankTargets` 传 `prevHuntId: nearLeadStickyId`。
+  - `exec/drive.ts` + `exec/controller-state.ts`：`safetyMove` 后新增 `laneEntryGuard`（`safeEntry && !landingDuelMove && !southDash && !southChase && !southBackstab && !carveCell && !turnFireDir && !shielded && freezeTimer<=0 && (GOAL_SHOOT || (GOAL_HUNT && tracked 非 ST))`），用 `stepEntersEnemyFireLane` 判断路径步，切入则 `pickSafeEntryDir` 改向并重置重规划；无安全方向用新增 `laneEntryHoldRun` 原地等上限 24 拍（保留机会开火）。
+  - 测试：新增 `tests/nn/rule-ai-s20-base-t48-fixes.test.ts` 6 条（问题①就近 / t2824 滞回 / ≤2 格滞回；问题②上半区 defend 不得压过 ST 且 `inferGoals` 无 SHOOT；问题③ HUNT/SHOOT 路径进入火线改走安全方向），固定 seed、零 `Math.random()`、不读录像文件；`tests/nn/rule-ai-g165-southmost.test.ts` 旧「最南端优先」契约同步改为就近优先（g165 既有夹具保持通过）；`tests/nn/rule-ai-g24b-fixes.test.ts` 的 nearLead 分层对照固定 `baseNow:false` 以隔离新上半区 ST 中断（默认开启时 ST 先接管）。聚焦 8 文件 **57 pass / 0 fail**。
+- **调参/翻转轨迹（满池 `--games 2100 --seed0 43895720 --jobs 8`，基线 `tmp/rule-hard-s24-t74-reuse.jsonl` = 1928/2100）**：
+  - 首版三机制全开：`1926/2100`（净 −2，翻转 128 胜 / 130 负，新增 1 局 `max_ticks`）；仅目标规则（关 lane guard）`1915/2100`（净 −13）⇒ lane guard 净贡献 +11；加真切 defend 护栏后仍 `1926/2100`。
+  - 用 `rule-pool-debug flips/trace` 追负翻转 id1717：多 ST 块按就近选了 row11 侧翼 ST 而放走 row20 近底 ST；上半区 ST 块又抢了已在 `south_lane` 的 row11 目标。加「上半区玩家紧迫带」+「不抢 `south_lane` 队首」两处机制收窄后：**`1936/2100`（净 +8；翻转 127 胜 / 119 负；`gameover` 172→165；`max_ticks` 1→0；kills 40,528→40,622；承伤 500,920→440,040）**，`tmp/rule-hard-s20-tweak2.jsonl`；目标局 id229 `gameover@2909` → **`stage_clear@6023 k20 lives3 baseAlive=1`**。
+- **门禁与交付状态**：
+  - `bun run check` **exit 0（3934 pass / 16 skip / 0 fail，447 文件，148,120 expect）**；`bun run build` **exit 0**；`bun run freeze:check` **`FROZEN-SIGNATURE OK`（`e963eb04…` 不变）**；聚焦 8 文件 **57 pass / 0 fail**；改动文件 `bun fmt --no-script` 已过。
+  - 未 commit / 未 push / 未 `git add`；未改 `DECISIONS.md`；`tmp/` 探针与消融临时文件未入库。

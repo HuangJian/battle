@@ -921,6 +921,7 @@ function inferGoalsInner(
       baseFlatFace: aligned.baseFlatFace,
       southUrgent,
       nearLeadStickyId,
+      prevHuntId: nearLeadStickyId,
     },
     candidates,
   )

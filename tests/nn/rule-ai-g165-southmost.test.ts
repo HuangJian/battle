@@ -1,7 +1,7 @@
 /**
- * g165-t2500-rule-takeoff 0:36 确定性回归（2026-12-22 用户口径）：
- *   地图上同时有多辆「南下转直击」敌车时，优先处理最南端的一辆；
- *   单辆时不改变既有 tier 总排序（defend/base_now 优先级保持）。
+ * g165-t2500-rule-takeoff 0:36 确定性回归（2026-12-22 原口径「最南端优先」，
+ * 2026-12-27 hard-s20 t2774 用户口径改为「就近处理」：多辆 southStrikeThreat 同时在场时
+ * 按玩家实际步行距离就近选目标，带 prevHuntId 滞回防振荡；单辆时不改变既有 tier 总排序）。
  */
 import { describe, expect, it } from 'bun:test'
 import { BASE_POS, GRID } from '../../src/constants'
@@ -11,11 +11,7 @@ import { rankTargets, type TargetCandidate } from '../../src/ai/rule/goals/targe
 import { GoalController, GOAL_HUNT } from '../../src/ai/rule'
 import { tryDirectFire } from '../../src/ai/rule/exec/fire-control'
 import { matchKeyOf } from '../../src/ai/rule/goal-set'
-import {
-  southMultiStrikeSouthmost,
-  southRowsToBottom,
-  southStrikeThreat,
-} from '../../src/ai/rule/goals/south-lane'
+import { southRowsToBottom, southStrikeThreat } from '../../src/ai/rule/goals/south-lane'
 
 function arena(): StageData {
   const tiles: string[] = []
@@ -43,23 +39,22 @@ function makeWorld(): ReturnType<typeof seedWorld> {
   return world
 }
 
-describe('g165 0:36：多辆南下转直击 → 最南端优先', () => {
-  it('两辆南下转直击时选最南端，即使北车靠玩家更近且残血（closeBonus + hp 折扣）', () => {
+describe('g165 0:36：多辆南下转直击 → 就近优先（2026-12-27 hard-s20 t2774 取代最南端）', () => {
+  it('两辆南下转直击时按玩家步行距离选更近的北车（不再按最南端）', () => {
     const w = makeWorld()
     const p = w.player!
-    const north = placeEnemy(w, 6, 12, 'basic', 'down')
+    const north = placeEnemy(w, 6, 12, 'basic', 'down') // 玩家 (8,13) ⇒ walk 3
     north.hp = 145 // 旧 threatScore 再 −2
-    const south = placeEnemy(w, 7, 22, 'basic', 'down')
+    const south = placeEnemy(w, 7, 22, 'basic', 'down') // walk 10
     const passer = placeEnemy(w, 18, 21, 'basic', 'left') // 近基地的 DEFEND 车
     expect(southStrikeThreat(w, north)).toBe(true)
     expect(southStrikeThreat(w, south)).toBe(true)
     expect(southRowsToBottom(north)).toBeGreaterThan(southRowsToBottom(south))
-    expect(southMultiStrikeSouthmost(w, p)?.id).toBe(south.id)
 
     const out: TargetCandidate[] = []
     rankTargets(w, p, { defendIds: new Set([passer.id]), defending: true }, out)
     expect(out.find((c) => c.tank.id === north.id)?.tier).toBe('south_lane')
-    expect(out[0]!.tank.id).toBe(south.id)
+    expect(out[0]!.tank.id).toBe(north.id)
   })
 
   it('两车只差 1 行时不触发（g217 北侧车可直射环墙）：保持旧威胁分排序', () => {
@@ -68,25 +63,23 @@ describe('g165 0:36：多辆南下转直击 → 最南端优先', () => {
     const north = placeEnemy(w, 13, 3, 'basic', 'down')
     const south = placeEnemy(w, 9, 4, 'power', 'down')
     expect(southRowsToBottom(north) - southRowsToBottom(south)).toBe(1)
-    expect(southMultiStrikeSouthmost(w, p)?.id).toBe(south.id)
     const out: TargetCandidate[] = []
     rankTargets(w, p, { defendIds: new Set(), nearBase: false }, out)
     expect(out[0]!.tank.id).toBe(north.id)
   })
 
-  it('当前第一弹道被普通墙挡住（lane=wall）时不接管，保留其主目标', () => {
+  it('lane=wall 的北车不再压过步行更近的南车（2026-12-27 就近规则接管）', () => {
     const w = makeWorld()
     const p = w.player!
-    const north = placeEnemy(w, 13, 3, 'basic', 'down')
+    const north = placeEnemy(w, 13, 3, 'basic', 'down') // 墙挡弹道，walk 15
     w.tileMap.grid[10]![13] = 'brick'
     w.tileMap.rebuildBaseCache()
-    const south = placeEnemy(w, 1, 11, 'basic', 'down')
+    const south = placeEnemy(w, 1, 11, 'basic', 'down') // walk 9
     expect(southStrikeThreat(w, north)).toBe(true)
     expect(southStrikeThreat(w, south)).toBe(true)
-    expect(southMultiStrikeSouthmost(w, p)?.id).toBe(south.id)
     const out: TargetCandidate[] = []
     rankTargets(w, p, { defendIds: new Set(), nearBase: false }, out)
-    expect(out[0]!.tank.id).toBe(north.id)
+    expect(out[0]!.tank.id).toBe(south.id)
   })
 
   it('两车都已在 DEFEND 队列时保留旧威胁分排序（g1898 两辆环墙直击车）', () => {
@@ -96,7 +89,6 @@ describe('g165 0:36：多辆南下转直击 → 最南端优先', () => {
     const south = placeEnemy(w, 1, 15, 'basic', 'down')
     expect(southStrikeThreat(w, north)).toBe(true)
     expect(southStrikeThreat(w, south)).toBe(true)
-    expect(southMultiStrikeSouthmost(w, p)?.id).toBe(south.id)
     const out: TargetCandidate[] = []
     rankTargets(w, p, { defendIds: new Set([north.id, south.id]), defending: true }, out)
     expect(out[0]!.defend).toBe(true)
@@ -108,7 +100,6 @@ describe('g165 0:36：多辆南下转直击 → 最南端优先', () => {
     const p = w.player!
     const lone = placeEnemy(w, 7, 22, 'basic', 'down')
     const def = placeEnemy(w, 18, 21, 'basic', 'left')
-    expect(southMultiStrikeSouthmost(w, p)).toBe(null)
     const out: TargetCandidate[] = []
     rankTargets(w, p, { defendIds: new Set([def.id]), defending: true }, out)
     expect(out[0]!.tank.id).toBe(def.id)
@@ -122,7 +113,6 @@ describe('g165 0:36：多辆南下转直击 → 最南端优先', () => {
     const upper = placeEnemy(w, 7, 18, 'basic', 'down')
     const spawning = placeEnemy(w, 8, 25, 'basic', 'down')
     spawning.spawnTimer = 100
-    expect(southMultiStrikeSouthmost(w, p)?.id).toBe(bottom.id)
     const out: TargetCandidate[] = []
     rankTargets(w, p, { defendIds: new Set(), nearBase: false }, out)
     expect(out[0]!.tank.id).toBe(bottom.id)
