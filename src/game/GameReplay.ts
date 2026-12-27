@@ -466,6 +466,20 @@ export class ReplayController {
       this.g.resetToMenu()
       return
     }
+    // Space — 暂停 / 继续（视频播放器惯例；Esc 已在上方 return，不会互串）。
+    // 结束帧上按空格视为「从头再看一遍」：seekTo(0) 顺带经 _restoreToFrame
+    // 把 id 计数器重新钉回该回放的纯净基线，然后恢复播放。
+    if (this.g.input.wasPressed('Space')) {
+      const pb = this.g.playback
+      if (pb.isEnded) {
+        pb.seekTo(this.g.world, this.g.simulation, 0)
+        if (pb.isPaused) pb.togglePause()
+      } else {
+        pb.togglePause()
+      }
+      this.g.presentation.ui.setReplayMode(true, pb.isPaused, pb.replay?.metadata.difficulty)
+      this.g.presentation.markNeedsRender()
+    }
     // Debug overlay: Tab toggles every live tank's / power-up's id + grid
     // cell on the canvas, and surfaces the transport tick pill alongside.
     // Only while PAUSED — it annotates a frozen frame (the same frame the user
@@ -593,15 +607,17 @@ export class ReplayController {
 
     this.wireWindowReplayDrop()
 
-    // Tab toggles the tank-label debug overlay while a replay is paused, so it
-    // must never trigger the browser's default focus navigation (which would
-    // silently steal keyboard focus mid-session). Capture phase +
-    // preventDefault only — propagation continues, so Input still records the
-    // press into `justPressed` and the polled Tab handler sees it.
+    // Tab toggles the tank-label debug overlay while a replay is paused, and
+    // Space toggles play/pause — both must never trigger browser defaults
+    // (focus navigation / page scroll) or steal keyboard focus mid-session.
+    // Capture phase + preventDefault only — propagation continues, so Input
+    // still records the press into `justPressed` and the polled handlers see
+    // it. (Space is normally owned via the fire binding; claiming it outright
+    // also covers sessions where fire was rebound away.)
     window.addEventListener(
       'keydown',
       (e) => {
-        if (e.code === 'Tab' && this.g.playback) e.preventDefault()
+        if ((e.code === 'Tab' || e.code === 'Space') && this.g.playback) e.preventDefault()
       },
       true,
     )
