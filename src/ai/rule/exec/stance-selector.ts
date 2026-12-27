@@ -55,6 +55,7 @@ import {
   edgeGateOpen,
   hasOtherDefendThreat,
   edgeInterceptThreat,
+  isNearRetreatingBaseEnemy,
   southLanePriorityThreat,
 } from '../goals/defend-threat'
 import {
@@ -74,10 +75,14 @@ import {
   cellWouldBeHit,
   deadEndReverseDir,
   laneAlignDir,
+  existingBulletWouldHitStay,
   footprintCells,
   threatAt,
   THREAT_BULLET_PENALTY,
+  THREAT_LANE_MAX_CELLS,
 } from '../predict/threat'
+import { muzzleCoverCountAt } from '../predict/duel-timing'
+import { muzzleOf, shootClassAt } from '../predict/lead'
 import {
   baseInLine,
   baseOrRingInLine,
@@ -109,6 +114,42 @@ const LANDING_DITHER_MIN_TICKS = 24
 const LANDING_DITHER_MIN_FLIPS = 1
 /** 粘滞位装填期 hazard 的预测窗口上限（拍）；见 trySticky 注释。 */
 const STICKY_RELOAD_HAZARD_MAX_TICKS = 20
+/** 非 DEFEND 原地安全等线：最长保持拍数、结束后冷却拍数、敌车沿轴向逼近的最大前向间隙（px）。 */
+const SAFE_HOLD_MAX_TICKS = 24
+const SAFE_HOLD_COOLDOWN_TICKS = 36
+const SAFE_HOLD_GAP_MAX_PX = 5 * CELL
+
+/**
+ * 敌车正沿其轴向朝玩家所在位置前进（尚未越过、前向间隙 ≤ SAFE_HOLD_GAP_MAX_PX），
+ * 玩家站在其行进线侧旁（垂直偏移 16..96px），且从当前格朝敌车一侧的侧击射线畅通可射。
+ */
+function enemyApproachingSideLine(world: World, player: Tank, enemy: Tank): boolean {
+  if (!enemy.alive || enemy.allegiance !== 'enemy' || enemy.spawnTimer > 0) return false
+  const vx = enemy.vx
+  const vy = enemy.vy
+  if (Math.hypot(vx, vy) < 0.05) return false
+  const vertical = Math.abs(vy) >= Math.abs(vx)
+  const pcx = player.x + player.w / 2
+  const pcy = player.y + player.h / 2
+  const ecx = enemy.x + enemy.w / 2
+  const ecy = enemy.y + enemy.h / 2
+  let gap: number
+  let perp: number
+  let dir: Direction
+  if (vertical) {
+    gap = vy > 0 ? pcy - ecy : ecy - pcy
+    perp = ecx - pcx
+    dir = perp < 0 ? 'left' : 'right'
+  } else {
+    gap = vx > 0 ? pcx - ecx : ecx - pcx
+    perp = ecy - pcy
+    dir = perp < 0 ? 'up' : 'down'
+  }
+  if (gap < -2 || gap > SAFE_HOLD_GAP_MAX_PX) return false
+  if (Math.abs(perp) < 16 || Math.abs(perp) > 6 * CELL) return false
+  const m = muzzleOf(player, dir)
+  return shootClassAt(world, m.x, m.y, dir, player) === 'shoot'
+}
 
 export interface StanceState {
   stanceTick: number
@@ -130,6 +171,8 @@ export interface StanceState {
   baseThreatFrame: number
   baseAheadTank: Tank | null
   baseAheadFrame: number
+  safeHoldSince: number
+  safeHoldCooldownUntil: number
   /** 连续处于 south-intercept 的起始 frame（g36 0:08 抖动判定）。 */
   southInterceptSince: number
   /** south-intercept 期间观察到的玩家朝向（每拍采样）与翻转次数。 */
@@ -168,6 +211,8 @@ export function emptyStanceState(): StanceState {
     baseThreatFrame: -999999,
     baseAheadTank: null,
     baseAheadFrame: -999999,
+    safeHoldSince: -999999,
+    safeHoldCooldownUntil: -999999,
     reverseDuelEnemy: -1,
     reverseDuelUntil: -1,
     reverseDuelAxis: '',
@@ -719,8 +764,12 @@ export class StanceSelector {
     if (prio) return prio
     const south = this.trySouthIntercept(player, enemy, ec, er, eDir)
     if (south) return south
+    const retreatBackstab = this.tryRetreatBackstab(player, enemy, flank)
+    if (retreatBackstab) return retreatBackstab
     const lane = this.tryBottomRowLane(player, enemy, flank, ec, er, eDir)
     if (lane) return lane
+    const safeHold = this.trySafeHold(player, enemy, flank, soloDuel, lastLifeSpacing)
+    if (safeHold) return safeHold
     const sticky = this.trySticky(player, enemy, flank, safety, flankStickOk, ec, er, eDir)
     if (sticky) return sticky
     const g = this.pickGeneralStance(player, enemy, flank, safety, soloDuel, lastLifeSpacing)
@@ -1294,6 +1343,94 @@ export class StanceSelector {
     return null
   }
 
+  /**
+   * 撤退 defend/基地带敌车的后方背击（2026-12-27 hard-s24 t1252 问题3）：
+   * 敌车向远离基地的方向（向北）移动时，玩家切入其后方（南侧/基地侧半带）同列背击，
+   * 站位行不低于敌车中心行，避免并行北上追击把自己也带离基地；粘滞沿用当前有效格防抖。
+   */
+  private tryRetreatBackstab(player: Tank, enemy: Tank, flank: boolean): StanceDecision | null {
+    if (flank || !isNearRetreatingBaseEnemy(enemy, player)) return null
+    if (!this.deps.currentGoalDefend() && dBaseOf(enemy) > 12) return null
+    const pc = tankCell(player)
+    const minRow = Math.min(GRID - 2, Math.max(0, Math.floor((enemy.y + enemy.h / 2) / CELL)))
+    const baseCol = Math.floor((enemy.x + enemy.w / 2) / CELL)
+    const pickInPass = (requireSafe: boolean): { cell: Cell; score: number } | null => {
+      let best: Cell | null = null
+      let bestScore = Infinity
+      for (let row = GRID - 2; row >= minRow; row--) {
+        for (let col = baseCol - 2; col <= baseCol + 1; col++) {
+          if (col < 0 || col >= GRID - 1) continue
+          if (!isPassable(this.world.tileMap, col, row, false)) continue
+          const score =
+            Math.abs(col - pc.col) +
+            Math.abs(row - pc.row) +
+            (row < pc.row ? (pc.row - row) * 2 : 0)
+          if (best !== null && score >= bestScore) continue
+          const hit = predictHitTickAt(
+            this.world,
+            col * CELL,
+            row * CELL,
+            player.w,
+            player.h,
+            player.bulletSpeed,
+            enemy,
+            'up',
+            false,
+            0,
+            enemy.vx,
+            enemy.vy,
+          )
+          if (hit < 0) continue
+          if (requireSafe && this.stanceCellUnsafe(player, { col, row })) continue
+          bestScore = score
+          best = { col, row }
+        }
+      }
+      return best ? { cell: best, score: bestScore } : null
+    }
+    let chosen = pickInPass(true) ?? pickInPass(false)
+    const prev = this.state.stanceCell
+    if (prev && this.state.lastStrategy === 'retreat-backstab') {
+      let prevValid = -1
+      if (prev.row >= minRow && isPassable(this.world.tileMap, prev.col, prev.row, false)) {
+        prevValid = predictHitTickAt(
+          this.world,
+          prev.col * CELL,
+          prev.row * CELL,
+          player.w,
+          player.h,
+          player.bulletSpeed,
+          enemy,
+          'up',
+          false,
+          0,
+          enemy.vx,
+          enemy.vy,
+        )
+      }
+      if (prevValid >= 0) {
+        const prevScore =
+          Math.abs(prev.col - pc.col) +
+          Math.abs(prev.row - pc.row) +
+          (prev.row < pc.row ? (pc.row - prev.row) * 2 : 0)
+        if (!chosen || prevScore <= chosen.score + 2) chosen = { cell: prev, score: prevScore }
+      }
+    }
+    if (!chosen) return null
+    const ec = (enemy.x / CELL) | 0
+    const er = (enemy.y / CELL) | 0
+    this.state.stanceEnemyCol = ec
+    this.state.stanceEnemyRow = er
+    this.state.stanceEnemyDir = enemyFacing(enemy)
+    this.state.stanceTick = 0
+    this.state.stanceCell = chosen.cell
+    this.state.stanceFace = 0
+    this.state.stanceLockEnemy = enemy.id
+    this.state.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
+    this.state.lastStrategy = 'retreat-backstab'
+    return this.done(chosen.cell)
+  }
+
   /** 2b. 基地受损 + 南下直射威胁：按预测轨迹取拦截格（g13）。 */
   private trySouthIntercept(
     player: Tank,
@@ -1383,6 +1520,53 @@ export class StanceSelector {
       }
     }
     return null
+  }
+
+  /**
+   * 非 DEFEND HUNT 原地安全等线（2026-12-27 hard-s24 l2 t74 问题1）：
+   * 玩家当前格安全（0 炮口覆盖、20 拍内无在飞弹命中）、敌车正沿轴向进入当前格侧击火线时，
+   * 留在当前格等敌车自己进线（转身即可击中），不为绕背站位横穿敌车炮口弹带。
+   * 带 24 拍最长保持与 36 拍冷却，且敌车当前炮口直击基地/环墙时不启用（防长站放车拆家）。
+   */
+  private trySafeHold(
+    player: Tank,
+    enemy: Tank,
+    flank: boolean,
+    soloDuel: boolean,
+    lastLifeSpacing: boolean,
+  ): StanceDecision | null {
+    if (flank || soloDuel || lastLifeSpacing) return null
+    const cur = this.deps.goals()[this.deps.goalIdx()]
+    if (!cur || cur.type !== GOAL_HUNT) return null
+    if (this.deps.currentGoalDefend() || this.deps.inDefendPeriod()) return null
+    if (this.deps.shielded(player)) return null
+    const lane = laneAhead(this.world, enemy)
+    if (lane === 'base' || lane === 'ring') return null
+    const active =
+      this.state.lastStrategy === 'safe-hold' && this.state.stanceLockEnemy === enemy.id
+    if (active && this.world.frame - this.state.safeHoldSince >= SAFE_HOLD_MAX_TICKS) {
+      this.state.safeHoldCooldownUntil = this.world.frame + SAFE_HOLD_COOLDOWN_TICKS
+      return null
+    }
+    if (!active && this.world.frame < this.state.safeHoldCooldownUntil) return null
+    const pc = tankCell(player)
+    if (!isPassable(this.world.tileMap, pc.col, pc.row, false)) return null
+    if (muzzleCoverCountAt(this.world, player, player.x, player.y, THREAT_LANE_MAX_CELLS) > 0)
+      return null
+    if (existingBulletWouldHitStay(this.world, player, 20)) return null
+    if (!enemyApproachingSideLine(this.world, player, enemy)) return null
+    const cell = active && this.state.stanceCell ? this.state.stanceCell : pc
+    if (!active) this.state.safeHoldSince = this.world.frame
+    this.state.stanceEnemyCol = (enemy.x / CELL) | 0
+    this.state.stanceEnemyRow = (enemy.y / CELL) | 0
+    this.state.stanceEnemyDir = enemyFacing(enemy)
+    this.state.stanceTick = 0
+    this.state.stanceCell = cell
+    this.state.stanceFace = 0
+    this.state.stanceLockEnemy = enemy.id
+    this.state.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
+    this.state.lastStrategy = 'safe-hold'
+    return this.done(cell)
   }
 
   /** 3. 粘滞/锁定门（stick → lock → stanceHold 漂移延续）。 */

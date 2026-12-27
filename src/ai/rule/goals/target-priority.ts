@@ -12,6 +12,7 @@ import { cellShootsBase } from '../core/base-threat'
 import {
   bottomRowLaneThreat,
   isHorizontalBaseColumnPasser,
+  isNearRetreatingBaseEnemy,
   southLanePriorityThreat,
 } from './defend-threat'
 import { dBaseOf } from '../core/goal-geom'
@@ -508,6 +509,46 @@ export function rankTargets(
         }
       }
       if (bestIdx > 0) {
+        const [near] = out.splice(bestIdx, 1)
+        out.unshift(near!)
+      }
+    }
+  }
+  // 用户口径 2026-12-27（hard-s24 t1252 问题3）：基地下半带近身向北撤离的车不应被更远目标抢换
+  // 而左右摇摆/并行北追；仅在普通 HUNT（close/general）且非 defend 队首时，选步行更近的近身撤离车。
+  // 不抢 base_now / defend / south_lane / passer 等更高优先级，避免放走真正逼近基地的敌车。
+  if (
+    player &&
+    ctx.baseNow !== false &&
+    out.length > 1 &&
+    (out[0]!.tier === 'close' || out[0]!.tier === 'general') &&
+    !out[0]!.defend
+  ) {
+    let anyRet = false
+    for (let i = 0; i < out.length; i++) {
+      if (isNearRetreatingBaseEnemy(out[i]!.tank, player)) {
+        anyRet = true
+        break
+      }
+    }
+    if (anyRet) {
+      const pc = tankCell(player)
+      const walk = walkDistField(world.tileMap, pc, 24)
+      const wt = out[0]!.tank
+      const wtc = tankCell(wt)
+      const topWalk = walk[wtc.row * 25 + wtc.col]!
+      let bestIdx = -1
+      let bestWalk = Infinity
+      for (let i = 0; i < out.length; i++) {
+        if (!isNearRetreatingBaseEnemy(out[i]!.tank, player)) continue
+        const tc = tankCell(out[i]!.tank)
+        const d = walk[tc.row * 25 + tc.col]!
+        if (d >= 0 && d < bestWalk) {
+          bestWalk = d
+          bestIdx = i
+        }
+      }
+      if (bestIdx > 0 && bestWalk >= 0 && (topWalk < 0 || bestWalk < topWalk)) {
         const [near] = out.splice(bestIdx, 1)
         out.unshift(near!)
       }

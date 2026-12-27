@@ -122,6 +122,18 @@ export function evadeProposal(
   // 普通 NAVIGATE 仍不进入，只有 hop 令牌经 isShoot 放行，保持 hopEvade 开关契约。
   const isCombat = ctx.goalType === GOAL_HUNT || isShoot
   if (!isCombat && ctx.goalType !== GOAL_PICKUP) return
+  // 用户口径 2026-12-27（hard-s24 l2 t74 问题2）：player 在回防路上（baseMove.dir !== null）紧急回防
+  // （守家期尚未到位）无视炮口威胁；基地未残血时仍可闪避已发出的在飞敌弹，残血时连在飞弹也不停步躲。
+  // 只作用于玩家本人行进段（player.isPlayer && baseMove.dir !== null）：站定射击（baseMove.dir===null，
+  // s28-t16 ②b 契约）与 AI 守卫（isPlayer=false，s34 guard 契约）保持原有闪避行为。
+  const urgentDefendReturn =
+    player.isPlayer &&
+    baseMove.dir !== null &&
+    isCombat &&
+    !isShoot &&
+    ctx.defendPeriod === true &&
+    !ctx.standingAtGoal
+  const baseLow = world.baseHp > 0 && world.baseHp <= 70 && world.baseHp < world.baseMaxHp
   // 底行对枪落点模式（g36 0:08）：按落点切入时机对枪，不做横向脱离/躲枪口。
   if (ctx.landingDuel) return
   // 近距行列对齐且被敌车炮口压着（g36 0:17 用户口径）：优先开火对枪，而非横向脱离。
@@ -275,6 +287,7 @@ export function evadeProposal(
   const muzzleAllowed =
     cfg.huntEvadeMuzzle &&
     !freezeFarFromThaw &&
+    !urgentDefendReturn &&
     !(isCombat && atStance && !isShoot && singleNonPowerLaneCover(world, player))
   if (!d && muzzleAllowed) {
     // P1′（HUNT 专用；SHOOT/hop 保持原 latch）：清到 0 覆盖安全口袋即松、clearHeld 不留保持尾，
@@ -325,7 +338,7 @@ export function evadeProposal(
       return
     }
   }
-  if (!d) return
+  if (!d || (urgentDefendReturn && baseLow)) return
   out.triggered = true
   out.dir = d
   out.gate = 'force'

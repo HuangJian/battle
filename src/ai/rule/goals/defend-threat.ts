@@ -696,6 +696,28 @@ export function isRetreatingHarmlessDefendTarget(world: { tileMap: TileMap }, t:
 }
 
 /**
+ * 基地带近身向北撤离的敌车（用户口径 2026-12-27 hard-s24 t1252）：正沿 `up` 实际向远离底行
+ * 基地的方向移动、仍在基地下半邻近带内、且贴近玩家（玩家也在下半带）。用于窄门「后方背击 /
+ * 紧盯近身撤离车」，不追已撤远的车，也不把玩家从上半区拉离。
+ */
+export function isNearRetreatingBaseEnemy(t: Tank, player: Tank | null): boolean {
+  if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) return false
+  if (t.dir !== 'up' || (t.vy ?? 0) >= -0.05) return false
+  const cCol = Math.floor((t.x + t.w / 2) / CELL)
+  const cRow = Math.floor((t.y + t.h / 2) / CELL)
+  if (cRow < 17) return false
+  const dBase = Math.abs(cCol - BASE_POS.col) + Math.abs(cRow - BASE_POS.row)
+  if (dBase > 14) return false
+  if (player && player.alive) {
+    const pCol = Math.floor((player.x + player.w / 2) / CELL)
+    const pRow = Math.floor((player.y + player.h / 2) / CELL)
+    if (pRow < 14) return false
+    if (Math.abs(cCol - pCol) + Math.abs(cRow - pRow) > 8) return false
+  }
+  return true
+}
+
+/**
  * v2 标签的 `threatCase`：敌车是否与任一基地格/活环墙格同行或同列。
  * 不同行同列 ⇒ `'not_aligned'`。保留给探针/语料对照，不再是 DEFEND 判据。
  */

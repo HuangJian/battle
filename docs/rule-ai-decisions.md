@@ -1261,3 +1261,62 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 - **测试**：新增 `tests/nn/rule-ai-s28-l3-t29-fixes.test.ts` 3 条（两侧底行直击车同在选同侧近车 / planner 主 HUNT 同步选同侧近车 / 仅一辆直击时正例对照不触发）；干净 HEAD 上 2 fail（机制正向）+ 1 pass（对照）→ 修后 3 pass。`auto-goal` 的 DEFEND 全威胁排队用例保持绿（底行限制避免误把 row21 纵射位算成贴脸）。
 - **满池验收**（`--seed0 43895720 --games 2100`，`tmp/rule-hard-s28-l3-t29-final.jsonl`）：**1927/2100（vs 基线 `tmp/rule-hard-s28-t89-narrow-full.jsonl` 1924，净 +3；翻转 gained 4 / lost 1）**；`gameover` 176→173、`baseDead` 159→156、`kills` 40524→40567、`beHit` 1191→1190、承伤 485544→485774、`max_ticks` 1→1。目标局 id=1392 由 `gameover@1744 k5` 转 **`stage_clear@6460 k20 lives2 baseAlive`**；另获 id=400/688/686 三局转胜。
 - **唯一负翻转 id=93（Labyrinth）机制**：t1219–1220 东侧 #2（laneAhead base）与西侧贴脸 #61（底行 dBase 2、转上贴环墙）同时满足直击口径，规则按步行距离选更近的 #2（旧代码按 threatScore 转选 #61），后续轨迹分叉成 `gameover@4450`（基线 `stage_clear@5311`）；属新口径的预期权衡，净胜 +3 且拆家/胜负/击杀均改善，按 §5.1 不因单个混沌负翻转回退机制。未 commit/push。
+
+
+---
+
+## 2026-12-27 hard-s24-base-l2-t74-seed43895722 回放三问题修复（含上一 agent 半成品批判接手与④⑤误粘贴核实；未 commit）
+
+> **录像与基线**：`reports/replays/hard-s24-base-l2-t74-seed43895722.replay`（`metadata.stage=23` Labyrinth / hard / `seed=43895722` / 满池 **`id=93`**，即 `stageLocal=23, seed=43895720+floor(93/35)`；`verify-replay` **OK / `hash=ok`**，录制终局 `gameover@4450 score=1925 kills=10 lives=2 baseAlive=false playerAlive=true`）。当前 HEAD = `fd2f79b2`；满池基线 **1927/2100**（`tmp/rule-hard-s28-l3-t29-final.jsonl`，`r.win` 口径；`a4270b16`→`fd2f79b2` 之间 `3609c56a` 只新增回放隔离 `resetIdCounter` 与原逻辑等价的 `maxIdInSnapshot` 抽取、`fd2f79b2` 只改 `GameReplay.ts` UI 空格键，均不进满池仿真路径；逐拍核对 `runRuleTraceOne` 闭环与开环回放玩家坐标全 4450 拍 `maxDiff=0`）。本条按 Rule AI 例外归档本文，不进 `DECISIONS.md`。
+
+### ④(t1710)、⑤(t2938) 核实为旧任务条目误粘贴（本录像对应拍 0 受击，不编造改动）
+
+- 开环逐拍重放（`ReplayInput` + `input.advance()`）统计全片玩家受伤/阵亡事件：**只有 `t353`（`player_damage` 128，弹主 `#10`）、`t405`（128，`#10`）、`t935`（`player_hit` 击毙，`#61`）、`t1230`（100，`#2`）** 四次；基地受击只有 t≈968（120→70）、t≈3340（70→20）、t4449（20→0，`base_destroyed`）。
+- **t1710 现场**：玩家 `(257.0, 384.0)` 朝 `right` 原地站定（格内为 `empty` 非冰面），`#2` 在 `(304,314)` `dir=down` 南下但弹带（x≈317）打不到玩家；玩家直到 **t1752** 才向右开火并在 **t1763** 击杀 `#2`，期间玩家无任何伤害。
+- **t2938 现场**：玩家在 `(144, ~378.8)` 附近做 `up`/`down` 纵向微调，北面近处无同列直射威胁命中它，玩家全程 0 受击。
+- **文案铁证**：用户 ④「第 1710 tick…转向过早错开了半格…对齐弹道以对枪抵消伤害！雪地有滑动惯性…」与 ⑤「第 2938 tick…southStrikeThreat，却横向摇摆…无闪躲位置时…对齐弹道以对枪抵消伤害！」的 tick 数与方案措辞与本文档 2026-12-26 `hard-s28-base-l1-t53-seed43895761` 条目 **③（t1710 冰面转向过早错半格）/ ④（t2938 北面南下威胁下横向摇摆）** 完全同源。那两项修复（`core/base-intercept.ts::pixelAlignPlan` 像素级对消对齐、`core/bullet-intercept.ts` `lateralEscapeFeasible` + `planDuelShotCancel` + 规则 4 让位 `activeEvade`、以及后续 `planLaneDuelAlign`）**已经在当前 HEAD 内**；对应回归（`rule-ai-s28-l1-fixes.test.ts` / `rule-ai-s28-t106-fixes.test.ts`）本次全部通过。故不为不存在的 1710/2938 受击重复改机制。
+
+### 批判接手上一 agent 未提交半成品（原 3 个 `src` 脏文件已清理剥离，原稿备份在 `tmp/prev-agent-*.leftover.ts`）
+
+- 上一 agent 只做了 P1/P2/P3（没写④⑤代码、没写测试文件、未记决策文档）。其 `tmp/arm-s24.sh` 用裸 `python` 做字符串开关，且 **P2=0 只关掉 `urgentDefendReturn` 字符串，漏关同批加在非 DEFEND `entersHotMulti` 里的 `stepEntersHotMuzzle` 改动** ⇒ 其 `p2` 等消融读数被混杂，不可直接采信。
+- **P1（原版 `safeHold`）单独满池 = 1916/2100（−11，WL56/LW67，123 翻转，62/67 负翻转为拆家）**（`tmp/rule-s24-ablate-p1orig.jsonl`）：`trySafeHold` 每拍重设 `stanceLockUntil=now+LOCK`、`stanceTick=0` 自我续锁、`gap` 上限 96px 使玩家一蹲 30–55 拍（如 `id=1722` 在 t591–645 连站 55 拍），让其它车拆家（`gameover` 173→183）。但它降低了全池受击（`beHit` 1190→1146、承伤 −15,942），且在 ① 固定世界 `t0=328` 接管中 **0 受击** 并命中两车——方向可用、须收紧长站与自续锁。
+- **P2（旧口径 `urgentDefendReturn`）**：非守家 `entersHotMulti` 扩展是多余改动（去掉后纯 P2 单独满池也是 **1931**，但旧宽口径会压掉基地 70 血在飞弹闪避并波及 AI 守卫 ⇒ 撞红既有 `s28-t16` ②b 与 `s34-guard-bottom-lane` 契约测试，见下方门禁兼容段）。它在非 P1 分叉的 `id93` 闭环里没修掉 t353/t405（玩家 t452 早死一次），也不是 ① 的修复。
+- **上一 agent 的 P3 是死代码**：`tryRetreatBackstab` 放在 `tryBottomRowLane` 之后且要求 `isDefendThreat`，而 `bottom-row-lane` 靠 `lastHorizFrame` 100 拍记忆在敌车已转北后仍抢先返回；等它返回 null 时 `D` 已掉、`isDefendThreat=false`。实测其 `p123` 轨迹 `retreat-backstab` 策略触发 **0 拍**，`p12` == `p12b` == `p123` **逐字节相同**（③ 症状的消失只是 P1+P2 在 t328 提前分叉、走不到 t1230 的混沌掩盖，不是 ③ 机制修好）。上一 agent 留下的 `cand1` 满池 1945（+18）伴随 `WL149/LW131` 共 280 翻转的剧烈混沌，不作交付。
+
+### 本次最小交付实现（4 个 `src` 文件，纯读 `World`、零 RNG、零模块级可变玩法状态）
+
+1. **① 非 DEFEND 原地安全等线收紧版**（`src/ai/rule/exec/stance-selector.ts`）：模块纯函数 `enemyApproachingSideLine` + `trySafeHold`（排在 `bottom-row-lane` 之后、`trySticky` 之前）。全为与条件：非 flank/非 soloDuel/非末命保守间距、当前槽 `GOAL_HUNT`、`!currentGoalDefend() && !inDefendPeriod()`、未护盾、`laneAhead(enemy)` 非 `base/ring`、当前位置 `muzzleCoverCountAt(14格)===0` 且 `!existingBulletWouldHitStay(...,20)`、敌车沿主轴运动（`|v|≥0.05`）前向间隙 `gap∈[-2px,80px]`、侧向偏移 `|perp|∈[16px,96px]`、朝敌侧 `muzzleOf` 射线 `shootClassAt==='shoot'`。保持进入时的 `stanceCell` 稳定，**最长保持 24 拍、结束后冷却 36 拍**（`safeHoldSince/safeHoldCooldownUntil` 存 `StanceState`）。
+2. **② 玩家行进回防路上无视炮口威胁、基地残血不躲弹（窄门兼容版）**（`src/ai/rule/survival/evade.ts`）：
+   `urgentDefendReturn = player.isPlayer && baseMove.dir !== null && isCombat && !isShoot && ctx.defendPeriod === true && !ctx.standingAtGoal`；`muzzleAllowed` 加 `!urgentDefendReturn`（不做炮口脱离/口袋防回踩停步）；尾部 `if (!d || (urgentDefendReturn && baseLow)) return`（`baseLow` = 既有口径 `0<baseHp≤70 且 <baseMaxHp`，非残血仍走 `evadeDir` 闪已发出在飞弹）。**不加**非 DEFEND `entersHotMulti` 改动。
+   - **既有契约兼容（关键收窄理由）**：初版未加 `player.isPlayer && baseMove.dir !== null` 时（满池曾测得 1931/+4，但撞红既有测试，不收）会：① 对 AI 守卫（`isPlayer=false`）也关闭枪口闪避，破坏 `rule-ai-s34-guard-bottom-lane.test.ts` 闭环；② 在 `baseMove.dir===null` 站定守位射击且基地 70 血时关掉在飞弹闪避，撞红 `rule-ai-s28-t16-fixes.test.ts` ②b 两条「一击毙命仍闪 / 一炮打不死则闪」正例。收窄为「玩家本人行进中回防（`baseMove.dir !== null`）」后，这两组既有契约测试 **13/13 全绿**，无需改任何旧测试断言。
+3. **③ 近身撤退敌车紧盯 + 后方背击**（`defend-threat.ts` / `stance-selector.ts` / `target-priority.ts`）：
+   - 纯谓词 `isNearRetreatingBaseEnemy(t, player)`：存活非出生闪烁、`dir==='up' && vy<-0.05`、中心行 `cRow≥17`、`dBase=|cCol-BASE_POS.col|+|cRow-BASE_POS.row| ≤14`；有存活玩家时要求玩家中心行 `pRow≥14` 且曼哈顿格距 `≤8`。
+   - `tryRetreatBackstab`（排在 `bottom-row-lane` 之前，且 `currentGoalDefend() || dBaseOf(enemy)≤12`）：只在 `row ∈ [floor(敌中心y/16), GRID-2]` 的**后方半带/底行带**与中心列 ±窗口内找 `isPassable` 且朝上 `predictHitTickAt≥0` 的格（先安全格 pass），按玩家格距+北上惩罚打分，已有 `retreat-backstab` 有效格 ±2 分内粘滞沿用；`stanceFace=0`（朝上）。玩家留在基地一侧后方半带朝上打背身，不并行北上。
+   - `rankTargets` 末尾窄护栏：仅当队首 `tier ∈ {close, general}` 且 `!defend`（`ctx.baseNow !== false`），存在近身撤退车且其 `walkDistField` 步行距离严格小于队首（或队首不可达）时提为队首；不压 `base_now/defend/base_ahead/south_lane/passer`。
+
+### 先红测试与回归（AGENTS §7）
+
+- 新增 `tests/nn/rule-ai-s24-t74-fixes.test.ts` **11 条**（5 机制正向 + 6 正例对照；固定 seed、零 `Math.random()`、不读本地录像文件、**只 import 基线已有导出符号**，经 `ctl.chooseStance` / `rankTargets` / `evadeProposal` 断言）。
+- 干净 HEAD（`fd2f79b2`）worktree 实测 **5 fail / 6 pass**：红的恰为 5 条机制断言（① `safe-hold` ② `urgentDefendReturn` 枪口抑制 ②c 行进回防残血不躲/未残血躲+站定仍躲 ③ `rankTargets` 近身锁定 ③ `retreat-backstab` 站位）；6 条正例对照（有在飞弹不 hold / defend 不 hold / 非 DEFEND 照常枪口闪 / 守卫不受玩家抑制照常枪口闪 / 真 defend 队首不被压 / 敌南下不背击）在干净 HEAD 全绿 ⇒ 非 vacuous。终稿 **11 pass / 0 fail**。
+
+### 门 A（整局闭环 + 对应问题固定世界接管）与诚实边界
+
+- **整局闭环**（`initialSnapshot` 起 `GoalController(PANEL_EXECUTOR_OPTIONS+baseFallbackPriority:2)`+`GoalFeed`）：基线 `gameover@4450 k=10 lives=2 base=0` → **终稿 `stage_clear@5417 kills=20/20 lives=4 baseHp=120`**（20 全杀、4 命、基地满血；t353/405/935/1230 受击与 t968 起基地受击全消失，全片只剩 t900、t4413 两次非致命 100 伤害）。满池内 `id=93` 同为 `stage_clear@5417`。
+- **① 固定世界接管 `t0=328`（120 拍）**：基线 `dmgN=1 (128, +26)`、hp 263→135 → 终稿 **`dmgN=0`、hp 263 满血**，并命中 `#10`（200→95）与 `#2`（285→180）（不是被动空等）。
+- **③ 固定世界接管 `t0=1235` / `t0=1252`（150 拍）**：基线 `#2` 以 75 HP 北逃至 `y≈254/234`、玩家转追远车 `#61` 北移 → 终稿两窗口 **`#2` 均被击毙（死亡离场，`k` 比基线多 1）**，玩家 0 受击、基地 70→70 不掉血（`1252` 窗 `dirFlips` 8→5、`lrFlips` 1→0）。
+- **② 诚实边界**：② 以机制单测（行进回防关闭枪口脱离、未残血仍闪在飞弹、残血不躲、站定/守卫不受波及）+ 原轨迹闭环与池内 `id93`（t935 被 #61 击毙与 t968 基地受击消失）+ 满池门验收；对**已处于残血绝境中途的固定世界接管**（`t0=845/860/880/907`），本窄口径下仍与基线一样随后被 `#61` 击杀（不谎称修好了绝境固定拍接管）。它的效果是回防途中不回头为炮口折返振荡，在真实连续轨迹里不走入该绝境。
+
+### 门 B / 门 C 满池验收（2100 AOT `--seed0 43895720 --jobs 8`，`r.win` 口径）
+
+- 单臂/消融轨迹（相对基线 1927）：P1 原版 1916（−11）→ P1-tight 1928（+1，WL55/LW54，`beHit` 1190→1158）；P2 旧全量版 1931（+4，但撞红旧契约测试已否）→ P2 仅 `player.isPlayer` 无 `baseLow` 版在组合里满池 1924（−3）；P3 宽门 1910（−17，压过 `south_lane` 所致）→ 收紧 `rankTargets` 到 `close/general` 后③接管不变。
+- **门 B（翻转子集 `rerun`）**：基线 `tmp/rule-hard-s28-l3-t29-final.jsonl` 对 V-A 候选满池 `tmp/rule-hard-s24-t74-vA.jsonl`，215 个翻转局全重跑缓存 `tmp/rule-flips-s24-t74-va.jsonl`：`held_gain=108 / still_lost=107 / regressed=0`，**`net_vs_ref = 108−107 = +1 > 0`（`VERDICT: NET WIN`）**。
+- **门 C（满池 `--reuse-jsonl` 正式口径 + 独立全量重跑对账）**：
+  - `--reuse-jsonl tmp/rule-flips-s24-t74-va.jsonl` 满池（`tmp/rule-hard-s24-t74-reuse.jsonl`）：**1928/2100 vs 基线 1927 ⇒ 净 +1（≥ 基线，通过）**；与全量全新重跑 `tmp/rule-hard-s24-t74-vA.jsonl`（1928/2100）逐局 `win/ticks/kills/playerDamageTaken` **diff = 0**。
+  - 配对：`WW=1820 / LL=65 / WL(gain)=108 / LW(lost)=107`；`gameover` **173→172（−1）**、`max_ticks`（非胜非 gameover）**1→0**、`playerHits` 1190→1319（+129，② 少躲枪口带来更多受击交换）、`kills` 40,567→40,528（−39）、承伤 485,774→500,920。
+  - 目标局池内 `id=93`：`gameover@4450` → **`stage_clear@5417 k20 lives4 baseAlive=1`**。
+  - 备参：不含③机制的组合 A（P1-tight+P2 旧口径）曾测 1941（+14），但③固定世界接管没修且②旧口径撞红既有测试，不作交付；本条③机制已独立在固定世界接管验证生效。
+
+### 门禁与交付状态
+
+- `verify-replay` OK/`hash=ok`；`bun run check` **exit 0（3935 pass / 9 skip / 0 fail，446 文件，148,197 expect）**；`bun run build` **exit 0**；`bun run freeze:check` **`FROZEN-SIGNATURE OK`（`e963eb04…` 不变）**；改动文件 `bun fmt --no-script` 已跑。
+- **未 commit / 未 push / 未 `git add`**（用户本次未要求 commit）；未改 `DECISIONS.md`。并行会话原有的两个未跟踪 `plan/rule-ai-*-shelved.plan.md` 保持原样未动。本次创建的 4 个临时 worktree 已全部移除。
