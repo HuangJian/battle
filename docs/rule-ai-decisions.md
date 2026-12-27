@@ -1163,3 +1163,43 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 
 - `bun run check` **exit 0（3906 pass / 9 skip / 0 fail，442 文件）**；`bun run build` **exit 0**；`bun run freeze:check` **`FROZEN-SIGNATURE OK`（`e963eb04…` 不变）**；`verify-replay` OK；改动文件 `bun fmt --no-script` 已跑。
 - 未 commit / 未 push / 未 `git add`；未改 `DECISIONS.md`。并行会话两个未跟踪 `plan/*-shelved.plan.md` 未动。
+
+---
+
+## 2026-12-27 hard-s34-base-l3-t50-seed43895748（t2517 西侧南下车漏认 southStrikeThreat，抵底行后联手拆家）补充判据
+
+> 录像 `reports/replays/hard-s34-base-l3-t50-seed43895748.replay`（stage 33 Battlement / seed 43895748 / `verify-replay` OK `hash=ok` `gameover@2982 k=12 lives=3 baseAlive=false`）。与满池 `id=1013`（stageLocal 33、seed 43895748）同一局（基线 jsonl 中 `id=1013` 记录正是 `gameover@2982 k12 lives3 baseAlive0`）。
+> **实体 id 跨会话口径（重要，避免下次查错车）**：用户在 UI 看到的 `#369` 是因为 UI 页面进程的模块级 `genId()` 已高于录制起点基线（`reserveNextId` 单调只升不降），同一辆车在纯净 `restoreWorld`+`reserveNextId(idCounterAtStart-1)` 播放进程里的录制 id 是 **`#354`**，在满池 `runRuleTraceOne` 进程里是 **`#353`**——三者位置与轨迹逐拍一致（t2517 `x=0, y≈172.8, dir=down` 的 fast 车）。本条按 Rule AI 例外进本文档，不进 `DECISIONS.md`。
+
+### 根因与物理证据（`CombatSystem.damageBase` 钩子 + 原录像逐拍地形）
+
+- **t2517 现场**：`#354`（用户视角 `#369`，fast，残血 45 HP，speed 1.2）在 `x=0`（左上角 `col=0`，32px 车宽覆盖 `col 0–1`）朝 `dir='down'` 南下；下方 `col 0`、`col 1` 从当前行到 `row 25` **全部 `empty`**（一路无阻直达底行 `y=384`）。玩家 `P(191,64)` 在地图北端。
+  - 当时三条件真值：南下可顺利抵达底行 **是**；底行落点 `(col 0–1)` 与左环墙 `col 11` 之间的 `row 24`（`col 2..10`）**只有 `col 4` 一格 `brick`（1 块墙 ≤ 2）**（`col 11` 本身是环墙保护区边界，不计入「之间」）；纵坐标 `y=172.8`：`< H/2(208)` 但 **`≥ 2*player.y(128)`**（满足 OR 一支）。
+- **为什么旧 `southStrikeThreat` 判 false**：`southStrikeThreat`（`src/ai/rule/goals/south-lane.ts`）在底行上方先要求 `downLaneFiringThreat(world, t)`；后者底行扫描循环把 `if (tile === 'steel') return false` 放在 `isBaseRingCell` 判断**之前**——底行 `row 24` 的左环墙 `col 11` 是 `'steel'`（`row24: ... 4:brick ... 11:steel 12:base 13:base 14:steel`），于是`#354` 被直接判为 `dlf=false`，`southStrikeThreat` 连带 false。它直到 f2760（进底行后东移到 `x≈79`）才因 `bottomRowLaneThreat` 被识别，玩家 f2717 起才切 HUNT 已晚。
+- **钢环墙并未挡住它的子弹（引擎碰撞实现事实）**：`SimulationCombat` 弹丸撞地形内层循环按 `c = c0..c1` 顺序遍历弹体覆盖的格，撞 `'steel'` 时只置 `hit = true` **不立即 `return`**，继续遍历到 `'base'` 格照样 `damageBase`。因此 6px 宽水平弹（弹速较快）跨进 col 11/12 边界（如实测伤基地弹 `x=190, dir=right`，弹体覆盖 `190..196` 同压 col 11 与 col 12）能**越过 1 格钢环墙直接轰基地**。
+- **实际拆家链**：`#354` 于 f≈2690 抵达底行 `y=384` 向右东进开炮，其炮弹在 **t2927（基地 84→48）与 t2962（48→12）** 连续命中；另一辆晚 3 秒从 `(0,0)` 沿同一西侧通道南下的 fast 车 `#374`（满池 `#373`）在 **t2898（120→84）与 t2981（12→0）** 开火——两辆西线同通道快车联手把 120 血基地拆掉。期间玩家一直在北边 `y≈64` 磨蹭到 t2720 后才往南追，落位底行后又未能阻止。
+
+### 交付的最小实现（仅改 1 个 `src` 文件，`src/ai/rule/goals/south-lane.ts:42–104`，OR 补充不改旧路径）
+
+- 在 `southStrikeThreat` 中把 `downLaneFiringThreat(world, t)` 收进旧分支内部：满足 `dlf` 的旧分支（`southLanePriorityThreat` / `cc∈[7,18]` 走廊）逐字保持原返回值；原返回 `false` 的非底行车追加私有纯函数 `southClearDescentStrike(world, t)` 的 OR 判定（已到底行的 `bottomRowLaneThreat` 分支不动）。签名与所有 20+ 调用点完全不变，零新 import、热路径零分配且 `walls>2` 早退。
+- `southClearDescentStrike` 严格按用户三条件公式落地：
+  1. **南下可顺利抵达底行**：要求当前 `t.dir === 'down'`（南下中），且左上角列 `col = tankGridCol(t)` 的 2×2 车体从当前行下一行到 `BASE_POS.row(24)`（落点占 row 24–25）每一行 `isPassable(tileMap, col, r, false)` 都为 true（无砖/钢/水物理阻挡，可干净直落底行）。
+  2. **底行落点与基地/环墙间 ≤ 两堵墙**：底行弹丸行 `row 24` 上，基地与两侧环墙保护区列为 `[BASE_POS.col-1, BASE_POS.col+2]`（col 11..14，含左右环墙列与基地）；落点在左侧时「之间」区间取 `col+2 .. BASE_POS.col-2`、在右侧对称取 `BASE_POS.col+3 .. col-1`，区间内 `brick`/`steel` 墙格（与仓库 `ringBricksLeft` 的墙格口径一致）总数 **≤ 2**（环墙边界格本身属保护区不计入「之间」）。
+  3. **纵坐标条件**：`t.y >= (GRID * CELL) / 2 || (world.player !== null && world.player.alive && t.y >= world.player.y * 2)`（先做 O(1) 短路判断）。
+  - 一经识别，既有 `rankTargets` 的 `south_lane` tier（要求 `tr >= SOUTH_STRIKE_MIN_ROW=9`）以及上一轮已交付的「有 `southStrikeThreat` 立即中止 SHOOT」门自动协同生效，无需另改目标层/执行器。
+
+### 验证读数
+
+- **先红后绿与非 vacuous**：新测试 `tests/nn/rule-ai-s34-t50-fixes.test.ts` **6 条**（纯手工固定 seed、不读本地录像、只 import 基线已有符号 `southStrikeThreat` / `downLaneFiringThreat`）：完整正例（t2517 同几何且自证 `downLaneFiringThreat===false`）、条件①挡墙反例、条件②精确 **2 块砖过 / 3 块砖拒** 边界、条件③ `y>=H/2` 与 `y>=2*py` 两支各自独立正例与双失败反例、`dir='right'` 反例、旧走廊分支回归。在 `git archive HEAD`（`e9b5ce6f`）干净树 **3 红 3 绿**（红的 3 条恰为「新条件应触发识别」的正向断言，其对应负向门控断言与终稿内同条前半句自证非 vacuous）；终稿工作树 **6/6 绿**。所有引用 `southStrikeThreat` 的 12 个既有测试文件 **90/90 全绿**（含上一轮 SHOOT 契约，无撞车）。
+- **满池 2100 AOT（`--seed0 43895720 --games 2100`）**：提交基线 `e9b5ce6f` **1918/2100**（`tmp/rule-hard-s28t20-se1.jsonl`）→ **终稿 1923/2100（净 +5 / +0.24%）**（`tmp/rule-hard-s34t50-st.jsonl`）。**翻转面极窄**：WL 仅 **18** / LW **23**（全池仅 41 局翻转），`gameover` **182→177（−5）**、击杀 40,527→40,542（+15）、受击 `beHit` **1192→1190（−2）**。
+- **目标局 `id=1013` 满池内闭环**：基线 `gameover@2982 k=12 lives=3 baseAlive=0` → 终稿 **`stage_clear@5210 k=20 lives=5 baseAlive=1`**（20/20 全杀通关、基地存活）；历史目标局 `id=1007` 亦保持胜且由 `stage_clear@4662` 提前至 `stage_clear@4319`。
+
+### 口径说明与边界（如实写明）
+
+- **「墙」的计数口径**：采用**格数**（区间内每格 `brick`/`steel` 计 1，上限 2）而非连续段数，与仓库 `ringBricksLeft` 把 `brick/steel` 计作墙格的做法一致；本例区间为 1 块 `brick`。若未来希望把「2 格厚连续砖算一堵墙」改成按连续段计数，属另一口径，需另行拍板与满池验证。
+- **条件①「可顺利抵达底行」采用不凿砖的物理可通行口径**（`isPassable` 默认 `breakBrick=false`）：南下纵队本身需能无墙直落底行，只有**横向底行落点与环墙/基地之间**允许隔 ≤2 堵墙——这正对应「南下可顺利抵达底行」与「落点与基地/环墙间墙数」两句主谓分属的位置。
+
+### 门禁与交付状态
+
+- `bun run check` **exit 0（3912 pass / 9 skip / 0 fail，443 文件）**；`bun run build` **exit 0**；`bun run freeze:check` **`FROZEN-SIGNATURE OK`（`e963eb04…` 不变）**；改动文件已 `bun fmt --no-script`。
+- 未 commit / 未 push / 未 `git add`；未改 `DECISIONS.md`。

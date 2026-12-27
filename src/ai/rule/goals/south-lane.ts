@@ -42,12 +42,56 @@ export function southRowsToBottom(t: Tank): number {
 export function southStrikeThreat(world: World, t: Tank): boolean {
   if (!t.alive || t.allegiance !== 'enemy') return false
   if (tankGridRow(t) < GRID - 2) {
-    if (!downLaneFiringThreat(world, t)) return false
-    if (southLanePriorityThreat(world, t)) return true
-    const cc = centerCol(t)
-    return cc >= BASE_POS.col - 5 && cc <= BASE_POS.col + 6
+    if (downLaneFiringThreat(world, t)) {
+      if (southLanePriorityThreat(world, t)) return true
+      const cc = centerCol(t)
+      if (cc >= BASE_POS.col - 5 && cc <= BASE_POS.col + 6) return true
+    }
+    return southClearDescentStrike(world, t)
   }
   return bottomRowLaneThreat(world.tileMap, t, world.frame)
+}
+
+/**
+ * 用户口径 2026-12-27（hard-s34-base-l3-t50 t2517）：补充 `southStrikeThreat` 条件——
+ *   ① 敌车南下可顺利抵达底行（沿当前列 2×2 足迹从当前行向下至 row24 全程 isPassable，无砖/钢/水阻挡）；
+ *   ② 其底行落点与基地/环墙（保护区列 `BASE_POS.col-1 .. BASE_POS.col+2`，含两侧环墙与基地）之间，
+ *      在底行弹丸行 row24 上的墙格（`brick`/`steel`，同 `ringBricksLeft` 墙格口径）数 ≤ 2；
+ *   ③ 敌车纵坐标 ≥ 地图高度/2，或敌车纵坐标 ≥ player 纵坐标×2。
+ * 背景：旧 `downLaneFiringThreat` 扫底行遇 `'steel'` 即 return false，把底行钢环墙（col11 steel）挡路
+ * 判成「不能直射威胁」；但引擎弹丸跨格碰撞（c 从 c0 扫到 c1 遇 steel 不立即 break）能越过 1 格钢环墙
+ * 伤到基地，侧翼南下车可沿净列直达底行后连续开炮拆家。
+ */
+function southClearDescentStrike(world: World, t: Tank): boolean {
+  if (t.dir !== 'down') return false
+  const p = world.player
+  if (!(t.y >= (GRID * CELL) / 2 || (p !== null && p.alive && t.y >= p.y * 2))) return false
+  const col = tankGridCol(t)
+  if (col < 0 || col + 1 >= GRID) return false
+  const laneRow = BASE_POS.row
+  const grid = world.tileMap.grid
+  let lo = 1
+  let hi = 0
+  if (col + 1 < BASE_POS.col - 1) {
+    lo = col + 2
+    hi = BASE_POS.col - 2
+  } else if (col > BASE_POS.col + 2) {
+    lo = BASE_POS.col + 3
+    hi = col - 1
+  }
+  let walls = 0
+  for (let c = lo; c <= hi; c++) {
+    const tile = grid[laneRow]![c]!
+    if (tile === 'brick' || tile === 'steel') {
+      walls++
+      if (walls > 2) return false
+    }
+  }
+  const startRow = tankGridRow(t)
+  for (let r = startRow + 1; r <= BASE_POS.row; r++) {
+    if (!isPassable(world.tileMap, col, r, false)) return false
+  }
+  return true
 }
 
 /**
