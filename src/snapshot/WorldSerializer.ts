@@ -141,7 +141,7 @@ export function cloneWorld(world: World): WorldSnapshot {
  * Scans every id-bearing field: entity ids, bullet ownerIds (owners may be dead
  * and absent from the entity arrays), active commander, and mines.
  */
-function reserveSnapshotIds(snap: WorldSnapshot): void {
+export function maxIdInSnapshot(snap: WorldSnapshot): number {
   let maxId = 0
   const track = (id: number | null | undefined): void => {
     if (typeof id === 'number' && id > maxId) maxId = id
@@ -157,6 +157,11 @@ function reserveSnapshotIds(snap: WorldSnapshot): void {
   for (const p of snap.powerUps) track(p.id)
   for (const m of snap.mines ?? []) track(m.id)
   track(snap.activeCommanderId)
+  return maxId
+}
+
+function reserveSnapshotIds(snap: WorldSnapshot): void {
+  const maxId = maxIdInSnapshot(snap)
   if (maxId > 0) reserveNextId(maxId)
 }
 

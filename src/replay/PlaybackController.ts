@@ -2,8 +2,8 @@ import type { InputLike } from '../game/Input'
 import type { Simulation } from '../game/Simulation'
 import type { World } from '../game/World'
 import { TICK_MS } from '../constants'
-import { restoreWorld, cloneWorld } from '../snapshot/WorldSerializer'
-import { reserveNextId, withFrozenIdCounterForDiagnostics } from '../game/ids'
+import { restoreWorld, cloneWorld, maxIdInSnapshot } from '../snapshot/WorldSerializer'
+import { peekNextId, resetIdCounter, withFrozenIdCounterForDiagnostics } from '../game/ids'
 import type { WorldSnapshot } from '../snapshot/types'
 import type { Replay } from './types'
 import { ReplayInput } from './ReplayInput'
@@ -56,8 +56,21 @@ export class PlaybackController {
   private _keyframes: Map<number, ImageData> = new Map()
   private _keyframeInterval = KEYFRAME_INTERVAL
 
-  /** Recent canonical world snapshots (frame → state) for cheap rewind. */
-  private _checkpoints: Array<{ frame: number; snap: WorldSnapshot }> = []
+  /**
+   * Recent canonical world snapshots (frame → state) for cheap rewind.
+   * `idCounter` is the genId value at capture time — rewinding pins the
+   * allocator back to it so the catch-up re-mints the same spawn ids as the
+   * original timeline (pure playback, no accumulation across scrubs).
+   */
+  private _checkpoints: Array<{ frame: number; snap: WorldSnapshot; idCounter: number }> = []
+
+  /**
+   * Id baseline this viewing restarts from: the recording's
+   * `metadata.idCounterAtStart`, or (legacy files without it) just above the
+   * initial snapshot's highest live id — a deterministic floor, never the
+   * session's drifted counter.
+   */
+  private _pureBase = 0
 
   constructor(replay: Replay) {
     this._replay = replay
@@ -96,17 +109,16 @@ export class PlaybackController {
    */
   start(world: World, simulation: Simulation): void {
     this.simulation = simulation
+    // 纯净播放（pure playback）：本次观看的 id 序列只由这份 .replay 决定，
+    // 与本会话之前的漂移完全无关。基线 = 录制起点计数器（新文件）；旧文件
+    // 没存该字段，则退化为「初始快照水位 + 1」——仍是确定性的，不会随会话
+    // 累积。resetIdCounter 只允许用在这种全隔离场景（见其注释）。
+    const floor = maxIdInSnapshot(this._replay.initialSnapshot) + 1
+    const metaBase = this._replay.metadata?.idCounterAtStart
+    this._pureBase =
+      typeof metaBase === 'number' && metaBase > 0 ? Math.max(metaBase, floor) : floor
     this.restoreKeepingViewTheme(world, this._replay.initialSnapshot)
-    // Cross-session entity-id continuity: re-base the process-global genId
-    // counter to where the recording started, so the replay mints the SAME
-    // ids for the same spawns as the original session (without this, a fresh
-    // session shows #47 where the recorded run had #2146). reserveNextId is
-    // monotonic — a legacy/smaller baseline never lowers the counter, and a
-    // live session that has drifted PAST the baseline simply keeps its own.
-    // (`metadata` is typed required, but hand-built test replays / legacy
-    // callers may omit it — never let the continuity nicety throw.)
-    const base = this._replay.metadata?.idCounterAtStart
-    if (typeof base === 'number' && base > 0) reserveNextId(base - 1)
+    resetIdCounter(this._pureBase)
     this.input = new ReplayInput(this._replay.frames)
     simulation.input = this.input // swap input source
     // Lie-Back-Win-Mode: wire replay input2 for coop replays.
@@ -115,7 +127,7 @@ export class PlaybackController {
     this.phase = 'playing'
     this.accumulator = 0
     // Frame-0 rewind anchor: everything is reachable from the first snapshot.
-    this._checkpoints = [{ frame: 0, snap: cloneWorld(world) }]
+    this._checkpoints = [{ frame: 0, snap: cloneWorld(world), idCounter: this._pureBase }]
   }
 
   /**
@@ -294,14 +306,16 @@ export class PlaybackController {
   private _recordCheckpoint(world: World): void {
     const frame = this.input?.frame ?? 0
     if (frame % CHECKPOINT_INTERVAL !== 0) return
-    this._checkpoints.push({ frame, snap: cloneWorld(world) })
+    this._checkpoints.push({ frame, snap: cloneWorld(world), idCounter: peekNextId() })
     // Bound memory: drop the oldest checkpoints first. Frame-0 is re-pushed
     // by start(), so there is always at least one restore anchor.
     if (this._checkpoints.length > MAX_CHECKPOINTS) this._checkpoints.shift()
   }
 
   /** Nearest checkpoint at or before `frame`, or null when none qualifies. */
-  private _checkpointAtOrBefore(frame: number): { frame: number; snap: WorldSnapshot } | null {
+  private _checkpointAtOrBefore(
+    frame: number,
+  ): { frame: number; snap: WorldSnapshot; idCounter: number } | null {
     for (let i = this._checkpoints.length - 1; i >= 0; i--) {
       const cp = this._checkpoints[i]
       if (cp.frame <= frame) return cp
@@ -316,7 +330,13 @@ export class PlaybackController {
    */
   private _restoreToFrame(world: World, simulation: Simulation, targetFrame: number): void {
     const cp = this._checkpointAtOrBefore(targetFrame)
-    this.restoreKeepingViewTheme(world, cp ? cp.snap : this._replay.initialSnapshot)
+    const snap = cp ? cp.snap : this._replay.initialSnapshot
+    this.restoreKeepingViewTheme(world, snap)
+    // 回退到检查点后把计数器钉回该帧当时的值：随后的快进按原始顺序重新
+    // 铸出同样的实体 id，scrub 不再累积偏移（自我收敛）。下限保护：绝不
+    // 低于刚恢复快照里的最大存活 id + 1。
+    const floor = maxIdInSnapshot(snap) + 1
+    resetIdCounter(Math.max(cp ? cp.idCounter : this._pureBase, floor))
     this.input = new ReplayInput(this._replay.frames)
     this.input.seekTo(cp ? cp.frame : 0)
     simulation.input = this.input

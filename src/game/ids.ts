@@ -38,6 +38,26 @@ export function peekNextId(): number {
 }
 
 /**
+ * Hard-set the allocator (`nextId = value`).
+ *
+ * ONLY for fully ISOLATED simulation sessions — today: REPLAY PLAYBACK
+ * (PlaybackController.start / _restoreToFrame). There the replayed World is
+ * the only live entity owner and every competing consumer (live game,
+ * recovery history, attract) has been torn down first, so lowering the
+ * counter cannot reissue an id that is still referenced elsewhere.
+ *
+ * This is what makes each viewing a PURE playback: without it, genId only
+ * ever rises (reserveNextId), so watching replays in one long-lived session
+ * accumulates offsets and the same file shows different entity ids on every
+ * viewing (#47 → #2503 → …). Never call this on paths that hand replay
+ * entities back to live play (e.g. takeover) — adopted ids must stay
+ * reserved.
+ */
+export function resetIdCounter(value: number): void {
+  nextId = Math.max(1, Math.floor(value))
+}
+
+/**
  * Guarantee that every future `genId()` is greater than `maxId` — call after
  * restoring a snapshot whose ids were issued by another process/allocator.
  * Monotonic: never lowers the counter.
