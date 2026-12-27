@@ -23,6 +23,7 @@ import {
   singleEnemyLaneCoverTank,
   singleNonPowerLaneCover,
   stepEntersMultiLaneHot,
+  THREAT_LANE_MAX_CELLS,
 } from '../predict/threat'
 import { pickSafeEntryDir } from '../predict/safe-entry'
 import { bulletAheadRingOrBase } from '../core/seal'
@@ -145,6 +146,27 @@ export function evadeProposal(
   if (isCombat && !isShoot && !ctx.defendPeriod && planDuelShotCancel(world, player) !== null) {
     return
   }
+  // 在飞弹横移方向（纯读，提前算一次供规则 4 让位、冰面口袋门与下方在飞弹闪避复用）。
+  let d = evadeDir(world, player, {
+    clearancePx: cfg.huntEvadeClearance,
+    minTicks: cfg.huntEvadeMinTicks,
+    canStep: evadeCanStep,
+    noInward: true,
+  })
+  // 冰面非守家 HUNT：横向口袋逃生先于规则 4 左/右对齐（hard-s28-t89 问题2）。
+  // 冰面换轴受残余纵向速度轴锁约束，规则 4 对齐只拧转朝向并烧掉转向冷却、横向位移却回不去；
+  // 原 `muzzleAllowed` 又被 `singleNonPowerLaneCover` 排除，导致热炮口袋从未启动。
+  const iceHuntPocket =
+    (d === null || ctx.state.muzzleEvadeDir !== null) &&
+    ctx.goalType === GOAL_HUNT &&
+    !ctx.defendPeriod &&
+    world.isTankOnIce(player) &&
+    cfg.huntEvadeMuzzle &&
+    !freezeFarFromThaw
+  if (iceHuntPocket) {
+    runHuntMuzzlePocket(out, world, player, baseMove, ctx, canStep, THREAT_LANE_MAX_CELLS, true)
+    if (out.triggered) return
+  }
   // 规则 5：已进入 ≥2 个炮口覆盖 ⇒ 横向脱离（垂直于炮口轴线，优先减少覆盖数）。
   if (isCombat && !ctx.defendPeriod && atStance && !freezeFarFromThaw) {
     const multi = multiLaneEscapeDir(world, player, canStep)
@@ -163,13 +185,7 @@ export function evadeProposal(
     // 已对齐时返回 null，保持站定对枪。只用于 HUNT（SHOOT 的钢墙/火线门由自身逻辑守卫）。
     if (!isShoot) {
       // 有在飞弹可横向切出时，规则 4 对齐不得抢占闪避（hard-s28-l1 t2965 横摆）。
-      const activeEvade = evadeDir(world, player, {
-        clearancePx: cfg.huntEvadeClearance,
-        minTicks: cfg.huntEvadeMinTicks,
-        canStep: evadeCanStep,
-        noInward: true,
-      })
-      const align = activeEvade ? null : duelAlignDir(world, player, canStep)
+      const align = d ? null : duelAlignDir(world, player, canStep)
       if (align) {
         out.triggered = true
         out.dir = align
@@ -228,12 +244,6 @@ export function evadeProposal(
   // 守家站定 + 单辆非 power 对齐对枪（s34-t87 t4780 用户口径）：来袭弹躲开会继续飞进
   // 自家环墙/基地 ⇒ 站住与其对枪（冷却赶得及则开枪对消），不横向躲闪。
   if (isCombat && !isShoot && ctx.defendPeriod && atStance && defendDuelHold(world, player)) return
-  let d = evadeDir(world, player, {
-    clearancePx: cfg.huntEvadeClearance,
-    minTicks: cfg.huntEvadeMinTicks,
-    canStep: evadeCanStep,
-    noInward: true,
-  })
   // g100 0:31（用户口径 2026-12-20）：横向躲避已经来不及（命中前清不出弹丸
   // 命中框）且开火对消也来不及（冷却未就绪 / 朝向转不过去 / 不同弹带）时，不要做
   // 无效躲避动作，继续按目标走位追击。`planPlayerBulletIntercept` 只在
@@ -270,106 +280,7 @@ export function evadeProposal(
     // P1′（HUNT 专用；SHOOT/hop 保持原 latch）：清到 0 覆盖安全口袋即松、clearHeld 不留保持尾，
     // 并在短暂窗口内阻止 drive 立刻走回热炮口弹带。
     if (ctx.goalType === GOAL_HUNT) {
-      const st = ctx.state
-      const maxCells = cfg.huntEvadeMuzzleCells
-      // power 横向清出火线到 clearance 安全口袋（hard-s34-base-l2-t47 问题2）：
-      // 旧口袋只要求 0 覆盖，x=173 仅擦边离开弹带，转向 snap 后马上又回到火线。
-      // 守家期（DEFEND）保基地优先：power 专用 clear/hold 一律不启用，走回旧 P1′ 契约；
-      // 否则玩家可能为躲 power 火线拒绝回防/封路，反而丢基地（v2 满池负翻转归因）。
-      const powerClearance = ctx.defendPeriod ? 0 : cfg.huntEvadeClearance
-      const coverCount = muzzleCoverCountAt(world, player, player.x, player.y, maxCells)
-      const powerCoverNow =
-        powerClearance > 0 && powerLaneCoversAt(world, player, player.x, player.y, maxCells)
-      // 仅当从 power 火线撤出过（muzzlePowerHold）才要求 power clearance 安全口袋；
-      // 非 power 的旧 P1′ 口袋契约逐字节不变，避免全池 power 路过时过度绕行。
-      if (
-        st.muzzlePowerHold &&
-        (powerClearance <= 0 ||
-          !powerNearAheadAt(world, player, player.x, player.y, maxCells, powerClearance))
-      ) {
-        st.muzzlePowerHold = false
-      }
-      const powerThreat =
-        st.muzzlePowerHold &&
-        powerLaneThreatAt(world, player, player.x, player.y, maxCells, powerClearance)
-      const pocketSafe = coverCount === 0 && !powerThreat
-      let pocketDir: Direction | null = null
-      if (st.muzzleEvadeDir !== null && world.frame <= st.muzzleEvadeUntil) {
-        if (pocketSafe || !canStep(st.muzzleEvadeDir)) {
-          st.muzzleEvadeDir = null
-          st.muzzleEvadeUntil = -1
-        } else {
-          pocketDir = st.muzzleEvadeDir
-        }
-      } else {
-        st.muzzleEvadeDir = null
-        st.muzzleEvadeUntil = -1
-      }
-      if (
-        pocketDir === null &&
-        world.frame >= st.muzzleEvadeAt &&
-        hotMuzzleCoverCountAt(
-          world,
-          player,
-          player.x,
-          player.y,
-          maxCells,
-          cfg.huntEvadeMuzzleReady,
-        ) > 0
-      ) {
-        const cand = muzzlePocketEscapeDir(world, player, maxCells, 40, canStep, {
-          powerClearancePx: powerCoverNow ? powerClearance : 0,
-        })
-        if (cand !== null) {
-          pocketDir = cand
-          st.muzzleEvadeDir = cand
-          st.muzzleEvadeUntil = world.frame + MUZZLE_EVADE_LATCH_TICKS
-          st.muzzlePowerHold = powerCoverNow
-        }
-      }
-      if (pocketDir !== null) {
-        st.muzzleEvadeAt = world.frame + cfg.huntEvadeMuzzleCd
-        st.muzzleSafeUntil = world.frame + 45
-        out.triggered = true
-        out.dir = pocketDir
-        out.gate = 'force'
-        out.holdTicks = 0
-        out.clearHeld = true
-        out.replan = true
-        out.cancelFire = false
-        out.moveSrc = 'dodge'
-        out.reasonCode = SURVIVAL_REASON.MUZZLE_EVADE
-        return
-      }
-      // 已在安全口袋：对仍在自己前方的 power，禁止走回它的火线（等它南下越过后再侧击）；
-      // 同时对仍热的其它炮口弹带/在飞弹保持旧护栏（有界窗口内）。
-      if (
-        baseMove.dir !== null &&
-        coverCount === 0 &&
-        !existingBulletWouldHitStay(world, player, 20) &&
-        ((world.frame <= st.muzzleSafeUntil &&
-          (stepEntersHotMuzzle(
-            world,
-            player,
-            baseMove.dir,
-            maxCells,
-            cfg.huntEvadeMuzzleReady,
-            20,
-          ) ||
-            existingBulletWouldHitStep(world, player, baseMove.dir, 20))) ||
-          (st.muzzlePowerHold && stepEntersPowerLane(world, player, baseMove.dir, maxCells, 20)))
-      ) {
-        out.triggered = true
-        out.dir = null
-        out.gate = 'force'
-        out.holdTicks = 0
-        out.clearHeld = true
-        out.replan = false
-        out.cancelFire = false
-        out.moveSrc = 'dodge'
-        out.reasonCode = SURVIVAL_REASON.MUZZLE_EVADE
-        return
-      }
+      if (!iceHuntPocket) runHuntMuzzlePocket(out, world, player, baseMove, ctx, canStep)
       return
     }
     let muzzleDir: Direction | null = null
@@ -423,6 +334,102 @@ export function evadeProposal(
   out.cancelFire = isShoot
   out.moveSrc = baseMove.moveSrc === '' ? '' : baseMove.moveSrc
   out.reasonCode = SURVIVAL_REASON.EVADE
+}
+
+/** HUNT 热炮口袋逃生与出袋防回踩（原 `evadeProposal` 内联块原样提取，供冰面提前仲裁与非冰面原位置复用）。 */
+function runHuntMuzzlePocket(
+  out: MoveProposal,
+  world: World,
+  player: Tank,
+  baseMove: BaseMove,
+  ctx: SurvivalContext,
+  canStep: (dir: Direction) => boolean,
+  maxCellsOverride?: number,
+  withIncomingBullets = false,
+): void {
+  const cfg = ctx.config
+  const st = ctx.state
+  const maxCells = maxCellsOverride ?? cfg.huntEvadeMuzzleCells
+  // power 横向清出火线到 clearance 安全口袋（hard-s34-base-l2-t47 问题2）：
+  // 旧口袋只要求 0 覆盖，x=173 仅擦边离开弹带，转向 snap 后马上又回到火线。
+  // 守家期（DEFEND）保基地优先：power 专用 clear/hold 一律不启用，走回旧 P1′ 契约。
+  const powerClearance = ctx.defendPeriod ? 0 : cfg.huntEvadeClearance
+  const coverCount = muzzleCoverCountAt(world, player, player.x, player.y, maxCells)
+  const powerCoverNow =
+    powerClearance > 0 && powerLaneCoversAt(world, player, player.x, player.y, maxCells)
+  if (
+    st.muzzlePowerHold &&
+    (powerClearance <= 0 ||
+      !powerNearAheadAt(world, player, player.x, player.y, maxCells, powerClearance))
+  ) {
+    st.muzzlePowerHold = false
+  }
+  const powerThreat =
+    st.muzzlePowerHold &&
+    powerLaneThreatAt(world, player, player.x, player.y, maxCells, powerClearance)
+  const pocketSafe = coverCount === 0 && !powerThreat
+  let pocketDir: Direction | null = null
+  if (st.muzzleEvadeDir !== null && world.frame <= st.muzzleEvadeUntil) {
+    if (pocketSafe || !canStep(st.muzzleEvadeDir)) {
+      st.muzzleEvadeDir = null
+      st.muzzleEvadeUntil = -1
+    } else {
+      pocketDir = st.muzzleEvadeDir
+    }
+  } else {
+    st.muzzleEvadeDir = null
+    st.muzzleEvadeUntil = -1
+  }
+  if (
+    pocketDir === null &&
+    world.frame >= st.muzzleEvadeAt &&
+    (hotMuzzleCoverCountAt(world, player, player.x, player.y, maxCells, cfg.huntEvadeMuzzleReady) >
+      0 ||
+      (withIncomingBullets && existingBulletWouldHitStay(world, player, 60)))
+  ) {
+    const cand = muzzlePocketEscapeDir(world, player, maxCells, 40, canStep, {
+      powerClearancePx: powerCoverNow ? powerClearance : 0,
+    })
+    if (cand !== null) {
+      pocketDir = cand
+      st.muzzleEvadeDir = cand
+      st.muzzleEvadeUntil = world.frame + MUZZLE_EVADE_LATCH_TICKS
+      st.muzzlePowerHold = powerCoverNow
+    }
+  }
+  if (pocketDir !== null) {
+    st.muzzleEvadeAt = world.frame + cfg.huntEvadeMuzzleCd
+    st.muzzleSafeUntil = world.frame + 45
+    out.triggered = true
+    out.dir = pocketDir
+    out.gate = 'force'
+    out.holdTicks = 0
+    out.clearHeld = true
+    out.replan = true
+    out.cancelFire = false
+    out.moveSrc = 'dodge'
+    out.reasonCode = SURVIVAL_REASON.MUZZLE_EVADE
+    return
+  }
+  if (
+    baseMove.dir !== null &&
+    coverCount === 0 &&
+    !existingBulletWouldHitStay(world, player, 20) &&
+    ((world.frame <= st.muzzleSafeUntil &&
+      (stepEntersHotMuzzle(world, player, baseMove.dir, maxCells, cfg.huntEvadeMuzzleReady, 20) ||
+        existingBulletWouldHitStep(world, player, baseMove.dir, 20))) ||
+      (st.muzzlePowerHold && stepEntersPowerLane(world, player, baseMove.dir, maxCells, 20)))
+  ) {
+    out.triggered = true
+    out.dir = null
+    out.gate = 'force'
+    out.holdTicks = 0
+    out.clearHeld = true
+    out.replan = false
+    out.cancelFire = false
+    out.moveSrc = 'dodge'
+    out.reasonCode = SURVIVAL_REASON.MUZZLE_EVADE
+  }
 }
 
 /** 守家站定对枪豁免：来袭弹来自对齐的单辆非 power 敌车、且不躲会打进环墙/基地，且冷却赶得及。 */

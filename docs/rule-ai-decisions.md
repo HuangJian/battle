@@ -1203,3 +1203,48 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 
 - `bun run check` **exit 0（3912 pass / 9 skip / 0 fail，443 文件）**；`bun run build` **exit 0**；`bun run freeze:check` **`FROZEN-SIGNATURE OK`（`e963eb04…` 不变）**；改动文件已 `bun fmt --no-script`。
 - 未 commit / 未 push / 未 `git add`；未改 `DECISIONS.md`。
+
+---
+
+## 2026-12-27 hard-s28-base-l1-t89-seed43895721 回放两问题（贴钢顶角 3px 侧悬弹不闪 / 冰面 HUNT 擦 3px 弹带北上换血被擦中）
+
+> 录像 `reports/replays/hard-s28-base-l1-t89-seed43895721.replay`（stage 27 Thicket / seed 43895721 / 满池 `id=62`）：`verify-replay` **OK / `hash=ok`**（录制终局 `gameover@5357 kills=18 lives=1 baseAlive=false`）。用 `GoalController`（`PANEL_EXECUTOR_OPTIONS` + `baseFallbackPriority:2`）+ `GoalFeed` 从 `initialSnapshot` 闭环自跑与录制逐拍位置完全一致、终局同为 `gameover@5357`。基线 HEAD `25e29606`（满池 **1923/2100**，`tmp/rule-hard-s34t50-st.jsonl`）。本条按 Rule AI 例外归档本文，不进 `DECISIONS.md`。
+
+### 机械根因与弹道/引擎物理证据
+
+1. **问题①（用户报 t1799 站立被北来南行弹击中，实际受击帧 f1825，hp 163→63）**：
+   - 几何：玩家 `(142.914, 368)`（车体 `x∈[142.91,174.91], y∈[368,400]`），右侧相邻钢环墙 `col11,row23` 起点 `x=176,y=368`。在飞敌弹 `B274`（owner `#234` basic）`x=173`、`w=6`（弹带 `[173,179]`，速度 4.06675 px/拍）沿 `x=173` 南下：左缘 3px 落在 col10，右缘 3px 越过钢墙左界 176；车体右缘 174.91 与弹带重叠 **1.91px**。
+   - **引擎地形 `-1px` 与坦克 AABB 全宽的相位差**（`SimulationCombat.bulletHitsTerrain` 用 `b.x+b.w-1`、`b.y+b.h-1`，而 `bulletHitsTank` 用严格不等号 `b.y+b.h > tank.y`）：弹底 y 从 358.91 进到 **362.974** 时 `y+h-1=367.974 < 368`（还算 row22 不碰钢），但弹盒底 `y+h=368.974 > 368` 已与玩家顶边相交；引擎同拍先地形（未碰）后坦克 ⇒ **子弹在打中钢墙前 1 拍先擦中玩家**。
+   - **预测器口径分裂**：`simulatedHit` 只查弹左上角 `(bx,by)` 所在格 `(173,·)=col10`，`existingBulletWouldHitStay` 在 f1800 已正确返回 `true`；但 `evadeDir` 调用的 `axisBlocked` 用**弹心单点** `(bcx=176,·)` 探墙，`176` 恰好落在钢格 `col11` 内 ⇒ 判“这发会撞钢墙打不到我”返回 `null`，`evadeProposal` 全程不触发，玩家停在 sticky 位挨打。实测从 t1799 原地/向左/向右/向南/向上输入 45 拍：原地、向右、向上受击；**向左（清 2px）与向南一行到 `(144,384)` 均 0 伤避开**。
+2. **问题②（用户报 t2661 站 fast 敌车 `#412` 火线，先北开火再闪躲闪不及，实际受击 f2699，hp 263→191 掉 72）**：
+   - `#412`（fast，150hp，伤害 72）位于 `x=96` 南下，炮口弹带 `x∈[109,115)`；玩家在冰面 `(x=112, y≈305→298)` 沿纵向以 `vy≈-1.07` 北上，车体 `[112,144)` 与弹带右缘仅重叠 **3px**，HUNT 站位 `pick-stance` 选 `(6,8)/(6,9)`，路径首步 `up` 继续压线北上。
+   - 逐拍链条（以 `sim.tick` 内部 `currentBaseMove`/`commitSurvival` 钩子为准；外部手动 `getMoveDirection` 与 tick 内刷新存在帧相位差，不能混作决策证据）：
+     - 帧 2655：`baseMove.dir=null`（`tryDirectFire` 想原地转北开火）使规则 4 `atStance = standingAtGoal || baseMove.dir===null` 误判站定，且规则 4 排在 `firingCommit` 之前 ⇒ `duelAlignDir` 输出 **`left`**（向 `#412` 列 x=96 对齐），把 `dir` 从左未转过改成 `left` 并写入 13 拍保持闸，消耗 200ms 转向冷却；随后 controller 因提交向 `left≠fireAimDir(up)` 取消开火（第一枪未出）。冰面 `integrateVelocity` 每拍把非主轴 `vx` 清零（轴锁期横向速度不能累积），左转那拍 `x` 仍是 112。
+     - 帧 2656：转向冷却使 `turnWillCommit('right')` 为 false，而东口袋 0 覆盖只需右移 ~3.2px、西口袋需 ~35px ⇒ 口袋候选退到远侧 `left`。紧接着 `#412` 在敌 AI 阶段开出一弹（弹带 109..115，距玩家 ~225px），下一拍 `enemyFireReadyLeft≈48` 使 `hotMuzzleCoverCountAt` 归零（**HUNT 口袋触发只看热炮口**）；同时弹距超出 `evadeDir` 的 `EVADE_MAX_CELLS=12`（192px） ⇒ **热炮转冷与在飞弹进入 192px 之间出现约 15–20 拍无任何闪避接管的空窗**。期间冰面 `driveImpl:649` 又反复 `forceMove('up')` 催玩家沿弹带继续北上。
+     - 后期左右横移在冰面轴锁期 `x` 被 `snap(x,16)` 钉回 112，直到 f2696 左右才换轴，敌弹已到眼前（进入 `minTicks=8` 以内）⇒ f2699 被 3px 擦中。实测从该阶段各起点持续输出 `right` 90 拍均 **0 受击**。
+
+### 最小交付实现（2 个 `src` 文件，纯函数/只读 World、零 RNG、热路径无新增对象分配）
+
+1. **`src/ai/rule/predict/threat.ts`（`evadeDir` 弹心探墙误判修正，窄门收窄版）**：新增模块私有纯函数 `bulletHitsBoxBeforeTerrain(world, b, player)`（逐拍按 `b.speed` 推进：越界 → 按引擎 `[b.x,b.x+w-1]×[b.y,b.y+h-1]` 覆盖格先判砖/钢/基地 → 再判 6px 弹盒与玩家盒 AABB 重叠，返回是否在撞地形前先打中当前站位盒）。`evadeDir` 仅对 `bulletHitsBoxBeforeTerrain === true` 的弹跳过旧 `axisBlocked`；**打不中玩家当前盒的 32px 净空近擦弹完全沿用旧 `axisBlocked` 口径**。旧 `axisBlocked` 与 `readyMuzzleDir` 保持不变。
+2. **`src/ai/rule/survival/evade.ts`（冰面非守家 HUNT 热炮/来袭弹口袋逃生提前仲裁）**：把原 HUNT 口袋内联块原样抽为模块函数 `runHuntMuzzlePocket`（非冰面在原位置、原 `muzzleAllowed` 条件下调用，输出逐字节不变）。冰面非守家 HUNT（`!defendPeriod && world.isTankOnIce(player) && huntEvadeMuzzle && !freezeFarFromThaw`）满足 `(d===null || muzzleEvadeDir!==null)` 时提前调用一次该口袋函数：射程取与规则 4 一致的 `THREAT_LANE_MAX_CELLS(14)`（默认 `huntEvadeMuzzleCells=8` 够不到 15.9 格外已能开火的 `#412`），新触发条件在原热炮口之外补 `withIncomingBullets`（`existingBulletWouldHitStay(world, player, 60)` 覆盖敌弹已出膛 `hot=0` 的窗口），latch 存在时持续按住不被 `d` 距离阈值抖动打断；一旦触发即提前返回，先于规则 4 横向对齐与冰面 `forceMove('up')` 抢占。`planDuelShotCancel` 对消优先级仍在本块之前保留。
+
+### 测试、负翻转诊断与消融/收窄记录（`AGENTS §6.6 / §7`、方法论 §5）
+
+- **先红后绿与非 vacuous**：`tests/nn/rule-ai-s28-t89-fixes.test.ts` **6 条**（手工固定地形/像素夹具，不读本地录像文件，只 import 基线已有导出符号）：问题①引擎空输入对账原地必掉 100hp 且钢格仍在（自证非 vacuous）+ `evadeDir`/`evadeProposal` 安全闪避；问题② t2655 精确仲裁现场东口袋 `right` + latch + `clearHeld`；t2661 敌弹已出膛（`hot=0`、弹距 >12 格但 <60 拍）横向口袋。另 3 条正例对照（弹完全在钢列内玩家在其下一行不闪 / 非冰面保留规则 4 左对齐 / 弹带外 0 覆盖不强触发 + t2661 无在飞弹不触发）。
+  - 干净 HEAD worktree 实测 **3 fail（恰好 3 条机制正向断言）/ 3 pass（正例对照）**；修复后 **6 pass / 0 fail**。
+- **首版宽 P1 满池为负 → 诊断三问 → 收窄转正**：
+  - 宽 P1（`evadeDir` 对所有近弹直接用盒地形遮挡替代 `axisBlocked`）+ P2 combo 满池 **1917/2100（vs 1923 净 −6，WL51/LW45）**，51 个负翻转**全部是基地被拆**。最大负翻转 `id=121`（基线 `stage_clear@8337` → 宽版 `gameover@1846 base=0`）：P1-only 单独同样 `gameover@1846`（首处分叉 **t864**，P1 新判墙口径让一发弹带未重叠玩家盒的近擦弹在 32px 净空内触发轻推，玩家 `mv=null` 偏离原路），P2-only 同局与基线前段位置零差异且跑到 `9791` 拍基地满血。
+  - **机制归因**：`evadeDir` 的 `clearancePx=32` 含有意保留的近擦轻推；把全部弹的遮挡判断改精确后，连“打不中当前盒的近擦弹”也不再被旧 `axisBlocked` 过滤，新激活了大量路线干扰 ⇒ 用 `bulletHitsBoxBeforeTerrain` 把触发收窄到“真正会先打中当前站位盒”的弹，机制修完仍为负的宽版否决，不收留。
+- **消融满池读数（`--seed0 43895720`）**：宽 P1-only `1918`（`tmp/rule-hard-s28-t89-p1only.jsonl`）、P2-only `1919`（`tmp/rule-hard-s28-t89-p2only.jsonl`）、宽 P1+P2 `1917`（`tmp/rule-hard-s28-t89-cand1.jsonl`）。
+- **终稿（收窄 P1 + P2）三级验收**：
+  - 翻转子集门 B：combo 96 个翻转局子集上基线胜 51、宽版胜 45、终稿胜 **55（`net_vs_base +4`，`tmp/rule-s28-t89-narrow-flips.jsonl`）**。
+  - 满池门 C（带 `--reuse-jsonl tmp/rule-s28-t89-narrow-flips.jsonl` 复用 96 局）：**1924/2100（vs 基线 1923 净 +1，WL9 / LW10，WW1914 / LL167）**（`tmp/rule-hard-s28-t89-narrow-full.jsonl`）。`gameover` **177→176（−1）**、`max_ticks` **1→1**、`beHit` 1190→1191（+1）、玩家承伤 **486,608→485,544（−1,064）**。
+  - 目标局满池内 `id=62`：基线 `gameover@5357 kills=18 lives=1 baseAlive=0` → 终稿 **`stage_clear@5581 kills=20 lives=2 baseAlive=1`**。
+  - 回放整局闭环（`tmp/run-s28-t89-gate.ts`）：`gameover@5357 base=0 k18 lives1` → **`stage_clear@5581 base=120 kills=20/20 lives=2`**（t1825 与 t2699 受击均消失，伤害事件仅剩 973/2297/3034/3126 等其他时段）。
+  - 精确固定帧接管（新 `GoalController`+`GoalFeed` 自原录像世界 t0 接管 120 拍）：`t0=1795, 1799, 2653, 2656, 2661` **五个起点均 `dmgEvents=0`、基地 `baseHp=120` 不变**。
+
+### 门禁与交付状态
+
+- `bun run check` **exit 0（3921 pass / 9 skip / 0 fail，444 文件）**；`bun run build` **exit 0**；`bun run freeze:check` **`FROZEN-SIGNATURE OK`（`e963eb04…` 不变）**；`verify-replay` **OK / `hash=ok`**；改动文件 lint/typecheck/fmt 全过。临时消融 worktrees 已全部 `git worktree remove`。
+- 未 commit / 未 push / 未 `git add`；未改 `DECISIONS.md`。工作区原有的 `src/game/ids.ts`、`PlaybackController.ts`、`WorldSerializer.ts`、`tests/replay-id-baseline.test.ts` 未提交改动保持原样未动。
+- **调试环境坑备查**：Bun 1.5 `bun test <非绝对路径>` 会把参数当子串过滤器，匹配到 `tmp/wt-*/tests/nn/...` 旧工作树同名测试造成假红；验证主仓测试文件一律传 `D:/github/battle2/tests/...` 绝对路径（或用官方 `bun tools/run-root-tests.ts`）。

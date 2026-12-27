@@ -1366,8 +1366,14 @@ export function evadeDir(
     if (fwd <= 0 || fwd > maxCells * CELL) continue
     const arrival = fwd / speed
     if (arrival < minTicks || arrival >= bestArrival) continue
-    // 弹道先撞墙 ⇒ 这发到不了我这里，不用躲。
-    if (axisBlocked(world, bcx, bcy, vertical ? 0 : v.dx, vertical ? v.dy : 0, fwd)) continue
+    // 弹道先撞墙 ⇒ 这发到不了我这里，不用躲。仅当按 6px 弹盒逐拍「先地形后车体」推进
+    // 确实会先打中玩家当前盒时，不信弹心单点探墙（防侧悬弹误判安全）；
+    // 打不中玩家盒的近擦弹保持旧 `axisBlocked` 口径，避免 32px 净空轻推扰动无关路线。
+    if (
+      !bulletHitsBoxBeforeTerrain(world, b, player) &&
+      axisBlocked(world, bcx, bcy, vertical ? 0 : v.dx, vertical ? v.dy : 0, fwd)
+    )
+      continue
     const pick = offAxisStep(vertical, off, canStep, opts?.score, opts?.noInward)
     if (!pick) continue
     bestDir = pick
@@ -1529,6 +1535,63 @@ function offAxisStep(
   if (firstOk) return first
   if (!noInward && secondOk) return second
   return null
+}
+
+/**
+ * 在飞弹沿当前轨迹推进，是否会在撞地形/越界**之前**与玩家当前盒重叠（只读、零分配）。
+ * 与引擎 `updateBullets` 逐拍对齐：每拍先按 `b.speed` 前进 → 越界停弹 →
+ * 地形按 `[x, x+w-1]×[y, y+h-1]` 覆盖格判定并先于坦克结算 → 再判与玩家盒 AABB 重叠。
+ * 只供 `evadeDir` 区分「真实命中当前盒但弹心探墙误判挡弹」与「普通擦边弹」；
+ * `readyMuzzleDir` 与擦边弹仍用旧单格点探 `axisBlocked`。
+ */
+function bulletHitsBoxBeforeTerrain(
+  world: World,
+  b: { x: number; y: number; w: number; h: number; dir: Direction; speed: number },
+  player: Tank,
+): boolean {
+  const v = DIR_VECTORS[b.dir]
+  const bs = b.speed > 0.1 ? b.speed : 1
+  const vertical = v.dx === 0
+  const field = GRID * CELL
+  // 子弹越过玩家远端所需的拍数上界（越过仍没重叠盒子即不会命中当前站位）。
+  const span = vertical
+    ? v.dy > 0
+      ? player.y + player.h - b.y
+      : b.y + b.h - player.y
+    : v.dx > 0
+      ? player.x + player.w - b.x
+      : b.x + b.w - player.x
+  const maxSteps = Math.max(1, Math.min(256, Math.ceil(span / bs)))
+  const grid = world.tileMap.grid
+  let bx = b.x
+  let by = b.y
+  for (let t = 1; t <= maxSteps; t++) {
+    bx += v.dx * bs
+    by += v.dy * bs
+    if (bx < 0 || by < 0 || bx > field || by > field) return false
+    const c0 = Math.floor(bx / CELL)
+    const c1 = Math.floor((bx + b.w - 1) / CELL)
+    const r0 = Math.floor(by / CELL)
+    const r1 = Math.floor((by + b.h - 1) / CELL)
+    for (let r = r0; r <= r1; r++) {
+      if (r < 0 || r >= GRID) return false
+      const grow = grid[r]!
+      for (let c = c0; c <= c1; c++) {
+        if (c < 0 || c >= GRID) return false
+        const tile = grow[c]!
+        if (tile === 'brick' || tile === 'steel' || tile === 'base') return false
+      }
+    }
+    if (
+      bx < player.x + player.w &&
+      bx + b.w > player.x &&
+      by < player.y + player.h &&
+      by + b.h > player.y
+    ) {
+      return true
+    }
+  }
+  return false
 }
 
 /** 沿弹道 `fwd` px 内是否先撞到砖/钢/基地（子弹到不了玩家）。 */
