@@ -148,7 +148,7 @@ describe('g24 replay fixes', () => {
     expect(pickup!.priority).toBe(1)
   })
 
-  it('问题4：单个非 power 敌车 ⇒ 火力优势（不残血缩回）；power 仍无优势', () => {
+  it('问题4：开火不慢于玩家的单敌车 ⇒ 对枪优势（不残血缩回）；开火更快则无优势', () => {
     const w = makeWorld()
     positionPlayer(w, 5, 10, 'up')
     const p = w.player!
@@ -159,10 +159,11 @@ describe('g24 replay fixes', () => {
     expect(goals.some((g) => g.type === GOAL_HUNT)).toBe(true)
     expect(goals.some((g) => g.type === GOAL_NAVIGATE)).toBe(false)
 
-    armor.kind = 'power'
+    // 口径 2026-12-28：判据是开火频率不是 kind —— 「power」改为把间隔调到比玩家快。
+    armor.fireCooldown = p.fireCooldown - 100
     expect(soloDuelAdvantage(w, p, armor)).toBe(false)
-    const goalsPower = inferGoals(w, { lowHpRetreat: 75, pickupRadius: 0, ringDanger: -1 })
-    expect(goalsPower.some((g) => g.type === GOAL_NAVIGATE)).toBe(true)
+    const goalsFast = inferGoals(w, { lowHpRetreat: 75, pickupRadius: 0, ringDanger: -1 })
+    expect(goalsFast.some((g) => g.type === GOAL_NAVIGATE)).toBe(true)
   })
 
   it('问题5：同一列 ≥2 个炮口覆盖 ⇒ 横向脱离到覆盖数更低的相邻格', () => {

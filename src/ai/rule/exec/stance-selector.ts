@@ -41,8 +41,12 @@ import {
   southDashActive,
   southDashCondition,
   southDeepStrikeThreat,
+  lowerHalfGuardCell,
   southLandingDuelCell,
   southQuickChaseActive,
+  SOUTH_WAVE_MIN_ENEMIES,
+  atSouthWaveGuardBand,
+  southboundLowerHalfWaveCount,
   southReturnBlockCell,
   southReturnUrgent,
   southReturnWorthy,
@@ -331,6 +335,9 @@ export class StanceSelector {
   private midPostCell: Cell | null = null
   private midPostFrame = -1
   private midPostRevision = -1
+  private lowerGuardCell: Cell | null = null
+  private lowerGuardFrame = -1
+  private lowerGuardRevision = -1
 
   constructor(deps: StanceSelectorDeps) {
     this.deps = deps
@@ -343,6 +350,9 @@ export class StanceSelector {
     this.midPostCell = null
     this.midPostFrame = -1
     this.midPostRevision = -1
+    this.lowerGuardCell = null
+    this.lowerGuardFrame = -1
+    this.lowerGuardRevision = -1
     this.state.stanceTick = 0
     this.state.stanceCell = null
     this.state.stanceFace = 0
@@ -768,6 +778,12 @@ export class StanceSelector {
     if (retreatBackstab) return retreatBackstab
     const lane = this.tryBottomRowLane(player, enemy, flank, ec, er, eDir)
     if (lane) return lane
+    // 用户口径 2026-12-28（hard-s03 t2155）：≥2 辆敌车朝下且沿当前列可顺畅进入下半区 ⇒
+    // 提前回到下半区据守（横向 shoot 南下敌车，或错开半格 + 障碍挡敌火的北向 shoot 位）。
+    // 排在 DEFEND 守位/底行优先/南下拦截/底行封路之后：紧急回防策略无解时再由本策略
+    // 接管，不抢已有回防动作。
+    const lowerGuard = this.tryLowerHalfGuard(player, enemy)
+    if (lowerGuard) return lowerGuard
     const safeHold = this.trySafeHold(player, enemy, flank, soloDuel, lastLifeSpacing)
     if (safeHold) return safeHold
     const sticky = this.trySticky(player, enemy, flank, safety, flankStickOk, ec, er, eDir)
@@ -929,7 +945,8 @@ export class StanceSelector {
     }
     const rev = deadEndReverseDir(this.world, enemy, DEAD_END_REVERSE_TICKS)
     if (!rev) return null
-    if (enemy.kind === 'power') return null
+    // 判据比开火频率不比 kind（用户口径 2026-12-28）：更快的敌车不做反向对枪伏击。
+    if (!(enemy.fireCooldown >= player.fireCooldown)) return null
     if (!soloDuelAdvantage(this.world, player, enemy)) return null
     const horizontal = rev === 'left' || rev === 'right'
     const pcx = player.x + player.w / 2
@@ -1207,6 +1224,45 @@ export class StanceSelector {
     this.state.stanceLockEnemy = enemy.id
     this.state.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
     this.state.lastStrategy = 'mid-lane-post'
+    return this.done(cell)
+  }
+
+  /** 0d. 南下波提前回防：≥2 辆敌车可顺畅进入下半区 ⇒ 提前占下半区据守位。
+   *  结果按 6 拍 / 地形 revision 缓存（纯几何扫描含步行距离场，避免每拍分配与重算）。 */
+  private tryLowerHalfGuard(player: Tank, enemy: Tank): StanceDecision | null {
+    if (this.world.baseHp <= 0 || this.world.freezeTimer > 0) return null
+    // DEFEND 期不抢已有回防链（满池归因：id=517 守家时被拉去下半区据守格，放空当前 defend 威胁）。
+    if (this.deps.inDefendPeriod()) return null
+    const active = this.state.lastStrategy === 'lower-half-guard'
+    // 只在玩家仍处上半区且临近分界线（中心行 ∈ {下半区起始行-2, 下半区起始行-1}）时发起：
+    // 深处上半区不打断当前交战/追击（满池消融：从 row9/10 拉起会丢掉大量已占优局）；
+    // 已在下半区的守家/底行策略不被本策略拉走；发起后允许持续据守到下半区据守格。
+    if (!active && !atSouthWaveGuardBand(player)) return null
+    if (southboundLowerHalfWaveCount(this.world) < SOUTH_WAVE_MIN_ENEMIES) return null
+    const frame = this.world.frame
+    const rev = this.world.tileMap.revision
+    if (
+      this.lowerGuardFrame < 0 ||
+      frame - this.lowerGuardFrame >= 6 ||
+      rev !== this.lowerGuardRevision
+    ) {
+      this.lowerGuardCell = lowerHalfGuardCell(this.world, player)
+      this.lowerGuardFrame = frame
+      this.lowerGuardRevision = rev
+    }
+    const cell = this.lowerGuardCell
+    if (!cell) return null
+    this.state.stanceEnemyCol = (enemy.x / CELL) | 0
+    this.state.stanceEnemyRow = (enemy.y / CELL) | 0
+    this.state.stanceEnemyDir = enemyFacing(enemy)
+    this.state.stanceTick = 0
+    this.state.stanceCell = cell
+    this.state.stanceFace = 0
+    this.state.stanceLockEnemy = enemy.id
+    this.state.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
+    this.state.southInterceptCell = null
+    this.state.southInterceptEnemy = -1
+    this.state.lastStrategy = 'lower-half-guard'
     return this.done(cell)
   }
 

@@ -24,7 +24,7 @@ import {
   TURN_HOLD_TICKS,
 } from '../contracts/tuning'
 import { enemyLaneCoversBox } from './threat'
-import { soloDuelAdvantage } from './stance-eval'
+import { fireRateNotSlower, soloDuelAdvantage } from './stance-eval'
 
 /** 离敌车下一次冷却就绪还有几拍（与 threat.ts 内 fireReadyInTicks 同口径）。 */
 export function enemyFireReadyLeft(world: World, e: Tank): number {
@@ -176,8 +176,11 @@ function powerLaneBandAt(
   const pcy = y + player.h / 2
   for (let i = 0; i < tanks.length; i++) {
     const e = tanks[i]!
-    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0 || e.kind !== 'power') continue
-    // 只对「南下」power 生效（用户口径：等对方南下越过后再侧击）；横走/北上不触发。
+    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+    // 原「power」口径改为「开火比玩家快」（用户口径 2026-12-28）：压制规避只看射速，
+    // 未来 mod 改数值/加类型自动跟随；power 只是当前射速最快的那类。
+    if (fireRateNotSlower(player, e)) continue
+    // 只对「南下」的该类敌车生效（用户口径：等对方南下越过后再侧击）；横走/北上不触发。
     if (e.dir !== 'down') continue
     if (laneAhead(world, e) === 'base') continue
     const v = DIR_VECTORS[e.dir]
@@ -239,7 +242,8 @@ export function powerLaneCoversAt(
   const tanks = world.allTanks
   for (let i = 0; i < tanks.length; i++) {
     const e = tanks[i]!
-    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0 || e.kind !== 'power') continue
+    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+    if (fireRateNotSlower(player, e)) continue
     if (e.dir !== 'down') continue
     if (laneAhead(world, e) === 'base') continue
     if (enemyLaneCoversBox(world, e, x, y, player.w, player.h, maxCells)) return true
@@ -267,7 +271,8 @@ export function stepEntersPowerLane(
     const sy = _stepScratch[1]!
     for (let i = 0; i < tanks.length; i++) {
       const e = tanks[i]!
-      if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0 || e.kind !== 'power') continue
+      if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+      if (fireRateNotSlower(player, e)) continue
       if (e.dir !== 'down') continue
       if (laneAhead(world, e) === 'base') continue
       if (enemyLaneCoversBox(world, e, sx, sy, player.w, player.h, maxCells)) return true
@@ -629,7 +634,7 @@ export function planLaneDuelAlign(
   if (isShielded(player) || (enemy.shieldTimer ?? 0) > 0) return null
   if (world.freezeTimer > 0 || world.empTimer > 0) return null
   if (world.isTankOnIce(player)) return null // 冰面惯性不属于本窄门（地面弹道对齐）
-  if (player.spawnTimer > 0 || enemy.spawnTimer > 0 || enemy.kind === 'power') return null
+  if (player.spawnTimer > 0 || enemy.spawnTimer > 0) return null
   if (enemy.allegiance !== 'enemy') return null
   // 敌车已正对己方这条车道（对向），且就在我方面向的一侧。
   if (enemy.dir !== OPPOSITE[faceDir]) return null

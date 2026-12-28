@@ -12,7 +12,7 @@ import { centerCell, isShielded } from '../core/grid'
 import { dBaseOf } from '../core/goal-geom'
 import { laneAhead } from '../core/seal'
 import { laneCoverCountOnBox, singleNonPowerLaneCoverTank } from '../predict/threat'
-import { shootBaseFlags, shootTickAt } from '../predict/stance-eval'
+import { fireRateNotSlower, shootBaseFlags, shootTickAt } from '../predict/stance-eval'
 
 export { shootTickAt } from '../predict/stance-eval'
 export * from './shoot-stance'
@@ -86,7 +86,8 @@ export function duelAdvantage(
 ): boolean {
   // 护盾期（用户口径 2026-12-17）：子弹打不穿盾，不需要躲敌人火线 —— 可以站定交换伤害。
   if (isShielded(player)) return true
-  if (t.kind === 'power') return false
+  // 对枪优势判据是开火频率而非 kind/damage（用户口径 2026-12-28）：目标开火更快则交换必亏。
+  if (!fireRateNotSlower(player, t)) return false
   const muzzles = laneCoverCountOnBox(world, player.x, player.y, player.w, player.h)
   if (muzzles === 0) return true
   // 规则 4：仅允许「压着我的正是当前目标、且它非 power」这一种单炮口对枪；
@@ -116,7 +117,7 @@ export function pickShootTarget(world: World, player: Tank, tanks: readonly Tank
     // duelAdvantage 的炮口覆盖只 зависит от player ⇒ 每候选只算一次。
     let adv: boolean
     if (shielded) adv = true
-    else if (t.kind === 'power') adv = false
+    else if (!fireRateNotSlower(player, t)) adv = false
     else {
       if (muzzles < 0) {
         muzzles = laneCoverCountOnBox(world, player.x, player.y, player.w, player.h)
@@ -169,7 +170,7 @@ export function duelBlocked(world: World, player: Tank, tanks: readonly Tank[]):
     if (shootTickAt(world, player, t, baseFlags) < 0) continue
     let adv: boolean
     if (shielded) adv = true
-    else if (t.kind === 'power') adv = false
+    else if (!fireRateNotSlower(player, t)) adv = false
     else {
       if (muzzles < 0) {
         muzzles = laneCoverCountOnBox(world, player.x, player.y, player.w, player.h)

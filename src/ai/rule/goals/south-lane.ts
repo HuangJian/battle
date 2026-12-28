@@ -17,7 +17,8 @@ import type { TileMap } from '../../../game/TileMap'
 import type { Tank } from '../../../types'
 import { walkDistField } from '../core/distance-field'
 import { bulletBaseImpactTicks } from '../core/base-intercept'
-import { shotSpawnAtX, shotSpawnAtY } from '../core/shot-model'
+import { predictHitTickAt, shotSpawnAtX, shotSpawnAtY } from '../core/shot-model'
+import { enemyLaneCoversBox, laneCoverCountOnBox } from '../predict/threat'
 import {
   bottomRowLaneThreat,
   downLaneFiringThreat,
@@ -911,6 +912,198 @@ export function southDashActive(world: World, player: Tank, preferred?: Tank | n
   return southDashCondition(player, preferred) && (ed >= 2 || pd >= 4)
 }
 
+/** 下半区起始行（中心行口径）：与 goal-pickup LOWER_HALF_ROW 同口径，本地定义避免 goals 依赖环。 */
+export const SOUTH_WAVE_LOWER_HALF_ROW = Math.ceil(GRID / 2)
+/** 2×2 足迹左上格位于下半区的最低行（row12 ⇒ 中心行 13）。 */
+const SOUTH_WAVE_LOWER_HALF_TOP_ROW = SOUTH_WAVE_LOWER_HALF_ROW - 1
+/** 触发提前下半区据守的南下可入下半区敌车数下限。 */
+export const SOUTH_WAVE_MIN_ENEMIES = 2
+
+function centerRowOf(t: Tank): number {
+  return Math.floor((t.y + t.h / 2) / CELL)
+}
+
+/** 玩家中心行处于可发起「提前回下半区」的临近带（分界线上 0..2 行）。 */
+export function atSouthWaveGuardBand(player: Tank): boolean {
+  const r = centerRowOf(player)
+  return r >= SOUTH_WAVE_LOWER_HALF_ROW - 2 && r < SOUTH_WAVE_LOWER_HALF_ROW
+}
+
+/** 沿当前列 2×2 足迹向下可达的最深 top-left 行；不可通行/越界返回 -1。 */
+function southWaveMaxDescentRow(world: World, t: Tank): number {
+  const col = tankGridCol(t)
+  const row = tankGridRow(t)
+  if (col < 0 || col + 1 >= GRID || row < 0 || row + 1 >= GRID) return -1
+  const tm = world.tileMap
+  let r = row
+  while (r <= GRID - 2 && isPassable(tm, col, r, false)) r += 1
+  return r - 1
+}
+
+/** 该敌车是否属于「南下可顺畅进入下半区」的南下波成员（朝下、未到下半区、当前列通路到 row12）。 */
+export function isSouthboundLowerHalfEnemy(world: World, t: Tank): boolean {
+  if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) return false
+  if (t.dir !== 'down') return false
+  if (centerRowOf(t) >= SOUTH_WAVE_LOWER_HALF_ROW) return false
+  return southWaveMaxDescentRow(world, t) >= SOUTH_WAVE_LOWER_HALF_TOP_ROW
+}
+
+/** 当前满足「朝下且沿当前列 2×2 通路可顺畅进入下半区」的敌车数量（tank 级，非排序对象）。 */
+export function southboundLowerHalfWaveCount(world: World): number {
+  let count = 0
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    if (isSouthboundLowerHalfEnemy(world, tanks[i]!)) count += 1
+  }
+  return count
+}
+
+function footprintOverlapsOtherTank(
+  world: World,
+  player: Tank,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): boolean {
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (t.id === player.id || !t.alive) continue
+    if (x < t.x + t.w && x + w > t.x && y < t.y + t.h && y + h > t.y) return true
+  }
+  return false
+}
+
+/** 候选格（横射）对多少辆南下波敌车具备通畅的横向射击线（候选行 = 敌车可达 top-left 行）。 */
+function southWaveHorizontalCover(world: World, col: number, row: number): number {
+  const tm = world.tileMap
+  const grid = tm.grid
+  const tanks = world.allTanks
+  let cover = 0
+  for (let i = 0; i < tanks.length; i++) {
+    const e = tanks[i]!
+    if (!isSouthboundLowerHalfEnemy(world, e)) continue
+    const ec = tankGridCol(e)
+    // 2×2 足迹横向不重叠：候选在敌车列左侧 ≥2 列或右侧 ≥2 列。
+    if (!(col <= ec - 2 || col >= ec + 2)) continue
+    const er = tankGridRow(e)
+    if (row < er || row > southWaveMaxDescentRow(world, e)) continue
+    const lo = Math.min(col, ec)
+    const hi = Math.max(col + 1, ec + 1)
+    let blocked = false
+    for (let c = lo; c <= hi && !blocked; c++) {
+      const t0 = grid[row]![c]!
+      if (t0 === 'brick' || t0 === 'steel' || t0 === 'base') {
+        blocked = true
+        break
+      }
+      const t1 = grid[row + 1]![c]!
+      if (t1 === 'brick' || t1 === 'steel' || t1 === 'base') blocked = true
+    }
+    if (!blocked) cover += 1
+  }
+  return cover
+}
+
+/** 候选格（北射）是否满足：与南下敌车错开半格以上、敌车纵向弹带被障碍挡住、向上能命中。 */
+function southWaveNorthShotOk(
+  world: World,
+  player: Tank,
+  col: number,
+  row: number,
+  e: Tank,
+): boolean {
+  const x = col * CELL
+  const y = row * CELL
+  if (y <= e.y) return false
+  // 错开半格以上（半格 = 8px）：仅当 2×2 车身横移一格（16px）使弹带只擦敌车边缘。
+  if (Math.abs(x + CELL - (e.x + e.w / 2)) <= CELL / 2) return false
+  // 敌车向下的弹带必须被障碍挡住（否则北射位就在敌火线内）。
+  if (enemyLaneCoversBox(world, e, x, y, CELL * 2, CELL * 2)) return false
+  let evx = e.vx
+  let evy = e.vy
+  if (Math.hypot(evx, evy) < 0.05) {
+    if (!e.moving && e.dir !== 'down') return false
+    evx = 0
+    evy = e.speed > 0.1 ? e.speed : 1
+  }
+  const bv = player.bulletSpeed > 0.1 ? player.bulletSpeed : 4.2
+  return predictHitTickAt(world, x, y, player.w, player.h, bv, e, 'up', false, 0, evx, evy) >= 0
+}
+
+/**
+ * 南下波提前回防的下半区据守格（2×2 左上格）：
+ *   ① 优先横向 shoot：下半区格子，候选行落在南下波敌车沿当前列可达的 top-left 行范围内，
+ *      与该车列横向不重叠且行 row/row+1 无砖/钢/基地阻挡；按「可覆盖南下敌车数最多、
+ *      其次步行距离最近」选格；
+ *   ② 无横向射界时选北向 shoot：与某南下敌车横向错开半格（16px）且其向下弹带被地形挡住，
+ *      向上弹道可命中；同样按覆盖数、步行距离选格；
+ *   ③ 所有候选均要求 2×2 可通行、不压其它坦克、且不被任一敌车当前炮口火线覆盖。
+ * 返回 null = 当前无合格下半区据守位。
+ */
+export function lowerHalfGuardCell(
+  world: World,
+  player: Tank,
+): { col: number; row: number } | null {
+  if (!player.alive) return null
+  const tm = world.tileMap
+  const pCol = tankGridCol(player)
+  const pRow = tankGridRow(player)
+  const walk = walkDistField(tm, { col: pCol, row: pRow }, GRID * GRID)
+  let bestCol = -1
+  let bestRow = -1
+  let bestCover = 0
+  let bestWalk = Infinity
+  // ① 横向 shoot 位（优先）。
+  for (let row = SOUTH_WAVE_LOWER_HALF_TOP_ROW; row <= GRID - 2; row++) {
+    for (let col = 0; col <= GRID - 2; col++) {
+      const wd = walk[row * 25 + col]!
+      if (wd < 0) continue
+      if (!isPassable(tm, col, row, false)) continue
+      if (footprintOverlapsOtherTank(world, player, col * CELL, row * CELL, CELL * 2, CELL * 2))
+        continue
+      const cover = southWaveHorizontalCover(world, col, row)
+      if (cover <= 0 || cover < bestCover) continue
+      if (cover === bestCover && wd >= bestWalk) continue
+      if (laneCoverCountOnBox(world, col * CELL, row * CELL, CELL * 2, CELL * 2) > 0) continue
+      bestCover = cover
+      bestWalk = wd
+      bestCol = col
+      bestRow = row
+    }
+  }
+  if (bestCol >= 0) return { col: bestCol, row: bestRow }
+  // ② 北向 shoot 位（错开半格 + 障碍挡敌火，次选）。
+  bestCover = 0
+  bestWalk = Infinity
+  for (let row = SOUTH_WAVE_LOWER_HALF_TOP_ROW; row <= GRID - 2; row++) {
+    for (let col = 0; col <= GRID - 2; col++) {
+      const wd = walk[row * 25 + col]!
+      if (wd < 0) continue
+      if (!isPassable(tm, col, row, false)) continue
+      if (footprintOverlapsOtherTank(world, player, col * CELL, row * CELL, CELL * 2, CELL * 2))
+        continue
+      let cover = 0
+      const tanks = world.allTanks
+      for (let i = 0; i < tanks.length; i++) {
+        const e = tanks[i]!
+        if (!isSouthboundLowerHalfEnemy(world, e)) continue
+        if (southWaveNorthShotOk(world, player, col, row, e)) cover += 1
+      }
+      if (cover <= 0 || cover < bestCover) continue
+      if (cover === bestCover && wd >= bestWalk) continue
+      if (laneCoverCountOnBox(world, col * CELL, row * CELL, CELL * 2, CELL * 2) > 0) continue
+      bestCover = cover
+      bestWalk = wd
+      bestCol = col
+      bestRow = row
+    }
+  }
+  if (bestCol >= 0) return { col: bestCol, row: bestRow }
+  return null
+}
+
 function tankGridCol(t: Tank): number {
   return Math.floor(t.x / CELL)
 }
@@ -1180,7 +1373,8 @@ export function southLandingDuelCell(world: World, player: Tank, preferred: Tank
   }
   const qualifies = (e: Tank): number => {
     if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) return -1
-    if (e.kind === 'power') return -1
+    // 判据比开火频率不比 kind（用户口径 2026-12-28）：蹲落点对枪只对「不慢于玩家」的目标做。
+    if (!(e.fireCooldown >= player.fireCooldown)) return -1
     const cell = southLandingCell(world, e)
     if (cell < 0) return -1
     // 收紧（2026-12-19）：只处理玩家身边的落点（≤3 格），避免底行远处横穿整张图去对枪。

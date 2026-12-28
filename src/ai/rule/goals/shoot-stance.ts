@@ -21,6 +21,7 @@ import {
   buildStanceContext,
   duelOkAtCell,
   expectAtCell,
+  fireRateNotSlower,
   laneUse,
   shootTickAt,
   spawnTopReachCols,
@@ -492,8 +493,9 @@ export function uncoveredMuzzles(
     const t = tanks[i]!
     if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
     if (!enemyLaneCoversBox(world, t, player.x, player.y, player.w, player.h)) continue
-    // power 车不打（A/B 2026-12-13：把它算成对枪，接管臂 75→66 胜、命尽 20→27）。
-    if (t.kind === 'power') {
+    // 开火比玩家快的车不能对枪（A/B 2026-12-13 的 power 口径，2026-12-28 改为比 `fireCooldown`
+    // 而非 kind：未来 mod 改数值/加类型都自动跟随）。
+    if (!fireRateNotSlower(player, t)) {
       n += 1
       continue
     }

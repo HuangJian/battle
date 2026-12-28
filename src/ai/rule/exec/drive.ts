@@ -1343,24 +1343,73 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     }
   }
 
-  // SHOOT / 自由 HUNT 移动期间不进入敌车当前炮口火线（用户口径 2026-12-27，hard-s20 t2114）：
-  // 玩家据守的安全格未被覆盖、但路径下一步会进入某辆敌车的前向弹带时，改走不进火线的方向
-  // （再绕到侧击位），无安全方向则短暂原地等敌车经过（上限 24 拍）。
-  // 南下冲刺/拦截/背击等专门策略与 tracking 目标本身为 southStrikeThreat 的紧急回防不拦。
+  // SHOOT / 自由 HUNT 移动期间不进入敌车当前炮口火线（用户口径 2026-12-27，hard-s20 t2114；
+  // 2026-12-28 hard-s03 t2170/t2230 收紧）：玩家据守的安全格未被覆盖、但路径下一步会进入
+  // 某辆敌车的前向弹带时，改走不进火线的方向（再绕到侧击位等敌人经过），无安全方向则
+  // 短暂原地等待（上限 24 拍）。
+  // 旧实现对 tracking 目标本身为 southStrikeThreat 的自由 HUNT 整段豁免 ⇒ 追 ST 时
+  // 横向切入邻列南下敌车弹带交换伤害。现在只有专门回防/拦截策略豁免，自由 HUNT
+  // （含 tracking=ST）一律守门。
+  const laneStrat = ctl.stanceSelector.state.lastStrategy
+  const southDefenseLaneExempt =
+    laneStrat === 'south-rush-block' ||
+    laneStrat === 'south-approach-block' ||
+    laneStrat === 'south-column-chase' ||
+    laneStrat === 'south-backstab' ||
+    laneStrat === 'south-intercept' ||
+    laneStrat === 'bottom-row-priority' ||
+    laneStrat === 'bottom-row-lane'
   const laneEntryGuard =
     ctl.safeEntry &&
     !landingDuelMove &&
     !southDash &&
     !southChase &&
     !southBackstab &&
+    !southDefenseLaneExempt &&
     !ctl.carveCell &&
     !ctl.turnFireDir &&
     !ctl.shielded(player) &&
     world.freezeTimer <= 0 &&
     (goalType === GOAL_SHOOT ||
-      (goalType === GOAL_HUNT && !(tracked !== undefined && southStrikeThreat(world, tracked))))
+      (goalType === GOAL_HUNT &&
+        !(
+          tracked !== undefined &&
+          southStrikeThreat(world, tracked) &&
+          (ctl.inDefendPeriod() || ctl.defendingBottomRowTravel(player, tracked))
+        )))
+  const stTrackedFree =
+    goalType === GOAL_HUNT &&
+    tracked !== undefined &&
+    southStrikeThreat(world, tracked) &&
+    !(ctl.inDefendPeriod() || ctl.defendingBottomRowTravel(player, tracked))
+  // 自由 HUNT tracking southStrikeThreat 的修正口径（用户口径 2026-12-28，同日修正为比开火频率）：
+  // 目标开火频率不高于玩家（基础射击间隔 `fireCooldown` 不短于玩家）且能安全切入（本步不被在飞弹/
+  // 下一发命中）时，允许沿对齐弹道方向进入目标火线；错开半格/不安全的切入仍拦截，其它敌车火线
+  // 照常拦截。相同基础间隔视为不慢于玩家（对齐对枪时玩家先手可取消敌弹）。
+  const stDuelTarget =
+    stTrackedFree &&
+    tracked !== undefined &&
+    tracked.alive &&
+    tracked.fireCooldown >= player.fireCooldown &&
+    Math.abs(goal.col - Math.floor(tracked.x / CELL)) <= 1
+      ? tracked
+      : null
   if (laneEntryGuard) {
-    const laneEntryUnsafe = (d: Direction): boolean => stepEntersEnemyFireLane(world, player, d)
+    const curVertical = player.dir === 'up' || player.dir === 'down'
+    const laneEntryUnsafe = (d: Direction): boolean => {
+      const allow =
+        stDuelTarget !== null && !stepWouldBeHit(world, player, d, 40) ? stDuelTarget : null
+      const dVertical = d === 'up' || d === 'down'
+      // 只在换轴转向拍按引擎 snap 判火线（同轴直行时垂直轴早已 snap）。
+      return stepEntersEnemyFireLane(
+        world,
+        player,
+        d,
+        28,
+        allow,
+        stTrackedFree && curVertical !== dVertical,
+      )
+    }
     if (laneEntryUnsafe(dir)) {
       ctl.laneEntryHoldRun += 1
       const alt = ctl.pickSafeEntryDir(player, dir, goal, laneEntryUnsafe)

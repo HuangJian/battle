@@ -22,7 +22,7 @@ import { GOAL_NAVIGATE, GOAL_SHOOT } from '../contracts/types'
 import { baseOrRingInLine } from '../core/grid'
 import { canBreakSteel, isProtectedBrickCell, isProtectedSteelCell } from '../core/breakable'
 import { bottomLaneAlignPending, bottomRowLaneThreat } from '../goals/defend-threat'
-import { closeDuelAlignDir, laneAlignDir } from '../predict/threat'
+import { closeDuelAlignDir, enemyLaneCoversBox, laneAlignDir } from '../predict/threat'
 import { enemyNextFireTicks, planLaneDuelAlign } from '../predict/duel-timing'
 import { southRowsToBottom, southStrikeThreat } from '../goals/south-lane'
 import { laneAhead } from '../core/seal'
@@ -672,8 +672,11 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
     tracked.alive &&
     southLanePriorityThreat(ctl.world, tracked)
   // 远距追击（≥ SOUTH_CHASE_MIN_DIST）：任何方向都不为其它无基地威胁的车转头（g0 契约）。
+  const lowerHalfGuardStrat = ctl.stanceSelector.state.lastStrategy === 'lower-half-guard'
   const southChaseNoTurn =
-    southThreatBase && ctl.playerEnemyDist(player, tracked) >= SOUTH_CHASE_MIN_DIST
+    !lowerHalfGuardStrat &&
+    southThreatBase &&
+    ctl.playerEnemyDist(player, tracked) >= SOUTH_CHASE_MIN_DIST
   // 近距回防（回防策略生效 + 基地已受损 ≤70）：只禁「frozen 兜底枪」转头，真实提前量/当面解
   // 仍可顺手开火（基地满血时不禁，满池验证：不限基地血量会多出 5 个翻负）。
   const southReturnNoTurn =
@@ -935,6 +938,44 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
   if (bestDir && goalType === GOAL_SHOOT && ctl.shootFireMaxCells > 0) {
     const cells = (bestTick * player.bulletSpeed) / CELL
     if (cells > ctl.shootFireMaxCells) bestDir = null
+  }
+  // 自由 HUNT tracking southStrikeThreat（用户口径 2026-12-28，同日修正为比开火频率）：非 DEFEND/回防、
+  // 目标开火频率不高于玩家（基础射击间隔 `fireCooldown` 不短于玩家）、玩家已在其火线内但弹道错开（>2px），
+  // 且即将对枪（本拍可开火 + 目标下一发≤12 拍）时，先对齐弹道再对枪，禁止错开半格互相交换伤害。
+  // 仅处理已朝目标方向（bestDir === player.dir）的错位直射；转向对枪交还原有近距对齐门（s34-t47）。
+  if (
+    bestDir &&
+    bestDir === player.dir &&
+    bestEnemy !== null &&
+    goalType === GOAL_HUNT &&
+    tracked !== undefined &&
+    bestEnemy.id === tracked.id &&
+    tracked.alive &&
+    southStrikeThreat(ctl.world, tracked) &&
+    tracked.fireCooldown >= player.fireCooldown &&
+    !ctl.inDefendPeriod() &&
+    !ctl.defendingBottomRowTravel(player, tracked) &&
+    ctl.world.freezeTimer <= 0 &&
+    ctl.world.empTimer <= 0 &&
+    fireReady(ctl.world, player) &&
+    enemyNextFireTicks(ctl.world, tracked) <= 12 &&
+    enemyLaneCoversBox(ctl.world, tracked, player.x, player.y, player.w, player.h)
+  ) {
+    const align = laneAlignDir(player, tracked)
+    if (align !== null) {
+      if (
+        stepStatus(ctl.world, player, align) === 'free' &&
+        turnWillCommit(ctl.world, player, align)
+      ) {
+        ctl.pendingLaneAlignDir = align
+        ctl.firing = false
+        ctl.fireAimDir = null
+        return false
+      }
+      ctl.firing = false
+      ctl.fireAimDir = null
+      return false
+    }
   }
   if (!bestDir) {
     // 横穿时机：现在无解，但敌人 d 拍后会横穿当前射线，且 d 拍后这一枪真有解

@@ -1395,3 +1395,52 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
   - + 策略 sticky/mid-lane-guard + 80px：`tmp/rule-hard-s34-t76-tight2.jsonl` **1939/2100（net 0，WL10/LW10）**；
   - + 火线沿向 36..60px 带（终稿）：`tmp/rule-hard-s34-t76-final.jsonl` **1942/2100（净 +3 vs 基线 1939；WL2/LW5，WW1937/LL156；gameover 161→158，kills 40660→40670）**。终稿负翻转仅 id=806/530；正翻转 id=1913/657/1902/2098/1258。目标 `id=2098` 保持 `stage_clear@6457 k20 lives3 baseAlive=true`。
 - **测试**：`tests/nn/rule-ai-s34-t76-turn-snap.test.ts` 10 条（原 5 条几何/路径 + 收紧 5 条：横穿目标、旧方向砖挡、pick-stance、火线>60px、目标>80px）全绿。
+
+### 2026-12-28 hard-s03-base-l3-t91 回放修正：自由 HUNT 火线守门 + 跟踪 ST 弱火力对齐对枪 + 南下波回守下半区（未 commit）
+
+- **回放与基线**：`reports/replays/hard-s03-base-l3-t91-seed43895746.replay`（stage 2 Steel Fortress / hard / seed 43895746，满池 id=912）。基线 `tmp/rule-hard-s34-t76-final.jsonl` = **1942/2100**；基线单局 `gameover@5478 k18 lives3`。`verify-replay` 原录像 `[OK] gameover @5478/5478 kills=18 hash=ok`（仅验证原录像，不改录像）。
+- **问题与用户口径**：
+  1. t2170/t2230 自由 HUNT tracking southStrikeThreat 时旧 `laneEntryGuard` 被整段豁免，横向进入 #194/#326 纵向火线交换伤害；t2172 转身时引擎先 snap 垂直轴进弹带。口径：SHOOT/自由 HUNT 移动不进入敌车当前炮口火线，等敌人经过侧击。
+  2. 修正（用户 2026-12-28，同日再次修正判据「比开火频率而非伤害强度」）：自由 HUNT 且跟踪目标为 `southStrikeThreat`，目标开火频率不高于玩家（`Tank.fireCooldown >= player.fireCooldown`，基础间隔不短于玩家；相同间隔视为不慢于玩家）且能安全切入（本步不被在飞弹/下一发命中）时，允许进入目标火线，但必须对齐弹道以对枪（垂直切入朝对齐方向、平行切入已对齐）；错开半格/不安全/目标更快仍拦截，其它车火线照常拦截。已在目标火线内弹道错开且即将对枪（fireReady + 目标下一发≤12 拍 + bestEnemy=tracked + 非 DEFEND/回防）时，先对齐禁火。
+  3. t2155 ≥2 辆敌车朝下且可顺畅进入下半区、player 在分界线上 0..2 行带时仍在上半区战斗：提前回下半区据守（横射位优先，北射错位+障碍 fallback；`SOUTH_WAVE_MIN_ENEMIES=2`，守卫带中心行 11..12，`southWaveReturn` 收窄到同带）。
+- **消融与根因（满池 2100，`--seed0 43895720 --jobs 16`）**：
+  - 首版全开 `tmp/rule-hard-s03-t91.jsonl` 1887；收窄下半区触发 `-g3` 1898；仅火线守卫（关下半区守卫和 ST 修正）`-laneonly` 1889（−53）→ 主回退来自火线守卫改动。
+  - A 翻转集 257 局：恢复早期 `laneCoverCountOnBox(player)>0 return false`（逐敌车提前返回）+ 加 ST 跟踪 DEFEND/回防豁免 → 169 vs ref 155；全池 `laneonly2` = 1909。
+  - 再拆出全局 snap 拖累：A_fixed 219 翻转集 nosnap=136 / scopedSnap=124 / ref=126；将 snap 收窄到自由 HUNT ST 且仅换轴转向拍后，全池 `-laneonly3` = **1926/2100（−16）**。
+  - 恢复下半区守卫（B）与 ST 弱火力对齐对枪修正（C/D，含 fireReady/下一发≤12/非 DEFEND 门，去掉误触）后 `tmp/rule-hard-s03-t91-fix5-full.jsonl` = **1936/2100**（基线下 −6，降幅 0.31% ≤1%；WL112/LW106，WW1830/LL52；gameover 164 vs 基线158）。全量 check 发现新对齐门抢在既有 `s34-t47` 转向近距对齐门前（3 条旧测试红）；将新门限定为 `bestDir === player.dir`（已朝目标方向的错位直射；转向对枪交还原有门）后 fix6 `tmp/rule-hard-s03-t91-fix6-full.jsonl` = **1936/2100**（同 WL112/LW106，WW1830/LL52；gameover 164 vs 158），目标 id=912 保持 `stage_clear@5958`。
+  - 先前在旧上下文消融：fire gate 无 fireReady 时 fix2 翻转集 112 vs 有 fireReady 160，因此 fireReady 必留；修正项整体在 fix3 相对 nocorr 仅 −2（中性）。
+- **终稿（6 个源文件 + 1 个新测试文件，未 commit）**：
+  - `predict/threat.ts`：`stepEntersEnemyFireLane(..., duelTarget, snapPerp=false)` 与 `fillLinearTrack(..., snapPerp)`，按需 snap；`laneAlignedAt`；`stepEnters...` 保留早期 `laneCoverCountOnBox(player)>0 return false`；用户弱火力对枪 `duelTarget` 分支（对齐方向/已对齐/不安全仍拦）。
+     - `exec/drive.ts`：`laneEntryGuard` 仅对自由 HUNT tracking ST（非 DEFEND/回防）守门，其它保持 HEAD 豁免；`southDefenseLaneExempt` 保留；`stDuelTarget` 需 ST tracking、非 DEFEND/回防、`goal.col` 距目标列 ≤1、目标开火频率不高于玩家（`tracked.fireCooldown >= player.fireCooldown`）、`stepWouldBeHit(...,40)` 为假；换轴转向拍才启用 snap 判火线。
+   - `exec/fire-control.ts`：`lowerHalfGuardStrat` 时关 `southChaseNoTurn`；ST 开火频率对齐门仅 `bestDir===player.dir`，含 `bestEnemy.id===tracked.id`、非 DEFEND/回防、`fireReady`、`enemyNextFireTicks<=12`、`enemyLaneCoversBox`、`laneAlignDir`/`pendingLaneAlignDir` 对齐或禁火。
+  - `goals/south-lane.ts`：`SOUTH_WAVE_MIN_ENEMIES=2`、`SOUTH_WAVE_LOWER_HALF_ROW=13`、`atSouthWaveGuardBand`、`isSouthboundLowerHalfEnemy`、`southboundLowerHalfWaveCount`、`lowerHalfGuardCell`（横射位优先，北射错位+障碍 fallback）。
+  - `exec/stance-selector.ts`：`tryLowerHalfGuard`（缓存 6 拍/地形 revision，发起带 atSouthWaveGuardBand 中心行 11..12，active 后持续；接在 tryBottomRowLane 后、trySafeHold 前；2026-12-28 追加 `inDefendPeriod()` 直接让位，不抢现有回防链——满池归因 id=517 守家时被拉去下半区据守格放空当前 defend 威胁）。
+  - `goals/goal-planner.ts`：`southWaveReturn` 收窄到 `atSouthWaveGuardBand(player)`。
+- **门 A（单局）**：`bun tools/sim/rule-pool-debug.ts trace --id 912` 终稿 `stage_clear@5958 kills=20 lives=3 baseAlive=true damage=200 powerUps=4`（基线 `gameover@5478 kills=18`；fix1/2/3 亦为 stage_clear@5958）。
+- **门 C（满池）**：终稿 fix6 **1936/2100**（`tmp/rule-hard-s03-t91-fix6-full.jsonl`，`--seed0 43895720 --jobs 16`，139.9s；基线 1942，净 −6 / 0.31%；WL112/LW106，WW1830/LL52）。
+- **测试**：`tests/nn/rule-ai-s03-t91-lower-guard.test.ts` 11 条（原 6 条 + ①b 5 条：目标弱于玩家且对齐允许切入、错位方向拦截、power 不弱拦截、不安全切入拦截、已在火线错开16px 先对齐禁火）全绿；`tests/nn/rule-ai-s34-t47-fixes.test.ts` + 本测试合跑 18 pass/0 fail（`--path-ignore-patterns='tmp/**'`）；`tests/nn/rule-ai-g174-fixes.test.ts` 30 pass/0 fail（6 files）。
+- **门禁**：`bun run check` **exit 0（3964 pass / 16 skip / 0 fail，450 files，148252 expect）**；`bun run build` **exit 0**（lint No problems 1749 files，typecheck ok，vite built 1.16s）；`bun run freeze:check` **`FROZEN-SIGNATURE OK (e963eb04…)`**（21 runs / 109305 lines / 75998ms）。未 commit / 未 push / 未 `git add`；未改 `DECISIONS.md`。
+
+### 2026-12-28 hard-s03-base-l3-t91 追加修正：开火频率判据 + DEFEND 期不触发下半区守卫（满池 1942/2100，未 commit）
+
+- **用户修正**：允许进入目标火线的判据不是伤害强度（`Tank.damage`），而是**开火频率**——目标基础射击间隔 `fireCooldown` 不短于玩家（`tracked.fireCooldown >= player.fireCooldown`；相同间隔视为不慢于玩家，对齐对枪时玩家先手可取消敌弹），且 `stepWouldBeHit(...,40)` 为假（安全切入）才允许沿对齐弹道进入目标火线；错开半格/不安全/目标开火更快仍拦截，其它敌车火线照常拦截。fire-control 的错位对齐门同步改用该判据。
+- **胜率恢复**：`>` 严格版满池 `tmp/rule-hard-s03-t91-firefreq-full.jsonl` = **1921/2100**（较 fix6 1936 再 −15，较基线 1942 −21）；逐局对比 `fix6→firefreq`（LW23/WL8）与 `base→firefreq`（WL126/LW105）定位到两处：
+  1. `tryLowerHalfGuard` 在 DEFEND 期也触发（id=517 守家时被拉去下半区据守格 `(2,12)`，放空当前 defend 威胁 #109）⇒ 加 `this.deps.inDefendPeriod()` 直接让位。strict `>` + 该门 `tmp/rule-hard-s03-t91-v2.jsonl` = **1932/2100**（+11）。
+  2. `fireCooldown` 判据改成「不慢于玩家」`>=`（等频不拦；玩家 0 星 vs fast、1 星 vs power 等频）后 `tmp/rule-hard-s03-t91-v1.jsonl` = **1942/2100**（+10，净 0 vs 基线；WL109/LW109；gameover 157 vs 158；avgTicks 5385）。用户「胜率下降不可接受」解除。
+- **门 A（单局）**：id=912 终稿 `stage_clear@5958 kills=20 lives=3 baseAlive=true damage=200 powerUps=4`（基线 `gameover@5478 kills=18`；不变）。
+- **测试**：`tests/nn/rule-ai-s03-t91-lower-guard.test.ts` 增至 14 条（新增：伤害更高但开火更慢仍允许、伤害更低但开火更快拦截、等频允许；原 5 条断言改 `fireCooldown`）；与 `rule-ai-s34-t47-fixes` 合跑 21 pass / 0 fail。
+
+### 2026-12-28 hard-s03-base-l3-t91 收口：全局「对枪优势」判据统一改为比开火频率（满池不变 1942，未 commit）
+
+- **用户口径**：任何对枪时比较「火力优势」/ damage 的逻辑，一律改为比较开火频率——对枪时双方弹丸对消，damage 差多少不改变交换成立与否；真正决定压制的是射速（power / 高 level fast 精英）与炮口数量。等频视为可对枪（对齐后玩家先手可取消敌弹）。
+- **审计结果**：`soloDuelAdvantage` / `duelOkAtCell` / `duelAdvantage` / `closeAlignedDuelEnemy` / `alignedDuelShotEnemy` 五个「对枪优势」判据此前只看炮口数与 kind（power 排除），不看射速；damage/hp 只出现在「一发可杀」的选枪权重与拦截选列启发式（非对枪交换判据，保留）。
+- **修改**：新增 `stance-eval.ts::fireRateNotSlower(player,target)`（`target.fireCooldown >= player.fireCooldown`，防 0/NaN）；`soloDuelAdvantage` 与 `duelOkAtCell` 引入之；`goal-shoot.ts::duelAdvantage` 引用同一 helper；`threat.ts::closeAlignedDuelEnemy` / `alignedDuelShotEnemy` 内联同式。power 仍先行排除，等频通过。
+- **验证**：新增 `tests/nn/rule-ai-fire-rate-duel.test.ts` 5 条（先红：撤掉四处判据时 4 fail / 1 helper 正例绿；修复后 5/5）。满池 `tmp/rule-hard-s03-t91-firerate-full.jsonl` = **1942/2100**，与上一候选 `v1` **逐局零翻转**（本改动在当前 classic35/hard 下无行为差异：power 已排除、fast 与 0 星玩家等频、basic/armor 更慢），对基线 1942 净 0；目标局 id=912 仍 `stage_clear@5958 k20 lives3 baseAlive=true`。
+- **门禁**：`bun run check` exit 0（3979 pass / 9 skip / 0 fail）、`bun run build` exit 0、`freeze:check` `FROZEN-SIGNATURE OK`（`e963eb04…`）。未 commit/push/add。
+
+### 2026-12-28 Rule AI：对枪判据全面去 kind 化——power 类型判断改为开火频率比较（满池 1942 不变，未 commit）
+
+- **用户口径（为 mod 铺路）**：以后可能新增敌车类型或调整 power 数值，所有「对枪/火力优势」判据不得再写死 `kind === 'power'`，一律用 `fireCooldown` 比较（目标间隔不短于玩家才可对枪）。power 只是当前射速最快的那类，不是特权语义。
+- **改动**：`soloDuelAdvantage`、`duelOkAtCell`、站位评分 `muzAllow===0` 分支（stance-eval）、`singleNonPowerLaneCover(Tank)`、`duelAlignDir`、`closeAlignedDuelEnemy`、`alignedDuelShotEnemy`、`closeDuelAlignDir`（threat）、`duelAdvantage`/`pickShootTarget`/`duelBlocked`（goal-shoot）、`uncoveredMuzzles`（shoot-stance）、`southLandingDuelCell`（south-lane）、`powerLaneBandAt`/`powerLaneCoversAt`/`stepEntersPowerLane`/`planLaneDuelAlign`（duel-timing）、`deadEndReverse` 伏击位（stance-selector）共 15+ 处；统一语义 = 「敌车开火比玩家快 ⇒ 不对枪/不压制错」。对基地伤害估算等物理量仍按 kind 的 `resolveProfile(...).firepower`（那是基础数值，不是决策判据）。
+- **测试**：`rule-ai-fire-rate-duel.test.ts` 增「power 调慢仍可对枪 / basic 调快不可对枪」mod 场景；`g24-fixes 问题4` 由 `armor.kind='power'` 改为 `armor.fireCooldown = p.fireCooldown - 100`。全绿。
+- **验证**：目标局 id=912 仍 `stage_clear@5958 k20 lives3 baseAlive=true`；满池 `tmp/rule-hard-s03-t91-nokind-full.jsonl` = **1942/2100**，对上一版逐局 10 负 / 10 正、净 0（差异来自高星玩家已压过 power 的基础间隔、部分精英 fast 更快），对 HEAD 基线 1942 净 0。门禁：check 3980 pass/0 fail、build exit 0、freeze `FROZEN-SIGNATURE OK`。

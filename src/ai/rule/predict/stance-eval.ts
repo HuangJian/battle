@@ -95,13 +95,31 @@ export function duelOkAtCell(
   }
   if (muzzles === 0) return true
   if (muzzles > 1) return false
-  if (!covering || covering.kind === 'power') return false
+  if (!covering) return false
+  // 判据是开火频率而非「power 类型」（用户口径 2026-12-28）：覆盖我、且开火不慢于我的
+  // 单炮口目标可对枪；更快的（power / 高 level fast 精英）由下面频速门排除。
+  if (!fireRateNotSlower(player, covering)) return false
   return cellCanHit(world, player, col, row, covering)
 }
 
 /**
- * 规则 4（用户口径）：玩家对除 power 外的单个敌车都有火力优势；
- * 目标非 power 且玩家足迹当前最多被一个非 power 炮口覆盖（0 个或 1 个）⇒ 可对齐行/列对枪。
+ * 目标开火频率不慢于玩家（用户口径 2026-12-28）：基础射击间隔 `fireCooldown` 不短于玩家即
+ * 「不慢于」，相同间隔视为可对枪（对齐后玩家先手可取消敌弹）。开火更快的目标（power / 高
+ * level fast 精英）会在两次对消间隙多打一发，交换伤害必亏，不算对枪优势。
+ */
+export function fireRateNotSlower(player: Tank, target: Tank): boolean {
+  const pc =
+    Number.isFinite(player.fireCooldown) && player.fireCooldown > 0 ? player.fireCooldown : Infinity
+  const tc =
+    Number.isFinite(target.fireCooldown) && target.fireCooldown > 0 ? target.fireCooldown : 0
+  return tc >= pc
+}
+
+/**
+ * 规则 4（用户口径）：玩家对除 power 外、且开火频率不慢于自己的单个敌车有对枪优势；
+ * 目标非 power、`target.fireCooldown >= player.fireCooldown`，且玩家足迹当前最多被一个
+ * 非 power 炮口覆盖（0 个或 1 个）⇒ 可对齐行/列对枪。damage/hp 不参与判据（对枪时双方
+ * 弹丸对消，决定胜负的是开火频率与炮口数量）。
  */
 export function soloDuelAdvantage(
   world: World,
@@ -109,8 +127,10 @@ export function soloDuelAdvantage(
   target: Tank | null | undefined,
 ): boolean {
   if (isShielded(player)) return true
-  if (!target || !target.alive || target.allegiance !== 'enemy' || target.kind === 'power')
-    return false
+  if (!target || !target.alive || target.allegiance !== 'enemy') return false
+  // 判据是开火频率而非「power 类型」（用户口径 2026-12-28）：更快的目标（power /
+  // 未来新敌车 / 高 level fast 精英）一律不算优势。
+  if (!fireRateNotSlower(player, target)) return false
   const muzzles = laneCoverCountOnBox(world, player.x, player.y, player.w, player.h)
   if (muzzles === 0) return true
   if (muzzles > 1) return false
@@ -710,7 +730,9 @@ export function stanceCandidateScore(
     if (muz > 1) return -Infinity
     if (
       muz === 1 &&
-      (!covering || covering.kind === 'power' || !cellCanHit(world, player, col, row, covering))
+      (!covering ||
+        !fireRateNotSlower(player, covering) ||
+        !cellCanHit(world, player, col, row, covering))
     ) {
       return -Infinity
     }

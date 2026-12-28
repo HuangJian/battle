@@ -163,18 +163,21 @@ function fillIceTrack(
   }
 }
 
-/** 普通地面单步轨迹：与旧预测一致（沿 dir 线性最多一格）。 */
-function fillLinearTrack(player: Tank, dir: Direction, horizon: number): void {
+/** 普通地面单步轨迹：沿 dir 线性最多一格；垂直轴按引擎 `SimulationCombat.updateMovement`
+ * 同口径 snap 到 16 倍数（转向时从半格位置被拉进相邻弹带，旧线性外推会漏判）。 */
+function fillLinearTrack(player: Tank, dir: Direction, horizon: number, snapPerp: boolean): void {
   const di = dirIdx(dir)
   const dx = DIR_DX[di]!
   const dy = DIR_DY[di]!
   const speed = player.speed > 0.1 ? player.speed : 1
+  const x0 = snapPerp && dx === 0 ? snap(player.x, CELL) : player.x
+  const y0 = snapPerp && dy === 0 ? snap(player.y, CELL) : player.y
   TRACK_X[0] = player.x
   TRACK_Y[0] = player.y
   for (let t = 1; t <= horizon; t++) {
     const moved = Math.min(CELL, t * speed)
-    TRACK_X[t] = player.x + dx * moved
-    TRACK_Y[t] = player.y + dy * moved
+    TRACK_X[t] = x0 + dx * moved
+    TRACK_Y[t] = y0 + dy * moved
   }
 }
 
@@ -314,27 +317,64 @@ export function stepWouldBeHit(world: World, player: Tank, dir: Direction, horiz
   )
 }
 
+/** 玩家 2×2 位置在垂直于敌车炮口轴的方向上与敌车对齐（2px 内，可对枪对消）。 */
+export function laneAlignedAt(e: Tank, x: number, y: number): boolean {
+  const v = DIR_VECTORS[e.dir]
+  return v.dx === 0 ? Math.abs(x - e.x) <= 2 : Math.abs(y - e.y) <= 2
+}
+
 /**
  * 沿 `dir` 迈一步（冰面按真实惯性轨迹外推）时，是否会进入/停留在某辆敌车
  * **当前炮口射线**（未开的枪）内。用于清场非 DEFEND 安全切场：即使敌车正在装填
  * 冷却，也不把车身滑进它的前进火线。已在火线里时返回 false（允许脱离）。
+ *
+ * `duelTarget`（自由 HUNT tracking southStrikeThreat 的修正口径，2026-12-28）：
+ * 目标火力弱于玩家且本步安全切入时允许进入目标火线，但必须满足对齐弹道以对枪：
+ *   · 垂直于目标弹道轴切入 ⇒ 出步方向必须是朝目标弹道对齐的方向（`laneAlignDir`）；
+ *   · 沿目标弹道轴切入 ⇒ 引擎 snap 后的落位必须已与目标弹道对齐（不错开半格换血）。
+ * 其它敌车火线仍照常拦截。
  */
 export function stepEntersEnemyFireLane(
   world: World,
   player: Tank,
   dir: Direction,
   horizon = 28,
+  duelTarget: Tank | null = null,
+  snapPerp = false,
 ): boolean {
   if (!player.alive) return false
   if (laneCoverCountOnBox(world, player.x, player.y, player.w, player.h) > 0) return false
   const h = Math.min(horizon, TRACK_MAX - 1)
   if (world.isTankOnIce(player)) fillIceTrack(world, player, dir, h)
-  else fillLinearTrack(player, dir, h)
+  else fillLinearTrack(player, dir, h, snapPerp)
   const tanks = world.allTanks
   for (let i = 0; i < tanks.length; i++) {
     const e = tanks[i]!
     if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
     if (laneAhead(world, e) === 'base') continue
+    // 已在该车火线内 ⇒ 允许离开/继续脱离它；但不得切入另一辆车的火线。
+    if (enemyLaneCoversBox(world, e, player.x, player.y, player.w, player.h)) continue
+    if (duelTarget !== null && e.id === duelTarget.id) {
+      let enterT = -1
+      for (let t = 1; t <= h; t++) {
+        if (enemyLaneCoversBox(world, e, TRACK_X[t]!, TRACK_Y[t]!, player.w, player.h)) {
+          enterT = t
+          break
+        }
+      }
+      if (enterT < 0) continue
+      const v = DIR_VECTORS[e.dir]
+      const perpendicularMove =
+        (v.dx === 0 && (dir === 'left' || dir === 'right')) ||
+        (v.dy === 0 && (dir === 'up' || dir === 'down'))
+      if (perpendicularMove) {
+        const align = laneAlignDir(player, e)
+        if (align === null || align !== dir) return true
+      } else if (!laneAlignedAt(e, TRACK_X[enterT]!, TRACK_Y[enterT]!)) {
+        return true
+      }
+      continue
+    }
     for (let t = 1; t <= h; t++) {
       if (enemyLaneCoversBox(world, e, TRACK_X[t]!, TRACK_Y[t]!, player.w, player.h)) return true
     }
@@ -1021,7 +1061,11 @@ export function laneCoverCountOnCell(
   return laneCoverCountOnBox(world, cell.col * CELL, cell.row * CELL, CELL * 2, CELL * 2, maxCells)
 }
 
-/** 玩家当前 2×2 足迹是否只被一辆非 power 敌车的炮口覆盖（规则 4：可对枪）。 */
+/**
+ * 玩家当前 2×2 足迹是否只被一辆「开火不慢于玩家」的敌车炮口覆盖（规则 4：可对枪）。
+ * 判据是开火频率而非 kind（用户口径 2026-12-28）：power 只是当前射速最快的那类，
+ * 未来 mod 可能改数值或加新类型，统一用 `fireCooldown` 比较。
+ */
 export function singleNonPowerLaneCover(
   world: World,
   player: Tank,
@@ -1033,14 +1077,14 @@ export function singleNonPowerLaneCover(
     const e = tanks[i]!
     if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
     if (!enemyLaneCoversBox(world, e, player.x, player.y, player.w, player.h, maxCells)) continue
-    if (e.kind === 'power') return false
+    if (!(e.fireCooldown >= player.fireCooldown)) return false
     count += 1
     if (count > 1) return false
   }
   return count === 1
 }
 
-/** 只被一个非 power 炮口覆盖时返回那辆车；0 个 / ≥2 个 / power 覆盖返回 null。 */
+/** 只被一个「开火不慢于玩家」的炮口覆盖时返回那辆车；0 个 / ≥2 个 / 更快目标覆盖返回 null。 */
 export function singleNonPowerLaneCoverTank(
   world: World,
   player: Tank,
@@ -1052,7 +1096,7 @@ export function singleNonPowerLaneCoverTank(
     const e = tanks[i]!
     if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
     if (!enemyLaneCoversBox(world, e, player.x, player.y, player.w, player.h, maxCells)) continue
-    if (cover || e.kind === 'power') return null
+    if (cover || !(e.fireCooldown >= player.fireCooldown)) return null
     cover = e
   }
   return cover
@@ -1289,7 +1333,7 @@ export function duelAlignDir(
     cover = e
     if (count > 1) return null
   }
-  if (!cover || cover.kind === 'power') return null
+  if (!cover || !(cover.fireCooldown >= player.fireCooldown)) return null
   const v = DIR_VECTORS[cover.dir]
   const vertical = v.dx === 0
   const cur = vertical ? player.x : player.y
@@ -1681,7 +1725,9 @@ export function closeAlignedDuelEnemy(world: World, player: Tank): Tank | null {
   const tanks = world.allTanks
   for (let i = 0; i < tanks.length; i++) {
     const e = tanks[i]!
-    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0 || e.kind === 'power') continue
+    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+    // 对枪判据比开火频率不比 kind/damage（用户口径 2026-12-28）：目标开火更快则交换必亏。
+    if (!(e.fireCooldown >= player.fireCooldown)) continue
     const v = DIR_VECTORS[e.dir]
     const vertical = v.dx === 0
     const perp = vertical ? Math.abs(pcx - (e.x + e.w / 2)) : Math.abs(pcy - (e.y + e.h / 2))
@@ -1712,7 +1758,9 @@ export function alignedDuelShotEnemy(world: World, player: Tank, maxGapCells = 8
   const tanks = world.allTanks
   for (let i = 0; i < tanks.length; i++) {
     const e = tanks[i]!
-    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0 || e.kind === 'power') continue
+    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+    // 对枪判据比开火频率不比 kind/damage（用户口径 2026-12-28）：目标开火更快则不站住换血。
+    if (!(e.fireCooldown >= player.fireCooldown)) continue
     const v = DIR_VECTORS[e.dir]
     const vertical = v.dx === 0
     const perp = vertical ? Math.abs(pcx - (e.x + e.w / 2)) : Math.abs(pcy - (e.y + e.h / 2))
@@ -1892,7 +1940,8 @@ export function closeDuelAlignDir(
 ): Direction | null {
   if (!player.alive || !enemy.alive || enemy.allegiance !== 'enemy' || enemy.spawnTimer > 0)
     return null
-  if (enemy.kind === 'power') return null
+  // 对枪判据比开火频率不比 kind（用户口径 2026-12-28）：目标开火更快则不主动贴上去换血。
+  if (!(enemy.fireCooldown >= player.fireCooldown)) return null
   if ((player.shieldTimer ?? 0) > 0 || world.freezeTimer > 0) return null
   const dx = enemy.x + enemy.w / 2 - (player.x + player.w / 2)
   const dy = enemy.y + enemy.h / 2 - (player.y + player.h / 2)

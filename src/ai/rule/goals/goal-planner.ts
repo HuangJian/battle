@@ -62,6 +62,9 @@ import {
   southRowsToBottom,
   southStrikeThreat,
   southUrgentStrikeTarget,
+  SOUTH_WAVE_MIN_ENEMIES,
+  atSouthWaveGuardBand,
+  southboundLowerHalfWaveCount,
 } from './south-lane'
 import { dBaseOf, northLaneClear, northLaneKind } from '../core/goal-geom'
 import { pickOpeningCell } from './goal-opening'
@@ -1421,6 +1424,14 @@ function inferGoalsInner(
       break
     }
   }
+  // 用户口径 2026-12-28（hard-s03 t2155）：≥2 辆敌车朝下且可顺畅进入下半区、玩家处于
+  // 分界线上 0..2 行临近带 ⇒ 中止/不进 SHOOT，交给下半区据守（stance `lower-half-guard`）。
+  const southWaveReturn =
+    !hasSouthStrikeThreat &&
+    player !== null &&
+    world.baseHp > 0 &&
+    atSouthWaveGuardBand(player) &&
+    southboundLowerHalfWaveCount(world) >= SOUTH_WAVE_MIN_ENEMIES
   if (
     lastDef >= 0 &&
     world.frame - lastDef <= 180 &&
@@ -1433,6 +1444,7 @@ function inferGoalsInner(
     baseThreatTank(world) === null &&
     !southDirectThreat &&
     !hasSouthStrikeThreat &&
+    !southWaveReturn &&
     !quickReturn &&
     postDefBaseQuiet &&
     shootTickAt(world, player, best) >= 0
@@ -1664,6 +1676,7 @@ function inferGoalsInner(
     baseThreatTank(world) === null &&
     !southDirectThreat &&
     !hasSouthStrikeThreat &&
+    !southWaveReturn &&
     !quickReturn
   ) {
     if (shootStand) {
