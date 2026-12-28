@@ -217,10 +217,17 @@ describe('buildRulePoolHtml', () => {
     expect(html).toContain('<th title="baseAlive=0：基地被打掉">拆家</th>')
     expect(html).toContain('<div class="statL">命尽</div>')
     expect(html).toContain('<div class="statL">拆家</div>')
-    expect(html).not.toContain('败局')
+    // 逐关表新增「导出败局replay」列：有败局的关给复制按钮，无败局的关显示 —。
+    expect(html).toContain('导出败局replay</th>')
+    expect(html).toContain('复制（1）')
+    expect(html).toContain(
+      'data-cmd="bun tools/sim/export-stage-losses.ts --jsonl tmp/rule-hard-test.jsonl --course classic35 --stage 1 --difficulty hard --out reports/replays"',
+    )
     expect(html).not.toContain('基地毁')
     expect(html).not.toContain('sec-flips')
     expect(html).not.toContain('基线对比')
+    // 无基线：逐关表不显示 Δ。
+    expect(html).not.toContain('class="cD"')
   })
 
   it('关名做 HTML 转义', () => {
@@ -252,6 +259,18 @@ describe('buildRulePoolHtml', () => {
       'data-cmd="bun tools/sim/export-eval-game.ts --policy rule --course classic35 --stage 1 --seed 1 --difficulty hard --replay reports/replays"',
     )
     expect(html).toContain('navigator.clipboard.writeText')
+    // 总体概览：相对基线的 Δ（胜率 +25.0pp 正向绿；超时 +1 负向红）。
+    expect(html).toContain('statD')
+    expect(html).toContain('class="up">+25.0pp</span>')
+    expect(html).toContain('class="down">+1</span>')
+    // 逐关表也带 Δ：本夹具基线只改 outcome/win，数值指标全部持平（flat）。
+    expect(html).toContain('class="cD"')
+    expect(html).toContain('class="flat">')
+  })
+
+  it('数据源带 commit 时导出命令附带 --commit（败局转胜局提示用）', () => {
+    const html = buildRulePoolHtml(POOL, { ...meta, commit: 'd5d4ff24' })
+    expect(html).toContain('--difficulty hard --out reports/replays --commit d5d4ff24')
   })
 
   it('空池不抛错并给出占位', () => {

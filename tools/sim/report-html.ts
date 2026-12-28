@@ -782,6 +782,20 @@ function secs(ticksSum: number, games: number): string {
   return (((ticksSum / Math.max(1, games)) * TICK_MS) / 1000).toFixed(1)
 }
 
+/** 总体概览格子的 Δ：正向绿(up)、负向红(down)、基本持平灰(flat)。 */
+function metricDelta(
+  now: number,
+  was: number,
+  lowerBetter: boolean,
+  digits = 1,
+  suffix = '',
+): string {
+  const d = now - was
+  const good = lowerBetter ? d < 0 : d > 0
+  const cls = Math.abs(d) < 0.05 ? 'flat' : good ? 'up' : 'down'
+  return `<span class="${cls}">${d > 0 ? '+' : ''}${d.toFixed(digits)}${suffix}</span>`
+}
+
 function deltaSpan(now: number, was: number, digits = 1, suffix = ''): string {
   const d = now - was
   const cls = Math.abs(d) < 0.05 ? 'flat' : d > 0 ? 'up' : 'down'
@@ -814,6 +828,30 @@ function replayExportCommand(
     `--seed ${seed}`,
     `--difficulty ${difficulty}`,
     '--replay reports/replays',
+  ].join(' ')
+}
+
+/**
+ * 导出某关全部败局 replay 的命令（供「逐关表现」表复制）。用当前报告的数据源
+ * jsonl + 课程/难度，执行后在该关败局目录生成 .replay。
+ */
+function stageLossesExportCommand(
+  stageIndex: number,
+  difficulty: string,
+  course: string | undefined,
+  source: string | undefined,
+  commit: string | undefined,
+): string {
+  return [
+    'bun tools/sim/export-stage-losses.ts',
+    `--jsonl ${source ?? '<cur.jsonl>'}`,
+    ...(course ? [`--course ${course}`] : []),
+    `--stage ${stageIndex}`,
+    `--difficulty ${difficulty}`,
+    // 直接落在 reports/replays/，不建子目录。
+    '--out reports/replays',
+    // 数据来源 commit（有则带上，用于「败局转胜局」时提示恢复哪个提交复现）。
+    ...(commit ? [`--commit ${commit}`] : []),
   ].join(' ')
 }
 
@@ -861,6 +899,44 @@ export function buildRulePoolHtml(rows: readonly RuleGameRow[], meta: RulePoolMe
     { label: '拆家', value: String(t.baseDown), title: 'baseAlive=0：基地被打掉' },
   ]
 
+  // 「总体概览」每格相对基线的 Δ（有基线才显示）。lowerBetter=true 表示下降是好事。
+  const bt = baseAgg?.totals
+  const overviewDelta = (label: string): string => {
+    if (!bt) return ''
+    switch (label) {
+      case '胜局':
+        return metricDelta(pct(t.wins, t.games), pct(bt.wins, bt.games), false, 1, 'pp')
+      case '平均击杀':
+        return metricDelta(mean(t.kills, t.games), mean(bt.kills, bt.games), false, 2)
+      case '开火':
+        return `<span style="color:var(--muted)">${
+          t.shots - bt.shots >= 0 ? '+' : ''
+        }${Math.round(t.shots - bt.shots)}</span>`
+      case '命中（敌）':
+        return metricDelta(pct(t.hits, t.shots), pct(bt.hits, bt.shots), false, 1, 'pp')
+      case '受击（玩家）':
+        return metricDelta(mean(t.beHits, t.games), mean(bt.beHits, bt.games), true, 2)
+      case '承伤':
+        return metricDelta(t.damage, bt.damage, true, 0)
+      case '平均时长':
+        return metricDelta(
+          Number(secs(t.ticksSum, t.games)),
+          Number(secs(bt.ticksSum, bt.games)),
+          true,
+          1,
+          's',
+        )
+      case '超时':
+        return metricDelta(t.timeouts, bt.timeouts, true, 0)
+      case '命尽':
+        return metricDelta(t.lifeLoss, bt.lifeLoss, true, 0)
+      case '拆家':
+        return metricDelta(t.baseDown, bt.baseDown, true, 0)
+      default:
+        return ''
+    }
+  }
+
   const baseCmp = baseAgg
     ? `<h3 style="font-size:14px;margin:14px 0 6px">对基线指标（${escHtml(meta.baselineLabel || '基线')}）</h3>
     <table><thead><tr><th>指标</th><th>本次</th><th>基线</th><th>Δ</th></tr></thead><tbody>
@@ -873,16 +949,66 @@ export function buildRulePoolHtml(rows: readonly RuleGameRow[], meta: RulePoolMe
     : ''
 
   const stageRows = agg.stages
-    .map(
-      (s) => `<tr><td>${s.index + 1}</td><td>${escHtml(s.name)}</td><td>${s.games}</td>
-        <td>${pct(s.wins, s.games).toFixed(1)}%</td>
-        <td>${mean(s.kills, s.games).toFixed(2)}</td>
-        <td>${Math.round(s.hits)}/${Math.round(s.shots)}</td>
-        <td>${pct(s.hits, s.shots).toFixed(1)}%</td>
-        <td>${Math.round(s.damage)}</td>
-        <td>${secs(s.ticksSum, s.games)}</td>
-        <td>${s.timeouts}</td><td>${s.lifeLoss}</td><td>${s.baseDown}</td></tr>`,
-    )
+    .map((s) => {
+      const losses = s.games - s.wins
+      const lossCmd = stageLossesExportCommand(
+        s.index,
+        meta.difficulty ?? 'hard',
+        meta.course,
+        meta.source,
+        meta.commit,
+      )
+      const lossCell =
+        losses > 0
+          ? `<button class="copyCmd" data-cmd="${escHtml(lossCmd)}" title="${escHtml(lossCmd)}">复制（${losses}）</button>`
+          : '—'
+      // 逐关指标相对基线的 Δ（无基线则不显示）；越高越好之外按 lowerBetter 着色。
+      const b = baseAgg?.stages[s.index]
+      const neutralDelta = (d: number, digits = 0): string =>
+        `<span style="color:var(--muted)">${d > 0 ? '+' : ''}${d.toFixed(digits)}</span>`
+      const cell = (val: string, d: string) =>
+        `<td>${val}${b && d ? `<div class="cD">Δ ${d}</div>` : ''}</td>`
+      const winPct = pct(s.wins, s.games)
+      const baseWinPct = b ? pct(b.wins, b.games) : 0
+      const hitPct = pct(s.hits, s.shots)
+      const baseHitPct = b ? pct(b.hits, b.shots) : 0
+      return `<tr><td>${s.index + 1}</td><td>${escHtml(s.name)}</td>${cell(
+        String(s.games),
+        b ? neutralDelta(s.games - b.games) : '',
+      )}${cell(
+        `${winPct.toFixed(1)}%`,
+        b ? metricDelta(winPct, baseWinPct, false, 1, 'pp') : '',
+      )}${cell(
+        mean(s.kills, s.games).toFixed(2),
+        b ? metricDelta(mean(s.kills, s.games), mean(b.kills, b.games), false, 2) : '',
+      )}${cell(
+        `${Math.round(s.hits)}/${Math.round(s.shots)}`,
+        b ? neutralDelta(s.hits - b.hits) : '',
+      )}${cell(
+        `${hitPct.toFixed(1)}%`,
+        b ? metricDelta(hitPct, baseHitPct, false, 1, 'pp') : '',
+      )}${cell(
+        String(Math.round(s.damage)),
+        b ? metricDelta(s.damage, b.damage, true, 0) : '',
+      )}${cell(
+        secs(s.ticksSum, s.games),
+        b
+          ? metricDelta(
+              Number(secs(s.ticksSum, s.games)),
+              Number(secs(b.ticksSum, b.games)),
+              true,
+              1,
+              's',
+            )
+          : '',
+      )}${cell(String(s.timeouts), b ? metricDelta(s.timeouts, b.timeouts, true, 0) : '')}${cell(
+        String(s.lifeLoss),
+        b ? metricDelta(s.lifeLoss, b.lifeLoss, true, 0) : '',
+      )}${cell(String(s.baseDown), b ? metricDelta(s.baseDown, b.baseDown, true, 0) : '')}${cell(
+        lossCell,
+        '',
+      )}</tr>`
+    })
     .join('')
 
   const difficulty = meta.difficulty ?? 'hard'
@@ -918,6 +1044,13 @@ ${reportCss(5)}
 .stat{background:#f8fafc;border:1px solid var(--line);border-radius:8px;padding:10px 12px}
 .statV{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
 .statL{color:var(--muted);font-size:12px;margin-top:2px}
+.statD{font-size:12px;margin-top:4px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.statD .up{color:#15803d;font-weight:600}
+.statD .down{color:#b91c1c;font-weight:600}
+.statD .flat{color:var(--muted)}
+.cD{font-size:11px;color:var(--muted);margin-top:2px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.cD .up{color:#15803d;font-weight:600}
+.cD .down{color:#b91c1c;font-weight:600}
 .badge{display:inline-block;border-radius:4px;padding:0 6px;font-size:12px;font-weight:600;white-space:nowrap}
 .badge.lost{background:#fee2e2;color:#b91c1c}
 .badge.gained{background:#dcfce7;color:#15803d}
@@ -930,18 +1063,21 @@ ${meta.command ? `<div class="card"><div class="cmd">${escHtml(meta.command)}</d
 <div class="card" id="sec-overview">
   <h2>总体概览</h2>
   <div class="grid">${stats
-    .map(
-      (s) =>
-        `<div class="stat"${s.title ? ` title="${escHtml(s.title)}"` : ''}><div class="statV">${s.value}</div><div class="statL">${s.label}</div></div>`,
-    )
+    .map((s) => {
+      const d = overviewDelta(s.label)
+      return `<div class="stat"${s.title ? ` title="${escHtml(s.title)}"` : ''}><div class="statV">${s.value}</div><div class="statL">${s.label}</div>${
+        d ? `<div class="statD">Δ ${d}</div>` : ''
+      }</div>`
+    })
     .join('')}</div>
 </div>
 
 <div class="card" id="sec-stages">
   <h2>逐关表现（按关排序，点表头可排序）</h2>
-  <table><thead><tr><th>关 #</th><th>关名</th><th>局数</th><th>胜率</th><th>击杀</th><th>命中/开火</th><th>命中率</th><th>承伤</th><th>平均秒</th><th title="outcome=max_ticks">超时</th><th title="outcome=gameover 且 baseAlive=1：命数耗尽、基地尚在">命尽</th><th title="baseAlive=0：基地被打掉">拆家</th></tr></thead>
-  <tbody>${stageRows || '<tr><td colspan="12">无数据</td></tr>'}</tbody></table>
-  <p class="hint">口径：每局 = 课程一关 × 一种子；「命中」= 玩家子弹命中敌车数，「受击」= 玩家受击（死亡 + 星盾消耗）；终局三类互斥——「超时」= max_ticks，「命尽」= gameover 且基地尚在（baseAlive=1），「拆家」= 基地被打掉（baseAlive=0）。有 baseAlive 列时：胜局 + 超时 + 命尽 + 拆家 = 局数。</p>
+  <table><thead><tr><th>关 #</th><th>关名</th><th>局数</th><th>胜率</th><th>击杀</th><th>命中/开火</th><th>命中率</th><th>承伤</th><th>平均秒</th><th title="outcome=max_ticks">超时</th><th title="outcome=gameover 且 baseAlive=1：命数耗尽、基地尚在">命尽</th><th title="baseAlive=0：基地被打掉">拆家</th><th title="点击复制命令，可导出本关全部败局 replay">导出败局replay</th></tr></thead>
+  <tbody>${stageRows || '<tr><td colspan="13">无数据</td></tr>'}</tbody></table>
+  <p class="hint">口径：每局 = 课程一关 × 一种子；「命中」= 玩家子弹命中敌车数，「受击」= 玩家受击（死亡 + 星盾消耗）；终局三类互斥——「超时」= max_ticks，「命尽」= gameover 且基地尚在（baseAlive=1），「拆家」= 基地被打掉（baseAlive=0）。有 baseAlive 列时：胜局 + 超时 + 命尽 + 拆家 = 局数。<br>
+  「导出败局replay」按钮点击后把命令复制到剪贴板（括号内为败局数，含超时/命尽/拆家），在仓库根目录执行即用<b>当前代码</b>重跑该关全部败局种子并直接导出到 <code>reports/replays/</code>（不建子目录）；按池记录的败局逐局全量导出（不做二次过滤）：即使当前代码复现出通关也会照导。报告头部标注了数据对应的 commit。</p>
 </div>
 
 ${flipSection}
