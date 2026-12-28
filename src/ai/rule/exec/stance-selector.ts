@@ -72,6 +72,7 @@ import {
   midLaneGuardCell,
   midLaneNoSteel,
   midLanePostCell,
+  midLanePostMapEligible,
 } from '../goals/mid-lane'
 import { laneAhead, ringBricksLeft, sealPlate, sealsLaneAt } from '../core/seal'
 import {
@@ -1117,7 +1118,16 @@ export class StanceSelector {
       return null
     }
     if (!enemy || !enemy.alive) return null
-    if (!southReturnWorthy(this.world, player, enemy)) return null
+    const returning = this.state.lastStrategy === 'south-rush-block'
+    // 2026-12-28（hard-s34 t25）：玩家在上半区、目标为南下直击威胁（southStrikeThreat）⇒
+    // 立即回防底行封路格（不等基地掉血/冲刺距离门），避免被 mid-lane-post 拉进中路死胡同；
+    // 已进入 south-rush-block 回防途中则持续到抵达底行（不因刚进下半区半途放弃）。
+    const upperReturn =
+      midLanePostMapEligible(this.world) &&
+      southStrikeThreat(this.world, enemy) &&
+      (centerCell(player).row < LOWER_HALF_HUNT_ROW || returning) &&
+      !hasOtherDefendThreat(this.world, enemy.id)
+    if (!upperReturn && !southReturnWorthy(this.world, player, enemy)) return null
     // 保持 g5/g17 既有触发面（冲刺距离比）；基地受损的近身 g11 情形可扫同场威胁取封路格。
     const dashCond = southDashCondition(player, enemy)
     // 敌车已逼近底行（urgent）时由 g17 贴近底行封路格接管，避免与 rush-block 的基地侧候选格来回切换。
@@ -1129,21 +1139,40 @@ export class StanceSelector {
     // g5-t2500 0:07（用户口径 2026-12-21）：敌车纵坐标 ≥ 玩家纵坐标 × 2 ⇒ 立即回防，
     // 回防路线优先选南向（去基地侧封路格）。
     const deepDash = southDeepStrikeThreat(this.world, player, enemy)
-    if (!dashCond && !quick && !deepDash) return null
+    if (!dashCond && !quick && !deepDash && !upperReturn) return null
     if (hasOtherDefendThreat(this.world, enemy.id)) return null
-    const block = quick
+    let block = quick
       ? southReturnBlockCell(this.world, player, enemy)
       : southRushBlockCell(this.world, player, enemy)
+    let lockEnemy = enemy
+    if (!block && upperReturn) {
+      // 当前目标是中路直击车（无侧向封路格）：回防承诺仍指向全场最紧迫的
+      // southStrikeThreat（距底行最近且有合法封路格者），不被刚出生的中路 ST 拉走。
+      const tanks = this.world.allTanks
+      let bestRows = 999
+      for (let i = 0; i < tanks.length; i++) {
+        const t = tanks[i]!
+        if (!t.alive || t.allegiance !== 'enemy' || !southStrikeThreat(this.world, t)) continue
+        const rows = southRowsToBottom(t)
+        if (rows <= 0 || rows >= bestRows) continue
+        if (t.id !== enemy.id && hasOtherDefendThreat(this.world, t.id)) continue
+        const b = southRushBlockCell(this.world, player, t)
+        if (!b || b.row < GRID - 2) continue
+        bestRows = rows
+        block = b
+        lockEnemy = t
+      }
+    }
     if (!block || block.row < GRID - 2) return null
-    const ec = (enemy.x / CELL) | 0
-    const er = (enemy.y / CELL) | 0
+    const ec = (lockEnemy.x / CELL) | 0
+    const er = (lockEnemy.y / CELL) | 0
     this.state.stanceEnemyCol = ec
     this.state.stanceEnemyRow = er
-    this.state.stanceEnemyDir = enemyFacing(enemy)
+    this.state.stanceEnemyDir = enemyFacing(lockEnemy)
     this.state.stanceTick = 0
     this.state.stanceCell = block
     this.state.stanceFace = 0
-    this.state.stanceLockEnemy = enemy.id
+    this.state.stanceLockEnemy = lockEnemy.id
     this.state.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
     this.state.southInterceptCell = null
     this.state.southInterceptEnemy = -1

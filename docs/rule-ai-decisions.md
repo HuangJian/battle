@@ -1444,3 +1444,16 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 - **改动**：`soloDuelAdvantage`、`duelOkAtCell`、站位评分 `muzAllow===0` 分支（stance-eval）、`singleNonPowerLaneCover(Tank)`、`duelAlignDir`、`closeAlignedDuelEnemy`、`alignedDuelShotEnemy`、`closeDuelAlignDir`（threat）、`duelAdvantage`/`pickShootTarget`/`duelBlocked`（goal-shoot）、`uncoveredMuzzles`（shoot-stance）、`southLandingDuelCell`（south-lane）、`powerLaneBandAt`/`powerLaneCoversAt`/`stepEntersPowerLane`/`planLaneDuelAlign`（duel-timing）、`deadEndReverse` 伏击位（stance-selector）共 15+ 处；统一语义 = 「敌车开火比玩家快 ⇒ 不对枪/不压制错」。对基地伤害估算等物理量仍按 kind 的 `resolveProfile(...).firepower`（那是基础数值，不是决策判据）。
 - **测试**：`rule-ai-fire-rate-duel.test.ts` 增「power 调慢仍可对枪 / basic 调快不可对枪」mod 场景；`g24-fixes 问题4` 由 `armor.kind='power'` 改为 `armor.fireCooldown = p.fireCooldown - 100`。全绿。
 - **验证**：目标局 id=912 仍 `stage_clear@5958 k20 lives3 baseAlive=true`；满池 `tmp/rule-hard-s03-t91-nokind-full.jsonl` = **1942/2100**，对上一版逐局 10 负 / 10 正、净 0（差异来自高星玩家已压过 power 的基础间隔、部分精英 fast 更快），对 HEAD 基线 1942 净 0。门禁：check 3980 pass/0 fail、build exit 0、freeze `FROZEN-SIGNATURE OK`。
+
+### 2026-12-28 hard-s34-base-l3-t25-seed43895768（满池 id=1713）回防南向走廊（未 commit）
+
+- **用户口径**：第 908 tick player 要截击西侧南下敌车 `#13`，却钻进中路死胡同再开墙，随后被 `#13` 在底行击破砖墙、环墙、基地；从上半区回防应找最快捷的南下通道，不乱开墙——本场景向西走约三格即有已打通的南向走廊可达底行截击 `#13`。
+- **回放基线**：`verify-replay` OK / `hash=ok`；基线闭环 `gameover@1523 k4 lives3 baseAlive=false`（`tmp/trace-s34-t25-base.jsonl`）。t886 目标已切 `HUNT id13`，但 `southReturnWorthy` 因满血基地+非 urgent 判 false，站位落入 `mid-lane-post` 的 `(12,13)` 死胡同；t937 后 `sticky` 朝 `(0,10)` 开砖 `(11,12)/(11,13)`，#13 到底行拆家。
+- **交付（4 个源文件）**：
+  1. `exec/stance-selector.ts::trySouthRushBlock`：仅在 `midLanePostMapEligible`（中路无钢 + 全图 ≥4 砖，空场 arena 不触发）且目标为 `southStrikeThreat`、玩家在上半区或已在 `south-rush-block` 回防途中时，立即去底行封路格（不等基地掉血/冲刺距离门）；回防承诺持续到抵达底行；当前目标为中路 ST 无侧向封路格时，回退选全场最紧迫（`southRowsToBottom` 最小）且有合法封路格的 ST，不被刚出生中路 ST 拉走。
+  2. `goals/mid-lane.ts`：抽出 `midLanePostMapEligible(world)` 与 `midLanePostCell` 共用同一地图门槛。
+  3. `exec/drive.ts::replan`：`south-rush-block` 回防期间关掉 `lowerHalfRoute`（避免「少走上半区格」的 4096 偏置逼玩家凿砖直下，交回普通 A* 砖代价 5 选已打通走廊）；`driveImpl` 转向 snap 对齐从冰冻期扩展到 `south-rush-block`（西行到格边界不提前转南 snap 回砖列）。
+  4. `goals/target-priority.ts`：多 ST 就近竞争排除中心行 `< SOUTH_STRIKE_MIN_ROW` 的北端新 ST（与 tier 入口同门），防刚出生 ST 抢走已逼近底行的主 ST。
+- **门 A（回放接管）**：`tmp/takeover-replay.ts <replay> 885`（按录制输入重放到 885 拍再交 Rule AI）由 `gameover@1523 k4 base0` 转 `stageclear@5802 k20 lives3 base120`；满池闭环 id=1713 `stage_clear@6620 k20 lives3 baseAlive=true`，t886–1139 全程 `south-rush-block` 沿西向走廊南下、0 次玩家凿砖，随后 DEFEND 底行截断 #13。
+- **门 B/C（满池 2100 AOT，`--seed0 43895720 --jobs 8`）**：基线 `tmp/rule-hard-s03-t91-nokind-full.jsonl` **1942/2100** → `tmp/rule-hard-s34-t25.jsonl` **1952/2100（净 +10；WL46 / LW36；WW1906 / LL112）**；`gameover` 157→147、玩家承伤 420604→416758、beHit 914→890；S34（Battlement）43→45/60。
+- **测试/门禁**：新增 `tests/nn/rule-ai-s34-t25-fixes.test.ts` 4 条（干净 HEAD 4 红 → 终稿 4 绿，45 expect）；`bun run check` 3983 pass / 10 skip / 0 fail；`bun run build` exit 0；未 commit/push/add。

@@ -455,6 +455,7 @@ export function rankTargets(
   // （含非 ST 如贴家非南下目标）保持原优先级（滞回锚有效时 t2824 例外）。
   if (player && ctx.baseNow !== false && out.length > 1 && out[0]!.tier !== 'base_now') {
     let stCount = 0
+    let matureStCount = 0
     let minRows = 999
     for (let i = 0; i < out.length; i++) {
       const c = out[i]!
@@ -462,9 +463,13 @@ export function rankTargets(
         stCount += 1
         const rows = southRowsToBottom(c.tank)
         if (rows < minRows) minRows = rows
+        // 北端刚出生/仍在顶部的 ST（中心行 < SOUTH_STRIKE_MIN_ROW）与 tier 入口同门：
+        // 不参与「就近」竞争，避免 row1-6 的新 ST 抢走已逼近底行的 ST 主目标
+        // （2026-12-28 hard-s34 t25：player 刚进下半区即被 #149/#22 抢走 #13）。
+        if (c.tier === 'defend' || centerRow(c.tank) >= SOUTH_STRIKE_MIN_ROW) matureStCount += 1
       }
     }
-    if (stCount >= 2) {
+    if (stCount >= 2 && matureStCount >= 1) {
       const pc = tankCell(player)
       // 玩家还在上半区（远离基地）：优先最贴近底行的紧迫带（距最靠底的车 ≤2 行），
       // 避免为了就近去追 row11 的侧翼 ST 而放走 row20 已快到底行的 ST（id1717 回归）；
@@ -486,6 +491,7 @@ export function rankTargets(
         const c = out[i]!
         if (!southStrikeThreat(world, c.tank) || (c.tier !== 'south_lane' && c.tier !== 'defend'))
           continue
+        if (c.tier !== 'defend' && centerRow(c.tank) < SOUTH_STRIKE_MIN_ROW) continue
         const rows = southRowsToBottom(c.tank)
         if (playerUpperHalf && rows > minRows + 2) continue
         const d = distWalk(c.tank)

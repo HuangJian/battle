@@ -274,6 +274,26 @@ const MID_LANE_POST_MIN_OPEN = 3
  */
 const MID_LANE_POST_MIN_MAP_BRICKS = 4
 
+/**
+ * 中路无钢且地图上确有可凿砖墙（与 `midLanePostCell` 同门槛）：
+ * 空场（通用单测 arena）不发生「敌车凿穿中路」，不应触发中路专属的上半区回防接管。
+ */
+export function midLanePostMapEligible(world: World): boolean {
+  if (!midLaneNoSteel(world)) return false
+  const grid0 = world.tileMap.grid
+  let mapBricks = 0
+  for (let r = 0; r < GRID; r++) {
+    const row = grid0[r]!
+    for (let c = 0; c < GRID; c++) {
+      if (row[c] === 'brick') {
+        mapBricks += 1
+        if (mapBricks >= MID_LANE_POST_MIN_MAP_BRICKS) return true
+      }
+    }
+  }
+  return false
+}
+
 /** 会挡子弹的地形（水不挡弹，树/冰/空可通过）。 */
 function bulletBlocker(t: string): boolean {
   return t === 'brick' || t === 'steel' || t === 'base'
@@ -339,18 +359,7 @@ function betterGuardCell(
  * 只读 World、走格用既有 walkDistField（不穿砖）；无解返回 null。
  */
 export function midLanePostCell(world: World, player: Tank): Cell | null {
-  if (!player.alive || !midLaneNoSteel(world)) return null
-  const grid0 = world.tileMap.grid
-  let mapBricks = 0
-  outer: for (let r = 0; r < GRID; r++) {
-    for (let c = 0; c < GRID; c++) {
-      if (grid0[r]![c] === 'brick') {
-        mapBricks += 1
-        if (mapBricks >= MID_LANE_POST_MIN_MAP_BRICKS) break outer
-      }
-    }
-  }
-  if (mapBricks < MID_LANE_POST_MIN_MAP_BRICKS) return null
+  if (!player.alive || !midLanePostMapEligible(world)) return null
   const walk = walkDistField(world.tileMap, tankCell(player), 60)
   const maxRow = BASE_POS.row - 2
   let maxOpen = 0

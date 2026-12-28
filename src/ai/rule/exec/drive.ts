@@ -257,8 +257,15 @@ export function replan(ctl: GoalController, from: Cell, to: Cell, detour = false
       : ctl.world.allTanks.find((t) => t.id === ctl.trackedId && t.alive)
   // 中路无钢图 hunt 下半区敌人：路线强制走下半区（s34 用户口径 2026-12-22）——
   // 无现成通路时按 A* 凿砖开路，击杀后能沿下半区短路线回防中路。
+  // 例外（2026-12-28 hard-s34 t25）：玩家从上半区走 `south-rush-block` 回防底行封路格时，
+  // 不能为了「少走上半区格」强穿砖墙；交回普通 A* 成本（砖代价 5），优先已打通的南向走廊。
+  const southReturnRush =
+    ctl.stanceSelector.state.lastStrategy === 'south-rush-block' &&
+    tracked !== undefined &&
+    southStrikeThreat(ctl.world, tracked)
   const lowerHalfRoute =
     !detour &&
+    !southReturnRush &&
     (curToken?.type === GOAL_HUNT || curToken?.type === GOAL_ATTACK) &&
     midLaneLowerHalfHunt(ctl.world, tracked)
   const outcome = ctl.navigation.replan(ctl.world, {
@@ -1231,7 +1238,11 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
   // 冰冻期转向 snap 对齐（用户口径 2026-12-17 g20 0:05）：A* 的格坐标是 floor(x/CELL)，
   // 但引擎在转向拍把垂直轴 snap 到 16 倍数。刚进新格不足半格就拐弯会被 snap 回上一列/行
   // （g20 k=312：左行 0.6px 就转南 → snap 回砖列、朝砖开火浪费冷却）。先沿旧轴多走半格对齐。
-  if (ctl.world.freezeTimer > 0 && (goalType === GOAL_HUNT || goalType === GOAL_ATTACK)) {
+  const southSnapAlign = ctl.stanceSelector.state.lastStrategy === 'south-rush-block'
+  if (
+    (ctl.world.freezeTimer > 0 || southSnapAlign) &&
+    (goalType === GOAL_HUNT || goalType === GOAL_ATTACK)
+  ) {
     if (dir === 'up' || dir === 'down') {
       const snapCol = Math.floor((Math.round(player.x / CELL) * CELL) / CELL)
       if (snapCol !== cell.col) {
