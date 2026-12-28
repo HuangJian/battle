@@ -22,7 +22,6 @@ import { GoalController } from '../../src/ai/rule'
 import { GOAL_HUNT } from '../../src/ai/rule/contracts/types'
 import { matchKeyOf } from '../../src/ai/rule/goal-set'
 import { tankCell } from '../../src/ai/rule/core/grid'
-import { predictHitTickAt } from '../../src/ai/rule/core/shot-model'
 import {
   enemyLaneCoversBox,
   laneAlignDir,
@@ -30,7 +29,7 @@ import {
   stepWouldBeHit,
 } from '../../src/ai/rule/predict/threat'
 import { driveImpl } from '../../src/ai/rule/exec/drive'
-import { southStrikeThreat } from '../../src/ai/rule/goals/south-lane'
+import { lowerHalfGuardCell, southStrikeThreat } from '../../src/ai/rule/goals/south-lane'
 import { LOWER_HALF_ROW } from '../../src/ai/rule/goals/goal-pickup'
 
 function openArena(id = 9991): StageData {
@@ -412,7 +411,7 @@ describe('s03-t91 ②：≥2 辆南下可顺畅进入下半区 ⇒ 提前占下�
     expect(cell!).toEqual({ col: 2, row: 12 })
   })
 
-  it('北向 fallback：无横向射界时选错开半格 + 障碍挡敌火的南侧北向 shoot 位', () => {
+  it('北向 shoot 禁用（用户 2026-12-28 s03-t45 R3 覆盖旧 fallback）：无横向射界时不选北向 shoot 位', () => {
     const w = makeOpenWorld(43895747)
     // 钢墙围出竖井：open cols3..5 rows0..20；走廊 rows11..12 cols3..10；玩家室 cols9..11 rows7..12。
     // row14 col5 砖挡敌车纵向弹带（x=77..83），玩家在 col3 的向上弹带（x=61..67）可擦中敌车右半边。
@@ -465,23 +464,16 @@ describe('s03-t91 ②：≥2 辆南下可顺畅进入下半区 ⇒ 提前占下�
     p.moving = false
     const front = placeDownEnemy(w, 4, 6, 64, 96, 250)
     const rear = placeDownEnemy(w, 4, 2, 64, 32, 40)
+    // 该竖井内无横向射界，原北向 fallback 位（col 3, row 14）按 R3 不再入选。
+    expect(front.alive).toBe(true)
+    expect(rear.alive).toBe(true)
+    expect(lowerHalfGuardCell(w, p)).toBeNull()
     const ctl = new GoalController(w, { replanEvery: 30 })
     ctl.setGoals([huntToken(front)])
-    const cell = ctl.goalCell
-    expect(cell).not.toBeNull()
-    expect(ctl.stanceSelector.state.lastStrategy).toBe('lower-half-guard')
-    expect(cell!.row + 1).toBeGreaterThanOrEqual(LOWER_HALF_ROW)
-    expect(cell!.col).toBe(3)
-    const x = cell!.col * CELL
-    const y = cell!.row * CELL
-    // 与敌车错开半格（16px > CELL/2）：向上能命中，敌向下弹带被 (5,14) 砖挡住。
-    expect(Math.abs(x + CELL - (front.x + front.w / 2))).toBeGreaterThan(CELL / 2)
-    expect(enemyLaneCoversBox(w, front, x, y, CELL * 2, CELL * 2)).toBe(false)
-    expect(
-      predictHitTickAt(w, x, y, p.w, p.h, p.bulletSpeed, front, 'up', false, 0, 0, front.vy),
-    ).toBeGreaterThanOrEqual(0)
-    // 只数“可顺畅进入下半区”的南下敌车：两辆都在同一竖井且可达 row12，满足 ≥2。
-    expect(rear.alive).toBe(true)
+    expect(ctl.stanceSelector.state.lastStrategy).not.toBe('lower-half-guard')
+    if (ctl.goalCell) {
+      expect(!(ctl.goalCell.col === 3 && ctl.goalCell.row === 14)).toBe(true)
+    }
   })
 
   it('负例：仅 1 辆可顺畅进入下半区（另一辆被钢墙挡住）⇒ 不触发下半区据守', () => {

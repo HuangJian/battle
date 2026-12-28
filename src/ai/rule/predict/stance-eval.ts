@@ -103,6 +103,34 @@ export function duelOkAtCell(
 }
 
 /**
+ * 候选 2×2 足迹 `(x,y,w,h)` 是否位于某辆存活敌车沿其当前朝向 `dir` 的前进方向走廊上
+ * （横向足迹与该敌车 2×2 走廊相交，且候选中心严格位于敌车中心沿 heading 的前方）。纯几何、零分配。
+ */
+export function inEnemyAdvancePath(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  tanks: readonly Tank[],
+): boolean {
+  for (let i = 0; i < tanks.length; i++) {
+    const e = tanks[i]!
+    if (!e.alive || e.allegiance !== 'enemy' || (e.spawnTimer ?? 0) > 0) continue
+    if (e.dir === 'down' || e.dir === 'up') {
+      // 与敌车行进轴对齐（横向偏差 ≤4px）才算在正前进线上；仅边缘擦碰 1px 的侧翼位不算。
+      if (Math.abs(x - e.x) > 4) continue
+      const ahead = (y + h / 2 - (e.y + e.h / 2)) * (e.dir === 'down' ? 1 : -1)
+      if (ahead > 0) return true
+    } else {
+      if (Math.abs(y - e.y) > 4) continue
+      const ahead = (x + w / 2 - (e.x + e.w / 2)) * (e.dir === 'right' ? 1 : -1)
+      if (ahead > 0) return true
+    }
+  }
+  return false
+}
+
+/**
  * 目标开火频率不慢于玩家（用户口径 2026-12-28）：基础射击间隔 `fireCooldown` 不短于玩家即
  * 「不慢于」，相同间隔视为可对枪（对齐后玩家先手可取消敌弹）。开火更快的目标（power / 高
  * level fast 精英）会在两次对消间隙多打一发，交换伤害必亏，不算对枪优势。

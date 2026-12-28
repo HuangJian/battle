@@ -1529,3 +1529,49 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
   - 排查中排除的伪窄门：`stCount===1`（目标录像 t1679 本身就有 **2** 个 `southStrikeThreat`：`id3 srb15 / id23 srb14`，加此门会杀掉目标场景，未采用）。
 - **官方完整满池结果**：`tmp/rule-hard-s03-t45-p2-final.jsonl` = **1954/2100（较基线 1952 净 +2，WL=0 / LW=2，负翻转清零）**；`lost ids` 空，`gained ids = 457, 908`（`id=457` `stage_clear@6418`）；`gameover` 147→145（−2）、击杀 40668→40690（+22）、玩家受击 `beHit` 890→888（−2）。`t0=1679` 接管仍 **+29 拍**捡到 `frenzy`、基地血量 20 全程不掉。
 - **测试与门禁**：`tests/nn/rule-ai-s03-t45-fixes.test.ts` 扩至 **6 条**（新增 `star` 正例、`tank` 非火力排除、`reach≈102.6<120` 临界窗口排除）：干净 HEAD 树 **2 红（两个正例）/ 4 绿（全部负向对照）**，工作树 **6 pass / 0 fail**。门禁：`bun run build` exit 0、`bun run check` **3991 pass / 0 fail**、`bun run freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)`。问题1 维持否决剥离、不在 `src/` 中。未 commit / push / add。
+
+---
+
+## 2026-12-28 s03-t45 问题1 专题：用户重开 P1 并给三条明确口径（终稿满池 1957，净 +3，未 commit）
+
+> P2 已先行提交 `bacd359a`（满池基线 **1954/2100**，`tmp/rule-hard-s03-t45-p2-final.jsonl`）。用户在 P2 之后明确重开问题1，给出三条新口径（覆盖上文 P1 否决节中「不再重开」的旧备忘）：
+> R1「shoot 选位原则上不应该在敌车的前进方向上」；
+> R2「仅当 player `fireRateNotSlower` 且能算出敌车 cooldown，切入不会受伤时，允许 HUNT/SHOOT 切入敌车火线」；
+> R3「≥2辆敌车同时南下且它们所在列能进入下半区时，不应尝试北向 shoot，可在下半区找合适位置等敌车进入火线时横向 shoot」。
+> 回放 `verify-replay` 复核 `[OK]` `hash=ok` `gameover@2682`。
+
+### 交付代码（6 个 `src` 文件，未 commit）
+
+1. **R1 选位源头过滤**：`predict/stance-eval.ts::inEnemyAdvancePath`（候选 2×2 左上坐标与敌车行进轴对齐偏差 ≤4px、且候选中心严格在敌车当前 heading 前方的直线走廊；贴边擦碰 1px 的侧翼位不算）。接入 `goals/shoot-stance.ts` 三个 SHOOT 选位器（`pickStanceCell` / `pickSnipeStance` / `pickLosStance`）的 `duelOkAtCell` 过滤之后（不动通用 `duelOkAtCell` 本体，避免破坏 `fire-rate-duel` 契约）。**R1 单独满池 `tmp/rule-p1-armA2.jsonl` = 1956（净 +2）**。
+2. **R2 火线切入许可**：`predict/duel-timing.ts` 新增 `enemyCooldownComputable(e)`（AI `fireTimer` 有限，或 `nextFireInterval>0` 且 `lastFire` 有限，否则判为不可算拒绝切入）与 `laneEntryDuelAllowed(world,player,e,dir)`（`fireRateNotSlower` + cooldown 可算 + `!stepWouldBeHit(dir,40)`）；`predict/threat.ts::stepEntersEnemyFireLane` 增加可选第 7 参 `allowLaneEntry` 回调（许可车走对齐块，其余按普通火线拦截）；`exec/drive.ts` 在原有 `laneEntryGuard` 的 `GOAL_SHOOT` 分支把许可切到 `laneEntryDuelAllowed`（HUNT 保持原 `stDuelTarget` 口径）。
+3. **R3 纯横向据守**：`goals/south-lane.ts::lowerHalfGuardCell` 删除「北向 shoot 位（错半格 + 障碍挡敌火）」fallback ② 及私有函数 `southWaveNorthShotOk`，`lower-half-guard` 只在下半区选安全横向射界位，无横向位返回 null（交回原策略链）。旧 `tests/nn/rule-ai-s03-t91-lower-guard.test.ts` 的「北向 fallback」用例被用户 R3 新口径覆盖，改写为断言无横向射界时不选北向位。
+
+### 满池裁决矩阵（全部满池 2100 AOT，对 P2 基线 1954）
+
+| 版本 | 机制范围 | 满池净胜 | `gameover` | 玩家受击 | 裁决/读数 |
+|---|---|---|---|---|---|
+| R1 宽走廊重叠（1px 擦边也算） | `shoot-stance` 过滤横向盒重叠 | **1938（−16）** | 145→162 | 873 | 误杀贴边侧射位，收窄为 ±4px 对齐线后转正 |
+| R2 宽 laneEntryGuard 拦路径（去南下豁免） | drive 路径步 HUNT/SHOOT 拦入 | **1886（−68）** | 213 | 784 | 玩家少挨弹但拦截窗口被停步断掉，拆家 +68，否决 |
+| R3 全局禁 `'up'` 枪 + 北向位删除 | `tryDirectFire` wave≥2 全局禁 up | **1902（−52）** | 198 | 1014 | 禁令无横向落点配套且在途即时枪被误杀，否决 |
+| 仅新对枪许可放宽（含非 ST）无 hop | `laneEntryDuelAllowed` 覆盖 HUNT 非 ST | **1927（−27）** | 172 | 972 | 放行非跟踪车火线使玩家多挨 84 弹，否决 |
+| 仅 `hopShootFire` 纳入原 laneEntryGuard | drive hop 路径步拦入 | **1933（−21）** | 165 | 824 | 少挨 64 弹但 hop 拦步/锁存活锁拆家 +20，否决 |
+| 干净 R3（无 band 放宽、`lowerHalfGuard` 内禁 up） | `lowerHalfGuardCell` 纯横向 + 策略内禁 up | **1944（−10）** | 155 | 925 | 单独 −10；后续发现禁 up 在在途段误杀即时枪 |
+| **N1 = R1b（±4px）+ R3c（纯横向位，不动 fire-control）** | R1 + R3 | **1957（+3，WL45/LW48）** | 142 | 882 | **净正底座**（`tmp/rule-p1-n1.jsonl`） |
+| `laneTiming` A* 火线格成本 4 / 8 / 16（叠 N1） | `--rule-exec-json` 零改码三档 | 1924 / 1923 / 1907（−30/−31/−47） | +31/+32/+47 | — | A* 绕开热火线格加长回防路径同样净负，否决 |
+| R2e：`tryDirectFire` 选完 `bestDir` 后遇火线弃权返回 false | 后置拒枪 | **1934（−20）** | 166 | 900 | 整枪不开丢 DPS 放敌拆家，否决 |
+| M1 / 单变量 `prevHopMuzzled` planner 在途 hop 解锁 | `goal-planner` 不再锁存弹带内 hop 格 | 1922（−32）/ **1937（−17）** | 178 / 163 | 814 / 852 | 虽在 t0=360 接管消症（0 掉血杀 #13），满池仍因丢掉 SHOOT 清理窗口拆家否决 |
+
+### 终稿验收与如实边界
+
+- **终稿 = N1 + R2d（`laneEntryGuard` 的 `GOAL_SHOOT` 三条件许可）**：官方完整满池 `tmp/rule-hard-s03-t45-p1-final.jsonl` = **1957/2100（较 1954 净 +3，WL 45 / LW 48）**；`gameover` 145→142、击杀 40690→40687、玩家受击 888→883。`t0=1679` P2 接管不受影响（仍 +29 拍捡 `frenzy`）。
+- **必须明示的边界（不隐瞒）**：
+  1. 终稿里 R2 的 SHOOT 许可分支在 2100 满池中**相对 N1 只改变了 2 局的 ticks、0 局胜负**（终稿 +3 全部来自 R1 + R3）；HUNT 的 `laneEntryGuard` 许可仍是基线 `stDuelTarget` 逻辑（其中本已含 `fireRateNotSlower` 与 `stepWouldBeHit` 检查，未额外加 `enemyCooldownComputable`）。
+  2. 固定帧接管 `t0=360`（从录像安全点接管）在终稿下仍会往西进 `#13` 弹线掉血 100（`minX≈109.8`）；`laneEntryGuard` 扩到 `stanceHop` 或 planner 在途解锁虽能在接管中做到 `0` 掉血并反杀 `#13`，但满池净负 −17～−32（见上表）。三种机制层在现有 `fireRateNotSlower` 对枪生态下都呈现「玩家保命、基地失守」的结构冲突。
+- **测试与门禁**：新增 `tests/nn/rule-ai-s03-t45-p1-rules.test.ts` **11 条**（干净 HEAD **5 红 / 6 正例对照绿**，工作树 **11/11 绿**）；同步更新 `tests/nn/rule-ai-s03-t91-lower-guard.test.ts` 北向 fallback 用例。`bun run build` exit 0、`bun run check` **4002 pass / 0 fail**、`bun run freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)`。未 commit / push / add（留工作树待用户拍板方向）。
+
+### 收口裁定（用户 2026-12-28 拍板：「只保留 R1+R3 并提交，R2 留后」）
+
+- 上文 N1+R2d 中的 **R2 代码已全部撤出**：`exec/drive.ts`、`predict/duel-timing.ts`、`predict/threat.ts` 均已还原到 HEAD，零 `laneEntryDuelAllowed` / `allowLaneEntry` / `enemyCooldownComputable` 残留（避免交付一个满池只碰 1–2 局的近空转规则壳）。R2 及其 12+ 版强拦尝试（`gameover` 全部 +10～+68、玩家保命但基地失守）保留在上表与本文档中作为**后续 R2 专题的否决防重开基线**；后续 R2 若再攻，候选新线索是 `exec/controller.ts:411–412` `firing` 期间 `draftPreview !== fireAimDir` 时 `setDraftMoveDir(fireAimDir)` 的预瞄位移通道。
+- **最终交付 = 纯 R1 + R3**（与已验证满池 1957 的 `tmp/rule-p1-n1.jsonl` 逐字节同源代码）：仅改 `src/ai/rule/predict/stance-eval.ts`（`inEnemyAdvancePath`）、`src/ai/rule/goals/shoot-stance.ts`（三选位器过滤前进线格）、`src/ai/rule/goals/south-lane.ts`（`lowerHalfGuardCell` 去北向 fallback），外加 `tests/nn/rule-ai-s03-t91-lower-guard.test.ts`（按 R3 改写北向 fallback 用例）与 `tests/nn/rule-ai-s03-t45-p1-rules.test.ts`。
+- **测试契约**：`rule-ai-s03-t45-p1-rules.test.ts` 收束为 **5 条**（R1×2 + R3×3）：干净 HEAD **3 红（全部正向规则断言）/ 2 绿（R3 横向正例对照）**，终稿 **5 pass / 0 fail**。
+- **提交前终稿实测复核**：官方完整满池 2100 AOT `tmp/rule-hard-s03-t45-p1-r1r3.jsonl` = **1957/2100（较 1954 净 +3，WL 45 / LW 48，gameover 145→142、击杀 −3、玩家受击 888→882）**，与先前 N1 池 2100 行 `ticks/win` **0 行差异**；`bun run build` exit 0、`bun run check` **3996 pass / 0 fail**、`bun run freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)`、`tools/check-decisions.ts` OK。R2 代码 0 残留。

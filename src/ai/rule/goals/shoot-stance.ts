@@ -20,6 +20,7 @@ import { predictHitTickAt } from '../core/shot-model'
 import {
   buildStanceContext,
   duelOkAtCell,
+  inEnemyAdvancePath,
   expectAtCell,
   fireRateNotSlower,
   laneUse,
@@ -430,6 +431,8 @@ export function pickSnipeSpot(
       if (!better) continue
       if (vertexForCell(world, col, row) < 0) continue
       if (!duelOkAtCell(world, player, col, row, tanks)) continue
+      // R1（用户 2026-12-28）：SHOOT 选位原则上不选敌车当前前进方向走廊格。
+      if (inEnemyAdvancePath(col * CELL, row * CELL, CELL * 2, CELL * 2, tanks)) continue
       bestCell = row * 25 + col
       bestHits = hits
       bestNorth = north
@@ -600,6 +603,8 @@ export function pickSnipeStance(
       if (db < minBase || db > o.maxBase) continue
       if (!isPassable(world.tileMap, c, r, false)) continue
       if (!duelOkAtCell(world, player, c, r, tanks)) continue
+      // R1（用户 2026-12-28）：SHOOT 选位原则上不选敌车当前前进方向走廊格。
+      if (inEnemyAdvancePath(c * CELL, r * CELL, CELL * 2, CELL * 2, tanks)) continue
       let near = 999
       for (let i = 0; i < tanks.length; i++) {
         const t = tanks[i]!
@@ -835,6 +840,8 @@ export function pickLosStance(
       if (db < minBase || db > o.maxBase) continue
       if (!isPassable(world.tileMap, c, r, false)) continue
       if (!duelOkAtCell(world, player, c, r, tanks)) continue
+      // R1（用户 2026-12-28）：SHOOT 选位原则上不选敌车当前前进方向走廊格。
+      if (inEnemyAdvancePath(c * CELL, r * CELL, CELL * 2, CELL * 2, tanks)) continue
       let near = 999
       let alignClear = 0
       const grid = world.tileMap.grid

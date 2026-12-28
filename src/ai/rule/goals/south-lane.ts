@@ -17,8 +17,8 @@ import type { TileMap } from '../../../game/TileMap'
 import type { Tank } from '../../../types'
 import { walkDistField } from '../core/distance-field'
 import { bulletBaseImpactTicks } from '../core/base-intercept'
-import { predictHitTickAt, shotSpawnAtX, shotSpawnAtY } from '../core/shot-model'
-import { enemyLaneCoversBox, laneCoverCountOnBox } from '../predict/threat'
+import { shotSpawnAtX, shotSpawnAtY } from '../core/shot-model'
+import { laneCoverCountOnBox } from '../predict/threat'
 import {
   bottomRowLaneThreat,
   downLaneFiringThreat,
@@ -1006,41 +1006,14 @@ function southWaveHorizontalCover(world: World, col: number, row: number): numbe
   return cover
 }
 
-/** 候选格（北射）是否满足：与南下敌车错开半格以上、敌车纵向弹带被障碍挡住、向上能命中。 */
-function southWaveNorthShotOk(
-  world: World,
-  player: Tank,
-  col: number,
-  row: number,
-  e: Tank,
-): boolean {
-  const x = col * CELL
-  const y = row * CELL
-  if (y <= e.y) return false
-  // 错开半格以上（半格 = 8px）：仅当 2×2 车身横移一格（16px）使弹带只擦敌车边缘。
-  if (Math.abs(x + CELL - (e.x + e.w / 2)) <= CELL / 2) return false
-  // 敌车向下的弹带必须被障碍挡住（否则北射位就在敌火线内）。
-  if (enemyLaneCoversBox(world, e, x, y, CELL * 2, CELL * 2)) return false
-  let evx = e.vx
-  let evy = e.vy
-  if (Math.hypot(evx, evy) < 0.05) {
-    if (!e.moving && e.dir !== 'down') return false
-    evx = 0
-    evy = e.speed > 0.1 ? e.speed : 1
-  }
-  const bv = player.bulletSpeed > 0.1 ? player.bulletSpeed : 4.2
-  return predictHitTickAt(world, x, y, player.w, player.h, bv, e, 'up', false, 0, evx, evy) >= 0
-}
-
 /**
  * 南下波提前回防的下半区据守格（2×2 左上格）：
- *   ① 优先横向 shoot：下半区格子，候选行落在南下波敌车沿当前列可达的 top-left 行范围内，
- *      与该车列横向不重叠且行 row/row+1 无砖/钢/基地阻挡；按「可覆盖南下敌车数最多、
- *      其次步行距离最近」选格；
- *   ② 无横向射界时选北向 shoot：与某南下敌车横向错开半格（16px）且其向下弹带被地形挡住，
- *      向上弹道可命中；同样按覆盖数、步行距离选格；
- *   ③ 所有候选均要求 2×2 可通行、不压其它坦克、且不被任一敌车当前炮口火线覆盖。
- * 返回 null = 当前无合格下半区据守位。
+ *   ① 横向 shoot（用户口径 2026-12-28 s03-t45 问题1 R3：≥2 南下波不北向 shoot）：下半区格子，
+ *      候选行落在南下波敌车沿当前列可达的 top-left 行范围内，与该车列横向不重叠且行 row/row+1
+ *      无砖/钢/基地阻挡（敌车沿列下行进入该行即入横向火线）；按「可覆盖南下敌车数最多、其次
+ *      步行距离最近」选格；不设北向 shoot fallback；
+ *   ② 所有候选均要求 2×2 可通行、不压其它坦克、且不被任一敌车当前炮口火线覆盖。
+ * 返回 null = 当前无合格下半区横向据守位。
  */
 export function lowerHalfGuardCell(
   world: World,
@@ -1073,35 +1046,7 @@ export function lowerHalfGuardCell(
       bestRow = row
     }
   }
-  if (bestCol >= 0) return { col: bestCol, row: bestRow }
-  // ② 北向 shoot 位（错开半格 + 障碍挡敌火，次选）。
-  bestCover = 0
-  bestWalk = Infinity
-  for (let row = SOUTH_WAVE_LOWER_HALF_TOP_ROW; row <= GRID - 2; row++) {
-    for (let col = 0; col <= GRID - 2; col++) {
-      const wd = walk[row * 25 + col]!
-      if (wd < 0) continue
-      if (!isPassable(tm, col, row, false)) continue
-      if (footprintOverlapsOtherTank(world, player, col * CELL, row * CELL, CELL * 2, CELL * 2))
-        continue
-      let cover = 0
-      const tanks = world.allTanks
-      for (let i = 0; i < tanks.length; i++) {
-        const e = tanks[i]!
-        if (!isSouthboundLowerHalfEnemy(world, e)) continue
-        if (southWaveNorthShotOk(world, player, col, row, e)) cover += 1
-      }
-      if (cover <= 0 || cover < bestCover) continue
-      if (cover === bestCover && wd >= bestWalk) continue
-      if (laneCoverCountOnBox(world, col * CELL, row * CELL, CELL * 2, CELL * 2) > 0) continue
-      bestCover = cover
-      bestWalk = wd
-      bestCol = col
-      bestRow = row
-    }
-  }
-  if (bestCol >= 0) return { col: bestCol, row: bestRow }
-  return null
+  return bestCol >= 0 ? { col: bestCol, row: bestRow } : null
 }
 
 function tankGridCol(t: Tank): number {
