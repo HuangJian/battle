@@ -1362,3 +1362,36 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 - **门 C（满池 2100，`--seed0 43895720 --jobs 8`，复用翻转缓存）**：`tmp/rule-hard-s34-t75-race.jsonl` **1939/2100（净 +3 vs 基线 1936；WL 16 / LW 19）**；`gameover` 165→161；目标 `id=803` 由 `gameover@4514 k11` 转 `stage_clear@6452 k20 lives3 baseAlive`。
 - **测试**：新增 `tests/nn/rule-ai-s34-t75-fixes.test.ts` 8 条（4 类高价值道具 ST≥1 竞速可赢 + ST≥1 竞速不可赢不抢捡 + 下半区≥2 无 ST 竞速可赢 + 仅 1 辆无 ST 负例 + 集合成员）；`tests/nn/rule-ai-s19-replay-fixes.test.ts` 旧竞速夹具改为钢墙挡下非 ST 单辆压家（拆家 73 < 拾取）；`tests/nn/auto-goal.test.ts` 两个旧 DEFEND 竞速夹具同样钢墙挡下非 ST；`tests/nn/goal-seal.test.ts` 新增底行横车越过基地不算封路用例。聚焦 s34/s19/s28-l3/s34-t98/auto-goal/goal-seal 6 文件 **611 pass / 0 fail**。
 - **门禁**：`bun run check` **exit 0（3950 pass / 9 skip / 0 fail，448 files，148270 expect）**；`bun run build` **exit 0**；`bun run freeze:check` **FROZEN-SIGNATURE OK（e963eb04…）**。未 commit / 未 push / 未 git add；未改 `DECISIONS.md`。
+
+---
+
+## 2026-12-27 hard-s34-base-l3-t76-seed43895779 回放：路径转向按转向后 snap 位置判火线，先东移半格再转南（未 commit）
+
+- **录像与基线**：`reports/replays/hard-s34-base-l3-t76-seed43895779.replay`（stage 33 Battlement / hard / seed=43895779 / 满池 `id=2098`）；`verify-replay` OK / `hash=ok`；改前满池 `gameover@4566 kills=16 lives=3 baseAlive=false`。HEAD `e5e76d15`；满池基线 `tmp/rule-hard-s34-t75-race.jsonl` **1939/2100**。
+- **问题与口径（用户 2026-12-27）**：t4446 玩家沿 row8 东行至 x=157.1，A* 路径首步 down，但转向南后引擎把 x snap 到 160，炮口带压 col10 row11 砖，永远打不到 col12 x=192 的南下敌车 #748。用户口径：**转弯前不能用当前车身中心/炮口位置判能否命中，要按转弯后的火线与前方障碍判断；此局应继续向东走半格到 x≥168（snap→176）再转南背击**；且此类转弯计算 bug 反复出现，要机制层解决而非单局补丁。
+- **根因**：A* 按 `tankCell`（floor）规划，引擎 `SimulationCombat.updateMovement` 在换轴转向时把垂直轴 snap 到 16 倍数；旧 `drive` 直接消费路径首步 `down`，未检查转向后 snap 位的实际弹道遮挡。
+- **实现**（3 个 src 文件，只读 World、零 RNG、零分配）：
+  - `src/ai/rule/core/grid.ts`：新增共享标量原语 `snappedDirX/snappedDirY`，统一引擎换轴转向后的 snap 坐标口径。
+  - `src/ai/rule/predict/aim.ts`：新增无分配 `shotCanHitFrom(world, player, enemy, dir, x, y, bv)`，用统一弹道模型判假想站位是否有真实命中解（frozen 安全或 live 解，含 lead 概率门槛）。
+  - `src/ai/rule/exec/drive.ts`：新增 `shouldWaitForTurnLane` 路径转向门，在 `dir = ctl.path[0]!` 后接线：仅 HUNT/ATTACK、跟踪目标存活且 `isDefendThreat`（基地威胁）、换轴转向、目标位于转向方向前方、当前冻结/冰面不触发、未 carve/turnFire；转向后 snap 位无命中解、但沿当前方向走到下一 snap 位有命中解且旧方向下一步可行（像素/敌车/友车均不挡）时，本拍继续沿旧方向走半格，不提前转南。下一 snap 也无解时不拦，避免无解时拖死路径。
+  - **负结果与回退**：曾同时把 `fire-control.ts::tryDirectFire` 的转向预测改 post-snap + 转向拍不点火门；单局可胜（5938）但满池 **1906/2100（−33，WL150/LW117）**，大量早期转向决策分叉导致混沌翻负。按方法论「先找触发过宽机制再收紧」，已把 `fire-control.ts` 完整回退到 HEAD：引擎先开火后移动，转向拍炮弹从转向**前**实际位置射出，旧预测对即时枪本身正确；真正错的是路径转向决策未看转向后位置。仅保留路径转向门后目标局仍胜且满池回到基线。
+- **门 A（单局）**：`bun tools/sim/rule-pool-debug.ts trace --id 2098 --from 0 --to 1`：基线 `gameover@4566 kills=16` → 终稿 **`stage_clear@6457 kills=20 lives=3 baseAlive=true damage=72 powerUps=7`**（t4446 几何路径转向门延迟后东移到 snap 可命中位再转南）。
+- **门 C（满池 2100，`--seed0 43895720 --jobs 8`）**：`tmp/rule-hard-s34-t76-turn2.jsonl` **1939/2100（与基线 1939 持平，net 0；WL 46 / LW 46）**；`gameover` 161→161；`kills` 40660→40597（−63，轻微）。满池胜局数 ≥ 基线，目标 id=2098 由 gameover 转胜；46/46 翻转来自防守转向延迟的时序分叉。
+- **测试**：新增 `tests/nn/rule-ai-s34-t76-turn-snap.test.ts` 5 条（几何 x160 无解/x176 有解；x157 路径 down 应继续 right；x168 允许 down；下一 snap 也无解不拦对照；`shotCanHitFrom` 与 x176 tryDirectFire 命中）；在原代码确认红（驱动门两条红）→ 终稿 5 pass；与 `tests/nn/rule-ai-s34-t87-fixes.test.ts` 合跑 47 pass / 0 fail。
+- **门禁**：`bun run check` **exit 0（3955 pass / 9 skip / 0 fail，449 files，148286 expect）**；`bun run build` **exit 0**；`bun run freeze:check` **`FROZEN-SIGNATURE OK`（e963eb04… 不变）**。未 commit / 未 push / 未 `git add`；未改 `DECISIONS.md`。
+
+### 2026-12-28 hard-s34-base-l3-t76 追加：收紧路径转向门，胜率净增（未 commit）
+
+- **为何收紧**：首版转向门仅靠 `isDefendThreat` 触发，满池 `1939`（=基线，WL46/LW46）；负翻转分析发现过宽：46 个负翻转均为 `gameover`（44 个 baseAlive=0），共 2136 拍触发，76% 触发时目标横向移动，策略覆盖 sticky/defend-fallback/bottom-row-lane/pick-stance 等；用旧方向 1px 检查忽略砖块，导致顶砖原地拖死（id=810 连续 356 拍、id=390 193 拍）。
+- **终稿收紧**（仍只改 `drive.ts` 路径转向门 + `grid.ts` snap 原语；`aim.ts` 已回退 HEAD，移除临时 `shotCanHitFrom`）：
+  1. 火线判断改为仅静态冻结解 `predictHitTickAt(..., frozen=true)`，不用移动目标 far-live 提前量；当前 snap 位已有解不拦，转向 snap 无解而下一 snap 有解才拦。
+  2. 目标须沿新火线轴向运动（或静止），排除横向穿越目标在下一 snap 反复制造/丢失解。
+  3. 只保留核心守家策略 `sticky` / `mid-lane-guard`。
+  4. 目标须位于火线前方 `36..60px` 的近中距离带且总距离 `≤80px`（排除点对点与远距目标）。
+  5. 旧方向用 `pixelMoveBlocked`（含砖）扫到下一次 snap 生效点（`CELL/2`），顶砖不再拦转向。
+- **收紧迭代读数**（满池 2100，`--seed0 43895720 --jobs 8`）：
+  - 首版全开：`tmp/rule-hard-s34-t76-turn2.jsonl` **1939/2100（net 0）**；
+  - 仅静态 frozen + 轴向 + 砖扫：`tmp/rule-hard-s34-t76-tight.jsonl` **1935/2100（net −4）**；
+  - + 策略 sticky/mid-lane-guard + 80px：`tmp/rule-hard-s34-t76-tight2.jsonl` **1939/2100（net 0，WL10/LW10）**；
+  - + 火线沿向 36..60px 带（终稿）：`tmp/rule-hard-s34-t76-final.jsonl` **1942/2100（净 +3 vs 基线 1939；WL2/LW5，WW1937/LL156；gameover 161→158，kills 40660→40670）**。终稿负翻转仅 id=806/530；正翻转 id=1913/657/1902/2098/1258。目标 `id=2098` 保持 `stage_clear@6457 k20 lives3 baseAlive=true`。
+- **测试**：`tests/nn/rule-ai-s34-t76-turn-snap.test.ts` 10 条（原 5 条几何/路径 + 收紧 5 条：横穿目标、旧方向砖挡、pick-stance、火线>60px、目标>80px）全绿。

@@ -23,7 +23,7 @@ import { SLACK_COMBAT_TICKS } from '../contracts/tuning'
 import { stepEntersEnemyFireLane, stepWouldBeHit } from '../predict/threat'
 import { basePressure } from '../goals/goal-shoot'
 import { ALIGN_MAX_TICKS } from '../contracts/tuning'
-import { southLanePriorityThreat } from '../goals/defend-threat'
+import { isDefendThreat, southLanePriorityThreat } from '../goals/defend-threat'
 import { landingCellDist, southLandingDuelCell, southStrikeThreat } from '../goals/south-lane'
 import { boxHitWithin, landingEntrySafeDelay, laneAlignDir } from '../predict/threat'
 import { turnWillCommit } from '../../../utils/turn-gate'
@@ -44,7 +44,7 @@ import { tankCell } from '../core/grid'
 import { type BaseMove } from '../survival/survival'
 import { advanceGoal } from './tracking'
 import { GOAL_NONE } from '../contracts/types'
-import { predictHitTick } from '../core/shot-model'
+import { nextShotSpeed, predictHitTick, predictHitTickAt } from '../core/shot-model'
 import { stepStatus } from '../core/grid'
 import { muzzleOf } from '../predict/lead'
 import { GOAL_PICKUP } from '../contracts/types'
@@ -59,7 +59,7 @@ import { type Direction } from '../../../constants'
 import { CELL } from '../../../constants'
 import { tankBlockingStep } from '../core/grid'
 import { allyBlockingStep } from '../core/grid'
-import { pixelStepBlocked } from '../core/grid'
+import { pixelMoveBlocked, pixelStepBlocked, snappedDirX, snappedDirY } from '../core/grid'
 import { freezeCarveShotFrom, freezeShotDir, soloDuelAdvantage } from '../predict/stance-eval'
 import type { Tank } from '../../../types'
 import type { GoalController } from './controller'
@@ -410,6 +410,77 @@ function runPathLedger(ctl: GoalController, cell: Cell, goal: Cell): boolean {
     ctl.replanTimer = ctl.replanEvery
     ctl.lastCell = cell
   }
+  return true
+}
+
+/**
+ * 路径转向门：即将换轴转弯时，先按**转向后 snap 位置**检查对目标的火线和前方障碍。
+ * 若转向后无真实命中解、但沿当前方向走到下一个 snap 位有解 ⇒ 本拍不转，继续沿旧方向
+ * 补齐半格（hard-s34-base-l3-t76 t4446：x157→snap 160 转南被 col10 砖挡死；继续东到
+ * x168→snap 176 背击 col12 敌车）。下一 snap 也无解时不拦，避免无解时把路径拖死。
+ * 只在目标为基地威胁（isDefendThreat）且处于核心守家策略时启用；目标须在火线前方
+ * 36..60px 的临近区（80px 内）：排除点对点/远距目标，避免延迟半格拖慢防守。
+ */
+function shouldWaitForTurnLane(
+  ctl: GoalController,
+  player: Tank,
+  dir: Direction,
+  goalType: number,
+  tracked: Tank | undefined,
+): boolean {
+  if (goalType !== GOAL_HUNT && goalType !== GOAL_ATTACK) return false
+  if (!tracked || !tracked.alive || (tracked.spawnTimer ?? 0) > 0) return false
+  const world = ctl.world
+  // 只在目标已是基地威胁且处于核心守家策略时启用：普通追击/游走策略的路径转向
+  // 不能被额外拉长（满池负翻转显示 pick-stance / bottom-row-lane 等触发多为拖慢防守）。
+  if (!isDefendThreat(world, tracked)) return false
+  const lastStrat = ctl.stanceSelector.state.lastStrategy
+  if (lastStrat !== 'sticky' && lastStrat !== 'mid-lane-guard') return false
+  if (dir === player.dir) return false
+  if (ctl.carveCell || ctl.turnFireDir !== null) return false
+  if (world.freezeTimer > 0 || world.isTankOnIce(player)) return false
+  const curVertical = player.dir === 'up' || player.dir === 'down'
+  const newVertical = dir === 'up' || dir === 'down'
+  if (curVertical === newVertical) return false
+  // 目标须沿新火线轴向运动（或静止）：排除横向穿越目标在走到下一 snap 时
+  // 反复制造/丢失提前量解而把玩家一路拖走（负翻转中多数触发为横向目标）。
+  const trackedMoving = Math.hypot(tracked.vx, tracked.vy) >= 0.05 || tracked.moving
+  if (trackedMoving) {
+    const trackedVertical = tracked.dir === 'up' || tracked.dir === 'down'
+    if (trackedVertical !== newVertical) return false
+  }
+  const v = DIR_VECTORS[dir]
+  const pcx = player.x + player.w / 2
+  const pcy = player.y + player.h / 2
+  const dxT = tracked.x + tracked.w / 2 - pcx
+  const dyT = tracked.y + tracked.h / 2 - pcy
+  const alongT = dxT * v.dx + dyT * v.dy
+  if (alongT < 36 || alongT > 60) return false
+  // 只处理近身目标（≤5 格）：远距目标冻结解不稳定，延迟半格反而拖慢防守。
+  if (dxT * dxT + dyT * dyT > 80 * 80) return false
+  const bv = nextShotSpeed(world, player)
+  // 只按静态火线几何判断（冻结解）：转向后 snap 位被砖/钢挡住则不算可打，
+  // 不用移动目标的远距提前量解，避免追逐交叉目标反复延迟。
+  const sx = snappedDirX(player, dir)
+  const sy = snappedDirY(player, dir)
+  if (predictHitTickAt(world, sx, sy, player.w, player.h, bv, tracked, dir, true) >= 0) return false
+  // 沿当前方向走到下一 snap 位：那里若有静态火线解，就再走半格再转。
+  let nx = player.x
+  let ny = player.y
+  if (player.dir === 'right') nx = Math.round(player.x / CELL) * CELL + CELL
+  else if (player.dir === 'left') nx = Math.round(player.x / CELL) * CELL - CELL
+  else if (player.dir === 'down') ny = Math.round(player.y / CELL) * CELL + CELL
+  else ny = Math.round(player.y / CELL) * CELL - CELL
+  if (predictHitTickAt(world, nx, ny, player.w, player.h, bv, tracked, dir, true) < 0) return false
+  // 旧方向必须真的能走到「下一次 snap 生效点」（下一格中线，CELL/2）：
+  // 用 pixelMoveBlocked（把砖也算阻挡）扫完整段，防止顶砖原地死锁。
+  const dist = Math.max(0, Math.abs(nx - player.x) + Math.abs(ny - player.y) - CELL / 2)
+  for (let d = 1; d < dist; d += 1) {
+    if (pixelMoveBlocked(world, player, player.dir, d)) return false
+  }
+  if (pixelMoveBlocked(world, player, player.dir, Math.max(0.5, dist))) return false
+  if (tankBlockingStep(world, player, player.dir) !== null) return false
+  if (allyBlockingStep(world, player, player.dir) !== null) return false
   return true
 }
 
@@ -1045,6 +1116,14 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
   }
 
   let dir = ctl.path[0]!
+  if (
+    !landingDuelMove &&
+    !southDash &&
+    !southChase &&
+    shouldWaitForTurnLane(ctl, player, dir, goalType, trackedTank)
+  ) {
+    dir = player.dir
+  }
 
   // 底行对枪落点切入时机（g36 0:08 用户口径）：下一步就要进入落点前，若未来 10 拍内存在
   // 不会挨敌车击中的切入拍，就原地等到该拍再切入；10 拍内没有安全拍 ⇒ 立即切入对枪。

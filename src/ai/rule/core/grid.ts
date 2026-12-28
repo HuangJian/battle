@@ -73,6 +73,18 @@ function snapCell(v: number): number {
 }
 
 /**
+ * 朝 `dir` 转向/移动后，引擎 `updateMovement` 会 snap 的垂直轴坐标（单轴标量，避免热路径分配）。
+ * 转弯前判断「转向后的火线/障碍」必须用这对坐标，不能用转向前的车身中心或炮口位置。
+ */
+export function snappedDirX(player: Tank, dir: 'up' | 'down' | 'left' | 'right'): number {
+  return dir === 'up' || dir === 'down' ? snapCell(player.x) : player.x
+}
+
+export function snappedDirY(player: Tank, dir: 'up' | 'down' | 'left' | 'right'): number {
+  return dir === 'left' || dir === 'right' ? snapCell(player.y) : player.y
+}
+
+/**
  * 引擎在尝试移动前会把**垂直于行进轴**的坐标 snap 到 16 的倍数
  * （`SimulationCombat.updateMovement`：`if (axis === 'x') tank.y = snap(tank.y, CELL) else tank.x = snap(tank.x, CELL)`），
  * 再按 snap 后的矩形做地形判定。
