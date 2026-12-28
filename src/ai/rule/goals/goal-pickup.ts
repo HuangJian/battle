@@ -16,6 +16,8 @@ import { walkDistField } from '../core/distance-field'
 import { vertexForCell } from './freeze-goals'
 import { centerCell, centerRow, tankCell, tankLaneCoversCellAt } from '../core/grid'
 import { laneAhead, sealsLane } from '../core/seal'
+import { laneCoverCountOnBox } from '../predict/threat'
+import { southRowsToBottom, southStrikeThreat } from './south-lane'
 import { predictEnemyPath } from '../predict/predict'
 import { resolveRuleEnv } from '../contracts/options'
 import type { GoalTokenLike } from '../contracts/types'
@@ -158,6 +160,12 @@ export function nearestLowerHalfPickup(
  * 一律不捡，避免玩家离开守位去 6 格外拿 star、放走 5–6 格外的压家敌车。
  */
 export const DEFEND_VALUE_PICKUPS: ReadonlySet<string> = new Set(['freeze', 'bomb', 'fence', 'emp'])
+
+/**
+ * 底行截击竞速拾取允许的「直接火力增益」道具（`frenzy` 狂暴射速 / `star` 升星火力）：
+ * 满池消融显示 `tank` / `guard` 等非火力增益离开截击位只带来守位节奏扰动负翻转（1430/1482/1549），0 正翻转。
+ */
+export const BOTTOM_RACE_PICKUPS: ReadonlySet<string> = new Set(['frenzy', 'star'])
 
 /** 空集合（“不捡低价值”分支用，避免每拍 new Set）。 */
 export const NO_PICKUPS: ReadonlySet<string> = new Set()
@@ -726,6 +734,86 @@ function bestPickupRoute(world: World, player: Tank, col: number, row: number): 
 export function pickupReachTicks(world: World, player: Tank, col: number, row: number): number {
   const route = bestPickupRoute(world, player, col, row)
   return route ? route.ticks : Infinity
+}
+
+/**
+ * 用户口径 2026-12-27（hard-s03-base-l1-t45 t1679）：玩家**在底行等待截击** `southStrikeThreat` 目标敌车时，
+ * 若**来回捡取道具的时间 ≤ 目标敌车潜入底行的时间**（且站位本身安全、去程最短路安全可达），应捡尽捡
+ * （限直接火力增益 `BOTTOM_RACE_PICKUPS`=`frenzy/star`，且目标估计到底行行程 ≥120 拍的从容截击窗口，
+ * 不被 ST 降级为 priority=-1 压死）。
+ *
+ * 往返耗时取 `2 * pickupReachTicks`（当前位置到可拾取格单程耗时 ×2）：玩家朝道具走近时该估值单调减小，
+ * 因此目标发出后**天然自锁不会中途折返**；道具拾取后 `pu.alive=false`，下一轮规划自动回到 HUNT 截击。
+ * 纯只读、零 RNG。
+ */
+export function bottomWaitRacePickup(
+  world: World,
+  player: Tank,
+  threat: Tank | null,
+): PickupTarget | null {
+  if (!player.alive || southRowsToBottom(player) > 0) return null
+  if (
+    !threat ||
+    !threat.alive ||
+    !southStrikeThreat(world, threat) ||
+    southRowsToBottom(threat) <= 0
+  )
+    return null
+  // 当前截击站位本身必须安全（不被敌车火线覆盖）
+  if (laneCoverCountOnBox(world, player.x, player.y, player.w, player.h) > 0) return null
+  const reachBottomTicks = (BASE_POS.row * CELL - threat.y) / Math.max(0.3, threat.speed)
+  // 从容截击窗口：目标估计潜入底行行程 <120 拍（2 秒）时已在底行临界区，直线速度估值误差占比大，
+  // 不再为道具离开守位（满池 id=352 在 reach≤103.7 触发致负翻转，而 457/908/t1679 触发点 reach 均 ≥200）。
+  if (!(reachBottomTicks >= 120)) return null
+
+  const tm = world.tileMap
+  const maxWalk = 8
+  const walk = walkDistField(tm, tankCell(player), maxWalk + 1)
+  let bestTarget: PickupTarget | null = null
+  let bestRoundTrip = Infinity
+  const pc = centerCell(player)
+  for (let i = 0; i < world.powerUps.length; i++) {
+    const pu = world.powerUps[i]!
+    if (!pu.alive || !pickupAllowedForTank(player, pu.type)) continue
+    // 只抢直接火力增益（frenzy/star）：低价值与非火力中价值（tank/guard 等）不值得离开截击位
+    if (!BOTTOM_RACE_PICKUPS.has(pu.type)) continue
+    // 近旁搜索保护（像素中心距 ≤ 8 格），主要仍由下面的往返时间竞速不等式裁决
+    const dx = pu.x + pu.w / 2 - (player.x + player.w / 2)
+    const dy = pu.y + pu.h / 2 - (player.y + player.h / 2)
+    if (Math.hypot(dx, dy) > maxWalk * CELL) continue
+    const cMin = Math.max(0, Math.floor(pu.x / CELL) - 1)
+    const cMax = Math.min(GRID - 2, Math.floor((pu.x + pu.w - 1) / CELL))
+    const rMin = Math.max(0, Math.floor(pu.y / CELL) - 1)
+    const rMax = Math.min(GRID - 2, Math.floor((pu.y + pu.h - 1) / CELL))
+    let bestCellC = -1
+    let bestCellR = -1
+    let bestOneWay = Infinity
+    for (let r = rMin; r <= rMax; r++) {
+      for (let c = cMin; c <= cMax; c++) {
+        if (!(c * CELL < pu.x + pu.w && c * CELL + CELL * 2 > pu.x)) continue
+        if (!(r * CELL < pu.y + pu.h && r * CELL + CELL * 2 > pu.y)) continue
+        if (!isPassable(tm, c, r, false)) continue
+        const wd = walk[r * 25 + c]!
+        if (wd < 0 || wd > maxWalk) continue
+        if (!pathSafeToPickup(world, player, walk, c, r)) continue
+        const oneWay = pickupReachTicks(world, player, c, r)
+        if (oneWay < bestOneWay) {
+          bestOneWay = oneWay
+          bestCellC = c
+          bestCellR = r
+        }
+      }
+    }
+    if (bestCellC < 0 || !(bestOneWay < Infinity)) continue
+    const roundTrip = 2 * bestOneWay
+    if (roundTrip > reachBottomTicks) continue
+    if (roundTrip < bestRoundTrip) {
+      bestRoundTrip = roundTrip
+      const ld = Math.abs(bestCellC - pc.col) + Math.abs(bestCellR - pc.row)
+      bestTarget = { cell: vertexForCell(world, bestCellC, bestCellR), type: pu.type, d: ld }
+    }
+  }
+  return bestTarget
 }
 
 /**

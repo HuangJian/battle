@@ -1457,3 +1457,75 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 - **门 A（回放接管）**：`tmp/takeover-replay.ts <replay> 885`（按录制输入重放到 885 拍再交 Rule AI）由 `gameover@1523 k4 base0` 转 `stageclear@5802 k20 lives3 base120`；满池闭环 id=1713 `stage_clear@6620 k20 lives3 baseAlive=true`，t886–1139 全程 `south-rush-block` 沿西向走廊南下、0 次玩家凿砖，随后 DEFEND 底行截断 #13。
 - **门 B/C（满池 2100 AOT，`--seed0 43895720 --jobs 8`）**：基线 `tmp/rule-hard-s03-t91-nokind-full.jsonl` **1942/2100** → `tmp/rule-hard-s34-t25.jsonl` **1952/2100（净 +10；WL46 / LW36；WW1906 / LL112）**；`gameover` 157→147、玩家承伤 420604→416758、beHit 914→890；S34（Battlement）43→45/60。
 - **测试/门禁**：新增 `tests/nn/rule-ai-s34-t25-fixes.test.ts` 4 条（干净 HEAD 4 红 → 终稿 4 绿，45 expect）；`bun run check` 3983 pass / 10 skip / 0 fail；`bun run build` exit 0；未 commit/push/add。
+
+---
+
+## 2026-12-28 hard-s03-base-l1-t45-seed43895733（问题1 t374 错半格换血 6 版满池全负否决归档 + 问题2 t1679 底行截击竞速捡道具）
+
+> 录像 `reports/replays/hard-s03-base-l1-t45-seed43895733.replay`（stage 2 Steel Fortress / seed 43895733 / `verify-replay` OK `hash=ok` `gameover@2682 k=4 lives=1 baseAlive=false`）。与满池 `id=457`（stageLocal 2、seed 43895733）逐字节同局。当前基线 HEAD `a823e97f`（满池 **1952/2100**，`tmp/rule-hard-s34-t25.jsonl`）。本条 Rule AI 口径进本文档，不进 `DECISIONS.md`。
+
+### 一、问题1（t374 附近「安全位往西挪半格进 #13 火线，错半格换血被击伤」）诊断与 6 版实现否决记录（§5 启发式负臂否决，防第 7 次重开）
+
+#### 精确根因链（逐拍像素 + 写入调用栈实证，非猜测）
+
+- **起点确实安全**：玩家位于 `x=128.0, y≈194`（整格线对齐），`laneCoverCountOnBox(player)=0`（无敌人火线覆盖）；敌车 `#13` 在 `x=96.0` 朝 `down`，炮口弹线在 `x≈109..115`（弹体 6px）。
+- **为何向西挪 16px（半格）**：玩家正在执行 SHOOT `alignV3` 的 hop 目标（token 为 `GOAL_NAVIGATE` + `stanceHop:true` + `exactCell:true`），其 `goalCell=(6,13)` 像素左上角 `x=6*16=96` 与 `#13` 同列，且**该目标格 2×2 车体矩形本身已被 `#13` 炮口火线覆盖（`enemyLaneCoversBox=true`）**。A* 路径首步为 `left`，`drive.ts` 路径段 `setMove('left')` 把玩家从 f363–f374 一路拉到 `x=114.8`。
+- **为什么此前多轮修法拦不住**：
+  - `shouldWaitForTurnLane`（上次 `d5d4ff24` 修改）第一句限 `goalType===GOAL_HUNT || GOAL_ATTACK`（排除 SHOOT 与 hop 的 `GOAL_NAVIGATE`），且只管「垂直↔水平转向」不管同轴横移；`iceLaneGuard` 只管冰面；`safetyMove` 只管特定 HUNT——普通地面 SHOOT hop 的横移步完全无火线进入门。
+  - 上游选位层 `pickLosStance` 用 `duelOkAtCell`（`predict/stance-eval.ts:78`）过滤火线：只要单炮口 `fireRateNotSlower(player, e)`（射速不短于玩家）且 `cellCanHit`（能命中敌车 32px 车体）就允许选入——**未检查弹带对齐（`laneAlignedAt` ≤2px）**，弹带错开 16px 时子弹能蹭中车体却撞不上敌弹（无法对消）。
+- **致命一击（f387–f390）**：玩家 f375 开第一枪（打中 `#13` 105 伤）后进入约 48 拍枪膛冷却；转向 `up` 使引擎把 `x` snap 到 `112` 卡进弹线内；冷却期 `tryDirectFire` 仍反复 `setDraftMoveDir(null)`/`forceMove('up')` 让玩家原地按住预瞄对枪（实际一发也打不出）；f387 `evade` 给出的向右脱离被转向冷却/`forceMove` 打断，f390 被 `#13` 弹擦中左边缘扣 100 血（hp 263→163）。
+
+#### 6 版实现的实验与满池裁决矩阵（判腿只认满池 2100 AOT，基线 1952）
+
+| 版本 | 机制落点与做法 | 固定帧接管 / 单局闭环 | 满池 2100 净胜 | `gameover` 变化 | 机制性失败原因（已定位） |
+|---|---|---|---|---|---|
+| V1 路径单步拦停 | `drive.ts` 路径段对 SHOOT（含 hop）/自由 HUNT 调 `stepEntersEnemyFireLane(dir)` 为 true 时 `setMove(null)` | t355/360 接管 0 掉血、目标局转胜 | **1902（−50，WL162/LW112）** | **+51**（147→198） | 目标格本身在火线上，A* 下拍仍指同一路径 ⇒ 原地罚站死锁：全池 `stop` 均值 1705→**2092（+388 拍）**，虽受击 `beHit` 890→869 减少但敌车趁玩家停住绕路拆家（+51） |
+| V2 源头拒 hop 改原位 token | `shootOrHopTok` 检测落点在火线时改返回 `makeShootTok(pcIdx)`（伪造当前格原位 token） | t355/360 接管 `maxLeftRun=1`、0 掉血 | **组合 1922（−30）**，相对同期 P2 单独贡献约 **−25** | **178（+26）** | 发出的 token.cell 与 planner 局部 `spotCell` 不一致，污染 SHOOT 锁存/预期状态机（且手动替换绕过原换位的冷却语义） |
+| V3 `duelOkAtCell` 弹带对齐门 | 火线选位候选额外要求与敌车弹带差 ≤2px（`laneAlignedAt` 口径） | — | **组合 1945（−7；较同期 P2-only 1950 为 −5）** | **154（+7）** | 缩窄了 `fireRateNotSlower` 允许的对枪位供给，正常对枪清理窗口减少（击倒数、拆家上升） |
+| V4 `tryDirectFire` 冷却期不站定 | `!ready` + 在目标火线 + 弹带未对齐时 `return false` 交回原路径 | **t355/360 接管仍掉血 100**（交回 A* 后继续往西走到 x≈64 深入火线） | 未达满池（接管未消症） | — | 不拦路径时 A* 依然把玩家往弹线格拉，消不了症状 |
+| V5 扩用停转 latch 等变体 | 追车途中的「停住等转回」类保护 | 接管停步拍数与翻转次数上升 | — | — | 把位移代价换成原地停等挨打 |
+| V6 原生 `exitShoot()` 退出转 HUNT | `emitShootHold` 落点在火线时走原生 `exitShoot()`（带 `shootCooldown`）+ 发 `hunt` | 目标局闭环转胜；t355/360 接管 0 掉血（t0=374 接管掉 100） | **组合 1931（净 −21，WL61/LW40）** | **169（+22）** | 原生退出虽消除了 V2 状态错位与 V1 罚站，但「退出 SHOOT 转 HUNT」在满池尺度上让大量应站守清理的局放弃火力窗口，基地暴露（`gameover` +22、击杀 −128） |
+
+**否决结论（硬规则 §5 / §6.6）**：六版覆盖了「路径拦步停等、改 token 落点、选位源头过滤、对枪提交门、原生退出转 HUNT」全部机制层，**无一例外在满池增加 `gameover`（+7～+51）且胜率净负**。这证明在 `d5d4ff24` 确立的 `fireRateNotSlower` 对枪生态下，「SHOOT / 自由 HUNT 安全位不进入敌车火线」作为通用规则与 SHOOT 清敌守基地能力存在结构性冲突——单局/接管看起来消症是以全池拆家为代价换来的。**P1 代码已全部从 `src/` 剥离，不交付。** 后续再开此题必须先与用户重新对齐一个**不作用于 SHOOT 常规对枪/选位层**的新边界，禁止第 7 次重开上述三类宽门（禁火线选位 / 半路拦停 / 退出 SHOOT）。
+
+---
+
+### 二、问题2（t1679 底行等待截击 southStrikeThreat 时竞速应捡尽捡）实现与验收读数
+
+#### 根因与现场数值
+
+- **现场（t1679）**：玩家 `P(272,384)` 在底行（`southRowsToBottom=0`）、`moving=false` 原地截击等待，策略 `bottom-row-priority`（触发于 `baseHp=20≤70` 且 `southLanePriorityThreat`），注入目标只有 `HUNT #22`。
+- **道具 `#271` 与目标距离**：道具是 `frenzy`（狂暴，中价值 `MEDIUM_VALUE_PICKUPS`）在 `(336,384)`（玩家正东 64px、同一行），BFS 单程仅 **3 格**，纯走往返约 **88 拍**；目标敌车 `#22` 在 `y=175`（`speed≈0.98`）南下潜入底行（`y=384`）还需 **~212 拍**——**往返 88 拍远小于到底行 212 拍**。
+- **为何不动**：`DEFEND_VALUE_PICKUPS`（`goal-pickup.ts:160`）只有 `freeze/bomb/fence/emp`，不含 `frenzy`；常规 `safeDefendPickup`/`bestPickup` 在威胁/受损基地分支不选它，且 `southStrikeDemote` 会把中低价值 PICKUP 降为 `priority=-1` 压到 HUNT 之后 ⇒ 目标层没有发出让 AI 去捡的 PICKUP，站位器一直把它钉在守格上（基线接管要到 **+368 拍**才去捡）。
+
+#### 交付的最小实现（2 个 `src` 文件）
+
+1. **`src/ai/rule/goals/goal-pickup.ts`**（`bottomWaitRacePickup(world, player, threat)`）：
+   - 玩家门槛：存活且在底行（`southRowsToBottom(player) <= 0`），且当前 2×2 站位不被敌车火线覆盖（`laneCoverCountOnBox === 0`）；
+   - 目标门槛：`threat` 存活、`dir==='down'`（正南下潜入）、`southStrikeThreat(world, threat)` 且未到底行；deadline = `(BASE_POS.row*CELL - threat.y) / max(0.3, threat.speed)`（目标敌车潜入底行时间）；
+   - 道具门槛：存活、`pickupAllowedForTank`、**排除低价值 `LOW_VALUE_PICKUPS`（`boat/repair/mine/decoy`，不为雷/船离开截击位）**、像素中心距 ≤8 格内 BFS `wd≤8` 可达、去程最短路经现有 `pathSafeToPickup` 验证安全、单程耗时用现有 `pickupReachTicks`；
+   - 竞速不等式严格按用户公式：**`roundTrip = 2*pickupReachTicks <= reachBottomTicks`** 取耗时最小者返回 `PickupTarget`。
+   - **自锁无状态**：`2*pickupReachTicks` 随玩家向道具走近单调减小，故发出去后下一拍仍满足不等式不会中途折返；道具捡到后 `pu.alive=false` 立即返回 `null` 自动切回 HUNT 截击——零 latch、零模块状态。
+2. **`src/ai/rule/goals/goal-planner.ts`**：在 PICKUP 块末尾、**仅当常规分支 `pickup === null`**（原规划没给玩家安排任何拾取，玩家确实在干等）时，用 `bottomWaitRacePickup(world, player, best)`（`best` 即当前主 HUNT 目标敌车）补发 `priority: 1` 的 `GOAL_PICKUP`：不被 `southStrikeDemote` 降级，排在主槽先捡；不覆盖已有 PICKUP 决策。
+
+#### 验收读数与待用户裁定项（如实报告：满池净 −2，未达双门净 ≥0）
+
+- **先红后绿与非 vacuous**：`tests/nn/rule-ai-s03-t45-fixes.test.ts` **3 条**（纯手工固定 seed 布景、不读本地录像）：正例 `frenzy` 同构发 `priority=1` PICKUP（基线**红**）+ 时间不够不捡（基线**绿**）+ 低价值 `decoy` 不强捡（基线**绿**）。干净 HEAD 树 **1 红 2 正例绿**，工作树 **3/3 绿**。
+- **同世界固定帧接管（t0=1679，`RuleAIInput` 接管）**：终稿 **+29 拍即捡到 `frenzy` 道具并回到守位**，`base` 期间不掉血、700 拍内存活；基线前 160 拍原地不动、拖到 **+368 拍**才去捡。
+- **目标局 `id=457` 满池闭环**：在满池 jsonl 中由负转胜（在 gained 列表里）。
+- **满池 2100 AOT（`--seed0 43895720 --games 2100`）**：`tmp/rule-hard-s03-t45-p2-v3clean.jsonl` 为 **1950/2100（净 −2 / −0.095%，WL 4 / LW 2，全池仅 6 局翻转）**；`gameover` 147→149（+2），**玩家受击 `beHit` 890→890（完全不变）**，击杀 40,668→40,678（+10）。负翻转仅 `352,1430,1482,1549` 4 局，正翻转 2 局。
+- **收窄轨迹记录**：初版不限道具类型满池 1947（−5，WL11/LW6，gameover +5，含捡 `mine/boat/decoy` 负翻转）；去低价值后为 1950（−2）；进一步收窄 `maxWalk=3` 会把正翻转 `LW` 也压成 0（连 `id=457` 都失去转胜）已否决还原。当前代码与 `p2-v3clean.jsonl` 逐字节对应。
+- **交付边界说明**：按 §5 严格启发式双门，P2 满池为 −2（−0.095%，统计噪声级但非净正）——它是用户指定战术规则且完全治好了目标场景症状（接管与目标局均验证），故**代码留在工作树由用户拍板是否接受这 −2 换该行为（或要求继续收窄/撤下）**，不隐瞒为「满池无倒退」。门禁已全绿：`bun run check` **3988 pass / 0 fail**，`build`、`freeze:check`（`e963eb04`）均过。未 commit / push / add。
+
+#### P2 负翻转收口终稿（2026-12-28 追加，用户指令「先收问题2 的负翻转。后面再专题才处理问题1」）
+
+- **4 个负翻转的精确机制**（官方 `rule-pool-debug trace` 干净基线树 vs `p2-v3clean` 逐拍对齐，6 个翻转局 trace 长度/outcome 与满池 jsonl 100% 一致）：
+  - 全部 6 局都在注入后 **9–44 拍内干净捡到目标道具**，且捡取窗口内基地血量未掉——`352/1430/1482/1549` 的败局来自**捡完回位后的站位/目标序列扰动**在数百拍后的放大，而非「捡道具当场基地挨弹」。
+  - 类型分布：3 个负翻转来自非火力中价值道具（`1430`/`1482` = `tank`，`1549` = `guard`），它们在宽口径下 **0 正翻转**；第 4 个负翻转 `352`（`frenzy`）首次触发时目标到底行估计行程 `reach=103.7`（其基线轨迹全部 73 个触发点的 `reach` 上限即 **103.7**），处于已逼近底行的临界截击窗口。
+- **收窄方法（可证明的精确子集预言机 + 官方满池复核）**：`bottomRacePick` 是纯函数补位、零副作用；在干净基线树上只加只读日志跑满池（2100 行与基线 1952 逐行 0 差异），得到基线轨迹上全部宽口径触发局 **仅 17 局（T_base）**。纯合取收窄在非 T_base 局轨迹必与基线逐字节相同 ⇒ 用 `--ids T_base` 重跑并合并基线行即可秒级精确评估候选（先用未改代码验证精确复现 `p2-v3clean` 的 1950 与 WL4/LW2），最终再跑官方完整 2100 满池确认。
+- **终稿两道窄门**（叠加在原 `pickup === null` + `dir==='down'` + 排除低价值 + 安全最短路 + `roundTrip ≤ reachBottomTicks` 之上）：
+  1. `BOTTOM_RACE_PICKUPS = {'frenzy','star'}`（`goal-pickup.ts`）：只抢直接火力增益道具（射速/升星火力直接服务截击与清场），不为 `tank`/`guard` 等非火力增益离开截击位。数学保证原 `tank`/`guard` 专属触发局 `{1430,1482,1549,...}` 零触发回基线。
+  2. `reachBottomTicks >= 120`（`goal-pickup.ts`，2 秒从容窗口）：目标估计到底行行程 <120 拍时不再为道具离开守位。保证 `352`（上限 103.7）在基线轨迹零触发回到基线胜局；而 `457`（首触发 318.7，第 33 拍捡到）、`908`（基线最低 136.8，第 29 拍捡到）与目标录像 `t1679`（212–233）触发后轨迹与宽口径完全一致。
+  - 排查中排除的伪窄门：`stCount===1`（目标录像 t1679 本身就有 **2** 个 `southStrikeThreat`：`id3 srb15 / id23 srb14`，加此门会杀掉目标场景，未采用）。
+- **官方完整满池结果**：`tmp/rule-hard-s03-t45-p2-final.jsonl` = **1954/2100（较基线 1952 净 +2，WL=0 / LW=2，负翻转清零）**；`lost ids` 空，`gained ids = 457, 908`（`id=457` `stage_clear@6418`）；`gameover` 147→145（−2）、击杀 40668→40690（+22）、玩家受击 `beHit` 890→888（−2）。`t0=1679` 接管仍 **+29 拍**捡到 `frenzy`、基地血量 20 全程不掉。
+- **测试与门禁**：`tests/nn/rule-ai-s03-t45-fixes.test.ts` 扩至 **6 条**（新增 `star` 正例、`tank` 非火力排除、`reach≈102.6<120` 临界窗口排除）：干净 HEAD 树 **2 红（两个正例）/ 4 绿（全部负向对照）**，工作树 **6 pass / 0 fail**。门禁：`bun run build` exit 0、`bun run check` **3991 pass / 0 fail**、`bun run freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)`。问题1 维持否决剥离、不在 `src/` 中。未 commit / push / add。

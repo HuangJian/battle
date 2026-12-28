@@ -93,6 +93,7 @@ import {
   safeShootPickup,
   safeValuePickup,
   type PickupTarget,
+  bottomWaitRacePickup,
 } from './goal-pickup'
 import { isMediumOrLowValuePickup, pickupAllowedForTank } from './pickup-policy'
 import { matchKeyOf } from '../contracts/goal-set'
@@ -1349,6 +1350,21 @@ function inferGoalsInner(
       // canonicalRank(HUNT) 排到 defend HUNT 之前当主槽执行；显式压到 HUNT 之后（-1）。
       if (midLaneGuardActive && pickup.priority === undefined) pickup.priority = -1
       if (southStrikeDemote) pickup.priority = -1
+    }
+    // 用户口径 2026-12-27（hard-s03 t1679）：玩家在底行等待截击 southStrikeThreat 目标敌车时，
+    // 若来回捡取道具的时间 ≤ 目标敌车潜入底行的时间则安全应捡尽捡（不受 DEFEND_VALUE 类型限制、
+    // 不被上面的 ST 中低价值降级压成 -1），给 priority=1 优先执行，捡完自动回 HUNT 截击。
+    // 仅在常规分支未安排任何 PICKUP（pickup===null，玩家确实在干等截击）时补位；已有 PICKUP 决策绝不覆盖，
+    // 避免把原排在 HUNT 后或正在执行的拾取强行提为 priority=1 造成改道负翻转。
+    const bottomRacePick = pickup === null ? bottomWaitRacePickup(world, player, best) : null
+    if (bottomRacePick) {
+      pickup = {
+        type: GOAL_PICKUP,
+        targetKind: 1,
+        cell: bottomRacePick.cell,
+        slot: 0,
+        priority: 1,
+      }
     }
   }
   // 残血不贴脸：先退到「能打到威胁的基地侧格」，下一份目标集会自然回到 HUNT。
