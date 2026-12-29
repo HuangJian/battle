@@ -1,4 +1,4 @@
-import { type Direction, TICK_MS, CELL } from '../../../constants'
+import { type Direction, TICK_MS, CELL, RESPAWN_SHIELD_MS } from '../../../constants'
 import { DIR_VECTORS } from '../../../utils/direction'
 import {
   type BaseMove,
@@ -35,6 +35,7 @@ import {
 import { turnWillCommit } from '../../../utils/turn-gate'
 import { cornerAwayDir } from '../survival/corner-unlock'
 import { fireReady } from '../predict/aim'
+import { shieldHalfOffsetStep } from '../predict/duel-timing'
 import { advanceGoal, checkHit, reanchor } from './tracking'
 import { type GoalRuntimeIO } from './goal-runtime'
 import {
@@ -498,6 +499,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
     }
     // P4′：对枪对消窗口（等冷却保持弹带位置 / 到点开火对撞敌弹），放在最后避免被 southLane 等覆盖。
     const duelCancelFire = this.applyDuelShotCancel(player)
+    if (baseMove.dir === null) this.applyShieldHalfOffset(player, trackedTank)
     // 硬门（用户口径 2026-12-17）：**严禁向自家基地开火**。按本拍子弹真正会飞的方向
     // （`moveDir` 为空 = 不转向，沿当前朝向 `player.dir`）再判一次基地弹道，堵住所有分支。
     if (this.firing) {
@@ -879,6 +881,19 @@ export class GoalController extends ControllerDelegates implements InputLike {
    *   · 有可行对消窗口但冷却未好：停住并保持当前弹带位置（不横跳离开弹带），清保持闸；
    *   · 到点开火拍：提交 `faceDir` 与 `firing`，豁免「转向射击须打中敌车」门（这发是撞敌弹的）。
    */
+  /** 护盾 HUNT 正面对峙错开半格横向轻推（自终止：到位即交回正常 drive/tryDirectFire）。 */
+  private applyShieldHalfOffset(player: Tank, trackedTank: Tank | undefined): void {
+    if (!player.isPlayer || (player.shieldTimer ?? 0) <= RESPAWN_SHIELD_MS) return
+    if (this.goals[this.goalIdx]?.type !== GOAL_HUNT || this.inDefendPeriod()) return
+    const step = shieldHalfOffsetStep(this.world, player, trackedTank)
+    if (step === null) return
+    this.setDraftMoveDir(step)
+    this.moveSrc = 'force'
+    this.firing = false
+    this.survivalState.heldDir = null
+    this.survivalState.heldTicks = 0
+  }
+
   private applyDuelShotCancel(player: Tank): boolean {
     if (isShielded(player)) return false
     if ((this.goals[this.goalIdx]?.type ?? 0) !== GOAL_HUNT) return false

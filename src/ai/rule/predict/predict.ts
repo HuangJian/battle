@@ -369,6 +369,132 @@ export function southLaneInterceptCell(
 }
 
 /**
+ * 远端 `southStrikeThreat` 南下车南下路径近旁站位（用户口径 2026-12-29 hard-s03 t4300）：
+ * 替代 south-intercept 选出的远端同排横射格，把候选限制在敌车南下路径邻近带（top-left 列 ±2 格）
+ * 且「离路径比玩家当前位置更近、行不高于玩家当前行（不往北拉）」的格，优先「不迟到于敌车经过 +
+ * 早命中」，供先侧击、再并道背击；只由 trySouthIntercept 在其原刷新节拍调用，不动其它站位分支。
+ */
+export function southPathEscortCell(
+  world: World,
+  player: Tank,
+  enemy: Tank,
+  opts?: { keep?: Cell | null },
+): Cell | null {
+  const horizon = 260
+  const raw = predictEnemyPath(enemy, horizon, world)
+  if (raw.length === 0) return null
+  const path = raw.slice()
+  if (path.length < horizon) {
+    const last = path[path.length - 1]!
+    const bottomY = (GRID - 2) * CELL
+    if (last.y >= bottomY - CELL / 2) {
+      const bp = world.tileMap.getBasePos()
+      const goLeft = bp ? last.x + enemy.w / 2 > bp.x : true
+      const sp = Math.hypot(enemy.vx, enemy.vy) || enemy.speed || 1
+      let x = last.x
+      const y = last.y
+      while (path.length < horizon) {
+        const nx = x + (goLeft ? -sp : sp)
+        if (footprintBlocked(world, nx, y, enemy.w, enemy.h)) break
+        x = nx
+        path.push({ x, y })
+      }
+    }
+  }
+  const pc = tankCellOf(player)
+  const walk = walkDistField(world.tileMap, pc, 24)
+  const ticksPerCell = Math.max(2, CELL / Math.max(0.5, player.speed > 0 ? player.speed : 1))
+  const rowOk = new Uint8Array(GRID)
+  const colOk = new Uint8Array(GRID)
+  for (let i = 0; i < path.length; i++) {
+    const p = path[i]!
+    const r0 = Math.max(0, Math.floor((p.y - 12) / CELL))
+    const r1 = Math.min(GRID - 1, Math.floor((p.y + enemy.h + 12) / CELL))
+    for (let r = r0; r <= r1; r++) rowOk[r] = 1
+    const c0 = Math.max(0, Math.floor((p.x - 12) / CELL))
+    const c1 = Math.min(GRID - 1, Math.floor((p.x + enemy.w + 12) / CELL))
+    for (let c = c0; c <= c1; c++) colOk[c] = 1
+  }
+  const eCell = tankCellOf(enemy)
+  const mLeft = shotSpawnAtX(enemy.x, enemy.w, 'down')
+  const mRight = mLeft + BULLET
+  const minC = Math.max(0, eCell.col - 2)
+  const maxC = Math.min(GRID - 1, eCell.col + 2)
+  const minR = Math.max(0, eCell.row - 2)
+
+  const scoreAt = (col: number, row: number): number => {
+    if (col < minC || col > maxC || row < minR || row < pc.row || row > GRID - 2) return Infinity
+    if (Math.abs(col - eCell.col) >= Math.abs(pc.col - eCell.col)) return Infinity
+    const d = walk[row * 25 + col]!
+    if (d < 0) return Infinity
+    const arrive = Math.ceil(d * ticksPerCell)
+    if (arrive >= path.length - 1) return Infinity
+    if (Math.abs(col - eCell.col) <= 1 && Math.abs(row - eCell.row) <= 1) return Infinity
+    const px = col * CELL
+    const py = row * CELL
+    if (footprintBlocked(world, px, py, player.w, player.h)) return Infinity
+    if (py + player.h > enemy.y && px < mRight + 4 && px + player.w > mLeft - 4) return Infinity
+    const cx = px + player.w / 2
+    const cy = py + player.h / 2
+    let bestIdx = 0
+    let bestD2 = Infinity
+    for (let i = 0; i < path.length; i++) {
+      const dx = path[i]!.x + enemy.w / 2 - cx
+      const dy = path[i]!.y + enemy.h / 2 - cy
+      const d2 = dx * dx + dy * dy
+      if (d2 < bestD2) {
+        bestD2 = d2
+        bestIdx = i
+      }
+    }
+    const late = Math.max(0, arrive - bestIdx)
+    let hit = -1
+    for (let i = 0; i < AIM_DIRS4.length; i++) {
+      const dir = AIM_DIRS4[i]!
+      if ((dir === 'left' || dir === 'right') && !rowOk[row]) continue
+      if ((dir === 'up' || dir === 'down') && !colOk[col]) continue
+      if (baseInLineCell(world, col, row, dir)) continue
+      const m = muzzlePoint(px, py, player.w, player.h, dir)
+      const t = earliestHitAlongPath(
+        world,
+        m.x + BULLET / 2,
+        m.y + BULLET / 2,
+        player.bulletSpeed,
+        dir,
+        path,
+        enemy.w,
+        enemy.h,
+        BULLET,
+        90,
+        3,
+        arrive,
+      )
+      if (t >= 0 && (hit < 0 || arrive + t < hit)) hit = arrive + t
+    }
+    if (hit < 0) return Infinity
+    return late * 4.0 + arrive * 0.6 + hit * 0.4
+  }
+
+  let bestCell: Cell | null = null
+  let bestScore = Infinity
+  for (let row = minR; row <= GRID - 2; row++) {
+    for (let col = minC; col <= maxC; col++) {
+      const s = scoreAt(col, row)
+      if (s < bestScore) {
+        bestScore = s
+        bestCell = { col, row }
+      }
+    }
+  }
+  const keep = opts?.keep
+  if (keep) {
+    const ks = scoreAt(keep.col, keep.row)
+    if (ks < Infinity && (bestCell === null || ks <= bestScore * 1.3 + 20)) return keep
+  }
+  return bestCell
+}
+
+/**
  * 「停 vs 移动一两格」的站位决策（用户口径 2026-12-12）：
  *
  * 对这一发**打不中的枪直接放弃**，转而算：

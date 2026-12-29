@@ -7,12 +7,20 @@
  *     宽度为 38px，两侧真正无覆盖的位置由 `enemyLaneCoversBox` 精确判定（含地形遮挡与 16px 步进）；
  *   · 引擎沿横向移动时把 y snap 到 16 倍数、沿纵向移动时把 x snap 到 16 倍数（snapPerp）。
  */
-import { BULLET, CELL, FIELD, GRID, TICK_MS, type Direction } from '../../../constants'
+import {
+  BULLET,
+  CELL,
+  FIELD,
+  GRID,
+  TICK_MS,
+  type Direction,
+  RESPAWN_SHIELD_MS,
+} from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { DIR_VECTORS } from '../../../utils/direction'
 import { laneAhead } from '../core/seal'
-import { isShielded, pixelMoveBlocked } from '../core/grid'
+import { baseInLine, isShielded, pixelMoveBlocked } from '../core/grid'
 import { nextShotSpeed, shotSpawnAtX, shotSpawnAtY } from '../core/shot-model'
 import { turnWillCommit } from '../../../utils/turn-gate'
 import {
@@ -25,6 +33,7 @@ import {
 } from '../contracts/tuning'
 import { enemyLaneCoversBox } from './threat'
 import { fireRateNotSlower, soloDuelAdvantage } from './stance-eval'
+import { muzzleOf, shootClassAt } from './lead'
 
 /** 离敌车下一次冷却就绪还有几拍（与 threat.ts 内 fireReadyInTicks 同口径）。 */
 export function enemyFireReadyLeft(world: World, e: Tank): number {
@@ -780,4 +789,79 @@ function fireReadyAt(world: World, player: Tank): boolean {
   const iv = player.nextFireInterval ?? 0
   if (!(iv > 0)) return true
   return world.frame * TICK_MS - (player.lastFire ?? -1_000_000_000) >= iv
+}
+
+/**
+ * 护盾 HUNT 正面对峙错开半格（用户口径 2026-12-29 hard-s03 问题2）——横向挪位期开火留到挪完再打：
+ * 完全对齐炮口会让双方 6px 弹流同线对撞抵消（护盾期浪费输出），错开半格（CELL/2=8px）使双方弹带
+ * 分开而己方弹带仍落在敌车体内，护盾吸收对方交换伤害。
+ * 未到位（仍需横移）时只返回横移方向并暂不射门（由调用方置 firing=false）；一旦到达偏移位
+ * （与敌弹带脱开且弹带仍能打进敌车体）立即返回 null 完全交回 drive/tryDirectFire，不锁朝向不抢开火。
+ */
+export function shieldHalfOffsetStep(
+  world: World,
+  player: Tank,
+  enemy: Tank | undefined,
+): Direction | null {
+  if (!player.isPlayer || (player.shieldTimer ?? 0) <= RESPAWN_SHIELD_MS || world.freezeTimer > 0)
+    return null
+  if (!enemy || !enemy.alive || enemy.allegiance !== 'enemy' || enemy.spawnTimer > 0) return null
+  const v = DIR_VECTORS[enemy.dir]
+  const vertical = v.dx === 0
+  const pcx = player.x + player.w / 2
+  const pcy = player.y + player.h / 2
+  const ecx = enemy.x + enemy.w / 2
+  const ecy = enemy.y + enemy.h / 2
+  const facingMe = vertical ? (pcy - ecy) * v.dy : (pcx - ecx) * v.dx
+  if (facingMe <= 0) return null
+  const cur = vertical ? player.x : player.y
+  const base = vertical ? enemy.x : enemy.y
+  if (Math.abs(cur - base) > 20) return null
+  const axisDist = vertical ? Math.abs(enemy.y - player.y) : Math.abs(enemy.x - player.x)
+  if (axisDist <= player.w || axisDist > 14 * CELL) return null
+  const faceDir: Direction = vertical
+    ? enemy.y < player.y
+      ? 'up'
+      : 'down'
+    : enemy.x < player.x
+      ? 'left'
+      : 'right'
+  const m = muzzleOf(player, faceDir)
+  if (shootClassAt(world, m.x, m.y, faceDir, player) !== 'shoot') return null
+  if (baseInLine(world, player, faceDir)) return null
+
+  // 判断「当前车体位置作为射击位」是否已满足脱开敌弹带且弹带命中敌车体：
+  // 用 position x/y 计算对应 muzzle 弹带（与引擎 tryFire 出生公式一致：中心 ± BULLET/2）。
+  const bandLAt = (pos: number): number => pos + (vertical ? player.w : player.h) / 2 - BULLET / 2
+  const eBandL = vertical ? enemy.x + enemy.w / 2 - BULLET / 2 : enemy.y + enemy.h / 2 - BULLET / 2
+  const eBodyL = vertical ? enemy.x : enemy.y
+  const eBodyW = vertical ? enemy.w : enemy.h
+  const bandOk = (pos: number): boolean => {
+    const l = bandLAt(pos)
+    const clearEnemyBand = l >= eBandL + BULLET + 2 || l + BULLET <= eBandL - 2
+    const hitBody = l < eBodyL + eBodyW - 3 && l + BULLET > eBodyL + 3
+    return clearEnemyBand && hitBody
+  }
+  if (bandOk(cur)) return null
+
+  const half = CELL / 2
+  const tPos = base + half
+  const tNeg = base - half
+  const dPos = Math.abs(cur - tPos)
+  const dNeg = Math.abs(cur - tNeg)
+  const first = dNeg < dPos ? tNeg : tPos
+  const second = dNeg < dPos ? tPos : tNeg
+  const negDir: Direction = vertical ? 'left' : 'up'
+  const posDir: Direction = vertical ? 'right' : 'down'
+  const feasible = (t: number): Direction | null => {
+    if (!bandOk(t)) return null
+    const dd = t - cur
+    if (Math.abs(dd) <= 1.2) return null
+    const latDir: Direction = dd > 0 ? posDir : negDir
+    if (pixelMoveBlocked(world, player, latDir, Math.min(2, Math.abs(dd)))) return null
+    return latDir
+  }
+  const r1 = feasible(first)
+  if (r1 !== null) return r1
+  return feasible(second)
 }

@@ -1609,3 +1609,67 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 - **测试**：新增 `tests/nn/rule-ai-s34-l2-t67-fixes.test.ts` 10 条（问题1×1、问题2×1、问题3×3、问题4×3；含远侧列 1/2 砖快慢射与自由 HUNT 不冻结），终稿 **10 pass / 0 fail**；原相关回归子集 689 pass / 0 fail。
 - **满池消融读数（2100 局，seed0=43895720）**：宽版全开 V1 **1921**；ST onlyId 窄版 V2 **1926**；收窄 P1/P4A/P4C V3 **1944**；V3 禁 P3 **1950**；V3 禁 P2 **1947**；加弱优先级/窄门后 V4 **1967**；修实机 t1968 排名与 t2249 覆写后终稿 V5 **1969**。否决：P3 无玩家带限制/无 t2249 豁免、P2 对静止目标放宽、P1 敌车 row≤6、P4C 对所有 HUNT/ST 开 onlyId（均导致净负或整池倒退）。
 - **门禁**：`bun run check` 4012 pass / 9 skip / 0 fail；`bun run build` exit 0；`bun run freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)`；临时 `ABL_*`/调试开关已清零；未 commit / push / add。
+
+## 2026-12-29 hard-s03-base-l3-t77-seed43895772（stage 2 Steel Fortress / hard / seed 43895772 / 池内 id=1822）
+
+- **回放与基线**：`reports/replays/hard-s03-base-l3-t77-seed43895772.replay`，`verify-replay` 输出 `[OK]`、`hash=ok`、`replay reproduced the recorded outcome`（录制终局 `gameover@4645/4645`、`score=1686 kills=9 lives=3 baseAlive=false`）。基线 HEAD `f56adc47`，满池基线 **1969/2100**（`tmp/rule-hard-s34-l2-t67-v5.jsonl`，`r.win` 口径，`gameover=130`、`max_ticks=1`）；目标局池内 `id=1822`（`stageId=2002`），基线 `gameover@4645 k9 lives3 baseAlive0`，HEAD 闭环 `runRuleTraceOne` 与录像逐拍一致（t3097 玩家 `(369.1,368.0)`）。
+- **终稿总览（用户 ① + ②a + ②b 三项机制全部交付，无取舍阉割）**：仅改 **5 个 `src` 文件**（`predict/predict.ts`、`exec/stance-selector.ts`、`goals/goal-planner.ts`、`predict/duel-timing.ts`、`exec/controller.ts`），测试改/增 2 个文件（新增 `tests/nn/rule-ai-s03-t77-fixes.test.ts`；按用户新口径同步 `tests/nn/rule-ai-g3-fixes.test.ts` 1 条旧「护盾 HUNT 零横移」字面断言）。满池 `r.win` **1969 → 1971（净 +2）**、官方 `rerun` **`net_vs_ref=+2`**，目标连续闭环 **`stage_clear@6818 k20 lives4 baseAlive=true`（整局玩家仅受 200 伤害）**，t3097 东南角驻守段从 **119 拍砍半到 58 拍**。
+  - **解耦要点（为什么早先一度以为 ②b 拖累 ②a）**：把 ②a 单一阈值直接砍到 `dwell(48,6,1000)` 这类中场也会命中的宽门时，②a 自己去踢「敌距 6–13 格即将进线的中场狙击位」造成净负；而宽门叠加 ②b 后净负更大，曾误判为「必须二选一」。正解是**保留 ① 与 ②b 不动**，②a 采用「原慢门兜底 + 极窄远角真空快线（`farVacDwell`）」——快线要求周边 **≥18 格内一辆敌车都没有**才提前撤，绝不碰中场狙击位，也不与 ②b（只在 HUNT 对峙站定时触发）重叠。结果满池与 `rerun` 双门严格全过，② 在目标 SE 角也实打实改善。
+
+- **问题①（t4300：东侧 `#523` 远端南下，player 停在西边射击，截击不及基地被拆）**：
+  - 根因：`#523`（basic，初 hp285、玩家单发 105）在 t4207 于 `x=288`（col18）转向 `down` 南下，但 `southStrikeThreat` 到 **t4348（y≈145）** 才置 1；此前 `trySouthIntercept` 的 `southLaneInterceptCell` 最小化 `arrive + bulletTravel`，选出远离路径的西侧同排远格（夹具里甚至直接选玩家脚下 `(5,15)`）。敌车南下越过玩家行后 `!(playerRow < enemyRow)` 失效，掉回 `bottom-row-priority` 把玩家拉回西边 `(9,17)` 附近来回晃，基地 t4643 被毁。
+  - 修复（只在 `trySouthIntercept` 原刷新块内替换选格，不改其触发条件与策略名 `'south-intercept'`，不覆盖 `sticky`/`bottom-row-priority`）：
+    - `predict/predict.ts` 新增纯函数 `southPathEscortCell(world, player, enemy, { keep })`：`predictEnemyPath(enemy, 260, world)`（触到底行后朝基地水平延伸）预测路径；候选限在 `col ∈ [eCell.col-2, eCell.col+2]`、比玩家当前列更接近路径、`row ∈ [max(eCell.row-2, pc.row), GRID-2]`（不往北拉）；要求 `walkDistField`（步长 25）可达且 `arrive < path.length-1`、不重叠敌当前邻格、`footprintBlocked` 为假、位于敌南侧时车体不压敌下行弹带（两侧留 4px 余量）、四向 `earliestHitAlongPath` 有命中解且不 `baseInLineCell`；按 `late*4 + arrive*0.6 + hit*0.4` 打分（重罚晚于敌车经过），`keep` 满足 `ks ≤ bestScore*1.3+20` 时防抖沿用。
+    - `exec/stance-selector.ts` 私有 `southInterceptCellFor` 窄门：仅玩家本人、敌 `dir==='down' && vy>0.05`、玩家行 `< GRID-2`、敌中心列距基地列 `≥4`、玩家与敌 top 列距 `≥7` 格才调用 `southPathEscortCell`，其余一律返回原 `southLaneInterceptCell`。
+
+- **问题②a（t3097：道具护盾在无敌车东南角空站）**：
+  - 根因：玩家 t2922 吃到道具盾（20000ms），t3078 进东南角 `cell=598`（`stanceSince=3089`、`untilFrame=3329`，`shootHoldHorizon=240`）。该处未来 120 拍预期进线 `exp120` 恒为 `0.00`、`anyInLine=false`、`nearE` 21–24 格、`firing=false`，但 240 拍窗 `exp240` 有 1–2，续段判据靠承诺/驻留到 t3209 才退（连坐 119 拍）。基线护盾期（1020 拍）`shShootIdle=475/491`、`seCornerIdle=159`。
+  - 终稿修复（`goals/goal-planner.ts` `shootStand` 退出条件 `shieldDwellExit = shieldDwellBase || farVacDwell`，触发走原 `exitShoot(); goals.push(hunt)` 分支）：
+    - `shieldDwellBase`（慢门兜底）：道具盾 `(player.shieldTimer ?? 0) > RESPAWN_SHIELD_MS` + `stanceSince` 驻留 ≥120 拍 + `!anyInLine` + `nearestEnemyDist ≥5` + `sinceLastShotMs ≥1500` ms。
+    - `farVacDwell`（远角真空快线，本次新解）：道具盾 + `!anyInLine` + 驻留 **≥60 拍** + **`nearestEnemyDist ≥18` 格**（周边 18 格内无敌车，只切远角真空死角）+ `sinceLastShotMs ≥900` ms。
+  - 教训记录：只用 `dwell≥120` 慢门时，在 t3097 SE 角现场 `stanceSince=3089`，`3089+120=3209` 恰等于基线自然退出拍，SE 角连坐只从 119 拍变 118 拍（`seCornerIdle` 159→158），属「池分高但目标症状没修的名义壳」；纯加宽快线到 `dwell(48,6,1000)` 又会误踢中场 `nearE∈[6,13]` 的狙击位掉池（1965）。`(60,18,900)` 快线配合 `(120,5,1500)` 慢门同时避开了这两个极端。
+
+- **问题②b（有 shield hunt 正面对峙错开半格交换伤害）——已交付**：
+  - `predict/duel-timing.ts` 新增 `shieldHalfOffsetStep`：道具护盾（`(player.shieldTimer ?? 0) > RESPAWN_SHIELD_MS`，非出生盾）、非冰冻、敌车非出生闪烁且朝向我方、轴向投影距离 `∈ (player.w, 14*CELL]`、当前横偏 `|cur-base| ≤20`、朝敌方向 `shootClassAt==='shoot'` 且不 `baseInLine` 时，判断当前弹带是否已「避开敌弹带 ≥2px 且落在敌车体内」（6px 弹丸带与 32px 车体精确几何）；不满足则向最近的 `base ± CELL/2`（半格 8px）横推一步（校验 `pixelMoveBlocked` 与行程余量 >1.2px），到位即返回 `null` 交回正常 drive/`tryDirectFire`。`planLaneDuelAlign` 保持基线 `isShielded` 原判断未改。
+  - `exec/controller.ts` `applyShieldHalfOffset`：仅在当前执行目标为 `GOAL_HUNT`、非 `inDefendPeriod()` 且本拍路径动作 `baseMove.dir === null`（站定）时调用；返回方向则轻推横移并暂置 `firing=false`（横移途中不盲射），不锁朝向、到位即交还控制权。
+  - 与既有契约兼容：`tests/nn/rule-ai-g3-fixes.test.ts` 原「护盾期 HUNT：不横移躲弹」把 `up`/`down` 一律判死（`sawSideways === false`），与用户 2026-12-29「错开半格与敌车交换伤害」新口径冲突；按仓库先例（如 `s03-t45` 覆盖 `s03-t91`）最小化更新为「不逃跑躲弹（40 拍内垂直侧移 ≤1 格 = `CELL`）、朝敌贴近推进（`p.x > startX`）、仍开火交换伤害（`fired > 0`）」，该测试在干净 HEAD 与终稿上**均为 6 pass / 0 fail**。
+
+- **测试（AGENTS §7 先红 + 正例对照非空）**：`tests/nn/rule-ai-s03-t77-fixes.test.ts` **13 条**（① 机制东/西镜像 2 条 + 对照 2 条；②a `farVacDwell` 机制 1 条（注入 `prev` SHOOT token `stanceSince=frame-70`、道具盾 15000ms、远敌 `(368,32)`）+ 对照 6 条（200ms 内刚开火、出生盾、无盾、仅据守 20 拍、敌距 4 格内 `anyInLine=false`、**敌距 17 格且驻留 70 拍（卡快线 ≥18 格与慢门 ≥120 拍之间的边界）**）；②b 道具盾对峙弹流错带命中机制 1 条 + 出生盾不触发对照 1 条）。全部只 import 基线已有导出符号、固定 seed、无 `Math.random()`、不读本地录像文件。
+  - 干净 HEAD（`f56adc47` 临时 worktree）实测：**4 fail（恰好 4 条机制红）/ 9 pass（恰好 9 条正例对照绿）**；终稿主仓实测 **13 pass / 0 fail**。（注：曾加过一条「慢门 dwell=130」测试，在干净 HEAD 也绿——基线 `stanceSince` 超 120 拍自己就会 stale 退出，属空测试，已剔除。）
+
+- **门 A（回放闭环 / 接管，严格区分非空与空绿灯）**：
+  - 连续闭环 `runRuleTraceOne`：基线 `gameover@4645 k9 lives3 baseAlive=false` → 终稿 **`stage_clear@6818 k20 lives4 baseAlive=true`**（`playerDamageTaken=200`，仅 t413、t5308 各受 100 伤害；基地 t413 后一度 20 hp，最终存活且未被拆）。
+  - ②a 护盾期指标（连续闭环，基线 → 终稿）：SE 角连坐段 **`3091..3209(len=119)` → `3091..3148(len=58)`（提前 61 拍离开东南角）**；`seCornerIdle` **159 → 98**；护盾期总空站 `shIdle` **523 → 409**；护盾期 SHOOT 空站 `shShootIdle` **475 → 182**；中部 SHOOT 空站 `midIdleShoot` **356 → 0**；护盾期 HUNT 游猎 `shHuntTicks` **419 → 534**。
+  - **空 `prev` 接管对 ② 的空绿灯边界**：`t0=3097` 对录像快照 new `GoalController`+`GoalFeed`（`prev` 空）接管时**干净基线同样 `idle=0`**（发呆依赖 t3089 建立的 `prev` 承诺，且 `GoalFeed` ≠ 满池 `runEvalOne` 注入循环），故不把空 `prev` 接管 `idle=0` 算作 ② 修复证据；② 非空证据取上述连续闭环与显式注入 `prev` 的单测。固定拍接管 `t0=3700` `idle` **140 → 81**（`base=70` 不掉，`t0=3660` `idle` 125 未变）。
+  - ① 固定拍接管（干净基线 `tmp/gate-s03-clean-base.log` vs 终稿 `tmp/gate-s03-final-g18_60.log`）：
+    - `t0=4200 H500`：基线 `gameover base=0`（`+368 BASE_DEAD`）→ 终稿 `state=playing base=20(min20)`、`#523:gone`；
+    - `t0=4300 H400`：基线 `gameover base=0`（`+344 BASE_DEAD`、`#523 hp40`、`idle=77`）→ 终稿 `base=20(min20)`、`#523` 于 `+340` 拍被击毙、`idle=27`；
+    - `t0=4348 H350`：基线 `gameover base=0`（`+296 BASE_DEAD`）→ 终稿 `base=20(min20)`、`lives=4`、`#523:gone`、`idle` 66→14；
+    - `t0=4400 H300`：基线 `base=20(min20)`、`idle=38` → 终稿 **`base=70(min70)` 满血不掉**、`#523:gone`、`idle=11`。
+
+- **门 B / 门 C（主仓终稿代码实测）**：
+  - 门 B 官方 `rerun`（`--ref tmp/rule-hard-s34-l2-t67-v5.jsonl --cur tmp/rule-hard-s03-t77-final.jsonl --cache tmp/rule-flips-s03-t77-g18.jsonl --jobs 8`）：`n=12 ran=12`、`held_gain=7 still_lost=5 fixed=0 regressed=0 | newWins=7 refWins=5`、**`net_vs_ref=+2`**、`VERDICT: NET WIN (vs ref)`（日志 `tmp/rerun-s03-t77-final-g18.log`）。
+  - 门 C 满池 2100（`--seed0 43895720 --jobs 8` AOT）：全新满池 `tmp/rule-hard-s03-t77-final.jsonl` = **`r.win` 1971/2100（基线 1969，净 +2）**；`--reuse-jsonl` 产物 `tmp/rule-hard-s03-t77-final-reuse.jsonl` = **1971**，与全新满池 **2100 行 diff=0**；与实验 worktree `G18_60` 满池 `tmp/rule-hard-s03-t77-G18_60.jsonl` 亦 **2100 行 diff=0**（代码行为完全同源对账）。
+  - 逐局配对：`WW=1964 / LL=124 / WL(gain)=7 / LW(lost)=5`；翻胜 id `[37, 72, 807, 1061, 1376, 1643, 1822]`（全部由基线拆家 `gameover` 转为 `stage_clear` 20 杀通关，含目标 `1822`），翻输 id `[326, 742, 900, 1262, 1971]`（5 局均为基线通关、终稿因改道蝴蝶效应 `gameover b0`）。全局 `gameover` 130→**128**、`max_ticks` 1→**1（不变）**、`baseAlive` 1975→**1977**、`kills` 40801→**40843**、`beHit` 868→885、`playerDamageTaken` 402562→407706。
+
+- **满池消融与否决表（`--seed0 43895720 --games 2100`，基线 `r.win` = 1969）**：
+
+| 臂（①=路径护航选格，②a=`shieldDwellExit` 配置，②b=P2b 半格错位） | 满池 `r.win`（净 vs 1969） | W/L | go | 门 B / 备注 | 存档 JSONL |
+|---|---|---|---|---|---|
+| **终稿 = ① + ②a 慢门(120,5,1500)+快线(60,18,900) + ②b（G18_60）** | **1971（+2）** | 7 / 5 | 128 | **`rerun net_vs_ref=+2` NET WIN**；目标闭环 L4 存活、SE 连坐砍半、`shShootIdle` 182 | `tmp/rule-hard-s03-t77-final.jsonl` |
+| G20_48 = 同上但快线(48,20,900) | 1971（+2） | 7 / 5 | 128 | `rerun +2`；闭环 L2 存活、SE 连坐 46 拍（次优备选，终稿选 L4 的 G18_60） | `tmp/rule-hard-s03-t77-G20_48.jsonl` |
+| G22_48 = 快线(48,22,900) | 1970（+1） | 6 / 5 | 129 | `rerun +1` 但快线太窄在目标 SE 角只撤到 `seCornerIdle` 118 且闭环拆家，不选 | `tmp/rule-hard-s03-t77-G22_48.jsonl` |
+| G20_36 = 快线(36,20,800) | 1969（+0） | 7 / 7 | 130 | `net_vs_ref=0` 非严格正 | `tmp/rule-hard-s03-t77-G20_36.jsonl` |
+| V5 = ① + ②a 仅慢门(120,5,1500) + ②b | 1971（+2） | 7 / 5 | 128 | 池分同 1971 但 SE 连坐 119→118 症状未修（被终稿 G18_60 以快线解决） | `tmp/rule-s03-v5withP2b-full.jsonl` |
+| 纯 ①（`P1_only`） | 1969（+0） | 2 / 2 | 130 | 修好 `id=1822`、池内净 0（`+807,+1822` / `−107,−742`） | `tmp/rule-hard-s03-t77-ab-p1only.jsonl` |
+| ① + ②b（无 ②a） | 1969（+0） | 6 / 6 | 130 | 净 0 | `tmp/rule-hard-s03-t77-ab-p1p2b.jsonl` |
+| ① + ②a(48,14,1000) 无 ②b（`P1_P2aVac`） | 1970（+1） | 4 / 3 | 129 | `rerun +1`（②a 真改善但缺 ②b，作对比臂留档） | `tmp/rule-hard-s03-t77-p1p2a-full.jsonl` |
+| ① + ②a(48,14,1000) + ②b | 1969（+0） | 8 / 8 | 130 | 宽快线 14 格与 ②b 叠加净降到 0（快线过宽踢了 14–18 格中场位所致，收至 ≥18 格即解） | `tmp/rule-hard-s03-t77-ab-vacp2b.jsonl` |
+| ① + ②a(60,7,1200) + ②b（B） / (36,6,1100)（C） | 1969 / 1968 | 9/9、10/11 | 130 / 131 | 敌距 6–7 格快线过宽误踢中场位，`net_vs_ref ≤ 0` | `tmp/rule-hard-s03-t77-b6071200.jsonl` / `-c3661100.jsonl` |
+| ① + ②a(48,6,1000) + ②b（A） | 1965（−4） | 10 / 14 | 134 | 敌距 6 格快线大误踢中场位拆家 +4，否决 | `tmp/rule-hard-s03-t77-a4861000.jsonl` |
+| ②a `exp120<0.5` 单快线配 ②b（E1/E2/E3）或无 ②b（E4） | 1966 / 1967 / 1968 / 1967 | — | 133/132/131/132 | 虽目标 SE 角改善但满池净负（`rerun` 全净负），否决 | `tmp/rule-hard-s03-t77-e1..e4`（实际文件 `e1`/`e2`/`e3`/`e4`.jsonl） |
+| ②b 单独 v4 / v1 | 1967 / 1964 | 4/6、13/18 | 132 / 134 | 脱离 ① 与快线的早期组合基线消融，说明协同方向重要 | `tmp/rule-s03-p2bv4.jsonl` / `tmp/rule-s03-p2b-only-full.jsonl` |
+| ②a 粗暴全禁护盾 SHOOT / `shootShieldCampExit:true` | 1954 / 1959 | — | 146 / 141 | 砍掉大量有效护盾站定射击，否决 | `tmp/rule-s03-p2aonly.jsonl` / `tmp/rule-s03-shieldcampexit.jsonl` |
+| 早期 `trySouthPathEscort` 前置到 `sticky` 前宽选位 | 1905（−64） | — | — | 覆盖 `sticky`（id1601）与走廊拉锯（id362）拆家，早已剥离否决 | 已剥离 |
+
+- **门禁**：`bun run check` **4025 pass / 9 skip / 0 fail**（含 `bun fmt --check` 等全部子门禁）、`bun run build` exit 0、`bun run freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)`（God-AI 冻结签名不变，玩家侧改动不影响 God-AI）。无 env/临时调试开关残留，无新 RNG，无模块级可变玩法状态；临时实验 worktree 已全部清理。**未 commit / push / `git add`**。

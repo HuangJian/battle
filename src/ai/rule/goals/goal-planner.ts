@@ -30,7 +30,7 @@
  * `--no-pickup` 72、`--defend-dist 10` 114 / 6 117、`--pickup-radius 6` 113 / 10 90。
  * 全部选项的逐条实测见 `DECISIONS.md §2026-12-12-auto-goal-*`。
  */
-import { BASE_POS, CELL } from '../../../constants'
+import { BASE_POS, CELL, RESPAWN_SHIELD_MS, TICK_MS } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { cellShootsBase } from '../core/base-threat'
@@ -1883,7 +1883,33 @@ function inferGoalsInner(
         spotMuzzled &&
         (shootMuzzleExitTicks <= 0 ||
           world.frame - (prevShootTok?.muzzleSince ?? world.frame) >= shootMuzzleExitTicks)
-      if (nearBlock || muzzleExitNow || shieldCamp) {
+      // 用户口径 2026-12-29（hard-s03 t3097 护盾远角空站）：道具护盾期 SHOOT 空站游猎退出双门（转 HUNT）：
+      // 1) shieldDwellBase 慢门：干站 ≥120 拍 + 当前无火线 + 敌距 ≥5 格 + ≥1.5s 未真实开火（保护正在按冷却射击的位）；
+      // 2) farVacDwell 远角真空快线：当前无火线 + 干站 ≥60 拍 + 敌距 ≥18 格（周边 18 格内无敌车，
+      //    专切东南角这类远角死角，不碰中场狙击位）+ ≥0.9s 未真实开火。
+      const sinceLastShotMs = world.frame * TICK_MS - (player?.lastFire ?? -1_000_000)
+      const shieldDwellBase =
+        player !== null &&
+        player.isPlayer &&
+        (player.shieldTimer ?? 0) > RESPAWN_SHIELD_MS &&
+        prevShootTok !== undefined &&
+        prevShootTok.stanceSince !== undefined &&
+        world.frame - prevShootTok.stanceSince >= 120 &&
+        !anyInLine(world, player, tanks) &&
+        nearestEnemyDist(world, player) >= 5 &&
+        sinceLastShotMs >= 1500
+      const farVacDwell =
+        player !== null &&
+        player.isPlayer &&
+        (player.shieldTimer ?? 0) > RESPAWN_SHIELD_MS &&
+        prevShootTok !== undefined &&
+        prevShootTok.stanceSince !== undefined &&
+        !anyInLine(world, player, tanks) &&
+        world.frame - prevShootTok.stanceSince >= 60 &&
+        nearestEnemyDist(world, player) >= 18 &&
+        sinceLastShotMs >= 900
+      const shieldDwellExit = shieldDwellBase || farVacDwell
+      if (nearBlock || muzzleExitNow || shieldCamp || shieldDwellExit) {
         // 贴身敌车 / 被敌人火线持续覆盖（确认超时）/ 护盾空站（可配关闭）⇒ 撤出狙击位（coolCell 只冷却该格）
         exitShoot()
         goals.push(hunt)

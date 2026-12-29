@@ -215,12 +215,16 @@ describe('g3 ① 护盾期不 dodge + ③ 提前躲炮弹', () => {
     expect(run(true)[0]).toBe('up')
   })
 
-  it('护盾期 HUNT：不横移躲弹、朝敌人贴近并开火交换伤害', () => {
+  // 2026-12-29 hard-s03 t3097 问题②用户口径覆盖旧「护盾 HUNT 完全零横移」字面断言：
+  // 正面对峙允许错开半格与敌车交换伤害（错位不脱离敌车走廊），但不得横移逃跑躲弹，仍须贴近并开火。
+  it('护盾期 HUNT：不逃跑躲弹（侧移 ≤1 格）、朝敌人贴近并开火交换伤害', () => {
     const world = makeWorld()
     positionPlayer(world, 5, 10, 'right')
     const p = world.player!
+    const startX = p.x
+    const startY = p.y
     p.shieldTimer = 5000
-    // 敌车在正前方同一条线朝左（炮口压着玩家）：旧逻辑会躲/绕；护盾期应直接站定交换伤害
+    // 敌车在正前方同一条线朝左（炮口压着玩家）：旧逻辑会躲/绕；护盾期应贴近交换伤害
     const enemy = placeEnemy(world, 12, 10, 'armor', 'left')
     enemy.vx = 0
     enemy.vy = 0
@@ -230,15 +234,16 @@ describe('g3 ① 护盾期不 dodge + ③ 提前躲炮弹', () => {
     ctl.setGoals([huntGoal(enemy)])
     const sim = new Simulation(world, ctl)
     let fired = 0
-    let sawSideways = false
+    let maxYDrift = 0
     for (let t = 0; t < 40; t++) {
       sim.tick()
       ctl.endFrame()
-      const d = ctl.getMoveDirection()
-      if (d === 'up' || d === 'down') sawSideways = true
+      ctl.getMoveDirection()
+      maxYDrift = Math.max(maxYDrift, Math.abs(p.y - startY))
       if (ctl.isFiring()) fired += 1
     }
-    expect(sawSideways).toBe(false)
+    expect(maxYDrift).toBeLessThanOrEqual(CELL)
+    expect(p.x).toBeGreaterThan(startX)
     expect(fired).toBeGreaterThan(0)
   })
 })

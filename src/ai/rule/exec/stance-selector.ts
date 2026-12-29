@@ -31,7 +31,7 @@ import {
   STANCE_REFRESH_TICKS,
 } from '../contracts/tuning'
 import { enemyFacing, pickStance } from '../predict/aim'
-import { predictEnemyPath, southLaneInterceptCell } from '../predict/predict'
+import { predictEnemyPath, southLaneInterceptCell, southPathEscortCell } from '../predict/predict'
 import { predictHitTick, predictHitTickAt } from '../core/shot-model'
 import { bottomRowInterceptCell, defendCell, defendStanceCell } from '../goals/goal-defend'
 import {
@@ -1530,6 +1530,27 @@ export class StanceSelector {
   }
 
   /** 2b. 基地受损 + 南下直射威胁：按预测轨迹取拦截格（g13）。 */
+  /**
+   * south-intercept 选格：玩家本人对付偏侧远端南下的 ST 敌车（非底行态）时优先用「南下路径近旁」
+   * 护送格（先侧击再并道背击），无合适格或其它情形沿用原 southLaneInterceptCell 结果。
+   * 只替换格坐标，不改变 trySouthIntercept 的触发条件与策略名，因此不会覆盖 sticky 等其它策略。
+   */
+  private southInterceptCellFor(player: Tank, enemy: Tank): Cell | null {
+    const def = southLaneInterceptCell(this.world, player, enemy)
+    if (!player.isPlayer) return def
+    if (enemy.dir !== 'down' || (enemy.vy ?? 0) <= 0.05) return def
+    if (tankCell(player).row >= GRID - 2) return def
+    const cCol = Math.floor((enemy.x + enemy.w / 2) / CELL)
+    if (Math.abs(cCol - BASE_POS.col) < 4) return def
+    const pcCol = tankCell(player).col
+    const eTopCol = Math.floor(enemy.x / CELL)
+    if (Math.abs(pcCol - eTopCol) < 7) return def
+    const esc = southPathEscortCell(this.world, player, enemy, {
+      keep: this.state.southInterceptCell,
+    })
+    return esc ?? def
+  }
+
   private trySouthIntercept(
     player: Tank,
     enemy: Tank,
@@ -1553,7 +1574,7 @@ export class StanceSelector {
         this.state.southInterceptEnemy !== enemy.id ||
         this.world.frame - this.state.southInterceptFrame >= 24
       ) {
-        this.state.southInterceptCell = southLaneInterceptCell(this.world, player, enemy)
+        this.state.southInterceptCell = this.southInterceptCellFor(player, enemy)
         this.state.southInterceptEnemy = enemy.id
         this.state.southInterceptFrame = this.world.frame
       }
