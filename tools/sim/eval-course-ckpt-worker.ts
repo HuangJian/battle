@@ -79,6 +79,10 @@ export interface EvalCourseRow {
   playerDamageTaken: number
   playerShots: number
   powerUpsCollected: number
+  /** 场上出现的道具总数（拾取率分母；缺席时报告列显示 —）。 */
+  powerUpsSpawned?: number
+  /** 玩家坦克被击毁次数（真实死亡事件计数，含 tank 道具加命后的额外命消耗）。 */
+  playerDeaths?: number
   score: number
   /** metrics v8 危险暴露（可选：远端/旧 bundle 的行没有这些字段，汇总侧按缺省处理）。
    *  `dmgFirst600 === 0` 即「前 600 tick 零承伤」（plan §1 T2 的读数）。 */
@@ -247,6 +251,8 @@ self.onmessage = (ev: MessageEvent<EvalCourseWorkerPayload & { id?: number }>): 
         playerDamageTaken: res.playerDamageTaken,
         playerShots: res.playerShots,
         powerUpsCollected: res.powerUpsCollected,
+        powerUpsSpawned: res.powerUpsSpawned,
+        playerDeaths: res.playerDeaths,
         score: res.score,
         playerHpRatio: res.playerHpRatio,
         dangerTicks: res.dangerTicks,

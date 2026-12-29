@@ -9,7 +9,7 @@
  *      aggregateRulePool / diffRulePools / buildRulePoolHtml。
  */
 import { STAGES } from '../../src/config/stages'
-import { TICK_MS } from '../../src/constants'
+import { START_LIVES, TICK_MS } from '../../src/constants'
 import type { WinrateSnapshot } from './winrate-history'
 
 export interface StageAgg {
@@ -227,7 +227,7 @@ const SORTABLE_JS = `(function(){
         ths.forEach(function(o){o.classList.remove('sort-asc','sort-desc');o.dataset.asc='';});
         th.classList.add(asc?'sort-asc':'sort-desc');
         th.dataset.asc=asc?'1':'0';
-        var cell=function(r){var c=r.querySelectorAll('td');return c[col]?c[col].textContent.trim():'';};
+        var cell=function(r){var c=r.querySelectorAll('td');if(!c[col])return '';var td=c[col];if(td.dataset&&td.dataset.sort!==undefined)return td.dataset.sort;return td.textContent.trim();};
         rows.sort(function(a,b){
           var va=cell(a);
           var vb=cell(b);
@@ -554,9 +554,15 @@ export interface RuleGameRow {
   playerHits?: number
   playerDamageTaken?: number
   powerUpsCollected?: number
+  /** 场上道具掉落总数（拾取率分母；旧行可缺）。 */
+  powerUpsSpawned?: number
   /** 终局基地是否存活（0/1；缺席 ≠ 被毁）。 */
   baseAlive?: number
   lives?: number
+  /** godai-score（tools/eval/godai-score.ts scoreRun）单局复合分 [0,1]。 */
+  score?: number
+  /** 玩家坦克被击毁次数（真实死亡事件；旧行缺席时用 START_LIVES−lives 近似，受 tank 加命影响）。 */
+  playerDeaths?: number
 }
 
 export interface RulePoolMeta {
@@ -591,6 +597,12 @@ export interface RuleStageAgg {
   beHits: number
   damage: number
   pickups: number
+  /** 道具掉落总数（powerUpsSpawned 求和；旧行缺字段不计入分母）。 */
+  spawnSum: number
+  /** 有 powerUpsSpawned 字段的局数（< games 时该关拾取率按已知子集计）。 */
+  spawnKnown: number
+  scoreSum: number
+  deaths: number
   ticksSum: number
   timeouts: number
   /** outcome=gameover 总数（= 拆家 + 命尽，有 baseAlive 列时）。 */
@@ -669,6 +681,10 @@ function emptyTotals(): RulePoolTotals {
     beHits: 0,
     damage: 0,
     pickups: 0,
+    spawnSum: 0,
+    spawnKnown: 0,
+    scoreSum: 0,
+    deaths: 0,
     ticksSum: 0,
     timeouts: 0,
     gameovers: 0,
@@ -702,6 +718,18 @@ export function aggregateRulePool(
     s.beHits += num(r.playerHits)
     s.damage += num(r.playerDamageTaken)
     s.pickups += num(r.powerUpsCollected)
+    if (r.powerUpsSpawned !== undefined) {
+      s.spawnSum += num(r.powerUpsSpawned)
+      s.spawnKnown++
+    }
+    s.scoreSum += num(r.score)
+    // 死亡数优先取真实死亡事件（playerDeaths）；旧行缺席才用 START_LIVES-终局 lives
+    // 近似——后者会把 tank 道具加的额外命误算成「没死」，不可靠。
+    if (r.playerDeaths !== undefined) {
+      s.deaths += Math.max(0, num(r.playerDeaths))
+    } else {
+      s.deaths += Math.max(0, START_LIVES - num(r.lives))
+    }
     s.ticksSum += num(r.ticks)
     if (r.outcome === 'max_ticks') s.timeouts++
     if (r.outcome === 'gameover') {
@@ -722,6 +750,10 @@ export function aggregateRulePool(
     totals.beHits += s.beHits
     totals.damage += s.damage
     totals.pickups += s.pickups
+    totals.spawnSum += s.spawnSum
+    totals.spawnKnown += s.spawnKnown
+    totals.scoreSum += s.scoreSum
+    totals.deaths += s.deaths
     totals.ticksSum += s.ticksSum
     totals.timeouts += s.timeouts
     totals.gameovers += s.gameovers
@@ -966,8 +998,10 @@ export function buildRulePoolHtml(rows: readonly RuleGameRow[], meta: RulePoolMe
       const b = baseAgg?.stages[s.index]
       const neutralDelta = (d: number, digits = 0): string =>
         `<span style="color:var(--muted)">${d > 0 ? '+' : ''}${d.toFixed(digits)}</span>`
-      const cell = (val: string, d: string) =>
-        `<td>${val}${b && d ? `<div class="cD">Δ ${d}</div>` : ''}</td>`
+      const cell = (val: string, d: string, sortKey?: number | string) =>
+        `<td${sortKey !== undefined && sortKey !== '' ? ` data-sort="${escHtml(String(sortKey))}"` : ''}>${val}${
+          b && d ? `<div class="cD">Δ ${d}</div>` : ''
+        }</td>`
       const winPct = pct(s.wins, s.games)
       const baseWinPct = b ? pct(b.wins, b.games) : 0
       const hitPct = pct(s.hits, s.shots)
@@ -978,6 +1012,9 @@ export function buildRulePoolHtml(rows: readonly RuleGameRow[], meta: RulePoolMe
       )}${cell(
         `${winPct.toFixed(1)}%`,
         b ? metricDelta(winPct, baseWinPct, false, 1, 'pp') : '',
+      )}${cell(
+        s.games > 0 ? (s.scoreSum / s.games).toFixed(3) : '—',
+        b && b.games > 0 ? metricDelta(s.scoreSum / s.games, b.scoreSum / b.games, false, 3) : '',
       )}${cell(
         mean(s.kills, s.games).toFixed(2),
         b ? metricDelta(mean(s.kills, s.games), mean(b.kills, b.games), false, 2) : '',
@@ -990,6 +1027,15 @@ export function buildRulePoolHtml(rows: readonly RuleGameRow[], meta: RulePoolMe
       )}${cell(
         String(Math.round(s.damage)),
         b ? metricDelta(s.damage, b.damage, true, 0) : '',
+      )}${cell(String(s.deaths), b ? metricDelta(s.deaths, b.deaths, true, 0) : '')}${cell(
+        s.spawnSum > 0
+          ? `${Math.round(s.pickups)}/${Math.round(s.spawnSum)}（${pct(s.pickups, s.spawnSum).toFixed(1)}%）`
+          : '—',
+        b && s.spawnSum > 0 && b.spawnSum > 0
+          ? metricDelta(pct(s.pickups, s.spawnSum), pct(b.pickups, b.spawnSum), false, 1, 'pp')
+          : '',
+        // 排序键 = 拾取率（%）：显示文本以「拾取数/」开头，直接 parseFloat 会误按拾取数排。
+        s.spawnSum > 0 ? +pct(s.pickups, s.spawnSum).toFixed(2) : '',
       )}${cell(
         secs(s.ticksSum, s.games),
         b
@@ -1074,7 +1120,7 @@ ${meta.command ? `<div class="card"><div class="cmd">${escHtml(meta.command)}</d
 
 <div class="card" id="sec-stages">
   <h2>逐关表现（按关排序，点表头可排序）</h2>
-  <table><thead><tr><th>关 #</th><th>关名</th><th>局数</th><th>胜率</th><th>击杀</th><th>命中/开火</th><th>命中率</th><th>承伤</th><th>平均秒</th><th title="outcome=max_ticks">超时</th><th title="outcome=gameover 且 baseAlive=1：命数耗尽、基地尚在">命尽</th><th title="baseAlive=0：基地被打掉">拆家</th><th title="点击复制命令，可导出本关全部败局 replay">导出败局replay</th></tr></thead>
+  <table><thead><tr><th>关 #</th><th>关名</th><th>局数</th><th>胜率</th><th title="单局 godai-score（tools/eval/godai-score.ts scoreRun）的均值">得分</th><th>击杀</th><th>命中/开火</th><th>命中率</th><th>承伤</th><th title="玩家坦克被击毁次数（真实死亡事件；旧数据缺字段时用 START_LIVES − 终局 lives 近似，会忽略 tank 道具加命）">死亡数</th><th title="道具拾取数 / 场上掉落总数（拾取率）；点表头按拾取率排序">道具</th><th>平均秒</th><th title="outcome=max_ticks">超时</th><th title="outcome=gameover 且 baseAlive=1：命数耗尽、基地尚在">命尽</th><th title="baseAlive=0：基地被打掉">拆家</th><th title="点击复制命令，可导出本关全部败局 replay">导出败局replay</th></tr></thead>
   <tbody>${stageRows || '<tr><td colspan="13">无数据</td></tr>'}</tbody></table>
   <p class="hint">口径：每局 = 课程一关 × 一种子；「命中」= 玩家子弹命中敌车数，「受击」= 玩家受击（死亡 + 星盾消耗）；终局三类互斥——「超时」= max_ticks，「命尽」= gameover 且基地尚在（baseAlive=1），「拆家」= 基地被打掉（baseAlive=0）。有 baseAlive 列时：胜局 + 超时 + 命尽 + 拆家 = 局数。<br>
   「导出败局replay」按钮点击后把命令复制到剪贴板（括号内为败局数，含超时/命尽/拆家），在仓库根目录执行即用<b>当前代码</b>重跑该关全部败局种子并直接导出到 <code>reports/replays/</code>（不建子目录）；按池记录的败局逐局全量导出（不做二次过滤）：即使当前代码复现出通关也会照导。报告头部标注了数据对应的 commit。</p>

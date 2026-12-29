@@ -31,6 +31,7 @@ function row(p: Partial<RuleGameRow> & { id: number }): RuleGameRow {
     powerUpsCollected: 0,
     baseAlive: 1,
     lives: 3,
+    score: 0.6,
     seed: 0,
     ...p,
   }
@@ -49,6 +50,10 @@ const POOL: RuleGameRow[] = [
     playerShots: 100,
     playerHits: 3,
     playerDamageTaken: 300,
+    // 真实死亡事件（不受 tank 加命影响）：lives=3 但死过 2 次。
+    playerDeaths: 2,
+    powerUpsCollected: 2,
+    powerUpsSpawned: 4,
   }),
   row({
     id: 1,
@@ -64,6 +69,10 @@ const POOL: RuleGameRow[] = [
     playerShots: 40,
     playerHits: 1,
     playerDamageTaken: 100,
+    lives: 0,
+    playerDeaths: 3,
+    powerUpsCollected: 0,
+    powerUpsSpawned: 4,
   }),
   row({
     id: 2,
@@ -77,6 +86,9 @@ const POOL: RuleGameRow[] = [
     playerHits: 2,
     playerDamageTaken: 200,
     baseAlive: 0,
+    playerDeaths: 0,
+    powerUpsCollected: 1,
+    powerUpsSpawned: 4,
   }),
   row({
     id: 3,
@@ -89,6 +101,10 @@ const POOL: RuleGameRow[] = [
     playerShots: 120,
     playerHits: 0,
     playerDamageTaken: 0,
+    lives: 2,
+    playerDeaths: 1,
+    powerUpsCollected: 3,
+    powerUpsSpawned: 4,
   }),
 ]
 
@@ -215,6 +231,24 @@ describe('buildRulePoolHtml', () => {
       '<th title="outcome=gameover 且 baseAlive=1：命数耗尽、基地尚在">命尽</th>',
     )
     expect(html).toContain('<th title="baseAlive=0：基地被打掉">拆家</th>')
+    // 新增两列：得分（godai-score 均值）在胜率后、死亡数在承伤后。
+    expect(html).toContain(
+      'title="单局 godai-score（tools/eval/godai-score.ts scoreRun）的均值">得分</th>',
+    )
+    expect(html).toContain(
+      'title="玩家坦克被击毁次数（真实死亡事件；旧数据缺字段时用 START_LIVES − 终局 lives 近似，会忽略 tank 道具加命）">死亡数</th>',
+    )
+    expect(html).toContain(
+      'title="道具拾取数 / 场上掉落总数（拾取率）；点表头按拾取率排序">道具</th>',
+    )
+    expect(html).toContain('>0.600<') // 每关 score 均值
+    // 两关合计都是 3/8 = 37.5%（每行各掉 4、共掉 8）。
+    expect(html).toContain('>3/8（37.5%）<')
+    // 排序键取拾取率（37.5），不是显示文本的首个数字（拾取数 3）。
+    expect(html).toContain('data-sort="37.5"')
+    expect(html).toContain('td.dataset.sort!==undefined')
+    // 死亡数列取真实事件 playerDeaths：Alpha = 2+0 = 2，Beta = 3+1 = 4。
+    expect(html).toContain('<td>4</td>')
     expect(html).toContain('<div class="statL">命尽</div>')
     expect(html).toContain('<div class="statL">拆家</div>')
     // 逐关表新增「导出败局replay」列：有败局的关给复制按钮，无败局的关显示 —。
@@ -266,6 +300,9 @@ describe('buildRulePoolHtml', () => {
     // 逐关表也带 Δ：本夹具基线只改 outcome/win，数值指标全部持平（flat）。
     expect(html).toContain('class="cD"')
     expect(html).toContain('class="flat">')
+    // 得分/死亡数也带 Δ（夹具基线未改这两项 ⇒ +0.000 / +0，灰色持平）。
+    expect(html).toContain('<div class="cD">Δ <span class="flat">0.000</span></div>')
+    expect(html).toContain('<div class="cD">Δ <span class="flat">0</span></div>')
   })
 
   it('数据源带 commit 时导出命令附带 --commit（败局转胜局提示用）', () => {
