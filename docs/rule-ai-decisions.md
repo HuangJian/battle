@@ -1575,3 +1575,24 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 - **最终交付 = 纯 R1 + R3**（与已验证满池 1957 的 `tmp/rule-p1-n1.jsonl` 逐字节同源代码）：仅改 `src/ai/rule/predict/stance-eval.ts`（`inEnemyAdvancePath`）、`src/ai/rule/goals/shoot-stance.ts`（三选位器过滤前进线格）、`src/ai/rule/goals/south-lane.ts`（`lowerHalfGuardCell` 去北向 fallback），外加 `tests/nn/rule-ai-s03-t91-lower-guard.test.ts`（按 R3 改写北向 fallback 用例）与 `tests/nn/rule-ai-s03-t45-p1-rules.test.ts`。
 - **测试契约**：`rule-ai-s03-t45-p1-rules.test.ts` 收束为 **5 条**（R1×2 + R3×3）：干净 HEAD **3 红（全部正向规则断言）/ 2 绿（R3 横向正例对照）**，终稿 **5 pass / 0 fail**。
 - **提交前终稿实测复核**：官方完整满池 2100 AOT `tmp/rule-hard-s03-t45-p1-r1r3.jsonl` = **1957/2100（较 1954 净 +3，WL 45 / LW 48，gameover 145→142、击杀 −3、玩家受击 888→882）**，与先前 N1 池 2100 行 `ticks/win` **0 行差异**；`bun run build` exit 0、`bun run check` **3996 pass / 0 fail**、`bun run freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)`、`tools/check-decisions.ts` OK。R2 代码 0 残留。
+
+## 2026-12-29 hard-s34-base-l2-t49-seed43895747（stage 33 Battlement / hard / seed 43895747 / 池内 id=978）
+
+- **录像**：`reports/replays/hard-s34-base-l2-t49-seed43895747.replay`（verify-replay OK/hash=ok）。基线（`bec7b97c`）`gameover@2937 k=4 lives=2 base=0`；终稿 `stage_clear@6152 kills=20 lives=5 baseAlive=true damage=306 powerUps=7`。
+- **问题①（t1955 赶往 defend 目标 #6 进入 #7 火线，停 7 拍 → 被击中 → 上下摇摆）**：
+  - 根因：`applyPlayerBulletIntercept` 在转向/开火冷却未好时仍无条件写 `committedMoveDir=plan.faceDir`（t1972–1978 原地停 7 拍）；旧 `urgentDefendReturn` 只在基地残血（≤70）时才关在飞弹闪避，满血时仍触发横移，t1979 被在飞弹命中。
+  - 用户口径（2026-12-29）：赶往 defend 路上，没有安全路径就一路猛冲，不要考虑闪躲；仅在敌车炮弹还远、来得及转弯开火对消时开一枪，开火后马上继续赶去防守。
+  - 修复（终稿）：玩家 `defendTravelMove`（`player && currentGoalDefend && !standingAtGoal`）且**无安全横移路径**（`plan && !plan.escape`）时，`evadeProposal`/`dodgeProposal` 不进入任何闪避（仍存在安全横移路径时保留旧避弹，守卫保持旧契约）；`applyPlayerBulletIntercept` 在该段只在 `fireReady && turnWillCommit && plan.fireTick>0 && plan.hitTick-plan.fireTick>=2` 时进入旧守卫并开一次对消枪，并登记 `travelTurnFireDir/ReturnDir` 交给现有 `travelTurnFire` 原语；不能开火/余量不足时直接返回、不改写朝向不刹停。非 defend 上下文保持原语义。
+  - 目标录像实测：t1972–1978 保持向右赶路（不再停 7 拍），t1979 向左开一枪对消，t1980–1990 等转向冷却，t1991 起继续向右；不再被 #7 炮弹命中。
+- **问题②（t2090 起重生后在出生点原地发呆直到基地被拆）**：
+  - 根因：t2029 战场（Battlement 已毁砖）敌车位于基地右侧底行、玩家在左侧出生点；`bottomRowInterceptCell(..., 24, true)` 在 24 格走位半径内找不到威胁侧底行拦截格，② 退化返回玩家脚下格 (8,24)；`tryBottomRowLane`/`tryBottomRowPriority` 只验 `row>=24` 就采纳，`goalCell` 被玩家 2×2 足迹覆盖 ⇒ `standingAtGoal=true`、drive 空路径 HOLD，直到 spawnTimer 结束仍不动。
+  - 修复：`stance-selector.ts` 新增 `bottomBlockUseful`（`cellCanHit` 威胁 / `sealsLaneAt` 封路 / 位于威胁所在一侧相对基地）；`tryBottomRowLane` 与 `tryBottomRowPriority` 拒绝「被玩家 2×2 足迹覆盖且不 useful」的退化格，非覆盖旧 fallback 格保持原契约。
+  - 目标录像实测：t2129 spawnTimer 归零，t2130 即向左离开出生点（`goalCell=(19,19)`、`pathLen=26`、`move=left drive`）。
+- **测试**：新增 `tests/nn/rule-ai-s34-l2-t49-fixes.test.ts` 6 条（干净 HEAD 6 red → 终稿 6 green：无安全横移路径不闪避/守卫旧契约、转向冷却未好不改向、远弹对消枪+回程、近弹余量不足不接管、t2029 退化格不采纳、重生闭环离开出生点）；同步更新 `tests/nn/rule-ai-s24-t74-fixes.test.ts` 紧急回防在飞弹口径（有安全横移路径旧闪避保留；无安全路径由 s34-l2-t49 用例覆盖）。
+- **满池（2100 局，seed0=43895720，`tmp/rule-s34-v3.jsonl`）**：**1963/2100（基线 1957，净 +6；新胜 21 / 负翻转 15；gameover 136、玩家受击 874、击杀 40751、dmg 406312）**。较基线胜率不降且上升；beHit 882→874、gameover 142→136。
+- **全负翻转分析（V2 的 42 局 → 终稿）**：
+  - V2 42 局归因：28 局为 A 缺陷（回防无差别关闪避，连有安全横移路径也猛冲）、10 局为 controller（对消枪绕过旧 perp/步点守卫并抢早 1 拍）、4 局为 B 站位改动（562/747/785/1507）。
+  - V3 两项收紧：① A 仅在 `plan && !plan.escape`（无安全路径）关闪避；② controller 仅在不能开火/余量不足时早退不改向，能开火时回落到旧守卫再开对消枪（不再抢横移绕步的方向盘）。结果：**42 局中 29 局修复转胜**，13 局仍负 + 2 局因收紧新负（11/562）。
+  - 终稿剩余 15 局归因（全部有 arm 隔离/轨迹佐证）：**7 局 controller 行为/时序**（74/271/754/870/1319/1538/1734；trace 74 首分叉 t1569 对消枪比 HEAD 早 1 拍、t1658 挨 100 伤；trace 271 首分叉 t4223 旧版 `up force` 停步改写被取消后按用户口径猛冲；属用户口径新旧时序蝴蝶效应）；**4 局 B 站位修复副作用**（562/747/785/1507；trace 747 t2036 旧版退化为脚下 (8,24) HOLD、终稿改走 pick-stance，属同一发呆机制修复的必然改道）；**3 局 A 剩余**（637/803/1993，无安全路径仍关闪避但未转胜，属蝴蝶效应）；**1 局 A 条件化新负**（11；有安全路径保留旧闪避后未胜）。以上保留局均为确定性轨迹差异，非新机制缺陷；整体净 +6 已覆盖。
+  - 已否决：旧 C 组合（非 defend `canFireNow` 改写 + 无条件在飞弹门豁免 + 对消绕过旧守卫）1930（−27）；B 严格版（`bottomBlockUseful` 一律要求 useful）1953（−4）；V1 带门豁免 1951；V2 1951（−6）。
+- **门禁**：`bun run build` exit 0、`bun run check` 3995 pass / 16 skip / 0 fail、`bun run freeze:check` exit 0（log clean）；未 commit / push / add。

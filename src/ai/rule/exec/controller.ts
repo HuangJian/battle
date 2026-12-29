@@ -812,10 +812,32 @@ export class GoalController extends ControllerDelegates implements InputLike {
    *   · 把本拍朝向改为来袭弹的反向（对向飞行才撞得上），冷却就绪且转向会提交就开火。
    *   · 返回 true = 本拍开火属于拦截对消（转向射击命中门不再取消它）。
    */
+  /** 玩家正在「赶往 defend」：当前目标为 defend HUNT 且尚未到位（不含守家站定/拾取顺路）。 */
+  private defendTravelMove(player: Tank): boolean {
+    return (
+      player.isPlayer === true && this.currentGoalDefend() === true && !this.standingAtGoal(player)
+    )
+  }
+
   private applyPlayerBulletIntercept(player: Tank): boolean {
     if (isShielded(player)) return false
     const plan = planPlayerBulletIntercept(this.world, player)
     if (!plan || plan.escape || plan.fireTick <= 0) return false
+    const canFireNow =
+      fireReady(this.world, player) && turnWillCommit(this.world, player, plan.faceDir)
+    // 用户口径 2026-12-29（hard-s34-l2-t49 t1955）：赶往 defend 路上只允许「炮弹还远、
+    // 本拍真能转弯开火对消」的一枪；开火后下一拍立即交回路径继续赶路。
+    // 不能开火/余量不够时绝不改写朝向或刹停（旧版无条件 committedMoveDir=left 但转不过来，
+    // 车原地停 7 拍）。能开火时继续走下方旧守卫（横移绕步中不抢方向盘、步点踩弹不接管），
+    // 保持既有对消语义不扩散。
+    const onDefendTravel = this.defendTravelMove(player)
+    let defendTravelDir: Direction | null = null
+    if (onDefendTravel) {
+      const farEnough = plan.hitTick - plan.fireTick >= 2
+      if (!canFireNow || !farEnough) return false
+      defendTravelDir =
+        this.committedMoveDir ?? (this.path.length > 0 ? this.path[0]! : this.draftPreview)
+    }
     // 执行器已在做**这发弹的横向规避**（方向垂直于弹轴）⇒ 不抢方向盘（g3 ①：绕步优先）。
     const bv = DIR_VECTORS[plan.bullet.dir]
     const perpA: Direction = bv.dx === 0 ? 'left' : 'up'
@@ -825,8 +847,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
     // 步点门上（g3 ①：枪未就绪时保持绕步，别先拧进弹道）。
     if (this.committedMoveDir === null) {
       if (!existingBulletWouldHitStay(this.world, player)) return false
-      if (!fireReady(this.world, player) || !turnWillCommit(this.world, player, plan.faceDir))
-        return false
+      if (!canFireNow) return false
     }
     // 对消接管不得绕过「在飞弹门」：原地不会中弹、而朝对消方向迈一步会被命中 ⇒ 不接管。
     // 原地也已中弹时移动无额外风险，放行。
@@ -838,9 +859,16 @@ export class GoalController extends ControllerDelegates implements InputLike {
     }
     this.committedMoveDir = plan.faceDir
     this.committedMoveSrc = 'force'
-    if (fireReady(this.world, player) && turnWillCommit(this.world, player, plan.faceDir)) {
+    if (canFireNow) {
       this.firing = true
       this.fireAimDir = plan.faceDir
+      // 跨向对消后下一拍起原地等转向冷却回到原路径方向，不再沿对消朝向反向滑行
+      // （tryDirectFire 的 travelTurnFire 原语负责停住与复位）。
+      if (onDefendTravel && defendTravelDir !== null && defendTravelDir !== plan.faceDir) {
+        this.travelTurnFireDir = plan.faceDir
+        this.travelTurnFireReturnDir = defendTravelDir
+        this.travelTurnFireTicks = 0
+      }
       return true
     }
     return false

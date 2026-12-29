@@ -1410,7 +1410,18 @@ export class StanceSelector {
       const enemyRow = (enemy.y / CELL) | 0
       // 底行封弹道格（g106）或玩家在敌车北侧时取其追击/基地带截击格（g13 立即追击）；
       // 其它情形不抢原 southLaneInterceptCell 的预测拦截逻辑。
-      if (block && (block.row >= GRID - 2 || tankCell(player).row < enemyRow)) {
+      // 退化格（带内普通格/玩家已覆盖且打不到也封不住的车位）不算封路位：
+      // 否则 goalCell 落在玩家 2×2 足迹内 ⇒ standingAtGoal=true、drive 空路径原地发呆
+      // （hard-s34-l2-t49 t2090 出生后坐等拆家）。
+      const useful = this.bottomBlockUseful(player, enemy, block)
+      const pcB = tankCell(player)
+      const covered =
+        block !== null &&
+        block.col >= pcB.col &&
+        block.col <= pcB.col + 1 &&
+        block.row >= pcB.row &&
+        block.row <= pcB.row + 1
+      if (block && (block.row >= GRID - 2 || pcB.row < enemyRow) && (useful || !covered)) {
         this.state.stanceEnemyCol = ec
         this.state.stanceEnemyRow = er
         this.state.stanceEnemyDir = eDir
@@ -1569,6 +1580,27 @@ export class StanceSelector {
     return null
   }
 
+  /**
+   * `bottomRowInterceptCell` 返回格是否真是「威胁侧/可打到/可封路」的底行拦截位：
+   * ② 退化分支会返回玩家脚下或基地带内的普通格（walk 半径不够/被墙隔开时），
+   * 若直接当站位会 goalCell 落在 2×2 足迹内 ⇒ standingAtGoal=true、drive 空路径无限发呆
+   * （hard-s34-l2-t49 t2090 出生后坐等拆家）。仅威胁所在一侧（相对基地）的底行格可豁免即时
+   * 可打到/可封路检查（g106 玩家已站在敌车→基地之间的底行格等南下车到位）。
+   */
+  private bottomBlockUseful(
+    player: Tank,
+    enemy: Tank,
+    block: { col: number; row: number } | null,
+  ): boolean {
+    if (!block) return false
+    if (cellCanHit(this.world, player, block.col, block.row, enemy)) return true
+    if (sealsLaneAt(this.world, block.col, block.row, enemy)) return true
+    const ecol = tankCell(enemy).col
+    if (ecol < BASE_POS.col) return block.col < BASE_POS.col
+    if (ecol > BASE_POS.col + 1) return block.col > BASE_POS.col + 1
+    return false
+  }
+
   /** 2c. DEFEND + 底行横向车威胁：潜入底行封弹丸行（g19）。 */
   private tryBottomRowLane(
     player: Tank,
@@ -1591,7 +1623,19 @@ export class StanceSelector {
       const block = bottomRowInterceptCell(this.world, player, enemy, 24, true)
       // 只有真拿到「最底两行」的封弹道格才强制潜入；退化到基地带内的普通格时交回原守位逻辑，
       // 避免把原本能直射威胁的守位换成更差的带内格。
-      if (block && block.row >= GRID - 2) {
+      // 走位半径不够/被墙隔开时 bottomRowInterceptCell 的 ② 退化会返回玩家脚下
+      // （或同侧带内）普通格：goalCell 被 2×2 足迹覆盖且打不到/封不住任何东西 ⇒
+      // standingAtGoal=true、drive 空路径原地发呆（hard-s34-l2-t49 t2090 出生后坐等基地被拆）。
+      // 非足迹覆盖的旧 fallback 格保持原契约不动，避免收紧站位面造成满池回归。
+      const useful = this.bottomBlockUseful(player, enemy, block)
+      const pcB = tankCell(player)
+      const covered =
+        block !== null &&
+        block.col >= pcB.col &&
+        block.col <= pcB.col + 1 &&
+        block.row >= pcB.row &&
+        block.row <= pcB.row + 1
+      if (block && block.row >= GRID - 2 && (useful || !covered)) {
         this.state.stanceEnemyCol = ec
         this.state.stanceEnemyRow = er
         this.state.stanceEnemyDir = eDir

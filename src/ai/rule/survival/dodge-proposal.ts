@@ -7,6 +7,7 @@ import type { Tank } from '../../../types'
 import { turnWillCommit } from '../../../utils/turn-gate'
 import { isShielded } from '../core/grid'
 import { dodgeL0 } from '../dodge-l0'
+import { planPlayerBulletIntercept } from '../core/bullet-intercept'
 import { GOAL_SHOOT } from '../contracts/types'
 import { TURN_HOLD_TICKS } from '../contracts/tuning'
 import { type BaseMove, type MoveProposal, type SurvivalContext, SURVIVAL_REASON } from './proposal'
@@ -20,6 +21,11 @@ export function dodgeProposal(
 ): void {
   if (!ctx.config.dodge) return
   if (isShielded(player)) return
+  // 用户口径 2026-12-29（hard-s34-l2-t49）：赶往 defend 路上且没有安全横移路径时不闪避，沿回防路径猛冲。
+  if (player.isPlayer && ctx.defendPeriod && !ctx.standingAtGoal) {
+    const plan = planPlayerBulletIntercept(world, player)
+    if (plan && !plan.escape) return
+  }
   if (ctx.turnFireDir) return
   if (ctx.landingDuel) return
   if (ctx.goalType === GOAL_SHOOT) {

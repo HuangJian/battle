@@ -133,6 +133,13 @@ export function evadeProposal(
     !isShoot &&
     ctx.defendPeriod === true &&
     !ctx.standingAtGoal
+  // 用户口径 2026-12-29（hard-s34-l2-t49 t1955）：赶往 defend 路上「没有安全路径就一路猛冲，
+  // 不要考虑闪躲」——planPlayerBulletIntercept 仅在横移来不及（无安全路径）时给出计划；
+  // 此时不横移/不摇摆（对消一枪由 controller 负责）；仍有安全横移路径时保留原有避弹，避免一刀切掉生存率。
+  if (urgentDefendReturn) {
+    const plan = planPlayerBulletIntercept(world, player)
+    if (plan && !plan.escape) return
+  }
   const baseLow = world.baseHp > 0 && world.baseHp <= 70 && world.baseHp < world.baseMaxHp
   // 底行对枪落点模式（g36 0:08）：按落点切入时机对枪，不做横向脱离/躲枪口。
   if (ctx.landingDuel) return

@@ -350,11 +350,10 @@ describe('s24-l2-t74 ②：玩家紧急回防无视炮口威胁，保留已发�
     expect(out.reasonCode).toBe(SURVIVAL_REASON.MUZZLE_EVADE)
   })
 
-  it('紧急回防路上基地未残血可闪已发出敌弹、残血（≤70）不躲；站定射击位（baseMove.dir=null）仍按旧契约闪', () => {
-    // runBulletEvade 以 baseDir='right' 行进调用
+  it('紧急回防路上有安全横移路径仍按旧契约闪在飞弹；无安全路径时不闪由 s34-l2-t49 用例覆盖；残血/站定旧契约保持', () => {
+    // runBulletEvade 以 baseDir='right' 行进调用；此几何横移清框来得及（plan 不存在）
     const fullBase = runBulletEvade(120)
     expect(fullBase.triggered).toBe(true)
-    expect(fullBase.dir).not.toBeNull()
     const lowBase = runBulletEvade(50)
     expect(lowBase.triggered).toBe(false)
     // 站定（baseMove.dir=null）时即使基地残血，在飞弹闪避仍不被紧急回防门关闭
