@@ -24,7 +24,7 @@ import { canBreakSteel, isProtectedBrickCell, isProtectedSteelCell } from '../co
 import { bottomLaneAlignPending, bottomRowLaneThreat } from '../goals/defend-threat'
 import { closeDuelAlignDir, enemyLaneCoversBox, laneAlignDir } from '../predict/threat'
 import { enemyNextFireTicks, planLaneDuelAlign } from '../predict/duel-timing'
-import { southRowsToBottom, southStrikeThreat } from '../goals/south-lane'
+import { southBrickBreachStrike, southRowsToBottom, southStrikeThreat } from '../goals/south-lane'
 import { laneAhead } from '../core/seal'
 import { leadProbability } from '../predict/lead'
 import { AIM_PREDICT_MAX_TICKS } from '../contracts/tuning'
@@ -441,11 +441,12 @@ export function crossWaitBest(
   ctl: GoalController,
   player: Tank,
   enemies: Tank[],
+  onlyId = -1,
 ): { dir: Direction; d: number } | null {
   let best: { dir: Direction; d: number } | null = null
   for (let i = 0; i < AIM_DIRS.length; i++) {
     const dir = AIM_DIRS[i]!
-    const d = ctl.crossWaitFor(player, enemies, dir)
+    const d = ctl.crossWaitFor(player, enemies, dir, -1, onlyId)
     if (d > 0 && (!best || d < best.d)) best = { dir, d }
   }
   return best
@@ -465,6 +466,7 @@ export function crossWaitFor(
   enemies: Tank[],
   dir: Direction,
   limit = -1,
+  onlyId = -1,
 ): number {
   const m = muzzleOf(player, dir)
   if (shootClassAt(ctl.world, m.x, m.y, dir, player) !== 'shoot') return 0
@@ -497,6 +499,7 @@ export function crossWaitFor(
   const soloLong = ctl.soloHuntActive() && (!laneSuppress || keepWound)
   let best = 0
   for (const enemy of enemies) {
+    if (onlyId >= 0 && enemy.id !== onlyId) continue
     if (!enemy.alive || enemy.allegiance !== 'enemy' || enemy.spawnTimer > 0) continue
     const perpV = vertical ? enemy.vx : enemy.vy
     if (Math.abs(perpV) < 0.05) continue
@@ -990,7 +993,17 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
             (t) => (tracked !== undefined && t.id === tracked.id) || isDefendThreat(ctl.world, t),
           )
         : targets
-      const best = ctl.crossWaitBest(player, waitTargets)
+      // 自由 HUNT 跟踪 southStrikeThreat 时只为该目标持火：不能因未跟踪的路人
+      // （t3753 #524）横穿当前射线就原地冻结、放走南下拆家的 ST。
+      // 非 ST 的自由 HUNT 与防御赶路保持旧口径（避免满池宽门回退）。
+      const onlyId =
+        goalType === GOAL_HUNT &&
+        !defendTravel &&
+        tracked !== undefined &&
+        southBrickBreachStrike(ctl.world, tracked)
+          ? tracked.id
+          : -1
+      const best = ctl.crossWaitBest(player, waitTargets, onlyId)
       if (best) {
         ctl.stats.crossWaits += 1
         if (best.dir !== player.dir) {

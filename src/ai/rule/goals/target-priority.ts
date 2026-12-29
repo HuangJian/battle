@@ -21,7 +21,22 @@ import { walkDistField } from '../core/distance-field'
 import { predictEnemyPath } from '../predict/predict'
 import { laneAhead } from '../core/seal'
 import { threatScore } from './goal-threat-score'
-import { southDeepPriorityThreat, southRowsToBottom, southStrikeThreat } from './south-lane'
+import {
+  southBrickBreachStrike,
+  southDeepPriorityThreat,
+  southRowsToBottom,
+  southStrikeThreat,
+} from './south-lane'
+import { midLaneWeakThreat } from './mid-lane'
+
+/** 中路弱威胁只在玩家就在基地/中路带（t1968 形态）时参与优先级，避免全局抬权抢目标。 */
+function weakMidPriority(world: World, player: Tank | null, t: Tank): boolean {
+  if (!midLaneWeakThreat(world, t)) return false
+  if (!player || !player.alive) return false
+  const pc = centerCol(player)
+  const pr = centerRow(player)
+  return pc >= BASE_POS.col - 2 && pc <= BASE_POS.col + 3 && pr >= 10 && pr <= 20
+}
 
 /** 南下直击车进 south_lane tier 的最低中心行（与 SOUTH_LANE_MIN_ROW 同口径：刚进下半区/
  *  还在顶部的车不抢主目标；#688 的 row9 走廊边车会把主 HUNT 从基地旁拉走）。 */
@@ -216,7 +231,8 @@ export function rankTargets(
     } else if (
       southLanePriorityThreat(world, t) ||
       (southStrikeThreat(world, t) && tr >= SOUTH_STRIKE_MIN_ROW) ||
-      deepSouth
+      deepSouth ||
+      weakMidPriority(world, player, t)
     ) {
       // 用户口径 2026-12-22（hard-s19 0:28）：southStrikeThreat 的 HUNT 优先级高于
       // 其它非 defend 目标。`southStrikeThreat` 是 `southLanePriorityThreat` 的超集
@@ -457,16 +473,24 @@ export function rankTargets(
     let stCount = 0
     let matureStCount = 0
     let minRows = 999
+    let hasBreacher = false
     for (let i = 0; i < out.length; i++) {
       const c = out[i]!
-      if (southStrikeThreat(world, c.tank) && (c.tier === 'south_lane' || c.tier === 'defend')) {
+      const weak = weakMidPriority(world, player, c.tank)
+      if (
+        (southStrikeThreat(world, c.tank) || weak) &&
+        (c.tier === 'south_lane' || c.tier === 'defend')
+      ) {
         stCount += 1
+        if (southBrickBreachStrike(world, c.tank)) hasBreacher = true
         const rows = southRowsToBottom(c.tank)
         if (rows < minRows) minRows = rows
         // 北端刚出生/仍在顶部的 ST（中心行 < SOUTH_STRIKE_MIN_ROW）与 tier 入口同门：
         // 不参与「就近」竞争，避免 row1-6 的新 ST 抢走已逼近底行的 ST 主目标
         // （2026-12-28 hard-s34 t25：player 刚进下半区即被 #149/#22 抢走 #13）。
-        if (c.tier === 'defend' || centerRow(c.tank) >= SOUTH_STRIKE_MIN_ROW) matureStCount += 1
+        // 中路弱威胁（无钢 ≤2 砖 + 纵向车）按用户口径与 ST 相当，不受此门限制。
+        if (c.tier === 'defend' || weak || centerRow(c.tank) >= SOUTH_STRIKE_MIN_ROW)
+          matureStCount += 1
       }
     }
     if (stCount >= 2 && matureStCount >= 1) {
@@ -485,16 +509,21 @@ export function rankTargets(
       let bestIdx = -1
       let bestWalk = Infinity
       let bestRows = 999
+      let bestIsWeak = false
       let stickyIdx = -1
       let stickyWalk = Infinity
       for (let i = 0; i < out.length; i++) {
         const c = out[i]!
-        if (!southStrikeThreat(world, c.tank) || (c.tier !== 'south_lane' && c.tier !== 'defend'))
-          continue
-        if (c.tier !== 'defend' && centerRow(c.tank) < SOUTH_STRIKE_MIN_ROW) continue
+        const isSt = southStrikeThreat(world, c.tank)
+        const isWeak = weakMidPriority(world, player, c.tank)
+        if (!(isSt || isWeak) || (c.tier !== 'south_lane' && c.tier !== 'defend')) continue
+        if (hasBreacher && isSt && !southBrickBreachStrike(world, c.tank)) continue
+        if (c.tier !== 'defend' && centerRow(c.tank) < SOUTH_STRIKE_MIN_ROW && !isWeak) continue
         const rows = southRowsToBottom(c.tank)
-        if (playerUpperHalf && rows > minRows + 2) continue
-        const d = distWalk(c.tank)
+        if (playerUpperHalf && rows > minRows + 2 && !isWeak) continue
+        // 中路弱威胁按直线“就近”参与（t1968 #6 曼哈顿 12 < #269 17；
+        // 若走 distWalk 会被中路上方砖墙绕路权重压回，仍让远侧 ST 坐第一）。
+        const d = isWeak ? c.dist : distWalk(c.tank)
         if (ctx.prevHuntId !== undefined && c.tank.id === ctx.prevHuntId) {
           stickyIdx = i
           stickyWalk = d
@@ -507,6 +536,7 @@ export function rankTargets(
           bestWalk = d
           bestRows = rows
           bestIdx = i
+          bestIsWeak = isWeak
         }
       }
       const stickyKeep = stickyIdx >= 0 && stickyWalk <= bestWalk + 2
@@ -514,9 +544,10 @@ export function rankTargets(
       // 跨过真切 defend 队首只在滞回锚仍有效时发生（t2824 不切回东侧）；无滞回锚时
       // 保留既有「真 defend 优先于南下车」契约（hard-s28；含非 ST 的
       // 真 defend：上面的 s28 护栏刚把它提到队首，这里不得又被多车就近换掉）。
+      // 中路弱威胁与 ST 相当且更近（t1968）时允许越过 defend 队首就近处理。
       const topTrueDefend =
         out[0]!.tier === 'defend' && (out[0]!.threatensBase || (out[0]!.tank.spawnTimer ?? 0) > 0)
-      if (bestIdx > 0 && (!topTrueDefend || stickyKeep)) {
+      if (bestIdx > 0 && (!topTrueDefend || stickyKeep || bestIsWeak)) {
         const [near] = out.splice(bestIdx, 1)
         out.unshift(near!)
       }
@@ -534,6 +565,7 @@ export function rankTargets(
     // 强制换另一辆 ST 反而放过这辆将南下的车（id1717 回归）。真正的上半区 defend/close/general 才中断。
     out[0]!.tier !== 'south_lane' &&
     !southStrikeThreat(world, out[0]!.tank) &&
+    !weakMidPriority(world, player, out[0]!.tank) &&
     centerCell(out[0]!.tank).row < Math.ceil(GRID / 2) - 1
   ) {
     for (let i = 1; i < out.length; i++) {

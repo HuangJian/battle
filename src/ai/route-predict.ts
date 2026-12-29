@@ -36,6 +36,79 @@ export interface RoutePoint {
 
 const ALL: readonly Direction[] = ['up', 'down', 'left', 'right']
 
+/** 敌车在位置 (x,y)、朝向 dir 时的前向弹道走廊是否覆盖矩形（左上角坐标）。 */
+function laneHitsBox(
+  x: number,
+  y: number,
+  dir: Direction,
+  bx: number,
+  by: number,
+  bw: number,
+  bh: number,
+): boolean {
+  if (dir === 'up' || dir === 'down') {
+    if (!(bx < x + TANK && bx + bw > x)) return false
+    const ecy = y + TANK / 2
+    const bcy = by + bh / 2
+    return dir === 'down' ? bcy >= ecy : bcy <= ecy
+  }
+  if (!(by < y + TANK && by + bh > y)) return false
+  const ecx = x + TANK / 2
+  const bcx = bx + bw / 2
+  return dir === 'right' ? bcx >= ecx : bcx <= ecx
+}
+
+/**
+ * 预测路线（保持当前方向前进 + 撞墙按贪心目标转弯）的前向火线是否覆盖给定矩形。
+ * 供自由 HUNT 选位避开敌车前进/转弯火线（2026-12-29 hard-s34-l2-t67 t514）。
+ * 只读 World、零分配、不推进模拟。
+ */
+export function routeCoversBox(
+  world: World,
+  tank: Tank,
+  bx: number,
+  by: number,
+  bw: number,
+  bh: number,
+  maxTicks = 120,
+): boolean {
+  if (!tank.alive || tank.allegiance !== 'enemy' || (tank.spawnTimer ?? 0) > 0) return false
+  const brain = tank.aiState
+  const tx = brain ? brain.targetX : BASE_POS.col * CELL
+  const ty = brain ? brain.targetY : BASE_POS.row * CELL
+  let x = tank.x
+  let y = tank.y
+  let dir: Direction = brain ? brain.currentDir : tank.dir
+  const perCell = CELL / speedOf(tank)
+  let tick = 0
+  let guard = 0
+  while (tick <= maxTicks && guard < 80) {
+    guard += 1
+    if (laneHitsBox(x, y, dir, bx, by, bw, bh)) return true
+    const gx = snap(x, CELL)
+    const gy = snap(y, CELL)
+    if (stepOpen(world, gx, gy, dir)) {
+      const v = DIR_VECTORS[dir]
+      x += v.dx * CELL
+      y += v.dy * CELL
+      tick += perCell
+      continue
+    }
+    const nd = chooseGreedy(world, x, y, dir, tx, ty)
+    if (!nd || nd === dir) break
+    dir = nd
+    if (laneHitsBox(x, y, dir, bx, by, bw, bh)) return true
+    // 转弯后下一轮继续沿新方向推进（不额外扣拍，与 predictRoute 一致）。
+    if (stepOpen(world, gx, gy, dir)) {
+      const v = DIR_VECTORS[dir]
+      x += v.dx * CELL
+      y += v.dy * CELL
+      tick += perCell
+    }
+  }
+  return false
+}
+
 /** 从 `snap` 后的格点走一格（32px）是否可行——与 `perception.canStep` 同口径（不含坦克）。 */
 function stepOpen(world: World, gx: number, gy: number, dir: Direction): boolean {
   const v = DIR_VECTORS[dir]

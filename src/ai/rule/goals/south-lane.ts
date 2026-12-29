@@ -47,10 +47,64 @@ export function southStrikeThreat(world: World, t: Tank): boolean {
       if (southLanePriorityThreat(world, t)) return true
       const cc = centerCol(t)
       if (cc >= BASE_POS.col - 5 && cc <= BASE_POS.col + 6) return true
+      if (southBrickBreachStrike(world, t)) return true
     }
     return southClearDescentStrike(world, t)
   }
   return bottomRowLaneThreat(world.tileMap, t, world.frame)
+}
+
+/**
+ * 用户口径 2026-12-29（hard-s34-base-l2-t67 t3753）：南下敌车与底行之间仅剩砖墙阻隔，
+ * 且按其开火频率/弹速/车速模拟能每块砖都在抵达前打掉（无停顿拆墙抵达底行）⇒ 归为
+ * southStrikeThreat 处理。纯几何模拟、只读 World、零分配；不满足（砖太多/钢水基地挡路/
+ * 开火太慢）返回 false。
+ */
+export function southBrickBreachStrike(world: World, t: Tank): boolean {
+  if (!t.alive || t.allegiance !== 'enemy') return false
+  if (t.dir !== 'down') return false
+  const col = tankGridCol(t)
+  const row = tankGridRow(t)
+  if (row < 0 || row + 1 >= GRID || col < 0 || col + 1 >= GRID) return false
+  if (row >= GRID - 2) return false
+  // 收窄到已进下半区的南下车（t3753 #444 row15）；上路车提前归 ST 会抢走原目标。
+  if (row < 13) return false
+  if (!downLaneFiringThreat(world, t)) return false
+  const grid = world.tileMap.grid
+  let bricks = 0
+  for (let r = row + 1; r < GRID; r++) {
+    for (let c = col; c <= col + 1; c++) {
+      const tile = grid[r]![c]!
+      if (tile === 'brick') bricks += 1
+      else if (tile === 'steel' || tile === 'water' || tile === 'base') return false
+    }
+  }
+  if (bricks === 0) return false
+  const speed = t.speed > 0 ? t.speed : Math.hypot(t.vx, t.vy)
+  const bulletSpeed = t.bulletSpeed
+  if (!(speed > 0) || !(bulletSpeed > 0)) return false
+  const intervalMs =
+    t.nextFireInterval > 0 ? t.nextFireInterval : t.fireCooldown > 0 ? t.fireCooldown : 500
+  const intervalTicks = intervalMs / TICK_MS
+  const lastFire = t.lastFire ?? -1e9
+  const remMs = intervalMs - (world.frame * TICK_MS - lastFire)
+  const firstTicks = remMs > 0 ? remMs / TICK_MS : 0
+  let shotIdx = 0
+  for (let r = row + 1; r < GRID; r++) {
+    for (let c = col; c <= col + 1; c++) {
+      if (grid[r]![c]! !== 'brick') continue
+      const arrival = (r * CELL - t.h - t.y) / speed
+      if (!(arrival > 0)) return false
+      const fireTick = firstTicks + shotIdx * intervalTicks
+      if (fireTick >= arrival) return false
+      const tankY = Math.min(t.y + speed * fireTick, r * CELL - t.h)
+      const muzzleY = shotSpawnAtY(tankY, t.h, 'down')
+      const travel = Math.max(0, (r * CELL - muzzleY) / bulletSpeed)
+      if (fireTick + travel > arrival) return false
+      shotIdx += 1
+    }
+  }
+  return true
 }
 
 /**

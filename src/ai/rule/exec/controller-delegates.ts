@@ -141,12 +141,12 @@ export class ControllerDelegates extends ControllerState {
     return futureLeadScoreFn(this as unknown as GoalController, player, enemies, dir, delay)
   }
 
-  crossWaitBest(player: Tank, enemies: Tank[]): { dir: Direction; d: number } | null {
-    return crossWaitBestFn(this as unknown as GoalController, player, enemies)
+  crossWaitBest(player: Tank, enemies: Tank[], onlyId = -1): { dir: Direction; d: number } | null {
+    return crossWaitBestFn(this as unknown as GoalController, player, enemies, onlyId)
   }
 
-  crossWaitFor(player: Tank, enemies: Tank[], dir: Direction, limit = -1): number {
-    return crossWaitForFn(this as unknown as GoalController, player, enemies, dir, limit)
+  crossWaitFor(player: Tank, enemies: Tank[], dir: Direction, limit = -1, onlyId = -1): number {
+    return crossWaitForFn(this as unknown as GoalController, player, enemies, dir, limit, onlyId)
   }
 
   dodgedShotHitsBase(player: Tank, dir: Direction, enemy?: Tank): boolean {

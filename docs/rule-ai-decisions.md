@@ -1596,3 +1596,16 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
   - 终稿剩余 15 局归因（全部有 arm 隔离/轨迹佐证）：**7 局 controller 行为/时序**（74/271/754/870/1319/1538/1734；trace 74 首分叉 t1569 对消枪比 HEAD 早 1 拍、t1658 挨 100 伤；trace 271 首分叉 t4223 旧版 `up force` 停步改写被取消后按用户口径猛冲；属用户口径新旧时序蝴蝶效应）；**4 局 B 站位修复副作用**（562/747/785/1507；trace 747 t2036 旧版退化为脚下 (8,24) HOLD、终稿改走 pick-stance，属同一发呆机制修复的必然改道）；**3 局 A 剩余**（637/803/1993，无安全路径仍关闪避但未转胜，属蝴蝶效应）；**1 局 A 条件化新负**（11；有安全路径保留旧闪避后未胜）。以上保留局均为确定性轨迹差异，非新机制缺陷；整体净 +6 已覆盖。
   - 已否决：旧 C 组合（非 defend `canFireNow` 改写 + 无条件在飞弹门豁免 + 对消绕过旧守卫）1930（−27）；B 严格版（`bottomBlockUseful` 一律要求 useful）1953（−4）；V1 带门豁免 1951；V2 1951（−6）。
 - **门禁**：`bun run build` exit 0、`bun run check` 3995 pass / 16 skip / 0 fail、`bun run freeze:check` exit 0（log clean）；未 commit / push / add。
+
+## 2026-12-29 hard-s34-base-l2-t67-seed43895735（stage 33 Battlement / hard / seed 43895735）
+
+- **录像与满池**：`reports/replays/hard-s34-base-l2-t67-seed43895735.replay`。基线（`tmp/rule-s34-v3.jsonl`）**1963/2100**；终稿（`tmp/rule-hard-s34-l2-t67-v5.jsonl`）**1969/2100（净 +6）**，gameover 136→130、beHit 874→868、kills 40751→40801、dmg 406312→402562。
+- **问题① t514（自由 HUNT 进入敌车前进/转弯火线）**：
+  - `route-predict.ts` 新增零分配 `routeCoversBox`（按前进+转弯路线扫 24 拍）；`stance-selector.ts` 在 `pickGeneralStance` 返回前找最近侧翼等待格（自由 HUNT 非 defend、非 shielded/defendPeriod/freeze、敌车移动、preFace down、敌车 row≤3、picked 列 12/13、目标敌车完整路线覆盖 picked、旁车仅当前火线、侧翼可拆砖≤1），写 `lastStrategy='advance-side-wait'`；`drive.ts` 到位后原地 hold 且保留开火、不走 pending align/不北移。
+  - 录像 takeover T=513：t514 选 `gc=(10,7)`、`strat=advance-side-wait`、向东移动/开火，不北移。
+- **问题② t1849（发呆后朝北开墙）**：`drive.ts` `allowAlign` 第三项加 `sameLaneCell`，但要求被跟踪目标确实在动（`moving || |vx|/|vy| > 0.05`）且覆盖站位格、`noSolRun≥20`；旧 `clearsOwnBaseLine || guardStance` 保留。录像 T=1848–1875 takeover 无北向移动/开火；用例覆盖对齐与目标静止不放宽。
+- **问题③ t1968（中路纵向下行弱威胁优先级）**：`mid-lane.ts` 新增 `midLaneWeakThreat`（存活非闪烁、up/down、在动、centerCol 12/13、row < BASE_ROWS-2、无钢且中路砖≤2）；`target-priority.ts` 新增 `weakMidPriority`（仅玩家在基地/中路带 col 10..15 row 10..20 生效）并并入 `south_lane` 层、多 ST 就近块（弱威胁用曼哈顿 `c.dist` 避免被绕路权重压回）、breacher 优先；t2249 上半区拉 ST 块对弱威胁队首豁免。实机 diag t1968 主目标由 `#269` 变为 `#6`（`goals: 1:-1 | 8:6:D | 8:303`）。
+- **问题④ t3753（#444 南下拆砖与冻结）**：`south-lane.ts` 新增导出 `southBrickBreachStrike`（dir down、downLaneFiringThreat、row≥13、足迹下方仅 empty/brick 且 ≥1 砖、按 fire interval/speed/bulletSpeed/shotSpawnAtY 验证每块砖在抵达前被命中），接入 `southStrikeThreat`；`target-priority.ts` 有 breacher 时优先 breacher；`fire-control.ts` `crossWaitBest/crossWaitFor` 加 `onlyId`，仅自由 HUNT、非 defend 赶路且 tracked 满足 `southBrickBreachStrike` 时只对该目标等火线，避免路人横穿冻结。录像 takeover t3753 主目标为 `t8:id444:p0`（`bottom-row-priority`）且不冻结；用例断言旧全池 crossWait 能找到路人 #524 而新路径不 hold。
+- **测试**：新增 `tests/nn/rule-ai-s34-l2-t67-fixes.test.ts` 10 条（问题1×1、问题2×1、问题3×3、问题4×3；含远侧列 1/2 砖快慢射与自由 HUNT 不冻结），终稿 **10 pass / 0 fail**；原相关回归子集 689 pass / 0 fail。
+- **满池消融读数（2100 局，seed0=43895720）**：宽版全开 V1 **1921**；ST onlyId 窄版 V2 **1926**；收窄 P1/P4A/P4C V3 **1944**；V3 禁 P3 **1950**；V3 禁 P2 **1947**；加弱优先级/窄门后 V4 **1967**；修实机 t1968 排名与 t2249 覆写后终稿 V5 **1969**。否决：P3 无玩家带限制/无 t2249 豁免、P2 对静止目标放宽、P1 敌车 row≤6、P4C 对所有 HUNT/ST 开 onlyId（均导致净负或整池倒退）。
+- **门禁**：`bun run check` 4012 pass / 9 skip / 0 fail；`bun run build` exit 0；`bun run freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)`；临时 `ABL_*`/调试开关已清零；未 commit / push / add。

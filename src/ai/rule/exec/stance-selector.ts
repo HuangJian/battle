@@ -18,6 +18,8 @@ import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import type { Cell } from '../../../utils/grid-search'
 import { isPassable } from '../../../utils/grid-search'
+import { routeCoversBox } from '../../route-predict'
+import { isCarveableCell } from '../core/breakable'
 import { walkDistField } from '../core/distance-field'
 import {
   AIM_DIRS,
@@ -2042,7 +2044,119 @@ export class StanceSelector {
         }
       }
     }
+    // 自由 HUNT：正常选位落在敌车预测前进/转弯火线上时，改去其行进线侧翼的等待格
+    // （2026-12-29 hard-s34-l2-t67 t514：东侧开砖等 #21 南下后侧击，不迎头进入敌车包围圈）。
+    if (picked.cell && !spacingSafe && !flank) {
+      const sideWait = this.advanceSideWaitCell(player, enemy, picked.cell)
+      if (sideWait) {
+        picked = { cell: sideWait, face: 0 }
+        this.state.lastStrategy = 'advance-side-wait'
+      }
+    }
     return { picked, plate }
+  }
+
+  /**
+   * 敌车前进/转弯预测火线覆盖正常站位格 ⇒ 在敌车行进线侧翼（横向相邻 2 格）
+   * 找一个不在任何敌车预测火线/前进路径、且最多只隔 1 块可拆砖的等待格。
+   * 只在自由 HUNT（非防守/非护盾/非冰期）且正常站位格受威胁时启用。
+   */
+  private advanceSideWaitCell(player: Tank, enemy: Tank, pickedCell: Cell): Cell | null {
+    const g = this.deps.goals()[this.deps.goalIdx()]
+    if (!g || g.type !== GOAL_HUNT || g.defend === true) return null
+    if (this.deps.shielded(player)) return null
+    if (this.deps.inDefendPeriod() || this.deps.currentGoalDefend()) return null
+    if (this.world.freezeTimer > 0) return null
+    if (!enemy.alive || enemy.allegiance !== 'enemy') return null
+    if (!(enemy.moving || Math.abs(enemy.vx) > 0.05 || Math.abs(enemy.vy) > 0.05)) return null
+    // 只针对中路（基地两列）纵向推进的敌车：t514 是中路 #21 南下；
+    // 边路/横向目标的通用选位保持既有 pickStance 语义（避免宽门满池回退）。
+    const preFace = enemyFacing(enemy)
+    if (preFace !== 'down') return null
+    const midCol = Math.floor((enemy.x + enemy.w / 2) / CELL)
+    if (midCol !== BASE_POS.col && midCol !== BASE_POS.col + 1) return null
+    // 收窄到 t514 形态：中路南下车还在上端，正常站位又被选进它的正面弹带
+    // （后续中路已下压/边路目标仍走原 pickStance 语义，避免满池宽门回退）。
+    if (Math.floor(enemy.y / CELL) > 3) return null
+    if (pickedCell.col !== BASE_POS.col && pickedCell.col !== BASE_POS.col + 1) return null
+    const boxW = CELL * 2
+    const px = pickedCell.col * CELL
+    const py = pickedCell.row * CELL
+    // 只有正常站位格真的落入当前追踪敌车近期前进/转弯火线才改选侧翼；
+    // 时间窗收窄（~1.5 格）避免对远处贪心路线预测过度保守。
+    if (!routeCoversBox(this.world, enemy, px, py, boxW, boxW, 24)) return null
+    const eDir = enemyFacing(enemy)
+    const eCol = Math.floor(enemy.x / CELL)
+    const eRow = Math.floor(enemy.y / CELL)
+    const vertical = eDir === 'up' || eDir === 'down'
+    const pc = tankCell(player)
+    const tanks = this.world.allTanks
+    const grid = this.world.tileMap.grid
+    let best: Cell | null = null
+    let bestScore = Infinity
+    const consider = (col: number, row: number): void => {
+      if (col < 0 || col > GRID - 2 || row < 0 || row > GRID - 2) return
+      // 侧翼等待必须位于敌车行进方向前方/同排附近（8 格内，才等得到它过来）。
+      if (vertical) {
+        if (eDir === 'down') {
+          if (row < eRow - 1 || row - eRow > 8) return
+        } else if (row > eRow + 1 || eRow - row > 8) return
+      } else if (eDir === 'right') {
+        if (col < eCol - 1 || col - eCol > 8) return
+      } else if (col > eCol + 1 || eCol - col > 8) return
+      // 不与任何敌车当前车身重叠。
+      const x = col * CELL
+      const y = row * CELL
+      for (let i = 0; i < tanks.length; i++) {
+        const t = tanks[i]!
+        if (!t.alive || t.allegiance !== 'enemy') continue
+        if (x < t.x + t.w && x + boxW > t.x && y < t.y + t.h && y + boxW > t.y) return
+      }
+      let bricks = 0
+      for (let dr = 0; dr < 2; dr++) {
+        for (let dc = 0; dc < 2; dc++) {
+          const c = col + dc
+          const r = row + dr
+          const tile = grid[r]![c]!
+          if (tile === 'brick') {
+            if (!isCarveableCell(this.world, player, c, r)) return
+            bricks += 1
+            if (bricks > 1) return
+          } else if (tile !== 'empty' && tile !== 'forest' && tile !== 'ice') {
+            return
+          }
+        }
+      }
+      // 不能落在任何活敌车的火线上：目标敌车按完整预测路线（前进+转弯），
+      // 其它敌车只看当前前向火线（避免多车贪心转弯预测过度保守把唯一侧翼等待格排除）。
+      for (let i = 0; i < tanks.length; i++) {
+        const t = tanks[i]!
+        if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+        const horizon = t.id === enemy.id ? 120 : 0
+        if (routeCoversBox(this.world, t, x, y, boxW, boxW, horizon)) return
+      }
+      const score = (Math.abs(col - pc.col) + Math.abs(row - pc.row)) * 10 + bricks
+      if (score < bestScore) {
+        bestScore = score
+        best = { col, row }
+      }
+    }
+    if (vertical) {
+      const c1 = eCol - 2
+      const c2 = eCol + 2
+      for (let row = 0; row <= GRID - 2; row++) {
+        consider(c1, row)
+        consider(c2, row)
+      }
+    } else {
+      const r1 = eRow - 2
+      const r2 = eRow + 2
+      for (let col = 0; col <= GRID - 2; col++) {
+        consider(col, r1)
+        consider(col, r2)
+      }
+    }
+    return best
   }
 
   /** 5. defendStanceCell 兜底 → 边拦截 → 安全切入兜底 → 提交 StanceState。 */

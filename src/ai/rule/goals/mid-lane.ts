@@ -24,7 +24,7 @@ import type { Cell } from '../../../utils/grid-search'
 import { isPassable } from '../../../utils/grid-search'
 import { walkDistField } from '../core/distance-field'
 import { cellCanHit } from '../core/goal-geom'
-import { centerCell, tankCell } from '../core/grid'
+import { centerCell, centerCol, tankCell } from '../core/grid'
 import { isRingCell, laneAhead } from '../core/seal'
 import { shotSpawnAtX, shotSpawnAtY } from '../core/shot-model'
 
@@ -77,6 +77,33 @@ export function midLaneBreached(world: World): boolean {
     for (let c = BASE_POS.col; c <= BASE_POS.col + 1; c++) {
       const t = row[c]!
       if (t === 'brick' || t === 'steel') return false
+    }
+  }
+  return true
+}
+
+/**
+ * 用户口径 2026-12-29（hard-s34-base-l2-t67 t1968）：中路无钢关 + 中路非环墙砖墙 ≤2 块 +
+ * 有敌车在中路（基地两列 12/13）纵向移动 ⇒ 该车 hunt 优先级与 southStrikeThreat 相当。
+ * 纯几何、只读 World、零分配：不要求中路已被凿穿（剩余 ≤2 块砖随时可被打穿）。
+ */
+export function midLaneWeakThreat(world: World, t: Tank): boolean {
+  if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) return false
+  if (t.dir !== 'up' && t.dir !== 'down') return false
+  if (!(t.moving || Math.abs(t.vy) > 0.05 || Math.abs(t.vx) > 0.05)) return false
+  const cc = centerCol(t)
+  if (cc < BASE_POS.col || cc > BASE_POS.col + 1) return false
+  if (tankCell(t).row >= BASE_POS.row - 2) return false
+  if (!midLaneNoSteel(world)) return false
+  const grid = world.tileMap.grid
+  let bricks = 0
+  for (let r = 0; r < BASE_POS.row - 1; r++) {
+    for (let c = BASE_POS.col; c <= BASE_POS.col + 1; c++) {
+      if (isRingCell(c, r)) continue
+      if (grid[r]![c]! === 'brick') {
+        bricks += 1
+        if (bricks > 2) return false
+      }
     }
   }
   return true

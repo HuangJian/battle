@@ -712,6 +712,21 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     }
   } else if (posShootTransit && !posShootTransitFree) {
     if (ctl.tryDirectFire(player, goalType) && ctl.firing) return
+  } else if (
+    goalType === GOAL_HUNT &&
+    ctl.stanceSelector.state.lastStrategy === 'advance-side-wait' &&
+    goal.col >= cell.col &&
+    goal.col <= cell.col + 1 &&
+    goal.row >= cell.row &&
+    goal.row <= cell.row + 1
+  ) {
+    // 侧翼等待（t514）：已靠到等待格就原地等目标进入侧射行，不为了提前对枪
+    // 朝北/朝敌车方向预对齐移动；能直接开火时就开火。
+    const fired = ctl.tryDirectFire(player, goalType)
+    if (fired && ctl.firing) return
+    ctl.pendingLaneAlignDir = null
+    ctl.setMove(null)
+    return
   } else if (!posShootTransitFree && !landingDuelMove && !southDash && !southChase) {
     if (ctl.tryDirectFire(player, goalType)) {
       if (!ctl.firing) {
@@ -991,6 +1006,7 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
         const sameLaneCell =
           !!st &&
           !!tracked &&
+          (tracked.moving || Math.abs(tracked.vx) > 0.05 || Math.abs(tracked.vy) > 0.05) &&
           (tankCell(tracked).row === st.row || tankCell(tracked).col === st.col)
         // 中路守位（g14/s34-t87 t4839）：`midLaneGuardCell` 按整格选位，玩家从右侧
         // 横移进 col12 时 floor 判到位就停（x=207.3，2×2 足迹仍占 cols 12..14），
@@ -1001,7 +1017,7 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
           (coversStanceA &&
             ctl.noSolRun >= 20 &&
             sameLaneCell &&
-            (clearsOwnBaseLine || guardStance))
+            (clearsOwnBaseLine || guardStance || sameLaneCell))
         // ⚠ 这里必须用**像素级**判定：`stepStatus` 是整格（32px）探测，
         // x=28.8 向左一步会被判 hard（整格到 −3.2 越界），而引擎实际是 1px/拍移动，
         // 那一小段完全合法 —— 这正是 `hunt-g7-t4624` 里「对齐被自己的整格探测挡掉」的死因。
@@ -1085,6 +1101,17 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
   if (ctl.pendingLaneAlignDir !== null) {
     const ad = ctl.pendingLaneAlignDir
     ctl.pendingLaneAlignDir = null
+    // 侧翼等待（t514）：已到等待格后不为了提前对枪向上/向敌车方向预对齐，原地等它进入侧射行。
+    if (
+      ctl.stanceSelector.state.lastStrategy === 'advance-side-wait' &&
+      goal.col >= cell.col &&
+      goal.col <= cell.col + 1 &&
+      goal.row >= cell.row &&
+      goal.row <= cell.row + 1
+    ) {
+      ctl.setMove(null)
+      return
+    }
     ctl.forceMove(ad)
     ctl.laneDuelAlignStep = true
     ctl.firing = false
