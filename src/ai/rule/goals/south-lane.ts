@@ -19,6 +19,97 @@ import { walkDistField } from '../core/distance-field'
 import { bulletBaseImpactTicks } from '../core/base-intercept'
 import { shotSpawnAtX, shotSpawnAtY } from '../core/shot-model'
 import { laneCoverCountOnBox } from '../predict/threat'
+
+/** 环墙侧墙缺失砖/钢格数（west: col BASE_POS.col-1，east: col BASE_POS.col+2，rows BASE_POS.row-1..GRID-1）。 */
+export function ringSideMissingForDual(world: World, side: 'west' | 'east'): number {
+  const col = side === 'west' ? BASE_POS.col - 1 : BASE_POS.col + 2
+  let missing = 0
+  for (let r = BASE_POS.row - 1; r <= GRID - 1; r++) {
+    const t = world.tileMap.get(col, r)
+    if (t !== 'brick' && t !== 'steel' && t !== 'base') missing += 1
+  }
+  return missing
+}
+
+export interface DualSouthSideInfo {
+  target: Tank
+  brokenSide: 'west' | 'east'
+  side: 'west' | 'east'
+  oneShot: boolean
+}
+
+/** 双侧 southStrikeThreat 南下、玩家已在二者南边且到底行不比二者慢时：一击毙命优先，其次环墙破损侧。 */
+export function dualSouthSidePlan(
+  world: World,
+  player: Tank | null | undefined,
+): DualSouthSideInfo | null {
+  if (!player || !player.alive) return null
+  let west: Tank | null = null
+  let east: Tank | null = null
+  for (const t of world.tanks) {
+    if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+    if (!southStrikeThreat(world, t)) continue
+    const cc = Math.floor((t.x + t.w / 2) / CELL)
+    const r2b = southRowsToBottom(t)
+    if (cc < BASE_POS.col) {
+      if (
+        !west ||
+        r2b < southRowsToBottom(west) ||
+        (r2b === southRowsToBottom(west) && t.id < west.id)
+      ) {
+        west = t
+      }
+    } else if (cc > BASE_POS.col + 1) {
+      if (
+        !east ||
+        r2b < southRowsToBottom(east) ||
+        (r2b === southRowsToBottom(east) && t.id < east.id)
+      ) {
+        east = t
+      }
+    }
+  }
+  if (!west || !east) return null
+  const pr = Math.floor((player.y + player.h / 2) / CELL)
+  const wr = Math.floor((west.y + west.h / 2) / CELL)
+  const er = Math.floor((east.y + east.h / 2) / CELL)
+  if (pr <= wr || pr <= er) return null
+  const pr2b = southRowsToBottom(player)
+  if (pr2b > southRowsToBottom(west) || pr2b > southRowsToBottom(east)) return null
+  const wm = ringSideMissingForDual(world, 'west')
+  const em = ringSideMissingForDual(world, 'east')
+  const brokenSide: 'west' | 'east' =
+    em !== wm
+      ? em > wm
+        ? 'east'
+        : 'west'
+      : southRowsToBottom(west) <= southRowsToBottom(east)
+        ? 'west'
+        : 'east'
+  const broken = brokenSide === 'west' ? west : east
+  const oneW = west.hp <= player.damage
+  const oneE = east.hp <= player.damage
+  let target: Tank
+  let oneShot = false
+  if (oneW || oneE) {
+    oneShot = true
+    if (oneW && oneE) {
+      target =
+        southRowsToBottom(east) < southRowsToBottom(west)
+          ? east
+          : southRowsToBottom(west) < southRowsToBottom(east)
+            ? west
+            : brokenSide === 'east'
+              ? east
+              : west
+    } else {
+      target = oneE ? east : west
+    }
+  } else {
+    target = broken
+  }
+  return { target, brokenSide, side: target === west ? 'west' : 'east', oneShot }
+}
 import {
   bottomRowLaneThreat,
   downLaneFiringThreat,

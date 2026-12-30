@@ -35,6 +35,7 @@ import { predictEnemyPath, southLaneInterceptCell, southPathEscortCell } from '.
 import { predictHitTick, predictHitTickAt } from '../core/shot-model'
 import { bottomRowInterceptCell, defendCell, defendStanceCell } from '../goals/goal-defend'
 import {
+  dualSouthSidePlan,
   southApproachBlockCell,
   southBackstabPlan,
   southBottomApproachThreat,
@@ -1440,22 +1441,34 @@ export class StanceSelector {
       !this.deps.fenceActive() &&
       southLanePriorityThreat(this.world, enemy)
     ) {
-      const block = bottomRowInterceptCell(this.world, player, enemy)
-      const enemyRow = (enemy.y / CELL) | 0
-      // 底行封弹道格（g106）或玩家在敌车北侧时取其追击/基地带截击格（g13 立即追击）；
-      // 其它情形不抢原 southLaneInterceptCell 的预测拦截逻辑。
-      // 退化格（带内普通格/玩家已覆盖且打不到也封不住的车位）不算封路位：
-      // 否则 goalCell 落在玩家 2×2 足迹内 ⇒ standingAtGoal=true、drive 空路径原地发呆
-      // （hard-s34-l2-t49 t2090 出生后坐等拆家）。
-      const useful = this.bottomBlockUseful(player, enemy, block)
       const pcB = tankCell(player)
-      const covered =
-        block !== null &&
-        block.col >= pcB.col &&
-        block.col <= pcB.col + 1 &&
-        block.row >= pcB.row &&
-        block.row <= pcB.row + 1
-      if (block && (block.row >= GRID - 2 || pcB.row < enemyRow) && (useful || !covered)) {
+      const acceptable = (
+        b: { col: number; row: number } | null,
+        stE: Tank,
+        u: boolean,
+      ): boolean => {
+        if (!b) return false
+        const erow = (stE.y / CELL) | 0
+        const cov =
+          b.col >= pcB.col && b.col <= pcB.col + 1 && b.row >= pcB.row && b.row <= pcB.row + 1
+        return (b.row >= GRID - 2 || pcB.row < erow) && (u || !cov)
+      }
+      // 双侧 ST 且玩家已在二者南侧、能先到底行：优先按一击毙命 / 环墙破损侧算拦截格；
+      // 但必须自身通过本策略的接纳条件（否则保留原 tracked enemy 的拦截格，绝不退成 null）。
+      const dual = dualSouthSidePlan(this.world, player)
+      const dualBlock =
+        dual && dual.target.id !== enemy.id
+          ? bottomRowInterceptCell(this.world, player, dual.target)
+          : null
+      const stE =
+        dual &&
+        dualBlock &&
+        acceptable(dualBlock, dual.target, this.bottomBlockUseful(player, dual.target, dualBlock))
+          ? dual.target
+          : enemy
+      const block = stE === enemy ? bottomRowInterceptCell(this.world, player, enemy) : dualBlock
+      const useful = this.bottomBlockUseful(player, stE, block)
+      if (acceptable(block, stE, useful)) {
         this.state.stanceEnemyCol = ec
         this.state.stanceEnemyRow = er
         this.state.stanceEnemyDir = eDir

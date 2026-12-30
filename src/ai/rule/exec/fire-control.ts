@@ -948,30 +948,35 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
     const cells = (bestTick * player.bulletSpeed) / CELL
     if (cells > ctl.shootFireMaxCells) bestDir = null
   }
-  // 自由 HUNT tracking southStrikeThreat（用户口径 2026-12-28，同日修正为比开火频率）：非 DEFEND/回防、
-  // 目标开火频率不高于玩家（基础射击间隔 `fireCooldown` 不短于玩家）、玩家已在其火线内但弹道错开（>2px），
-  // 且即将对枪（本拍可开火 + 目标下一发≤12 拍）时，先对齐弹道再对枪，禁止错开半格互相交换伤害。
-  // 仅处理已朝目标方向（bestDir === player.dir）的错位直射；转向对枪交还原有近距对齐门（s34-t47）。
+  // 非盾自由 HUNT 半格错位对枪（通用 bestEnemy 口径）：非 DEFEND/回防、目标开火频率不高于玩家、
+  // 玩家已在其实际要射击目标 `bestEnemy` 的火线内但弹道错开、且即将对枪（本拍可开火 + 目标下一发≤12 拍）时，
+  // 先做垂直于射击轴的横向弹带对齐再对枪，避免错开半格互相交换伤害。
+  // 横向对齐步被地形/转向冷却挡住时不能因此取消手里已就绪的一发，落回下方正常射击流程。
   if (
     bestDir &&
     bestDir === player.dir &&
     bestEnemy !== null &&
     goalType === GOAL_HUNT &&
     tracked !== undefined &&
-    bestEnemy.id === tracked.id &&
-    tracked.alive &&
-    southStrikeThreat(ctl.world, tracked) &&
-    tracked.fireCooldown >= player.fireCooldown &&
+    (player.shieldTimer ?? 0) <= 0 &&
+    bestEnemy.alive &&
+    bestEnemy.fireCooldown >= player.fireCooldown &&
     !ctl.inDefendPeriod() &&
-    !ctl.defendingBottomRowTravel(player, tracked) &&
+    !ctl.defendingBottomRowTravel(player, bestEnemy) &&
     ctl.world.freezeTimer <= 0 &&
     ctl.world.empTimer <= 0 &&
     fireReady(ctl.world, player) &&
-    enemyNextFireTicks(ctl.world, tracked) <= 12 &&
-    enemyLaneCoversBox(ctl.world, tracked, player.x, player.y, player.w, player.h)
+    enemyNextFireTicks(ctl.world, bestEnemy) <= 12 &&
+    enemyLaneCoversBox(ctl.world, bestEnemy, player.x, player.y, player.w, player.h)
   ) {
-    const align = laneAlignDir(player, tracked)
-    if (align !== null) {
+    const align = laneAlignDir(player, bestEnemy)
+    // 只对「垂直于当前射击轴的横移对齐」做先对齐再射：沿射击轴的前进/后退不拿对齐当理由停枪。
+    const perpAlign =
+      align !== null &&
+      (bestDir === 'up' || bestDir === 'down'
+        ? align === 'left' || align === 'right'
+        : align === 'up' || align === 'down')
+    if (align !== null && perpAlign) {
       if (
         stepStatus(ctl.world, player, align) === 'free' &&
         turnWillCommit(ctl.world, player, align)
@@ -981,9 +986,7 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
         ctl.fireAimDir = null
         return false
       }
-      ctl.firing = false
-      ctl.fireAimDir = null
-      return false
+      // 横移对齐步被地形/转向冷却挡住：不取消已就绪的一发，落回下方正常射击流程。
     }
   }
   if (!bestDir) {

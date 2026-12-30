@@ -1720,3 +1720,21 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
   - 目标回放 id=637（Riverbed, seed 43895738）由负转胜：`stage_clear@7314`。
 - 测试与门禁：`tests/nn/rule-ai-s08-base-l1-fixes.test.ts` **11 pass / 0 fail**；`bun run check` **4029 pass / 16 skip / 0 fail**；`bun run build` exit 0。
 - 未 commit / 未 push；临时 worktree 与调试产物已清理（保留 tmp 下日志/JSONL 证据）。
+
+## 2026-12-30 hard-s24-base-l1-t56-seed43895761 回放四问题：双侧 ST 守卫侧选择 + 保持闸交叉火线复核 + 非盾半格对枪（S1+F1+K1v4，未提交）
+
+- **回放与基线**：`reports/replays/hard-s24-base-l1-t56-seed43895761.replay`（stage 23 Labyrinth / hard / seed 43895761 / 课程 lives=3 level=0，终局 lives=1）。`verify-replay --verbose` = `OK`、`hash=ok`，`gameover@3359 k11 L1 baseAlive=false score=0.16827`。满池定位 `id = 23 + 35*(seed-43895720) = 1458`（stageId=2023），基线行逐字段一致 ⇒ `runRuleTraceOne({stage:STAGES[23],seed:43895761,difficulty:'hard',lives:3,level:0})` 100% 复现录像轨迹。基线 = HEAD `e48e6d12` 满池 `tmp/rule-hard-fix29-full.jsonl` **1978/2100**（meanScore 0.912267、kills 40890、gameover 121）。
+- **问题**：① t3104 基地两侧均有 `southStrikeThreat` 南下（东 `#230` hp40 一击毙命 / 西 `#538` hp200），玩家已在二者南侧且能先到底行，却被「多辆 ST 纯步行距离就近」拉到西侧底行干坐，`#230` 沿东线下到底后横推拆家；② t2909 基地无直接威胁（`baseThreatTank=null`、非 DEFEND）、`tank` 道具安全可达（d5）却不捡（拾取链嵌在 `else if (defendPick)` 里只调 `safeDefendPickup`，且 `isMediumOrLowValuePickup('tank')` 会把它降级）；③ t2159→2189 玩家在 (2,20) 与 `#279` 错开半格对峙，西进半格落入 `#279`/`#298` 两车交叉火线被击伤；④ t284 开局贸然北上钻包围圈满血被击毙（非 shield 期与多车贴身/半格对峙）。
+- **修复（3 个 src 文件）**：
+  1. `goals/south-lane.ts`（S1）：新增 `ringSideMissingForDual`（环墙侧壁 col11/14 缺砖数）与 `dualSouthSidePlan(world,player)`——东西两侧各取最南的 `southStrikeThreat`，要求玩家已在二者南侧（`pr>wr && pr>er`）且到基行不晚于两侧（`pr2b<=wr2b && pr2b<=er2b`）；目标选择 **残血一击毙命优先**（`hp<=player.damage`；双残血取更南/破损侧），否则取环墙破损侧（缺砖多的一侧，平局取更南）。
+  2. `exec/stance-selector.ts::tryBottomRowPriority`：接纳条件改写为 `acceptable(block,stE,useful)`（底部行/玩家在敌北 + 非覆盖或有用）；当 `dualSouthSidePlan` 的目标不是当前 tracked 且其拦截格自身可接纳时，改用该目标与它的 `bottomRowInterceptCell`——**绝不退成 null**（保留原 tracked 选格兜底）。对应 ① 的「先击毙残血 / 守破损侧」。
+  3. `exec/controller.ts`（K1v4）：已到位站定后的非盾 HUNT，若方向保持闸用旧 `heldDir` 覆盖新草稿 `draftGateDir`，按引擎 `updateMovement` 口径（垂直轴 snap 16 网格 + 沿轴推进遇 `rectHitsTerrain` 即停）算出「先被拖到保持结束落点、再执行 draftDir」的级联火线数 ≥2 且多于「本拍直接执行 draftDir」，则撤销本次保持覆盖改走草稿（`holdReviewTacticalExempt` 豁免南向战术策略，`holdReviewTurnStepLanes` 零分配）。对应 ③。
+  4. `exec/fire-control.ts`（F1）：半格错位对枪从 `tracked+southStrikeThreat` 收窄口径改为**通用 `bestEnemy`**（非 DEFEND/回防、目标射速不高于玩家、玩家已在弹带内、即将对枪），只做**垂直于射击轴的横向对齐**先对齐再射；横向对齐步被地形/转向冷却挡住时不取消手里已就绪的一发（落回正常射击流程）。对应 ④ 的半格对峙部分。
+- **消融/否决（诚实记录，全部净池 AOT `--games 2100 --seed0 43895720`）**：
+  - **② 近身拾取提权：五种 planner/drive 干预全部净负，否决**——`P2PlanOnly 1964(-14)`、`p2LandedOnly 1972(-6)`、`P2V3_only 1952(-26)`、`P2LandedCons 1959(-19)`、`FULL_PLAN(B6_1) 1966(-12)`、`FULLV3(B5_1) 1954(-24)`；官方 `rerun` 全部 NOT NET WIN。近身拾取强提权打断 HUNT 主槽、拖慢击杀节奏并拆家，且不接受 `lives==1/baseHp==70` 之类作弊小窄门。
+  - **④「下半区站定 shoot 守株」定位：否决**——`nativeHoldCandidate`（pickStance 原生 hold）1914(-64，gameover 121→187、kills -446）、软参数版 1909(-69)；全局 HUNT 中鼓励原地站定会让击杀速度跟不上出兵速度。④ 的可落地部分即 F1 半格对枪。
+  - 其它臂：`K1v4_only 1979(+1)`（修 ③）；`S1_F1(B4_2) 1983`；终稿 `S1+F1+K1v4 = 1983(+5)`。
+- **验收**：
+  - 门 A：闭环复现由 `gameover@3359` 转 **`stage_clear@5328 kills=20 lives=2 baseAlive=true dmg=328 score=0.907367`**。
+  - 门 B/C：满池 **`tmp/rule-hard-s24-t56-final.jsonl` = 1983/2100（+5）**；`flips` = 0 负 / 5 胜（含目标 id=1458），官方 `rerun`（cache `tmp/rule-flips-s24-t56-v1.jsonl`）`fixed=0 still_lost=0 held_gain=5 regressed=0 net_vs_ref=+5`、`VERDICT: NET WIN`；`gameover` 121→116、`kills` 40890→40937、`meanScore` 0.912267→0.913811。
+  - 测试 `tests/nn/rule-ai-s24-t56-fixes.test.ts` **6 条**（干净 HEAD worktree 实测 **3 机制红 / 3 正例对照绿** → 主仓 6/6 绿；② 相关用例随 ② 一并移除）。门禁：`bun run check` **4042 pass / 9 skip / 0 fail**、`build` exit 0、`freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)` 不变。

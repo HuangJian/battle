@@ -31,6 +31,7 @@ import {
   existingBulletWouldHitStay,
   existingBulletWouldHitStep,
   laneAlignDir,
+  laneCoverCountOnBox,
 } from '../predict/threat'
 import { turnWillCommit } from '../../../utils/turn-gate'
 import { cornerAwayDir } from '../survival/corner-unlock'
@@ -1023,6 +1024,53 @@ export class GoalController extends ControllerDelegates implements InputLike {
     return false
   }
 
+  /** 方向保持复核豁免：刻意切入火线执行拦截/冲锋/凿路的战术策略不做保持复核（交回原拦截逻辑）。 */
+  private holdReviewTacticalExempt(self: Tank): boolean {
+    const st = this.stanceSelector.state.lastStrategy
+    if (
+      st === 'south-rush-block' ||
+      st === 'south-approach-block' ||
+      st === 'south-column-chase' ||
+      st === 'south-backstab' ||
+      st === 'south-intercept' ||
+      st === 'bottom-row-priority' ||
+      st === 'bottom-row-lane' ||
+      st === 'south-landing-duel'
+    ) {
+      return true
+    }
+    return (
+      this.southDash(self) ||
+      this.southQuickChase(self) ||
+      this.carveCell !== null ||
+      this.turnFireDir !== null
+    )
+  }
+
+  /** 从 (bx,by) 转向 d 后走 1 拍速度位移的落点弹带覆盖数（引擎垂直轴 snap + 地形阻挡，纯计算零分配）。 */
+  private holdReviewTurnStepLanes(
+    self: Tank,
+    bx: number,
+    by: number,
+    d: Direction,
+    canBoat: boolean,
+  ): number {
+    const w = this.world
+    const v = DIR_VECTORS[d]
+    const sx = v.dx !== 0 ? bx : Math.round(bx / CELL) * CELL
+    const sy = v.dy !== 0 ? by : Math.round(by / CELL) * CELL
+    const sp = Math.max(0.5, self.speed)
+    const nx = sx + v.dx * sp
+    const ny = sy + v.dy * sp
+    if (!w.rectHitsTerrain(nx, ny, self.w, self.h, canBoat)) {
+      return laneCoverCountOnBox(w, nx, ny, self.w, self.h)
+    }
+    if (!w.rectHitsTerrain(sx, sy, self.w, self.h, canBoat)) {
+      return laneCoverCountOnBox(w, sx, sy, self.w, self.h)
+    }
+    return laneCoverCountOnBox(w, bx, by, self.w, self.h)
+  }
+
   /** 执行器唯一提交点：moveDir/moveSrc/heldDir/heldTicks/replanTimer/firing/stats。 */
   commitSurvival(decision: SurvivalDecision): void {
     const st = this.survivalState
@@ -1068,7 +1116,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
         }
       }
     } else if (driveGate) {
-      const driveGated = applyHoldGateRule(
+      let driveGated = applyHoldGateRule(
         this.world,
         self,
         this.draftGateDir,
@@ -1077,6 +1125,49 @@ export class GoalController extends ControllerDelegates implements InputLike {
         (d) => this.deferTurn(d),
         TURN_HOLD_TICKS,
       )
+      // 已到位站定后的非盾 HUNT：若方向保持闸用旧 heldDir 覆盖新草稿 draftDir，且「先被拖到保持结束落点、
+      // 再执行 draftDir」会落进 ≥2 条火线而「本拍直接执行 draftDir」火线更少，则撤销本次保持覆盖改走草稿。
+      if (
+        !this.draftOverridden &&
+        driveGated !== null &&
+        driveGated !== this.draftGateDir &&
+        !this.shielded(self) &&
+        this.world.freezeTimer <= 0 &&
+        this.goals[this.goalIdx]?.type === GOAL_HUNT &&
+        this.standingAtGoal(self) &&
+        !this.holdReviewTacticalExempt(self)
+      ) {
+        const draftDir = this.draftGateDir
+        if (draftDir !== null && stepStatus(this.world, self, draftDir) === 'free') {
+          const w = this.world
+          const canBoat = (self.boatTimer ?? 0) > 0
+          const hv = DIR_VECTORS[driveGated]
+          // 按引擎 updateMovement 口径（垂直轴 snap 到 16 格网格 + 沿轴推进遇 rectHitsTerrain 即停），
+          // 计算本拍加剩余保持拍内沿 heldDir 的真实可达落点（不用假想瞬移整格的 stepLaneCoverCount）。
+          let hx = hv.dx !== 0 ? self.x : Math.round(self.x / CELL) * CELL
+          let hy = hv.dy !== 0 ? self.y : Math.round(self.y / CELL) * CELL
+          if (w.rectHitsTerrain(hx, hy, self.w, self.h, canBoat)) {
+            hx = self.x
+            hy = self.y
+          }
+          const maxPx = Math.max(0, TURN_HOLD_TICKS - st.heldTicks + 1) * Math.max(0.5, self.speed)
+          const fullSteps = Math.floor(maxPx)
+          for (let i = 0; i < fullSteps; i++) {
+            const nx = hx + hv.dx
+            const ny = hy + hv.dy
+            if (w.rectHitsTerrain(nx, ny, self.w, self.h, canBoat)) break
+            hx = nx
+            hy = ny
+          }
+          const afterLanes = this.holdReviewTurnStepLanes(self, hx, hy, draftDir, canBoat)
+          const nowLanes = this.holdReviewTurnStepLanes(self, self.x, self.y, draftDir, canBoat)
+          if (afterLanes >= 2 && afterLanes > nowLanes) {
+            driveGated = draftDir
+            st.heldDir = draftDir
+            st.heldTicks = 1
+          }
+        }
+      }
       dir = this.draftOverridden ? decision.moveDir : driveGated
       if (!this.draftOverridden && this.draftGateDir !== null) moveSrc = moveSrc || 'step'
     } else if (decision.force) {
