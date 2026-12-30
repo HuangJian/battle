@@ -71,7 +71,9 @@ import {
   midLaneBreached,
   midLaneBreachThreat,
   midLaneDirectThreat,
+  guardCellStillValid,
   midLaneGuardCell,
+  midLaneImminentThreat,
   midLaneNoSteel,
   midLanePostCell,
   midLanePostMapEligible,
@@ -1305,14 +1307,44 @@ export class StanceSelector {
     // 与 resolveStanceTarget 同门：baseFlatFace>0（defend1 工作点）整族不换站位目标。
     if (this.opts.baseFlatFace > 0) return null
     const midThreat = midLaneDirectThreat(this.world)
-    const threat = midThreat ?? directBaseLaneThreat(this.world) ?? midLaneBreachThreat(this.world)
-    if (!threat) return null
     // 位置口径的直击位只在敌车当前朝下（炮口正对基地）时触发中路守位；敌车转头朝上时
     // 交给既有 defend-hold/sticky 保持原位，避免覆盖 g41 pin-wait / §91 侧翼拦截等既有分支。
-    if (!midThreat && threat.dir !== 'down') return null
-    const cell = midThreat
+    // 例外（用户口径 2026-12-29 hard-s08）：无钢关 + 中路每列 ≤1 层砖 + 该车正沿中路纵向
+    // 移动 ⇒ 它随时可能撞墙回头继续射击基地，此时即使背朝基地也必须立即回中路据守。
+    // 问题 1 的临凿穿形态（每列还剩 1 层砖）三个既有 threat 查询都可能为 null，
+    // 此时用 midLaneImminentPick 兜底取最逼近基地的那辆纵向车，而不是直接放行给其它策略。
+    let threat: Tank | null = midThreat
+    if (!threat) {
+      const cand = directBaseLaneThreat(this.world) ?? midLaneBreachThreat(this.world)
+      // 背朝基地的「马上撞上边缘回头」例外限定在中路北段（足迹行 ≤6）：
+      // 已在南段的中路车背朝基地不急着追，否则会把玩家从中/南段拉去追一个
+      // 暂时朝上远离基地的目标（Battlement 1433 t2462 #364 row14 朝上）。
+      if (
+        cand &&
+        (cand.dir === 'down' ||
+          (tankCell(cand).row <= 3 && midLaneImminentThreat(this.world, cand)))
+      ) {
+        threat = cand
+      } else {
+        threat = null
+      }
+    }
+    if (!threat) return null
+    // 守位滞回：锁定窗口内且旧格仍成立（仍挡在敌车与基地之间 / 仍同横带破墙火线）
+    // 就继续用旧格，不因敌车上下抖一格而每拍重选、把玩家来回拉扯。
+    const prev = this.state.stanceCell
+    const fresh = midThreat
       ? midLaneGuardCell(this.world, player, midThreat)
       : directLaneGuardCell(this.world, player, threat)
+    const holding =
+      midLaneImminentThreat(this.world, threat) &&
+      this.state.lastStrategy === 'mid-lane-guard' &&
+      prev !== null &&
+      (fresh === null || fresh.col !== prev.col || fresh.row >= prev.row) &&
+      this.state.stanceLockEnemy === threat.id &&
+      this.world.frame < this.state.stanceLockUntil &&
+      guardCellStillValid(this.world, player, threat, prev)
+    const cell = holding ? prev : fresh
     if (!cell) return null
     this.state.stanceEnemyCol = (threat.x / CELL) | 0
     this.state.stanceEnemyRow = (threat.y / CELL) | 0
@@ -1321,7 +1353,7 @@ export class StanceSelector {
     this.state.stanceCell = cell
     this.state.stanceFace = 0
     this.state.stanceLockEnemy = threat.id
-    this.state.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
+    if (!holding) this.state.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
     this.state.lastStrategy = 'mid-lane-guard'
     return this.done(cell)
   }

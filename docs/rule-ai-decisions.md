@@ -1673,3 +1673,50 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 | 早期 `trySouthPathEscort` 前置到 `sticky` 前宽选位 | 1905（−64） | — | — | 覆盖 `sticky`（id1601）与走廊拉锯（id362）拆家，早已剥离否决 | 已剥离 |
 
 - **门禁**：`bun run check` **4025 pass / 9 skip / 0 fail**（含 `bun fmt --check` 等全部子门禁）、`bun run build` exit 0、`bun run freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)`（God-AI 冻结签名不变，玩家侧改动不影响 God-AI）。无 env/临时调试开关残留，无新 RNG，无模块级可变玩法状态；临时实验 worktree 已全部清理。**未 commit / push / `git add`**。
+
+## 2026-12-29 hard-s08-base-l1-t33-seed43895738 回放三问题：临凿穿中路纵向车 defend 化 + 下方守位不可达时先在同一行找破墙火线（上方仅兜底）（未提交）
+
+- **回放与基线**：`reports/replays/hard-s08-base-l1-t33-seed43895738.replay`（Riverbed / stageIndex=7 / seed=43895738 / 满池 game id=637）。`verify-replay --verbose` = `OK`、`hash=ok`，终局 `gameover@1956 kills=6 lives=1 baseAlive=false`，与基线 HEAD `55d29221` 满池 `tmp/rule-hard-s03-t77-final.jsonl` 的 id=637 逐字段一致。改前先做三时刻接管（`tmp/replay-takeover-s08.ts`）：`--frame 794` → `gameover@1790 k7 bhp0`；`--frame 1085` → `gameover@1442 k4 bhp0`；`--frame 1685` → `gameover@1951 k5 bhp0`。
+- **问题 1（tick 794）**：中路无钢关，环墙上方基地两列各剩 1 层砖 `(12,19)/(13,19)`（临凿穿），#3 在基地两列纵向移动，玩家却在西边 hunt #7（基线 `goals=[t8:id7:p0]`，`defThreats=[]`，`midLaneWeakThreat(#3)=true` 但 `weakMidPriority` 仅玩家在基地/中路带才生效 ⇒ 优先级没抬起来）。
+- **问题 2（tick 1085）**：#3 在直击位（`directBaseLaneThreat=#3`，dir=down），但玩家与它之间被河流隔开：下方守位格扫描 `minRow=er+2` 全不可达（2×2 足迹总压在 row6 水面），`baseColumnGuardCell` 返回 null ⇒ `tryMidLaneGuard` 退出、`tryMidLanePost` 把玩家拉去北岸杀 #59，#3 自由射击基地。用户口径：**应先尝试在同一行尽快击杀目标（隔砖就破墙清出火线），而不是绕到敌车上方**。
+- **问题 3（tick 1685）**：已凿穿（`midLaneBreached=true`）+ #3 背朝基地（dir=up）在顶部即将撞边回头，`tryMidLaneGuard` 的 `threat.dir!=='down'` 旧门直接跳过（注释称避免覆盖 g41/§91 分支），玩家 sticky 向西 hunt，基地 70 被拆。
+
+**修复（6 个 src 文件：`goals/mid-lane.ts`、`goals/goal-planner.ts`、`exec/stance-selector.ts`、`exec/fire-control.ts`、`exec/controller-delegates.ts`、`exec/drive.ts`）**：
+1. `goals/mid-lane.ts` 新增 `midLaneNarrowBreach(world)`（无钢关 + 基地两列各自非环墙砖 ≤1 层，含全打通）与 `midLaneImminentThreat(world,t)`（再要求敌车沿 up/down 移动、中心列在基地两列、尚未压到基地行；纯几何、只读 World、零分配）。
+2. `goals/goal-planner.ts`：把 `midLaneImminentThreat` 的敌车 id 并入 `defendIds`（rankTargets 的 defend 优先级），并加三道收窄门——仅「尚未完全凿穿」（`!midLaneBreached`）、且当前没有 `directBaseLaneThreat`/`midLaneBreachThreat` 目标。**刻意不置全局 DEFEND 状态**：满池实测全量 DEFEND 标记相对站位改动净 −3（见下表），优先级并入即可让主 HUNT 切到该车。
+3. `exec/stance-selector.ts::tryMidLaneGuard`：位置口径的直击位/凿穿威胁，若 `midLaneImminentThreat` 成立则**不再要求 dir==='down'**（背朝基地但随时撞边回头也据守）。
+4. `goals/mid-lane.ts`：守位扫描 tier 化——抽出 `baseColumnGuardPick(world,player,threat)` 返回 `{cell,tier}`（`BaseColumnGuardTier='below'|'same-row'|'above'`），`midLaneGuardCell`/`directLaneGuardCell` 经 `baseColumnGuardCell` 取 `.cell`，语义不变。顺序：下方纵带（敌车与基地之间，优先能对枪命中、其次车身挡枪）→ **same-row**（下方全无可达格时，在敌车同一足迹行找横向火线格：2×2 足迹不与敌车重叠、`walk≤MID_LANE_FALLBACK_MAX_WALK=16`、水平弹带打在它车身上且中间只有可凿穿砖（`sideFireLineBricks`：钢/基地直接判无解），取 walk 最小→砖最少→离敌车列最近）→ **above**（仅兜底：敌车上方 `row≤er-2` 且 `walk≤16`）。新增 `sideFireLineBricks` 只读采样、零分配。
+5. `exec/fire-control.ts` 新增 `midLaneSameRowFireDir(ctl,player)`：仅 `lastStrategy==='mid-lane-guard'` 且 `baseColumnGuardPick(...).tier==='same-row'`（与站位层同一纯函数口径）才生效；目标取 `tryMidLaneGuard` 同口径（`midLaneDirectThreat→directBaseLaneThreat→midLaneBreachThreat`）；目标与玩家同横带（中心 y 差 ≤1 格）时给水平方向；弹带 `'carve'` 时要求 `breachWorthwhile`（走廊尽头确有敌车）、`'shoot'` 时要求这一发真能命中（冻结/匀速 `predictHitTick≥0`），且不先打自家基地环墙（`baseInLine`）。`exec/drive.ts` 把该 hook 前置到 `tryDirectFire` **之前**——后者的 crossWait 预瞄会返回 true 但不开火并截停驾驶，若放在其后钩子永不执行（实测 t=58 起 mv=up、f=0，砖墙始终没凿开）；朝向未提交时先只请求转向（引擎对转身中的开火会 `fireBlockedTurn` 取消），下一拍朝向对了再打。
+
+**消融/否决（翻转局 `rerun`，基线 `tmp/rule-hard-s03-t77-final.jsonl`，27 个翻转局）**：
+
+| 臂 | 翻转局读数 | 全量满池 | 结论 |
+|---|---|---|---|
+| 仅站位改动（S：③④，无目标层） | `fixed=5 still=9 held_gain=11 regressed=2 net_vs_ref=+2` | — | P2/P3 有效；P1 未修 |
+| 仅全量 DEFEND 标记（G-full，无站位改动） | `fixed=10 still=4 held_gain=3 regressed=10 net_vs_ref=-1` | — | 目标切换最强但破坏 10 个既有胜局，否决 |
+| S + G-full | `fixed=0 still=14 held_gain=13 regressed=0 net_vs_ref=-1` | 1970（−1） | 两者叠加负交互，否决 |
+| **终稿 = S + 优先级并入（G2，不置 DEFEND 状态）** | `fixed=4 still=10 held_gain=12 regressed=1 net_vs_ref=+2` | **1971（净 0）** | 采用 |
+
+**用户口径修正（2026-12-29 问题 2 二次纠正）**：上文第 4 点初版把「下方守位不可达」的兜底做成直接回退敌车**上方**；用户明确指出「应先尝试在同一行尽快击杀目标，而不是绕到敌车上方」。遂把站位扫描改为 below→**same-row**→above 三段（见下），并新增 `midLaneSameRowFireDir` 开火链。修正后重跑：整局自跑仍转胜（`stage_clear@5686 k20 baseAlive=true`）；满池 **1971/2100（与基线持平）**，翻转局 `fixed=0 still_lost=11 held_gain=11 regressed=0 net_vs_ref=+0`——与基线净差 0，满足「≥1971」门；相对上一版（above-first）是 10 负 / 10 新胜的蝴蝶翻转（`tmp/rule-hard-s08-l1-v3.jsonl` vs `tmp/rule-hard-s08-base-l1-final.jsonl`），无单边恶化。逐局 trace 抽查 10 个负翻转（427/462/481/530/540/742/870/882/1076/1827）：基地掉血都发生在残局末段（多为 1–2 发重炮），并非「同 row 干射不放守位」的直接后果，属站位选择改变引起的连锁翻转。
+
+- **门 A（回放）**：整局自跑（同一 stage+seed 重跑 Rule AI）由 `gameover@1956 kills=6 baseAlive=false` 转为 **`stage_clear@5686 kills=20 baseAlive=true damage=344 powerUps=1`**（`tmp/trace-s08-l1-final2.jsonl`；修正前口径版本为 `stage_clear@5665 … damage=200 powerUps=5`）。t1085 局部接管实测：同 row 横线首拍即凿出砖带（`lf=18350`、弹丸 `146,61^P#1right`），砖通后 `clsR=shoot` 继续沿横线开火，玩家全程未再北上追猎，基地 160 拍满血 120。单帧接管受控制器历史状态影响会混沌，判据以整局转胜 + 满池为准。
+- **门 B/C（满池）**：翻转局 `rerun`（`tmp/rule-flips-s08-l1-g3.jsonl`）：`fixed=0 still_lost=11 held_gain=11 regressed=0 net_vs_ref=+0`（净差为 0、无单边恶化，非净负）。门 C `--reuse-jsonl tmp/rule-flips-s08-l1-g3.jsonl` 满池 **1971/2100（与基线 1971 持平，满足 ≥基线门）**，`tmp/rule-hard-s08-l1-v3-reuse.jsonl` 与全新满池 `tmp/rule-hard-s08-l1-v3.jsonl` **逐字节相同**（确定性复用一致）。目标 id=637 在翻转集合内保持由负转胜（`stage_clear@5686 k20 baseAlive=true`）。相对上一版 above-first 的 10 负 / 10 新胜为蝴蝶翻转，负翻转集中在 Riverbed/Battlement 无钢关（952/427/1433/1617/777/462/908/882/1827/540/1792），新胜含 288/428/880/1022/1075/1162/1163/1405/1748/1846。
+- **测试**：新增 `tests/nn/rule-ai-s08-base-l1-fixes.test.ts` 11 条（按 tick 794/1085/1685 真实地形重建夹具），含 `baseColumnGuardPick` 分支标记断言（same-row 优先 / 同 row 钢堵死才 above / 下方可达为 below）与「守位期间真的沿同一行横线开火」（`sideFireShots>0`）。干净 HEAD + `midLaneImminentThreat` 行为 stub（返回 false）下机制红、正例对照绿；终稿 **11/11 绿**。
+- **门禁**：`bun run check` **4036 pass / 9 skip / 0 fail**；`bun run build` exit 0；`bun run freeze:check`（Windows git-bash 用 `tmp/bunshim/bun` 垫 PATH）**`FROZEN-SIGNATURE OK (e963eb04…)`** 不变。无 env/临时调试开关残留。**未 commit / push / `git add`**；账本待用户同意提交时按 §6.4 补记。
+- **口径说明（诚实标注）**：用户措辞为「设为 defend&hunt 目标」。终稿实现为 **defend 优先级的 HUNT 主目标**（rankTargets `defend` tier），未置全局 `GOAL_DEFEND` 状态——因为后者会压制 SHOOT/拾取节奏，满池实测净 −3；若坚持要 `:D` 标记，可采用 S+G-full（能修全部三问）但满池 −1，留待用户拍板。
+
+**2026-12-30 修复与验证（hard-s08 L1 三问真实缺陷 + 满池净提升）**
+
+- 修复真实逻辑 bug：
+  - `mid-lane.ts::sideFireLineBricks`：按**砖列**计数（原 4px 采样重复计砖）、上限 `MAX_SIDE_CARVE_BRICK_COLS = 2`，并排除保护砖/钢/基地；避免选中隔 6–8 列砖的远端格（427 类）。
+  - `mid-lane.ts::baseColumnGuardPick` 同行回退：单行扫敌车足迹行 `er`；`guardCellStillValid` 滞回保留 below/same-row 有效格，同时在 `tryMidLaneGuard` 增加 fresh 比较：仅当 fresh 换列或 `fresh.row >= prev.row` 时滞回，敌车回缩时跟随新行，避免残局锁旧行慢半拍（803/1328）。
+  - `stance-selector.ts::tryMidLaneGuard`：背朝基地例外限定 `tankCell(cand).row <= 3 && midLaneImminentThreat(...)`。
+  - `goal-planner.ts`：`midImminentIds` 去掉 `!midLaneBreached && directMid===null && breachMid===null` 排除门，覆盖问题 3 已凿穿/朝上状态。
+  - `fire-control.ts::midLaneSameRowFireDir`：`'carve'` 改 6px 弹带口径（去掉 1px 中心射线 `breachWorthwhile` 依赖）、加 `|ecx-pcx| <= 14*CELL` 上限与玩家行==pick 行门。
+  - 保留上一版的 `midLaneSameRowFireDir` hook（drive/controller-delegates）与目标层 defend 优先级 HUNT 主目标口径。
+- 满池 A/B（`classic35.jsonc` `--policy rule --games 2100 --seed0 43895720 --jobs 8`）：
+  - 基线 `tmp/rule-hard-s03-t77-final.jsonl` = **1971/2100**；终稿 `tmp/rule-hard-fix29-full.jsonl` = **1978/2100（净 +7）**。
+  - 逐局：gains=11（25, 271, 288, 392, 637, 1075, 1426, 1542, 1582, 1594, 1932），losses=4（427, 587, 952, 1617）。
+  - 目标回放 id=637（Riverbed, seed 43895738）由负转胜：`stage_clear@7314`。
+- 测试与门禁：`tests/nn/rule-ai-s08-base-l1-fixes.test.ts` **11 pass / 0 fail**；`bun run check` **4029 pass / 16 skip / 0 fail**；`bun run build` exit 0。
+- 未 commit / 未 push；临时 worktree 与调试产物已清理（保留 tmp 下日志/JSONL 证据）。

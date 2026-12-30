@@ -24,6 +24,7 @@ import type { Cell } from '../../../utils/grid-search'
 import { isPassable } from '../../../utils/grid-search'
 import { walkDistField } from '../core/distance-field'
 import { cellCanHit } from '../core/goal-geom'
+import { isProtectedBrickCell } from '../core/breakable'
 import { centerCell, centerCol, tankCell } from '../core/grid'
 import { isRingCell, laneAhead } from '../core/seal'
 import { shotSpawnAtX, shotSpawnAtY } from '../core/shot-model'
@@ -107,6 +108,69 @@ export function midLaneWeakThreat(world: World, t: Tank): boolean {
     }
   }
   return true
+}
+
+/**
+ * 用户口径 2026-12-29（hard-s08 base 回放三问题）：
+ * 中路无钢关，且**基地两列在环墙上方各自最多只剩 1 层非环墙砖**（每列计数；
+ * 全打通 = 0 层也满足）⇒ 中路走廊「即将被凿穿 / 已凿穿」，任何沿中路纵向移动的敌车
+ * 随时可能形成直击基地弹道，应作为 defend&hunt 目标优先处理。
+ *
+ * 与既有 `midLaneBreached`（只认全打通、按总砖数）和 `midLaneWeakThreat`（总砖数 ≤2）
+ * 的差别：本函数按**每列层数**判定，覆盖「只剩一层砖」的临凿穿形态（问题 1），
+ * 也覆盖全打通形态（问题 3）。纯查询、只读 World、零 RNG、热路径不构造数组/对象。
+ */
+export function midLaneNarrowBreach(world: World): boolean {
+  if (!midLaneNoSteel(world)) return false
+  const grid = world.tileMap.grid
+  for (let c = BASE_POS.col; c <= BASE_POS.col + 1; c++) {
+    let bricks = 0
+    for (let r = 0; r < BASE_POS.row; r++) {
+      if (isRingCell(c, r)) continue
+      if (grid[r]![c]! === 'brick') {
+        bricks += 1
+        if (bricks > 1) return false
+      }
+    }
+  }
+  return true
+}
+
+/**
+ * 中路「临凿穿/已凿穿」纵向移动敌车：无钢关 + 每列 ≤1 层非环墙砖 + 敌车沿上下方向移动
+ * 且在基地两列纵向走廊、尚未压到基地行。用于目标层把它设为 defend&hunt，以及站位层
+ * 在敌车转头朝上（back 朝基地）时也继续据守中路（问题 3）。
+ */
+export function midLaneImminentThreat(world: World, t: Tank): boolean {
+  if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) return false
+  if (t.dir !== 'up' && t.dir !== 'down') return false
+  if (!(t.moving || Math.abs(t.vy) > 0.05 || Math.abs(t.vx) > 0.05)) return false
+  const cc = centerCol(t)
+  if (cc < BASE_POS.col || cc > BASE_POS.col + 1) return false
+  if (tankCell(t).row >= BASE_POS.row - 2) return false
+  return midLaneNarrowBreach(world)
+}
+
+/**
+ * 当前最该守的「临凿穿/已凿穿」中路纵向威胁：取中心行最大（最逼近基地）的一辆，
+ * 同行取 id 小者保持确定性。供站位层在三个几何 threat 查询（直击/直击位/已凿穿）
+ * 全部返回 null 的临凿穿形态（问题 1）下仍能进入 mid-lane-guard。
+ */
+export function midLaneImminentPick(world: World): Tank | null {
+  if (!midLaneNarrowBreach(world)) return null
+  let best: Tank | null = null
+  let bestRow = -1
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (!midLaneImminentThreat(world, t)) continue
+    const row = tankCell(t).row
+    if (best === null || row > bestRow || (row === bestRow && t.id < best.id)) {
+      best = t
+      bestRow = row
+    }
+  }
+  return best
 }
 
 /**
@@ -218,7 +282,8 @@ export function directBaseLaneThreat(world: World): Tank | null {
  * 行在敌车足迹下方（`row >= enemyRow + 2`）与基地环墙上方（`row <= BASE_POS.row - 2`）
  * 之间；必须可站且从玩家出发可走。优先 `cellCanHit`（能向上对枪），没有能打中的格时
  * 退化为同列任意可站格（车身压住纵向弹道挡枪）。步数最少优先，平局取更靠近基地的行。
- * 不适用 / 无解返回 null。
+ * 下方无可达格时（河流封死）：先在与敌车**同一行**找横向破墙火线站位（尽快击杀），
+ * 找不到才回退敌车上方 row≤er-2（限 walk≤16）。不适用 / 无解返回 null。
  */
 export function midLaneGuardCell(
   world: World,
@@ -235,28 +300,102 @@ export function midLaneGuardCell(
  * `directBaseLaneThreat` 对应的守位格：与 `midLaneGuardCell` 同一选格（基地两列纵带、
  * 敌车与基地之间、优先能对枪命中，其次车身挡枪），但不要求 `midLaneNoSteel` / 当前朝下 /
  * `laneAhead === 'base'`——只要敌车占据已凿穿的直击位，就必须挡在它与基地之间。
+ * 下方无可达格时同样先取「与敌车同一行的横向火线」，再回退敌车上方。
  */
 export function directLaneGuardCell(world: World, player: Tank, threat: Tank): Cell | null {
   if (!player.alive || !threat.alive || threat.allegiance !== 'enemy') return null
   return baseColumnGuardCell(world, player, threat)
 }
 
-/** 基地两列纵带守位格共用扫描（`midLaneGuardCell` / `directLaneGuardCell`）。 */
-function baseColumnGuardCell(world: World, player: Tank, threat: Tank): Cell | null {
+/**
+ * 回退站位允许的最大步行距离：只有「够得着」的格子才算守位（hard-s08 问题 2
+ * 玩家在河北、敌车在河南时约 10~12 步）；跨河/绕全图的远格（20+ 步）不成职守位，
+ * 避免把玩家钉在永远走不到的格上（id=182 卡在河西、基地被拆）。
+ */
+const MID_LANE_FALLBACK_MAX_WALK = 16
+
+/**
+ * 从候选站位格 `(col,row)`（玩家 2×2 足迹左上角）沿水平方向打 threat 的「破墙火线」砖数：
+ * 弹带（玩家中心 y ±3px，与 `BULLET` 同宽）与威胁车体纵向相交，且从玩家近侧到威胁近侧
+ * 的弹带覆盖格只有砖（子弹会一路凿穿）没有钢/基地（不可穿透）；水/树/冰不挡弹。
+ * 返回弹带上的砖数；水平打不到、或被钢/基地挡死返回 -1。
+ *
+ * 用途（用户口径 2026-12-29 hard-s08 问题 2 修正）：下方守位格被河流封死时，先在与
+ * 敌车**同一行**找这种横向火线站位尽快击杀，而不是绕到敌车上方。
+ */
+/**
+ * 同行火线允许的最大砖**列数**：常见中路砖墙厚 1–2 格。超过上限说明横线隔着一整片
+ * 砖墙（如从地图最西侧隔 6+ 列砖打中路），不是「顺路凿开火线」，选中会把玩家钉在
+ * 远离中路的死角（hard-s08 满池 Riverbed 负翻转 id=427：玩家在 col0 隔着 8 列砖不移动）。
+ */
+const MAX_SIDE_CARVE_BRICK_COLS = 2
+
+function sideFireLineBricks(
+  world: World,
+  player: Tank,
+  col: number,
+  row: number,
+  threat: Tank,
+): number {
+  const grid = world.tileMap.grid
+  const pcx = col * CELL + player.w / 2
+  const pcy = row * CELL + player.h / 2
+  const ecx = threat.x + threat.w / 2
+  if (pcy + 3 < threat.y || pcy - 3 > threat.y + threat.h) return -1
+  const dir = ecx >= pcx ? 1 : -1
+  const startX = pcx + dir * (player.w / 2)
+  const endX = ecx - dir * (threat.w / 2)
+  const rLo = Math.floor((pcy - 3) / CELL)
+  const rHi = Math.floor((pcy + 3 - 0.001) / CELL)
+  let bricks = 0
+  let lastCol = -1
+  for (let x = startX; dir > 0 ? x < endX : x > endX; x += dir * 4) {
+    const c = Math.floor(x / CELL)
+    if (c < 0 || c >= GRID) return -1
+    // 4px 采样会在同一列采到多次；按列计数，避免把「同一堵 2 格墙」误算成很多砖。
+    if (c === lastCol) continue
+    lastCol = c
+    let colBrick = false
+    for (let r = rLo; r <= rHi; r++) {
+      if (r < 0 || r >= GRID) return -1
+      const t = grid[r]![c]!
+      if (t === 'steel' || t === 'base') return -1
+      if (t === 'brick') {
+        if (isProtectedBrickCell(world, c, r, player)) return -1
+        colBrick = true
+      }
+    }
+    if (colBrick) {
+      bricks += 1
+      if (bricks > MAX_SIDE_CARVE_BRICK_COLS) return -1
+    }
+  }
+  return bricks
+}
+
+/** 守位分支：`below` = 敌车与基地之间的纵带格；`same-row` = 敌车同一行横向火线；`above` = 敌车上方兜底。 */
+export type BaseColumnGuardTier = 'below' | 'same-row' | 'above'
+
+export interface BaseColumnGuardPick {
+  cell: Cell | null
+  tier: BaseColumnGuardTier | null
+}
+
+/** 基地两列纵带守位格共用扫描（`midLaneGuardCell` / `directLaneGuardCell`），含分支标记。 */
+export function baseColumnGuardPick(world: World, player: Tank, threat: Tank): BaseColumnGuardPick {
   const er = tankCell(threat).row
   const minRow = er + 2
   const maxRow = BASE_POS.row - 2
-  if (minRow > maxRow) return null
   const walk = walkDistField(world.tileMap, tankCell(player), 30)
   const col = MID_LANE_COL
   let best: Cell | null = null
   let bestWalk = Infinity
   let seal: Cell | null = null
   let sealWalk = Infinity
-  for (let row = minRow; row <= maxRow; row++) {
+  const consider = (row: number): void => {
     const d = walk[row * 25 + col]!
-    if (d < 0) continue
-    if (!isPassable(world.tileMap, col, row, false)) continue
+    if (d < 0) return
+    if (!isPassable(world.tileMap, col, row, false)) return
     if (cellCanHit(world, player, col, row, threat)) {
       if (d < bestWalk || (d === bestWalk && row > (best?.row ?? -1))) {
         bestWalk = d
@@ -268,7 +407,84 @@ function baseColumnGuardCell(world: World, player: Tank, threat: Tank): Cell | n
       seal = { col, row }
     }
   }
-  return best ?? seal
+  if (minRow <= maxRow) {
+    for (let row = minRow; row <= maxRow; row++) consider(row)
+  }
+  if (best ?? seal) return { cell: best ?? seal, tier: 'below' }
+  // 下方（敌车与基地一侧）没有可达守位格——典型如河流把玩家与走廊下沿隔开
+  // （hard-s08 问题 2：玩家在河北、敌车在河南，向下唯一入口被水封死）。
+  //
+  // 用户口径 2026-12-29 修正：**先**在敌车同一行找横向火线站位（与敌车同足迹行、
+  // 水平弹带打在它车身上、中间只有可凿穿的砖），取最快到位的一格尽快击杀；
+  // 同一行无火线时，才退而在敌车上方找站位居高临下打它（row ≤ er-2）。
+  const ec = tankCell(threat).col
+  // 同行火线通常扫敌车足迹行 er；玩家正好在下一行（er+1）时也把该行纳入候选，
+  // 免得玩家在河岸/砖墙边为上移/下移一格反复掉头（敌车 y 过格边界时 er 翻转）。
+  const scanRows: number[] = [er]
+  let rowBest: Cell | null = null
+  let rowBestWalk = Infinity
+  let rowBestBricks = Infinity
+  for (let ri = 0; ri < scanRows.length; ri++) {
+    const r = scanRows[ri]!
+    for (let c = 0; c <= GRID - 2; c++) {
+      // 2×2 足迹与敌车重叠的格子无法站人（碰撞），直接排除。
+      if (c <= ec + 1 && c + 1 >= ec) continue
+      if (!isPassable(world.tileMap, c, r, false)) continue
+      const d = walk[r * 25 + c]!
+      if (d < 0 || d > MID_LANE_FALLBACK_MAX_WALK) continue
+      const bricks = sideFireLineBricks(world, player, c, r, threat)
+      if (bricks < 0) continue
+      const dc = Math.abs(c - ec)
+      const bestDc = rowBest === null ? Infinity : Math.abs(rowBest.col - ec)
+      if (
+        d < rowBestWalk ||
+        (d === rowBestWalk && bricks < rowBestBricks) ||
+        (d === rowBestWalk && bricks === rowBestBricks && dc < bestDc)
+      ) {
+        rowBestWalk = d
+        rowBestBricks = bricks
+        rowBest = { col: c, row: r }
+      }
+    }
+  }
+  if (rowBest !== null) return { cell: rowBest, tier: 'same-row' }
+  // 同一行也无火线 ⇒ 既有回退：敌车**上方** row ≤ er-2，且限 walk≤16
+  // （跨河/绕全图的远格不成职守位，宁可按常规策略在就地打，也不把玩家钉死）。
+  const topMax = Math.min(er - 2, maxRow)
+  for (let row = 0; row <= topMax; row++) {
+    const d = walk[row * 25 + col]!
+    if (d >= 0 && d <= MID_LANE_FALLBACK_MAX_WALK) consider(row)
+  }
+  return { cell: (best as Cell | null) ?? (seal as Cell | null), tier: 'above' }
+}
+
+/**
+ * 守位滞回：上一拍的 `mid-lane-guard` 目标格在敌车小范围上下抖动时是否仍然成立。
+ * 敌车纵向来回过格边界（如 row2↔row3）会让 `baseColumnGuardPick` 每拍在 below
+ * （col12 纵带）与 same-row（同行火线）之间跳格；玩家还没走到就被换目标，来回掉头
+ * 永远到不了位（hard-s08 满池 Riverbed id=567/1827 类）。
+ * 成立条件：格可站、不与敌车足迹重叠、且仍属以下之一：
+ *   · below：col=基地列且 row ≥ 敌车足迹行+2（敌车往上走时继续钉在它与基地之间）；
+ *   · same-row：仍与敌车车体同横带（≤1 格）、且横带砖≤上限/无钢挡。
+ * 不满足则返回 false，由调用方重新拾取。
+ */
+export function guardCellStillValid(world: World, player: Tank, threat: Tank, cell: Cell): boolean {
+  if (!isPassable(world.tileMap, cell.col, cell.row, false)) return false
+  const ec = tankCell(threat).col
+  const er = tankCell(threat).row
+  if (cell.col <= ec + 1 && cell.col + 1 >= ec && cell.row <= er + 1 && cell.row + 1 >= er) {
+    return false
+  }
+  if (cell.col === MID_LANE_COL && cell.row >= er + 2) return true
+  const pcy = cell.row * CELL + CELL
+  const ecy = threat.y + threat.h / 2
+  if (Math.abs(ecy - pcy) > CELL) return false
+  return sideFireLineBricks(world, player, cell.col, cell.row, threat) >= 0
+}
+
+/** 只取守位格（忽略分支标记）；给不需要知道分支的调用方用。 */
+function baseColumnGuardCell(world: World, player: Tank, threat: Tank): Cell | null {
+  return baseColumnGuardPick(world, player, threat).cell
 }
 
 // ------------------------------------------------------------------ 2026-12-22 s34（Battlement）

@@ -728,6 +728,25 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     ctl.setMove(null)
     return
   } else if (!posShootTransitFree && !landingDuelMove && !southDash && !southChase) {
+    // 中路守位「同一行横向火线」（用户口径 2026-12-29 hard-s08 问题 2 修正）：下方守位格
+    // 被河流封死时，站位层先在与敌车**同一行**找横向火线格；站定后沿这条横线尽快击杀
+    // （隔砖就凿开弹带，已通就直接打），而不是干站或绕到敌车上方。
+    // 必须排在 `tryDirectFire` 之前：它的 crossWait 预瞄会返回 true 但不开火并截停驾驶，
+    // 车就被钉在横向弹带前干等（实测 t=58 起 mv=up、f=0，砖墙始终没凿开）。
+    if (goalType === GOAL_HUNT) {
+      const cd = ctl.midLaneSameRowFireDir(player)
+      if (cd !== null) {
+        if (cd === player.dir) {
+          ctl.setMove(null)
+          ctl.firing = true
+          ctl.fireAimDir = cd
+          return
+        }
+        // 转向未提交时引擎会取消开火：先只请求转向（deferTurn），下一拍朝向对了再打。
+        ctl.setMove(cd)
+        return
+      }
+    }
     if (ctl.tryDirectFire(player, goalType)) {
       if (!ctl.firing) {
         // 非开火截停（如 !turnWillCommit 的 setMove 转向 defer）：先推进路径账本并释放旧横向冰面锁存。

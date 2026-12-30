@@ -35,6 +35,12 @@ import { SLACK_COMBAT_TICKS } from '../contracts/tuning'
 import { turnWillCommit } from '../../../utils/turn-gate'
 import { AIM_DIRS } from '../contracts/tuning'
 import { isDefendThreat } from '../goals/defend-threat'
+import {
+  baseColumnGuardPick,
+  directBaseLaneThreat,
+  midLaneBreachThreat,
+  midLaneDirectThreat,
+} from '../goals/mid-lane'
 import { tankBlockingStep } from '../core/grid'
 import { stepStatus } from '../core/grid'
 import { TURNFIRE_MIN_PATH_CELLS } from '../contracts/tuning'
@@ -1444,6 +1450,66 @@ export function breachWorthwhile(ctl: GoalController, player: Tank, dir: Directi
     if (!bad && bricks > 0) return true
   }
   return false
+}
+
+/**
+ * 中路守位的「同一行横向火线」方向（用户口径 2026-12-29 hard-s08 问题 2 修正）：
+ * 下方守位格被河流封死时，站位层（`baseColumnGuardCell`）先在与敌车**同一行**找横向
+ * 火线格；玩家要尽快沿这条横线击杀该敌车，而不是干站或绕到敌车上方。这里给出开火方向：
+ *  · 仅 `mid-lane-guard` 策略、且站位层确实走了 same-row 分支（`baseColumnGuardPick`
+ *    的下方纵带扫描全不可达才会落到该分支）才生效；下方守位格可达时玩家该去敌车正下方
+ *    纵向对枪，半路横着凿墙既挡不住纵向弹带又白耗冷却；
+ *  · 目标取与 `tryMidLaneGuard` 同一口径（`midLaneDirectThreat → directBaseLaneThreat
+ *    → midLaneBreachThreat`）；
+ *  · 目标与玩家基本同一条横带（中心 y 差 ≤1 格），方向水平指向它；
+ *  · 弹带要么已通（`shootClassAt === 'shoot'` 且这一发确实能命中该敌车），要么只隔可穿砖
+ *    （`'carve'`，与 shootClassAt 同一 6px 弹带口径：首撞是可破砖且未碰基地/钢/保护砖）；
+ *    不先打自家基地环墙。
+ */
+export function midLaneSameRowFireDir(ctl: GoalController, player: Tank): Direction | null {
+  if (ctl.stanceSelector.state.lastStrategy !== 'mid-lane-guard') return null
+  const threat =
+    midLaneDirectThreat(ctl.world) ??
+    directBaseLaneThreat(ctl.world) ??
+    midLaneBreachThreat(ctl.world)
+  if (!threat || !threat.alive || (threat.spawnTimer ?? 0) > 0) return null
+  // 只认「同一行横向火线」这一守位分支（与站位层同一个纯函数判定，避免各判一套口径）。
+  const pick = baseColumnGuardPick(ctl.world, player, threat)
+  if (pick.tier !== 'same-row' || !pick.cell) return null
+  // 只有已经走到同行站位所在行才横着开火；否则玩家在半路（如 row4 → 目标 row3）会被
+  // 这个 hook 截停，站在错的弹带行上反复打砖/等冷却，永远上不到目标行（id=427 t1232）。
+  if (((player.y / CELL) | 0) !== pick.cell.row) return null
+  const pcx = player.x + player.w / 2
+  const pcy = player.y + player.h / 2
+  const ecx = threat.x + threat.w / 2
+  const ecy = threat.y + threat.h / 2
+  // 同一横带：横向距离要明显大于纵向偏差，且纵向偏差不超过 1 格（子弹带宽 6px + 车身 32px）。
+  if (Math.abs(ecx - pcx) <= Math.abs(ecy - pcy) || Math.abs(ecy - pcy) > CELL) return null
+  // 横向距离上限与 carveLaneDir 同口径（14 格）：隔着整张图凿墙不是清火线。
+  if (Math.abs(ecx - pcx) > 14 * CELL) return null
+  const dir: Direction = ecx >= pcx ? 'right' : 'left'
+  if (baseInLine(ctl.world, player, dir)) return null
+  const m = muzzleOf(player, dir)
+  const cls = shootClassAt(ctl.world, m.x, m.y, dir, player)
+  if (cls === 'carve') {
+    // 口径必须与 shootClassAt 相同（6px 弹带）：旧实现在此处调 breachWorthwhile 的
+    // 1px 中心射线，玩家中心压在格边界时中心射线落入空行、弹带却压在砖上 ⇒ 永不
+    // 开火（hard-s08 Riverbed id=427 t1244 y=64）。'carve' 已保证首撞是可破砖且
+    // 未碰基地/钢/保护砖，敌车又在这条横带上，直接凿穿即可。
+    return dir
+  }
+  // 已凿通/本就通的横线：这一发必须真能命中该敌车（冻结或匀速解），否则不放空枪。
+  if (cls === 'shoot') {
+    if (!(player.bulletSpeed > 0)) return null
+    if (
+      predictHitTick(ctl.world, player, player.bulletSpeed, threat, dir, true) < 0 &&
+      predictHitTick(ctl.world, player, player.bulletSpeed, threat, dir, false) < 0
+    ) {
+      return null
+    }
+    return dir
+  }
+  return null
 }
 
 export function committedShotCanHit(ctl: GoalController, player: Tank, dir: Direction): boolean {

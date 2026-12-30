@@ -23,6 +23,7 @@ import {
   clearRun as clearRunFn,
   carveLaneDir as carveLaneDirFn,
   breachWorthwhile as breachWorthwhileFn,
+  midLaneSameRowFireDir as midLaneSameRowFireDirFn,
   committedShotCanHit as committedShotCanHitFn,
   alignedShotExists as alignedShotExistsFn,
   forwardShotHitsTarget as forwardShotHitsTargetFn,
@@ -183,6 +184,10 @@ export class ControllerDelegates extends ControllerState {
 
   breachWorthwhile(player: Tank, dir: Direction): boolean {
     return breachWorthwhileFn(this as unknown as GoalController, player, dir)
+  }
+
+  midLaneSameRowFireDir(player: Tank): Direction | null {
+    return midLaneSameRowFireDirFn(this as unknown as GoalController, player)
   }
 
   committedShotCanHit(player: Tank, dir: Direction): boolean {

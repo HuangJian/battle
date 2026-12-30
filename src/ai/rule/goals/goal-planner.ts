@@ -119,6 +119,7 @@ import { laneAhead } from '../core/seal'
 import {
   directBaseLaneThreat as findDirectBaseLaneThreat,
   midLaneBreachThreat as findMidLaneBreachThreat,
+  midLaneImminentThreat,
 } from './mid-lane'
 import type { AutoGoalOptions } from '../contracts/options'
 import type { GoalPlan, GoalPlanInput } from '../contracts/goal'
@@ -804,6 +805,25 @@ function inferGoalsInner(
     const early = approachColumnTank(world)
     if (early) defendList.push(early)
   }
+  // 用户口径 2026-12-29（hard-s08 base 回放问题 1）：中路无钢关 + 基地两列环墙上方
+  // 每列最多 1 层非环墙砖（临凿穿）+ 有敌车正沿中路纵向移动 ⇒ 把该车提升为
+  // defend 优先级的 HUNT 主目标，player 立即回中路据守——即使玩家远在西路边。
+  // 既覆盖问题 1 的「每列还剩 1 层砖」临凿穿形态，也覆盖问题 3 的「已凿穿/已占直击位」
+  // 形态——后两者不能排除，否则中路纵向车在最危险时反而拿不到 defend 优先级。
+  // 这里只把 id 并入 defendIds（rankTargets 的 defend 优先级），**不**置全局 DEFEND 状态：
+  // 避免压掉 SHOOT/拾取等既有节奏（满池实测全量 DEFEND 标记净 −3，见 docs）。
+  const midImminentIds = new Set<number>()
+  {
+    const already = new Set<number>()
+    for (let i = 0; i < allDefendList.length; i++) already.add(allDefendList[i]!.id)
+    for (let i = 0; i < defendList.length; i++) already.add(defendList[i]!.id)
+    for (let i = 0; i < tanks.length; i++) {
+      const t = tanks[i]!
+      if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+      if (already.has(t.id)) continue
+      if (midLaneImminentThreat(world, t)) midImminentIds.add(t.id)
+    }
+  }
   if (defendList.length > 1) {
     const defScore = new Map<Tank, number>()
     for (let i = 0; i < defendList.length; i++) {
@@ -877,6 +897,8 @@ function inferGoalsInner(
   const woundedOk = woundedTargetW > 0 && !defending && baseThreatTank(world) === null
   const defendIds = new Set<number>()
   for (let i = 0; i < defendList.length; i++) defendIds.add(defendList[i]!.id)
+  // 临凿穿中路纵向敌车：并入 defend 优先级（不置全局 DEFEND 状态，见上方注释）。
+  midImminentIds.forEach((id) => defendIds.add(id))
   // close 候选仅服务 closeBaseSlack>0 的旧兼容门；默认 0 由 rankTargets 的 close tier 承担。
   let close: Tank | null = null
   if (!nearBase && player) {
