@@ -15,16 +15,23 @@ import {
   shotSpawnXAtDir,
   shotSpawnYAtDir,
 } from '../core/shot-model'
-import { SOUTH_CHASE_MIN_DIST } from '../goals/defend-threat'
-import { southLanePriorityThreat } from '../goals/defend-threat'
+import {
+  SOUTH_CHASE_MIN_DIST,
+  bottomRowLaneThreat,
+  southLanePriorityThreat,
+} from '../predict/south-strike'
 import { GOAL_ATTACK } from '../contracts/types'
 import { GOAL_NAVIGATE, GOAL_SHOOT } from '../contracts/types'
 import { baseOrRingInLine } from '../core/grid'
 import { canBreakSteel, isProtectedBrickCell, isProtectedSteelCell } from '../core/breakable'
-import { bottomLaneAlignPending, bottomRowLaneThreat } from '../goals/defend-threat'
+import { bottomLaneAlignPending } from '../goals/defend-threat'
 import { closeDuelAlignDir, enemyLaneCoversBox, laneAlignDir } from '../predict/threat'
 import { enemyNextFireTicks, planLaneDuelAlign } from '../predict/duel-timing'
-import { southBrickBreachStrike, southRowsToBottom, southStrikeThreat } from '../goals/south-lane'
+import {
+  southBrickBreachStrike,
+  southNearBottomStrike,
+  southStrikeThreat,
+} from '../goals/south-strike'
 import { laneAhead } from '../core/seal'
 import { leadProbability } from '../predict/lead'
 import { AIM_PREDICT_MAX_TICKS } from '../contracts/tuning'
@@ -605,8 +612,7 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
     goalType === GOAL_HUNT &&
     tracked !== undefined &&
     tracked.alive &&
-    southStrikeThreat(ctl.world, tracked) &&
-    southRowsToBottom(tracked) <= 3 &&
+    southNearBottomStrike(ctl.world, tracked) &&
     // 必须确实在"回防赶路"（守位在玩家南侧且尚未到站）；已在家门/底行防守时
     // 不算紧急回防，否则会误禁家门口对枪（#566）。
     ctl.goalCell !== null &&
@@ -618,8 +624,7 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
   const strictTurnFire = urgentReturn || ctl.spatialGoal(goalType) || ctl.inDefendPeriod()
   const travelDir = urgentReturn ? ctl.travelDirOf(player) : null
   const urgentAllowedTurn = (enemy: Tank): boolean =>
-    isDefendThreat(ctl.world, enemy) ||
-    (southStrikeThreat(ctl.world, enemy) && southRowsToBottom(enemy) <= 3)
+    isDefendThreat(ctl.world, enemy) || southNearBottomStrike(ctl.world, enemy)
   // 赶路途中向非捷径方向转弯开火后停住（用户口径 2026-12-22）：保持朝向原地停住，
   // 等转弯冷却结束再转回原路径方向（不再继续向东/侧向前进）。
   if (ctl.travelTurnFireDir !== null) {

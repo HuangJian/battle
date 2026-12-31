@@ -30,7 +30,7 @@
  * `--no-pickup` 72、`--defend-dist 10` 114 / 6 117、`--pickup-radius 6` 113 / 10 90。
  * 全部选项的逐条实测见 `DECISIONS.md §2026-12-12-auto-goal-*`。
  */
-import { BASE_POS, CELL, RESPAWN_SHIELD_MS, TICK_MS } from '../../../constants'
+import { CELL, RESPAWN_SHIELD_MS, TICK_MS } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { cellShootsBase } from '../core/base-threat'
@@ -45,27 +45,30 @@ import {
   APPROACH_MIN_PLAYER_ROW,
   approachColumnTank,
   approachingBaseColumn,
-  bottomRowLaneThreat,
-  bottomRowPrecursor,
   defendThreats,
-  downLaneFiringThreat,
   isHorizontalBaseColumnPasser,
-  southLanePriorityThreat,
 } from './defend-threat'
 import { baseThreatTank } from './goal-base-alert'
 import { bottomRowInterceptCell, defendCell, defendCellLos, nearbyShootCell } from './goal-defend'
 import {
+  SOUTH_WAVE_MIN_ENEMIES,
+  atSouthWaveGuardBand,
+  southboundLowerHalfWaveCount,
+} from './south-lane'
+import {
   southDashActive,
-  southDeepStrikeThreat,
   southQuickColumnEnemy,
   southReturnWorthy,
   southRowsToBottom,
   southStrikeThreat,
   southUrgentStrikeTarget,
-  SOUTH_WAVE_MIN_ENEMIES,
-  atSouthWaveGuardBand,
-  southboundLowerHalfWaveCount,
-} from './south-lane'
+  southUrgentThreat,
+} from './south-strike'
+import {
+  bottomRowLaneThreat,
+  bottomRowPrecursor,
+  downLaneFiringThreat,
+} from '../predict/south-strike'
 import { dBaseOf, northLaneClear, northLaneKind } from '../core/goal-geom'
 import { pickOpeningCell } from './goal-opening'
 import {
@@ -839,13 +842,7 @@ function inferGoalsInner(
   // 视为紧迫防守：不开 SHOOT 站定、不捡非高防守价值道具，转 HUNT 提前移动拦截。
   // 紧迫南下威胁：downLaneFiringThreat 且（southLanePriorityThreat 或 基地列走廊 ±5/±6）。
   // 只按任意列 downLaneFiringThreat 会把「地图最北端任意一辆朝下车」都当紧迫威胁（600 局 −17）。
-  const southUrgent = (t: Tank): boolean => {
-    if (player && southDeepStrikeThreat(world, player, t)) return true
-    if (!downLaneFiringThreat(world, t)) return false
-    if (southLanePriorityThreat(world, t)) return true
-    const cc = Math.floor((t.x + t.w / 2) / CELL)
-    return cc >= BASE_POS.col - 5 && cc <= BASE_POS.col + 6
-  }
+  const southUrgent = (t: Tank): boolean => southUrgentThreat(world, player, t)
   // 只在基地已受损（未满血且 ≤70）时启用：无门槛会把满血基地局的南下威胁也一律拉去拦截/禁 SHOOT，
   // 600 局 A/B 实测 433→415（−18）；与 g36 接管点（baseHp=70/120）一致。
   // `baseHp < baseMaxHp` 同时排除测试/经典模式里 1/1 的满血基底。

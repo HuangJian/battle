@@ -35,36 +35,37 @@ import { predictEnemyPath, southLaneInterceptCell, southPathEscortCell } from '.
 import { predictHitTick, predictHitTickAt } from '../core/shot-model'
 import { bottomRowInterceptCell, defendCell, defendStanceCell } from '../goals/goal-defend'
 import {
+  SOUTH_WAVE_MIN_ENEMIES,
+  atSouthWaveGuardBand,
   dualSouthSidePlan,
+  lowerHalfGuardCell,
   southApproachBlockCell,
   southBackstabPlan,
+  southColumnChaseCell,
+  southLandingDuelCell,
+  southReturnBlockCell,
+  southRushBlockCell,
+  southboundLowerHalfWaveCount,
+} from '../goals/south-lane'
+import {
   southBottomApproachThreat,
   southCanChaseColumn,
-  southColumnChaseCell,
   southDashActive,
   southDashCondition,
   southDeepStrikeThreat,
-  lowerHalfGuardCell,
-  southLandingDuelCell,
   southQuickChaseActive,
-  SOUTH_WAVE_MIN_ENEMIES,
-  atSouthWaveGuardBand,
-  southboundLowerHalfWaveCount,
-  southReturnBlockCell,
   southReturnUrgent,
   southReturnWorthy,
   southRowsToBottom,
-  southRushBlockCell,
   southStrikeThreat,
-} from '../goals/south-lane'
+} from '../goals/south-strike'
 import {
-  bottomRowLaneThreat,
   edgeGateOpen,
-  hasOtherDefendThreat,
   edgeInterceptThreat,
+  hasOtherDefendThreat,
   isNearRetreatingBaseEnemy,
-  southLanePriorityThreat,
 } from '../goals/defend-threat'
+import { bottomRowLaneThreat, southLanePriorityThreat } from '../predict/south-strike'
 import {
   LOWER_HALF_HUNT_ROW,
   directBaseLaneThreat,

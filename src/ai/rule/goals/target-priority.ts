@@ -9,12 +9,7 @@ import { BASE_POS, CELL, GRID } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { cellShootsBase } from '../core/base-threat'
-import {
-  bottomRowLaneThreat,
-  isHorizontalBaseColumnPasser,
-  isNearRetreatingBaseEnemy,
-  southLanePriorityThreat,
-} from './defend-threat'
+import { isHorizontalBaseColumnPasser, isNearRetreatingBaseEnemy } from './defend-threat'
 import { dBaseOf } from '../core/goal-geom'
 import { centerCell, centerCol, centerRow, tankCell } from '../core/grid'
 import { walkDistField } from '../core/distance-field'
@@ -26,7 +21,8 @@ import {
   southDeepPriorityThreat,
   southRowsToBottom,
   southStrikeThreat,
-} from './south-lane'
+} from './south-strike'
+import { bottomRowLaneThreat, southLanePriorityThreat } from '../predict/south-strike'
 import { midLaneWeakThreat } from './mid-lane'
 
 /** 中路弱威胁只在玩家就在基地/中路带（t1968 形态）时参与优先级，避免全局抬权抢目标。 */

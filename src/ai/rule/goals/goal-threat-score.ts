@@ -9,7 +9,7 @@ import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { BASE_POS } from '../../../constants'
 import { cellShootsBase } from '../core/base-threat'
-import { bottomRowLaneThreat } from './defend-threat'
+import { bottomRowLaneThreat } from '../predict/south-strike'
 import { centerCol, centerRow } from '../core/grid'
 import { laneAhead } from '../core/seal'
 

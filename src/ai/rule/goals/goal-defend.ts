@@ -16,7 +16,7 @@ import { walkDistField } from '../core/distance-field'
 import { cellCanHit, dBaseOf } from '../core/goal-geom'
 import { threatAt, THREAT_BULLET_PENALTY } from '../predict/threat'
 import { centerCell, tankCell } from '../core/grid'
-import { bottomRowLaneThreat, downLaneFiringThreat } from './defend-threat'
+import { bottomRowLaneThreat, downLaneFiringThreat } from '../predict/south-strike'
 import { isRingCell, laneAhead, ringBricksLeft, sealPlate, sealsLaneAt } from '../core/seal'
 import { resolveRuleEnv } from '../contracts/options'
 

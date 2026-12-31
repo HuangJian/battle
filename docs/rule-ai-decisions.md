@@ -1769,3 +1769,15 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 - **验收**：满池 AOT `tmp/rule-simplify-p7b0.jsonl` = **1983/2100**（162s），与基线 **2100 行全字段 0 差异**；3 条 trace 逐拍一致；`bun run check` **4035 pass / 16 skip / 0 fail**（77.69s）、`bun run build` exit 0、`freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)`。
 - 消融前剩余 C 类 = **241 字段**（C1 56 / C2 185，具体分布以 `tmp/rule-options-inventory.tsv` 为准；全部 C 字段均有真实规则读取点）。
 - **P7 算力预算（待用户确认，未开跑）**：单次 2100 局实测 162–185s（8 jobs 已占满约 8 核，机器 16 核可双路并行）。两个不重叠池：筛选池 `seed0=43895720`（已用 60 seeds），确认池 `seed0=43895780`（新 60 seeds，不重叠）。C1 56 字段 × 2 池 × ~175s ≈ **5.4h 串行 / 2.7h 双路**；C2 185 字段按工具/测试非默认调用值做定向对照 + 确认池 ≈ **18.0h 串行 / 9.0h 双路**；合计约 **23.4h 串行 / 11.7h 双路**。达到 AGENTS §5.16 超 10 分钟转云条件，需用户决定：转云/分批/缩减范围。
+
+## 2026-12-31 southStrikeThreat 规则模块化（P8d，行为 0 差异）
+
+- **原因**：profile 证明不是性能瓶颈（`southStrikeThreat` 链占 rule 自时 2.23%），但判据/查询散落在 `defend-threat.ts`、`south-lane.ts` 及 6 个调用点，维护时需跨文件对照、易口径漂移；本次为纯结构重构，不改任何阈值/分支顺序/机制。
+- **模块边界**：
+  - 新建 `src/ai/rule/predict/south-strike.ts`（194 行）：底层几何判据 `bottomRowLaneThreat` / `downLaneFiringThreat` / `southLanePriorityThreat` / `bottomRowPrecursor`，以及 `BOTTOM_ROW_RECENT_TICKS` / `SOUTH_LANE_MIN_ROW` / `SOUTH_CHASE_MIN_DIST`；保留原地形 revision 缓存语义。
+  - 新建 `src/ai/rule/goals/south-strike.ts`（588 行）：直击威胁规则家族唯一入口（`southRowsToBottom` / `southStrikeThreat` / `southBrickBreachStrike` / 深南威胁 / 回防·冲刺·追击资格 / `southStrikeTarget` 等）；新增 `southNearBottomStrike` 与 `southUrgentThreat` 统一调用点重复组合。
+  - `src/ai/rule/goals/south-lane.ts`（1503→974 行）：只保留响应战术（封路格 / 落点对枪 / 入列 / 背击 / 下半区守位），从 `goals/south-strike.ts` 取判据，并重导出旧导出名；`defend-threat.ts`（741→572 行）只保留 DEFEND 判据，导入并重导出底层判据。旧测试/tools import 路径无需改动。
+  - 调用方改从新模块 import：`goal-planner` / `target-priority` / `goal-pickup` / `goal-defend` / `freeze-goals` / `goal-threat-score` / `drive` / `fire-control` / `stance-selector` / `super-items`；`goal-planner::southUrgent` 改用 `southUrgentThreat`，`fire-control` 两处近底组合改用 `southNearBottomStrike`。
+  - `core/grid.ts` 新增标量 `tankGridCol` / `tankGridRow`，删除两个模块内重复行/列 helper。
+- **验收**：43 个相关测试文件（含依赖 292 文件）**2658 pass / 0 fail**；满池 AOT `tmp/rule-simplify-p8d.jsonl` = **1983/2100**、与基线 **2100 行全字段 0 差异**（161s）；3 条 trace 逐拍 `moveDir/firing/goals` 全一致；`bun run check` **4035 pass / 16 skip / 0 fail**（100.81s）、`bun run build` exit 0、`freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)`。
+- 未 commit / 未 push。

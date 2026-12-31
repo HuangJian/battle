@@ -36,6 +36,16 @@ export function centerCell(t: Tank): Cell {
   }
 }
 
+/** 坦克左上角所在列（标量口径，免对象分配；与 `Math.floor(x / CELL)` 同式）。 */
+export function tankGridCol(t: Tank): number {
+  return Math.floor(t.x / CELL)
+}
+
+/** 坦克左上角所在行（标量口径，免对象分配；与 `Math.floor(y / CELL)` 同式）。 */
+export function tankGridRow(t: Tank): number {
+  return Math.floor(t.y / CELL)
+}
+
 /** 中心格列（免 {col,row} 分配的标量口径）。 */
 export function centerCol(t: Tank): number {
   return Math.floor((t.x + t.w / 2) / CELL)
