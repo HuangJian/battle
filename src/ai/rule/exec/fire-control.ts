@@ -728,12 +728,13 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
     // 目标速度：优先 vx/vy；引擎未写速度但 moving 时用朝向×速度兜底（g87 口径）。
     let evx = enemy.vx
     let evy = enemy.vy
-    if (Math.hypot(evx, evy) < 0.05 && enemy.moving) {
+    let eSpeed = Math.hypot(evx, evy)
+    if (eSpeed < 0.05 && enemy.moving) {
       const ev = DIR_VECTORS[enemy.dir]
       evx = ev.dx * enemy.speed
       evy = ev.dy * enemy.speed
+      eSpeed = Math.hypot(evx, evy)
     }
-    const eSpeed = Math.hypot(evx, evy)
     const enemyX0 = enemy.x
     const enemyY0 = enemy.y
     const enemyW = enemy.w

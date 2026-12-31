@@ -23,7 +23,7 @@ import type { World } from '../../../game/World'
 import type { Bullet, Tank } from '../../../types'
 import type { Cell } from '../../../utils/grid-search'
 import { isPassable } from '../../../utils/grid-search'
-import { SlotMemo } from './memo'
+import { SlotMemo2 } from './memo'
 
 /**
  * 环墙格（`BASE_POS` 2×2 的上/左/右三边，共 8 格；底边出界）。
@@ -92,7 +92,7 @@ const hitRank = (h: LaneHit): number => (h === 'base' ? 3 : h === 'ring' ? 2 : h
  * 用格键（而非像素坐标）⇒ 移动中的敌车只要还在同一格内即可跨拍命中（像素浮点不入键）。
  */
 const LA_CACHE_SIZE = 256
-const _laMemo = new SlotMemo<number>(LA_CACHE_SIZE, 2)
+const _laMemo = new SlotMemo2<number>(LA_CACHE_SIZE)
 const LA_HIT_NAMES: readonly LaneHit[] = ['none', 'base', 'ring', 'wall']
 const LA_HIT_CODE: Record<string, number> = { none: 0, base: 1, ring: 2, wall: 3 }
 

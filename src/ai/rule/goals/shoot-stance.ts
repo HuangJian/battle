@@ -716,7 +716,8 @@ export function evalStanceLosAt(
   leadTicks = 90,
   leadW = 0.8,
 ): { nowGeo: number; leadGeo: number; value: number; cross: number; upValue: number } {
-  const fake = { ...player, x, y }
+  // baseInLine 只读 x/y/w/h/id（且假定调用方传的是玩家坦克）；免整辆 Tank 展开。
+  const fake = { x, y, w: player.w, h: player.h, id: player.id } as Tank
   const bv = player.bulletSpeed
   const nDir = SHOOT_DIRS.length
   const upIdx = SHOOT_DIRS.indexOf('up')
@@ -731,12 +732,13 @@ export function evalStanceLosAt(
     if (!e.alive || e.allegiance !== 'enemy' || (e.spawnTimer ?? 0) > 0) continue
     let evx = e.vx
     let evy = e.vy
-    if (Math.hypot(evx, evy) < 0.05 && e.moving) {
+    let speed = Math.hypot(evx, evy)
+    if (speed < 0.05 && e.moving) {
       const dv = DIR_VECTORS[e.dir]
       evx = dv.dx * e.speed
       evy = dv.dy * e.speed
+      speed = Math.hypot(evx, evy)
     }
-    const speed = Math.hypot(evx, evy)
     let safeFrozen = false
     let upFrozen = false
     for (let d = 0; d < nDir; d++) {

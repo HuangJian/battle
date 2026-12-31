@@ -400,6 +400,16 @@ function predictHitCore(
   const stepY = dy * bv
   let x = sx
   let y = sy
+  // 单轴弹道：垂直于飞行轴的坐标恒定 ⇒ 该轴格边界提到循环外（与逐拍重算逐位等价）。
+  const fixedC0 = dx === 0 ? (sx / CELL) | 0 : 0
+  const fixedC1 = dx === 0 ? ((sx + BULLET - 1) / CELL) | 0 : 0
+  const fixedR0 = dy === 0 ? (sy / CELL) | 0 : 0
+  const fixedR1 = dy === 0 ? ((sy + BULLET - 1) / CELL) | 0 : 0
+  // 同一格内的后续拍无需重扫地形（格边界/砖清除拍在本次调用内不变）。
+  let scanC0 = -1
+  let scanR0 = -1
+  let scanC1 = -1
+  let scanR1 = -1
   if (evx === 0 && evy === 0) {
     // frozen：目标矩形固定，命中判定免每拍 ex/ey 计算（数值上与原式逐位一致）。
     const exR = ex0 + ew
@@ -413,20 +423,26 @@ function predictHitCore(
       } else if (dx < 0 ? x + BULLET <= exLo : x >= exHi) {
         return -1
       }
-      const c0 = (x / CELL) | 0
-      const r0 = (y / CELL) | 0
-      const c1 = ((x + BULLET - 1) / CELL) | 0
-      const r1 = ((y + BULLET - 1) / CELL) | 0
-      for (let rr = r0; rr <= r1; rr++) {
-        if (rr < 0 || rr >= GRID) return -1
-        const base = rr * GRID
-        for (let cc = c0; cc <= c1; cc++) {
-          if (cc < 0 || cc >= GRID) return -1
-          const k = mask[base + cc]!
-          if (k >= 2) return -1
-          if (k === 1) {
-            const at = brickClearTick(world, cc, rr)
-            if (at < 0 || t < at) return -1
+      const c0 = dx === 0 ? fixedC0 : (x / CELL) | 0
+      const r0 = dy === 0 ? fixedR0 : (y / CELL) | 0
+      const c1 = dx === 0 ? fixedC1 : ((x + BULLET - 1) / CELL) | 0
+      const r1 = dy === 0 ? fixedR1 : ((y + BULLET - 1) / CELL) | 0
+      if (c0 !== scanC0 || r0 !== scanR0 || c1 !== scanC1 || r1 !== scanR1) {
+        scanC0 = c0
+        scanR0 = r0
+        scanC1 = c1
+        scanR1 = r1
+        for (let rr = r0; rr <= r1; rr++) {
+          if (rr < 0 || rr >= GRID) return -1
+          const base = rr * GRID
+          for (let cc = c0; cc <= c1; cc++) {
+            if (cc < 0 || cc >= GRID) return -1
+            const k = mask[base + cc]!
+            if (k >= 2) return -1
+            if (k === 1) {
+              const at = brickClearTick(world, cc, rr)
+              if (at < 0 || t < at) return -1
+            }
           }
         }
       }
@@ -443,20 +459,26 @@ function predictHitCore(
     } else if (dx < 0 ? x + BULLET <= exLo : x >= exHi) {
       return -1
     }
-    const c0 = (x / CELL) | 0
-    const r0 = (y / CELL) | 0
-    const c1 = ((x + BULLET - 1) / CELL) | 0
-    const r1 = ((y + BULLET - 1) / CELL) | 0
-    for (let rr = r0; rr <= r1; rr++) {
-      if (rr < 0 || rr >= GRID) return -1
-      const base = rr * GRID
-      for (let cc = c0; cc <= c1; cc++) {
-        if (cc < 0 || cc >= GRID) return -1
-        const k = mask[base + cc]!
-        if (k >= 2) return -1
-        if (k === 1) {
-          const at = brickClearTick(world, cc, rr)
-          if (at < 0 || t < at) return -1
+    const c0 = dx === 0 ? fixedC0 : (x / CELL) | 0
+    const r0 = dy === 0 ? fixedR0 : (y / CELL) | 0
+    const c1 = dx === 0 ? fixedC1 : ((x + BULLET - 1) / CELL) | 0
+    const r1 = dy === 0 ? fixedR1 : ((y + BULLET - 1) / CELL) | 0
+    if (c0 !== scanC0 || r0 !== scanR0 || c1 !== scanC1 || r1 !== scanR1) {
+      scanC0 = c0
+      scanR0 = r0
+      scanC1 = c1
+      scanR1 = r1
+      for (let rr = r0; rr <= r1; rr++) {
+        if (rr < 0 || rr >= GRID) return -1
+        const base = rr * GRID
+        for (let cc = c0; cc <= c1; cc++) {
+          if (cc < 0 || cc >= GRID) return -1
+          const k = mask[base + cc]!
+          if (k >= 2) return -1
+          if (k === 1) {
+            const at = brickClearTick(world, cc, rr)
+            if (at < 0 || t < at) return -1
+          }
         }
       }
     }

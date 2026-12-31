@@ -371,7 +371,8 @@ export function trackAimMisses(
 /** 全场敌车命中计数总和（「这一发有没有打中任何敌人」的口径，零分配）。 */
 export function enemyHitTotal(world: World): number {
   let sum = 0
-  const tanks = world.allTanks
+  // 只统计敌车：直接读 `world.tanks`（敌车数组），免 `allTanks` 视图校验与遍历玩家/友军。
+  const tanks = world.tanks
   for (let i = 0; i < tanks.length; i++) {
     const t = tanks[i]!
     if (t.alive && t.allegiance === 'enemy') sum += t.hitCount ?? 0

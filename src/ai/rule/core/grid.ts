@@ -17,7 +17,7 @@ import {
   isProtectedBrickCell,
   isProtectedSteelCell,
 } from './breakable'
-import { SlotMemo } from './memo'
+import { SlotMemo, SlotMemo8 } from './memo'
 
 /** 玩家是否处于护盾期（`shieldTimer` 毫秒；>0 时敌方子弹被弹开、不掉血）。 */
 export function isShielded(t: Tank | null | undefined): boolean {
@@ -336,6 +336,78 @@ export function fireFront(player: Tank, dir: 'up' | 'down' | 'left' | 'right'): 
  * 玩家顶格 (7,23)、朝右时子弹中心 y=381..386 跨 row 23/24，基地在 row 24 —— 旧版只扫
  * row 23 判成「不朝基地」，于是自己把家打掉（auto-goal 174 段 g22/g80 的 `BASE(player)`）。
  */
+/** 基地射线地形判定 memo（P10 性能）：键 = tileMap + revision + 炮口像素 + 方向 + 冰期。 */
+const _baseLineMemo = new SlotMemo<number>(256, 4)
+
+function baseLineTerrain(
+  world: World,
+  bx: number,
+  by: number,
+  dx: number,
+  dy: number,
+  c0: number,
+  r0: number,
+  c1: number,
+  r1: number,
+  frozen: boolean,
+): number {
+  const tm = world.tileMap
+  const dc = dy !== 0 ? (dy < 0 ? 0 : 1) : dx < 0 ? 2 : 3
+  const fz = frozen ? 1 : 0
+  const slot = (c0 * 31 + r0 * 17 + dc * 7 + fz * 3 + c1 * 5 + r1 * 11) & 255
+  const hit = _baseLineMemo.get(tm, slot, null, bx, by, dc, fz)
+  if (hit !== undefined) return hit
+  const res = computeBaseLineTerrain(world, bx, by, dx, dy, c0, r0, c1, r1, frozen)
+  _baseLineMemo.set(tm, slot, res, null, bx, by, dc, fz)
+  return res
+}
+
+/** 返回首个命中基地/（冰期）环墙砖的行（纵射线）或列（横射线）；墙/边界先到 = -1。 */
+function computeBaseLineTerrain(
+  world: World,
+  _bx: number,
+  _by: number,
+  dx: number,
+  dy: number,
+  c0: number,
+  r0: number,
+  c1: number,
+  r1: number,
+  frozen: boolean,
+): number {
+  const grid = world.tileMap.grid
+  if (dy !== 0) {
+    let row = r0 + dy
+    for (let guard = 0; guard < GRID; guard++, row += dy) {
+      if (row < 0 || row >= GRID) return -1
+      let wall = false
+      for (let c = c0; c <= c1; c++) {
+        if (c < 0 || c >= GRID) continue
+        const t = grid[row]![c]!
+        // 冰冻期把活环墙砖与基地格同等保护：子弹先撞地形后撞坦克，朝自己环墙开火=替敌人拆门
+        // （g160 冰期站桩朝下打掉 ring(13,23)）。只在冰期启用，避免平时改写既有射线时序。
+        if (t === 'base' || (frozen && t === 'brick' && isBaseRingCell(c, row))) return row
+        if (t === 'brick' || t === 'steel' || t === 'water') wall = true
+      }
+      if (wall) return -1 // 墙先挡住
+    }
+    return -1
+  }
+  let col = c0 + dx
+  for (let guard = 0; guard < GRID; guard++, col += dx) {
+    if (col < 0 || col >= GRID) return -1
+    let wall = false
+    for (let r = r0; r <= r1; r++) {
+      if (r < 0 || r >= GRID) continue
+      const t = grid[r]![col]!
+      if (t === 'base' || (frozen && t === 'brick' && isBaseRingCell(col, r))) return col
+      if (t === 'brick' || t === 'steel' || t === 'water') wall = true
+    }
+    if (wall) return -1
+  }
+  return -1
+}
+
 export function baseInLine(
   world: World,
   player: Tank,
@@ -355,7 +427,6 @@ export function baseInLine(
   const r0 = Math.floor(by / CELL)
   const c1 = Math.floor((bx + BULLET - 1) / CELL)
   const r1 = Math.floor((by + BULLET - 1) / CELL)
-  // 可达性预判（必要条件剪枝，结果不变）：弹丸沿单轴飞行，只有**垂直轴坐标恒定**。
   const baseCells = world.tileMap.baseCellList()
   if (baseCells.length > 0) {
     let maybe = false
@@ -373,23 +444,12 @@ export function baseInLine(
     }
     if (!maybe) return false
   }
-  const grid = world.tileMap.grid
+  const frozen = world.freezeTimer > 0
+  const hitAt = baseLineTerrain(world, bx, by, dx, dy, c0, r0, c1, r1, frozen)
+  if (hitAt < 0) return false
   const tanks = world.allTanks
   if (dy !== 0) {
-    let row = r0 + dy
-    for (let guard = 0; guard < GRID; guard++, row += dy) {
-      if (row < 0 || row >= GRID) return false
-      let wall = false
-      for (let c = c0; c <= c1; c++) {
-        if (c < 0 || c >= GRID) continue
-        const t = grid[row]![c]!
-        // 冰冻期把活环墙砖与基地格同等保护：子弹先撞地形后撞坦克，朝自己环墙开火=替敌人拆门
-        // （g160 冰期站桩朝下打掉 ring(13,23)）。只在冰期启用，避免平时改写既有射线时序。
-        if (t === 'base' || (world.freezeTimer > 0 && t === 'brick' && isBaseRingCell(c, row)))
-          return true
-        if (t === 'brick' || t === 'steel' || t === 'water') wall = true
-      }
-      if (wall) return false // 墙先挡住
+    for (let row = r0 + dy; row !== hitAt; row += dy) {
       const y0 = row * CELL
       for (let i = 0; i < tanks.length; i++) {
         const tank = tanks[i]!
@@ -404,20 +464,9 @@ export function baseInLine(
           return false
       }
     }
-    return false
+    return true
   }
-  let col = c0 + dx
-  for (let guard = 0; guard < GRID; guard++, col += dx) {
-    if (col < 0 || col >= GRID) return false
-    let wall = false
-    for (let r = r0; r <= r1; r++) {
-      if (r < 0 || r >= GRID) continue
-      const t = grid[r]![col]!
-      if (t === 'base' || (world.freezeTimer > 0 && t === 'brick' && isBaseRingCell(col, r)))
-        return true
-      if (t === 'brick' || t === 'steel' || t === 'water') wall = true
-    }
-    if (wall) return false
+  for (let col = c0 + dx; col !== hitAt; col += dx) {
     const x0 = col * CELL
     for (let i = 0; i < tanks.length; i++) {
       const tank = tanks[i]!
@@ -431,7 +480,7 @@ export function baseInLine(
         return false
     }
   }
-  return false
+  return true
 }
 
 /**
@@ -502,7 +551,7 @@ export function ownBaseBlocked(
  * 用途：拾取路线的时间预测安全门、DEFEND 原地守位的“敌火被地形挡住”判据。
  */
 const TLC_CACHE_SIZE = 512
-const _tlcMemo = new SlotMemo<boolean>(TLC_CACHE_SIZE, 8)
+const _tlcMemo = new SlotMemo8<boolean>(TLC_CACHE_SIZE)
 
 function dirCode(dir: 'up' | 'down' | 'left' | 'right'): number {
   return dir === 'up' ? 0 : dir === 'down' ? 1 : dir === 'left' ? 2 : 3
@@ -686,8 +735,10 @@ export function tankBlockingStep(
   const ny = s.y + DIR_DY[di]! * px
   const w = player.w
   const h = player.h
-  for (const t of world.allTanks) {
-    if (!t.alive || t.allegiance !== 'enemy') continue
+  const tanks = world.tanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (!t.alive) continue
     if (!(nx + w <= t.x || t.x + t.w <= nx || ny + h <= t.y || t.y + t.h <= ny)) return t
   }
   return null

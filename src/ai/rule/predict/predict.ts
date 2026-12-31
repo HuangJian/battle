@@ -16,7 +16,7 @@ import { BULLET } from '../../../constants'
 import { walkDistField } from '../core/distance-field'
 import { tankBlockedTileMask } from '../../../utils/grid-search'
 import { shotSpawnAtX, shotSpawnAtY } from '../core/shot-model'
-import { SlotMemo } from '../core/memo'
+import { SlotMemo11 } from '../core/memo'
 import { inEnemyLane } from './threat'
 import type { Cell } from '../../../utils/pathfind'
 import type { World } from '../../../game/World'
@@ -67,7 +67,7 @@ interface PathPoint {
  * 敌人未来 `ticks` 拍的位置序列（第 0 项 = 当前）。撞墙后停在原地（后续项重复上一个可站位置）。
  */
 const PEP_CACHE_SIZE = 64
-const _pepMemo = new SlotMemo<PathPoint[]>(PEP_CACHE_SIZE, 11)
+const _pepMemo = new SlotMemo11<PathPoint[]>(PEP_CACHE_SIZE)
 
 function dirIndex(dir: string): number {
   return dir === 'up' ? 0 : dir === 'down' ? 1 : dir === 'left' ? 2 : 3

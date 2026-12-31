@@ -31,7 +31,7 @@ import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 
 import { bottomRowLaneThreat, downLaneFiringThreat } from '../predict/south-strike'
-import { SlotMemo, TileValueMemo } from '../core/memo'
+import { SlotMemo3, TileValueMemo } from '../core/memo'
 
 /** 底层南下/底行直击判据的唯一实现已迁至 `predict/south-strike.ts`（此处保留兼容重导出）。 */
 export {
@@ -185,7 +185,7 @@ function onFiringPosition(enemy: CellXY, firing: Map<number, CellXY>): boolean {
  *   0 = 已经是直射位（射线直接撞到基地/环墙）；2 = 再打两块砖才通；99 = 钢/出界/不通。
  */
 const BA_CACHE_SIZE = 256
-const _baMemo = new SlotMemo<number>(BA_CACHE_SIZE, 3)
+const _baMemo = new SlotMemo3<number>(BA_CACHE_SIZE)
 
 export function bricksAhead(tm: TileMap, t: Tank): number {
   const di = dirIdx(t.dir)

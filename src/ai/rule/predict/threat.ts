@@ -32,7 +32,7 @@ import { LANE_BULLET_TICKS, LANE_CROSS_TICKS } from '../contracts/tuning'
 import type { World } from '../../../game/World'
 import { laneAhead } from '../core/seal'
 import { isBaseBoundBullet } from '../core/base-intercept'
-import { SlotMemo } from '../core/memo'
+import { SlotMemo10, SlotMemo6 } from '../core/memo'
 import {
   nextShotSpeed,
   predictHitTickAt,
@@ -835,7 +835,7 @@ export function enemyLaneCovers(
  * `enemyLaneCovers` 漏判「半个车身压在弹道上」（g24 1:00：中心格不在线、左边缘被击毙）。
  */
 const ELB_CACHE_SIZE = 256
-const _elbMemo = new SlotMemo<boolean>(ELB_CACHE_SIZE, 10)
+const _elbMemo = new SlotMemo10<boolean>(ELB_CACHE_SIZE)
 
 export function enemyLaneCoversBox(
   world: World,
@@ -846,6 +846,31 @@ export function enemyLaneCoversBox(
   h: number,
   maxCells = THREAT_LANE_MAX_CELLS,
 ): boolean {
+  const ed = dirIdx(e.dir)
+  const dx = DIR_DX[ed]!
+  const dy = DIR_DY[ed]!
+  // 廉价几何否证（`computeEnemyLaneCoversBox` 的必要条件，绝不误判 false）：
+  // 弹丸带垂直轴跨度恒定、主轴最多走 maxCells 格；盒子不在该带/该段内 ⇒ 永不可能命中，
+  // 直接返回（省掉 memo 查找与逐格扫描；stepEntersEnemyFireLane 的 28 个轨迹点绝大多数在此被拒）。
+  if (dx === 0) {
+    const bx = shotSpawnXAtDir(e.x, e.w, 0)
+    if (x + w <= bx || x >= bx + BULLET) return false
+    const by0 = shotSpawnYAtDir(e.y, e.h, dy)
+    if (dy < 0) {
+      if (y >= by0 + BULLET || y + h <= by0 - maxCells * CELL) return false
+    } else {
+      if (y + h <= by0 || y >= by0 + maxCells * CELL + BULLET) return false
+    }
+  } else {
+    const by = shotSpawnYAtDir(e.y, e.h, 0)
+    if (y + h <= by || y >= by + BULLET) return false
+    const bx0 = shotSpawnXAtDir(e.x, e.w, dx)
+    if (dx < 0) {
+      if (x >= bx0 + BULLET || x + w <= bx0 - maxCells * CELL) return false
+    } else {
+      if (x + w <= bx0 || x >= bx0 + maxCells * CELL + BULLET) return false
+    }
+  }
   const tm = world.tileMap
   const eid = (e as { id?: number }).id
   const idx =
@@ -854,7 +879,6 @@ export function enemyLaneCoversBox(
       ((y / CELL) | 0) * 13 +
       maxCells) &
     (ELB_CACHE_SIZE - 1)
-  const ed = dirIdx(e.dir)
   const hit = _elbMemo.get(tm, idx, e, e.x, e.y, e.w, e.h, ed, x, y, w, h, maxCells)
   if (hit !== undefined) return hit
   const res = computeEnemyLaneCoversBox(world, e, x, y, w, h, maxCells)
@@ -863,7 +887,7 @@ export function enemyLaneCoversBox(
 }
 
 const ELR_CACHE_SIZE = 128
-const _elrMemo = new SlotMemo<number>(ELR_CACHE_SIZE, 6)
+const _elrMemo = new SlotMemo6<number>(ELR_CACHE_SIZE)
 
 /**
  * 炮口射线未被地形挡住的最大步数（≤ maxCells；-1 = 第 0 步即越界/被挡）。

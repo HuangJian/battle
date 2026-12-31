@@ -9,6 +9,7 @@ import { DIR_DX, DIR_DY, DIR_VECTORS, dirIdx } from '../../../utils/direction'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { isPassable } from '../../../utils/grid-search'
+import { SlotMemo, SlotMemo2 } from '../core/memo'
 import { walkDistField } from '../core/distance-field'
 import { predictHitTickAt, shotSpawnAtX, shotSpawnAtY } from '../core/shot-model'
 import { cellShootsBase } from '../core/base-threat'
@@ -223,7 +224,29 @@ export function laneUse(
  *   · 自身格权重 1（贴脸车）。
  * 返回多源 BFS 的 `dist`（敌车走到最近火线格要走几格，-1 = 走不到）与每格权重 `w`。
  */
+const _laneWalkMemo = new SlotMemo2<{ dist: Int16Array; w: Float32Array }>(256)
+
 function laneWalkDist(
+  world: World,
+  col: number,
+  row: number,
+  allowCarve: boolean,
+  maxCarve: number,
+  player: Tank,
+): { dist: Int16Array; w: Float32Array } {
+  const tm = world.tileMap
+  const allow = allowCarve ? 1 : 0
+  const canBreak = canBreakSteel(player) ? 1 : 0
+  const k1 = ((row * 2 + allow) * 8 + maxCarve) * 2 + canBreak
+  const slot = (col * 31 + row * 17 + maxCarve * 7 + allow * 3 + canBreak) & 255
+  const hit = _laneWalkMemo.get(tm, slot, null, col, k1)
+  if (hit !== undefined) return hit
+  const res = computeLaneWalkDist(world, col, row, allowCarve, maxCarve, player)
+  _laneWalkMemo.set(tm, slot, res, null, col, k1)
+  return res
+}
+
+function computeLaneWalkDist(
   world: World,
   col: number,
   row: number,
@@ -396,14 +419,23 @@ export function expectAtCell(
  */
 const TOP_CORRIDOR_ROWS = 3
 
+/** 顶部走廊可达列 memo（P10 性能）：键 = tileMap 身份 + revision + 出生点数组引用；只读结果。 */
+const _spawnReachMemo = new SlotMemo<Uint8Array>(4, 0)
+
 export function spawnTopReachCols(world: World): Uint8Array {
-  const reach = new Uint8Array(GRID)
+  const tm = world.tileMap
   const spawns = world.enemySpawnPoints
-  if (!spawns || spawns.length === 0) return reach
+  const hit = _spawnReachMemo.get(tm, 0, spawns)
+  if (hit !== undefined) return hit
+  const reach = new Uint8Array(GRID)
+  if (!spawns || spawns.length === 0) {
+    _spawnReachMemo.set(tm, 0, reach, spawns)
+    return reach
+  }
   const seen = new Uint8Array(GRID * GRID)
   const q: number[] = []
   const push = (c: number, r: number): void => {
-    if (!isPassable(world.tileMap, c, r, false, true)) return
+    if (!isPassable(tm, c, r, false, true)) return
     const idx = r * GRID + c
     if (seen[idx]) return
     seen[idx] = 1
@@ -424,6 +456,7 @@ export function spawnTopReachCols(world: World): Uint8Array {
     }
     if (r < TOP_CORRIDOR_ROWS) push(c, r + 1)
   }
+  _spawnReachMemo.set(tm, 0, reach, spawns)
   return reach
 }
 

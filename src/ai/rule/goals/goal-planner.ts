@@ -128,7 +128,7 @@ import type { AutoGoalOptions } from '../contracts/options'
 import type { GoalPlan, GoalPlanInput } from '../contracts/goal'
 import { normalizeGoals } from './goal-normalize'
 import { rankTargets, type TargetCandidate } from './target-priority'
-import { resolveGoalOptions, resolveRuleEnv } from '../contracts/options'
+import { DEFAULT_GOAL_OPTIONS, resolveGoalOptions, resolveRuleEnv } from '../contracts/options'
 import { enemyLaneCoversBox } from '../predict/threat'
 import { soloDuelAdvantage } from '../predict/stance-eval'
 import { isPassable } from '../../../utils/grid-search'
@@ -265,6 +265,7 @@ export function planGoals(
   world: World,
   opts: AutoGoalOptions = {},
   input: GoalPlanInput = {},
+  planCache?: PlanOptionsCache,
 ): GoalPlan {
   const planner = input.planner ?? 'auto'
   // self：目标层的「玩家」引用。缺省 world.player（既有调用逐字节不变）。
@@ -283,7 +284,7 @@ export function planGoals(
   }
   // 把竞速承诺窗口元数据从对外 `goals` 剥离到 `GoalPlan.racePickup`，避免非 SHOOT token 携带 `untilFrame`
   // 被 `pickShootPrev` 当成 SHOOT 退出冷却期禁射（负翻转 id=1475 t1826 放弃 SHOOT 去追 HUNT 根因）。
-  const rawInner = inferGoalsInner(world, opts, tank)
+  const rawInner = inferGoalsInner(world, opts, tank, planCache)
   let racePickupMeta: GoalTokenLike | undefined
   const cleanInner: GoalTokenLike[] = []
   for (let i = 0; i < rawInner.length; i++) {
@@ -3261,12 +3262,48 @@ function resolvePlanOptions(opts: AutoGoalOptions = {}) {
 
 type ResolvedPlanOptions = ReturnType<typeof resolvePlanOptions>
 
+/**
+ * 计划选项解析缓存（P10 性能）：GoalFeed 每拍调用 planGoals，但 opts 身份在整局内稳定
+ * （`PANEL_GOAL_OPTIONS` / 调用方常量），仅动态上下文键（prev/shootPrev/last*Frame）变化。
+ * 缓存实例由调用方持有（非模块级状态）；同 opts 身份命中时只刷新动态字段。
+ */
+export interface PlanOptionsCache {
+  src: AutoGoalOptions | null
+  o: ResolvedPlanOptions | null
+}
+
+export function createPlanOptionsCache(): PlanOptionsCache {
+  return { src: null, o: null }
+}
+
+function resolvePlanOptionsCached(
+  opts: AutoGoalOptions,
+  cache: PlanOptionsCache,
+): ResolvedPlanOptions {
+  if (cache.src !== opts || cache.o === null) {
+    cache.o = resolvePlanOptions(opts)
+    cache.src = opts
+    return cache.o
+  }
+  const ro = cache.o.ro
+  ro.lastDefendFrame = opts.lastDefendFrame ?? DEFAULT_GOAL_OPTIONS.lastDefendFrame
+  ro.lastHitFrame = opts.lastHitFrame ?? DEFAULT_GOAL_OPTIONS.lastHitFrame
+  ro.lastShotFrame = opts.lastShotFrame ?? DEFAULT_GOAL_OPTIONS.lastShotFrame
+  ro.lastShootFrame = opts.lastShootFrame ?? DEFAULT_GOAL_OPTIONS.lastShootFrame
+  ro.prev = opts.prev
+  ro.shootPrev = opts.shootPrev
+  ro.prevRacePickup = opts.prevRacePickup
+  ro.takeover = opts.takeover
+  return cache.o
+}
+
 function inferGoalsInner(
   world: World,
   opts: AutoGoalOptions = {},
   tank?: Tank | null,
+  cache?: PlanOptionsCache,
 ): GoalTokenLike[] {
-  const o = resolvePlanOptions(opts)
+  const o = cache !== undefined ? resolvePlanOptionsCached(opts, cache) : resolvePlanOptions(opts)
   const { alignV3 } = o
   let shoot = o.shoot
   const tanks = world.allTanks

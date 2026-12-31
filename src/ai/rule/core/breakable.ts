@@ -15,8 +15,10 @@
  */
 import { BASE_POS, GRID } from '../../../constants'
 import type { World } from '../../../game/World'
+import type { TileMap } from '../../../game/TileMap'
 import type { Tank } from '../../../types'
 import type { Cell } from '../../../utils/grid-search'
+import { TileValueMemo } from './memo'
 
 /** 三条纵向路（各两格宽，即一辆坦克的宽度）：西边路 / 中路（基地列）/ 东边路。 */
 const SIDE_LANE_W = 2
@@ -33,12 +35,12 @@ export function canBreakSteel(player: Tank | null | undefined): boolean {
   return !!player && (player.bulletPower ?? 0) >= 2
 }
 
-/** 列属于哪条纵向路（不属于任何一条 = null）。 */
-function laneOf(col: number): readonly [number, number] | null {
-  for (const lane of LANES) {
-    if (col >= lane[0] && col <= lane[1]) return lane
-  }
-  return null
+/** 列属于哪条纵向路的下标（不属于任何一条 = -1）。 */
+function laneIdxOf(col: number): number {
+  if (col >= LANES[0]![0] && col <= LANES[0]![1]) return 0
+  if (col >= LANES[1]![0] && col <= LANES[1]![1]) return 1
+  if (col >= LANES[2]![0] && col <= LANES[2]![1]) return 2
+  return -1
 }
 
 /**
@@ -58,26 +60,40 @@ function southernmostSteelRow(
   return -1
 }
 
-/** 钢格是否属于「边路/中路最南端第一行」受保护钢格（不做连通性扩张）。 */
-export function isProtectedSteelCell(world: World, col: number, row: number): boolean {
-  if (col < 0 || col >= GRID || row < 0 || row >= GRID) return false
-  const lane = laneOf(col)
-  if (!lane) return false
-  const grid = world.tileMap.grid
-  if (grid[row]![col] !== 'steel') return false
-  return row === southernmostSteelRow(grid, lane[0], lane[1])
+/** 按 tileMap 身份 + revision 缓存的受保护地形摘要（P10 性能：免每次查询整列扫描）。 */
+interface BreakTerrainInfo {
+  midClear: boolean
+  southSteel: readonly number[]
 }
-
-/** 中路无钢：基地两列（12/13）从顶到基地行之前完全没有钢（与 `goals/mid-lane.ts` 同口径）。 */
-function midLaneTopClearForBreak(world: World): boolean {
-  const grid = world.tileMap.grid
+function buildBreakTerrain(tm: TileMap): BreakTerrainInfo {
+  const grid = tm.grid
+  const southSteel: number[] = []
+  for (const [c0, c1] of LANES) southSteel.push(southernmostSteelRow(grid, c0, c1))
+  let midClear = true
   const c0 = BASE_POS.col
   const c1 = BASE_POS.col + 1
   for (let r = 0; r < BASE_POS.row; r++) {
     const row = grid[r]!
-    if (row[c0] === 'steel' || row[c1] === 'steel') return false
+    if (row[c0] === 'steel' || row[c1] === 'steel') {
+      midClear = false
+      break
+    }
   }
-  return true
+  return { midClear, southSteel }
+}
+const _breakTerrainMemo = new TileValueMemo<BreakTerrainInfo>()
+function breakTerrain(world: World): BreakTerrainInfo {
+  return _breakTerrainMemo.get(world.tileMap, buildBreakTerrain)
+}
+
+/** 钢格是否属于「边路/中路最南端第一行」受保护钢格（不做连通性扩张）。 */
+export function isProtectedSteelCell(world: World, col: number, row: number): boolean {
+  if (col < 0 || col >= GRID || row < 0 || row >= GRID) return false
+  const li = laneIdxOf(col)
+  if (li < 0) return false
+  const grid = world.tileMap.grid
+  if (grid[row]![col] !== 'steel') return false
+  return row === breakTerrain(world).southSteel[li]
 }
 
 /**
@@ -96,7 +112,7 @@ export function isProtectedBrickCell(
   if (row < LOWER_HALF_TILE_ROW || row >= GRID) return false
   if (col < BASE_POS.col || col > BASE_POS.col + 1) return false
   if (world.tileMap.grid[row]![col] !== 'brick') return false
-  return midLaneTopClearForBreak(world)
+  return breakTerrain(world).midClear
 }
 
 /** 该格是否是受保护（不可拆）的钢/砖。 */
@@ -141,17 +157,19 @@ export function appendProtectedBreakCells(
 ): void {
   if (!canBreakSteel(player)) return
   const grid = world.tileMap.grid
+  const info = breakTerrain(world)
   // 规则 2：边路/中路最南端第一行 steel。
-  for (const [c0, c1] of LANES) {
-    const maxRow = southernmostSteelRow(grid, c0, c1)
+  for (let li = 0; li < LANES.length; li++) {
+    const maxRow = info.southSteel[li]!
     if (maxRow < 0) continue
+    const [c0, c1] = LANES[li]!
     const row = grid[maxRow]!
     for (let c = c0; c <= c1; c++) {
       if (row[c] === 'steel') out.push({ col: c, row: maxRow })
     }
   }
   // 规则 3：中路无钢图的中路下半区砖墙。
-  if (midLaneTopClearForBreak(world)) {
+  if (info.midClear) {
     for (let r = LOWER_HALF_TILE_ROW; r < GRID; r++) {
       const row = grid[r]!
       for (let c = BASE_POS.col; c <= BASE_POS.col + 1; c++) {

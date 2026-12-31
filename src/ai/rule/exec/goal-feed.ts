@@ -13,7 +13,7 @@
  * 命中计数用纯读 `enemyHitTotal` 跟踪，绝不 `world.consumeEvents()` 偷走遥测事件。
  */
 import type { World } from '../../../game/World'
-import { planGoals } from '../goals/goal-planner'
+import { planGoals, createPlanOptionsCache, type PlanOptionsCache } from '../goals/goal-planner'
 import type { AutoGoalOptions } from '../contracts/options'
 import { HOLD_REINJECT_TICKS } from '../contracts/tuning'
 import {
@@ -82,6 +82,10 @@ export class GoalFeed {
   private enemyHitsSeen = -1
   private holdRun = 0
   private everDecided = false
+  /** 复用计划选项 scratch（P10 性能）：opts 身份变化时重建；每拍只刷动态上下文键，免去逐拍整对象展开。 */
+  private planOptsSrc: AutoGoalOptions | null = null
+  private planOpts: AutoGoalOptions | null = null
+  private planCache: PlanOptionsCache | null = null
 
   /** 诊断用：最近一次规划出的目标集（只读引用，调用方不得修改）。 */
   lastGoals: readonly GoalTokenLike[] = []
@@ -100,6 +104,9 @@ export class GoalFeed {
     this.holdRun = 0
     this.everDecided = false
     this.lastGoals = []
+    this.planOptsSrc = null
+    this.planOpts = null
+    this.planCache = null
   }
 
   /** 每拍在 `sim.tick()` 之前调用（与基线满池注入点同位）。 */
@@ -130,22 +137,22 @@ export class GoalFeed {
     // 才重规划 = 空站 0–11 拍不开火）。V3 下目标集被消费空时立即重规划。
     const v3NoGoal = (opts.shootAlignV3 ?? 0) > 0 && this.everDecided && ctl.goalCell === null
     if (isFirst || rel >= interval || this.holdRun >= HOLD_REINJECT_TICKS || v3NoGoal) {
-      const plan = planGoals(
-        world,
-        {
-          ...opts,
-          // 关键：不传全量 `prev`（保持非 SHOOT 分支的 `opts.prev === undefined` 基线语义），SHOOT 用 `shootPrev`。
-          prev: undefined,
-          shootPrev: pickShootPrev(this.fullPrev),
-          // 高价值竞速承诺窗口回传（独立元数据通道，既不进 `opts.prev`，也不进 `goals` 污染 `pickShootPrev`）。
-          prevRacePickup: this.lastRacePickup,
-          lastDefendFrame: this.lastDefendFrame,
-          lastShootFrame: this.lastShootFrame,
-          lastShotFrame: this.lastShotFrame,
-          lastHitFrame: this.lastHitFrame,
-        },
-        { planner: 'auto', tank: ctl.selfTank() },
-      )
+      if (opts !== this.planOptsSrc) {
+        this.planOptsSrc = opts
+        this.planOpts = { ...opts }
+        this.planCache = createPlanOptionsCache()
+      }
+      const po = this.planOpts!
+      // 关键：不传全量 `prev`（保持非 SHOOT 分支的 `opts.prev === undefined` 基线语义），SHOOT 用 `shootPrev`。
+      po.prev = undefined
+      po.shootPrev = pickShootPrev(this.fullPrev)
+      // 高价值竞速承诺窗口回传（独立元数据通道，既不进 `opts.prev`，也不进 `goals` 污染 `pickShootPrev`）。
+      po.prevRacePickup = this.lastRacePickup
+      po.lastDefendFrame = this.lastDefendFrame
+      po.lastShootFrame = this.lastShootFrame
+      po.lastShotFrame = this.lastShotFrame
+      po.lastHitFrame = this.lastHitFrame
+      const plan = planGoals(world, po, { planner: 'auto', tank: ctl.selfTank() }, this.planCache!)
       const goals = plan.goals
       this.lastRacePickup = plan.racePickup ?? null
       this.lastGoals = goals

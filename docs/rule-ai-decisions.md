@@ -2096,3 +2096,22 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 - **文档对齐（S8/S9）**：`docs/rule-ai.md` 目录表补齐 `core/`（`memo.ts` `breakable.ts` `base-intercept.ts` `bullet-intercept.ts`）、`predict/duel-timing.ts`、`nav/ice-corridor.ts`；`exec/` 行更新 P8b 结果（`inferGoalsInner` 2034 行 / `driveImpl` 1397 行已拆为同文件私有子函数 + 短编排器，`controller.ts` 1381 行仅作实测记录，`≤ 1000` 为历史目标）；选项段补 P7 批次 0（4 字段）与批次 1（16 字段）退役清单；数据流补「两条目标层注入路径（`exec/goal-feed.ts` vs `RuleAIInput.plan()` + `PANEL_GUARD_GOAL_OPTIONS`，后者 33 字段绑 golden，本轮不合并）」。
 - **验收（2026-12-31 收尾复核）**：`tmp/rule-simplify-p7-batch1.jsonl` vs 基线 `tmp/rule-hard-s24-t56-final.jsonl` = 2100 行 100 字段全字段 0 差异（1983/2100）；`bun run check` 4047 pass / 10 skip / 0 fail（WSL 探测用例在安全策略下自动 skip）；`bun run build` exit 0；`freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)`。
 - **工作树状态**：仅 `docs/rule-ai.md` 与本节（`docs/rule-ai-decisions.md`）未提交（P9 文档对齐）；等用户审查后按消息文件提交（不擅自 commit）。
+
+## 2026-12-31 Rule AI 简化计划 P10：满池 2100 局 profile 与仿真性能优化（行为 0 差异）
+
+- **profile 口径（tmp 不入库）**：`tmp/prof2100-slice.ts`（与 `eval-course-ckpt --policy rule` 同口径 `runEvalOne`）+ `tmp/prof2100-run.ts` 8 进程并行、每片 `bun --cpu-prof` 采样整片（262/263 局，合计 2100 局），`tmp/prof2100-summary.ts` 汇总 self/inclusive；优化前 298282 samples、优化后 276191 samples（−7.4%）。快速 A/B 台架 `tmp/perf-bench.ts`（`bun tools/aot-run.ts tmp/perf-bench.ts --games 25 --warmup 2`，固定 23 局 / 135476 ticks，单进程 AOT）。
+- **优化前热点（self）**：`core/memo.ts::get` **6.45%**（P8a 统一 memo 的逐键 `width > N` 判定）+ `set` 1.35%、`predictHitCore` 4.01%、`copyDataProperties` 3.10%、`runEvalOne` 2.23%、`tryDirectFire` 2.07%、`isPassable` 1.71%、`resolveGoalOptions` 1.66%、`baseInLine` 1.64%、`rankTargets` 1.42%；inclusive：`planGoals` 38.23%（其中 `resolvePlanOptions` 5.25%）、`drive` 22.41%、`enemyLaneCoversBox` 7.84%。
+- **优化项（均严格等价、无新增模块级缓存实现，继续使用 P8a memo 工具）**：
+  1. `GoalFeed` 复用 opts scratch + `goal-planner.ts::resolvePlanOptionsCached`：满池实测 `planGoals` 每拍调用（4803/5706 拍），此前每拍整对象展开 65+98 键并重新解析 180 字段；现同 opts 身份只刷新 7 个动态上下文键（prev/shootPrev/prevRacePickup/last*Frame），缓存实例归 GoalFeed 持有（非模块级状态）。
+  2. `predict/threat.ts::enemyLaneCoversBox` 廉价几何否证：按弹丸带垂直轴跨度与主轴 `maxCells` 上界做必要条件剪枝，否证直接返回 false、跳过 memo 查找与逐格扫描（`stepEntersEnemyFireLane` 的 28 个轨迹点绝大多数在此被拒）；`enemyLaneCoversBox` 链自时占比 7.84% → 显著下降，memo get 自时 6.45% → 3.90%。
+  3. 地形派生缓存（`TileValueMemo` / `SlotMemo`）：`spawnTopReachCols`（出生点顶部走廊可达列）、`laneWalkDist`（多源 BFS 距离/权重）、`core/breakable.ts` 保护钢/砖地形摘要（三条纵向路最南端 steel 行 + 中路无钢图）、`core/grid.ts::baseInLine` 基地射线地形命中位置（再按行/列检查车体遮挡）。
+  4. `core/memo.ts` 定宽特化 `SlotMemo2/3/6/8/10/11`：硬编码键比较、去逐键 `width > N` 分支与默认参数展开；热 memo get 退出最终 top30。
+  5. `core/shot-model.ts::predictHitCore`：单轴格边界外提 + 同一格内后续拍跳过地形重扫（格边界/砖清除拍在本次调用内不变）。
+  6. 热路径微优化：`enemyHitTotal` / `tankBlockingStep` 直读 `world.tanks`（敌车数组，免 `allTanks` 视图校验），`tryDirectFire` / `evalStanceLosAt` 消除重复 `Math.hypot`，`evalStanceLosAt` 假想坦克只造 `baseInLine` 所需的 5 字段而非展开整辆 Tank。
+- **实测收益与验收**：
+  - 满池 AOT 2100 局（`--policy rule --games 2100 --seed0 43895720 --jobs 8`）`tmp/rule-simplify-p10.jsonl` = **1983/2100**，**158.0s → 137.7s（−12.8%，13.3 → 15.3 games/s）**，与基线 `tmp/rule-hard-s24-t56-final.jsonl` **2100 行 100 字段全字段 0 差异**（`tmp/rule-simplify-diff.ts`）。
+  - 单进程 AOT 台架：**69.8 → 56.8 µs/tick（−18.7%）**。
+  - 3 条基线逐拍 trace（`s24-base-l1-t56` / `s08` / `s03-t77`）逐拍 `moveDir/firing/goals` 全一致（5328 / 4659 / 6818 ticks）。
+  - `bun run check` **4047 pass / 10 skip / 0 fail**；`bun run build` exit 0；`freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)`。
+- **最终热点（self）**：`predictHitCore` 4.78%、`runEvalOne` 2.93%（评测遥测）、`tryDirectFire` 2.49%、`laneAhead` 1.83%、`refresh` 1.67%、`rankTargets` 1.66%、`baseInLine` 1.51%；剩余以固有几何/物理计算与评测遥测为主，无单点 >5% 的可收敛缓存收益。
+- **工作树状态**：16 个 TS 文件改动未提交，待用户审查。
