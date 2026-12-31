@@ -1798,3 +1798,9 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 - **P8a 迁移文件（10 个）**：`core/base-threat.ts`、`core/distance-field.ts`、`core/grid.ts`、`core/seal.ts`、`goals/defend-threat.ts`、`goals/south-strike.ts`、`nav/navigation.ts`、`predict/predict.ts`、`predict/threat.ts`、`predict/south-strike.ts`；纯 scratch 以 `P8a 登记 scratch` 注释登记：`_wfQueue`、`turnDist`/`turnDeque`、`TRACK_X/Y`、`_stepScratch`/`_rb*`/`_sb*`/`_laneAlignPlan`、`_work`。`src/ai/rule/` 已无模块级缓存 `let`。
 - **P8b 进展（未完成）**：`contracts/options.ts` 新增 `resolveGoalOptions(opts)` + `ResolvedGoalOptions`，`inferGoalsInner` 110 处 `?? DEFAULT_GOAL_OPTIONS.*` 收敛为单次解析；`goals/goal-planner.ts` 拆分 `inferGoalsInner`（2034 → ~80 行编排器）出 `buildDefendContext` / `selectPrimaryTarget` / `planWithoutTarget` / `planPickupGoal` / `lowHpRetreatGoal` / `planPostDefendShoot` / `buildExtraHunts` / `planShootGoals` / `planShootStand` / `planShootModeGoals` / `resolvePlanOptions`；行为保持不变（原 post-def 分支引用后声明的 `extraHunts` 的潜在 TDZ 改为空数组，未在任何被测局触发）。仍待拆：`planShootStand` 748 行、`planPickupGoal` 390 行、`resolvePlanOptions` 215 行、`exec/drive.ts::driveImpl` 1397 行。
 - **验收（P8a + P8b 当前进展）**：`tests/nn/rule-ai-memo.test.ts` 6/6；2100 局 `tmp/rule-simplify-p8b.jsonl` 与 `tmp/rule-hard-s24-t56-final.jsonl` **2100 行全字段 0 差异**（1983/2100）；3 条 trace 逐拍 `moveDir/firing/goals` 全一致；`bun run check` **4048 pass / 9 skip / 0 fail**；`bun run build` exit 0；`freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)`。未 commit / 未 push。
+
+### P8b 续做（2026-12-31，提交 343b108a 之后）
+
+- `planPickupGoal`（390 行）拆成 4 段：`planPickupGoal` 95 行编排器 + `choosePickupTarget` 183 行 + `buildPickupToken` 153 行 + `latchedPickupTarget` 36 行；新增 `PickupChoice` / `PickupRaceContext` 两个局部接口传值（无行为变化）。
+- 验收：2100 局 `tmp/rule-simplify-p8b2.jsonl` 与基线 **2100 行全字段 0 差异**；3 条 trace 逐拍一致；`bun run check` 4048 pass / 9 skip / 0 fail；`bun run build` exit 0；`freeze:check` OK。
+- 剩余：`planShootStand`（748 行）、`resolvePlanOptions`（215 行）、`exec/drive.ts::driveImpl`（1397 行）。
