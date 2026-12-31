@@ -1722,103 +1722,14 @@ function planShootGoals(
   return null
 }
 
-function planShootStand(
+function standPickupCut(
   world: World,
-  opts: AutoGoalOptions,
   o: ResolvedPlanOptions,
   player: Tank,
   tanks: Tank[],
-  goals: GoalTokenLike[],
-  hunt: GoalTokenLike,
-  extraHunts: GoalTokenLike[],
   pickup: GoalTokenLike | null,
-  freezeOverride: PickupTarget | null,
-  prevHopGoal: GoalTokenLike | undefined,
-  spotCellIn: number,
-  prevShootIn: GoalTokenLike | undefined,
-  spotExactIn: boolean,
-  spotMuzzledIn: boolean,
-  cooldownUntilIn: number,
-  cooldownCellIn: number,
-  prevHomeCellIn: number,
-): GoalTokenLike[] {
-  const {
-    ro,
-    shootStaleTicks,
-    shootGraceTicks,
-    shootShieldCampExit,
-    shootCooldownRadius,
-    shootBrickNorthVal,
-    shootLosPick,
-    shootLosLeadTicks,
-    shootLosLeadW,
-    shootLosMinCross,
-    shootPickCutMode,
-    shootPickCut,
-    shootPickCutRadius,
-    shootHoldExpectMode,
-    shootTransitMinValue,
-    shootPosHoldAlign,
-    shootPosHoldTransitFire,
-    alignV3,
-    shootLosShortlistN,
-    losPickDirExtra,
-    shootMuzzleExitTicks,
-    shootLowConfirmTicks,
-    shootNoSouthPull,
-    shootExpectMin,
-    shootHoldMin,
-    shootHoldHorizon,
-    shootCooldown,
-    shootStandMaxBase,
-    shootQuietBase,
-    shootEntryDefendHold,
-    shootEntryEndgameOff,
-    shootEntryMinHp,
-    shootNearGuard,
-    shootReentry,
-    shootEntryNoLine,
-    shootEntryHorizon,
-    shootEntryNearMax,
-    shootMaxTicks,
-    shootExitDrainHorizon,
-    shootExitDrainMin,
-    shootExitPreBase,
-    shootEntryMaxRow,
-    shootEntryPick,
-    shootPickNeedLine,
-    shootPickMinExpect,
-    shootPickMinScore,
-    shootEntryWalk,
-    shootHop,
-    shootHopTicks,
-    shootHopMargin,
-    shootHopMinShootTicks,
-    shootSnipeStepW,
-    shootSnipeNorthW,
-    shootSnipeCorridorW,
-    shootRelocateWalk,
-    shootRelocateMargin,
-    shootStancePreferW,
-    shootEntryMinBase,
-  } = o
-  const lastDef = ro.lastDefendFrame
-  const spotCell = spotCellIn
-  const prevShoot = prevShootIn
-  const spotExact = spotExactIn
-  const spotMuzzled = spotMuzzledIn
-  const cooldownUntil = cooldownUntilIn
-  const cooldownCell = cooldownCellIn
-  const prevHomeCell = prevHomeCellIn
-  const shootPrev = opts.shootPrev ?? opts.prev
-  // SHOOT = 狙击位置（用户口径 2026-12-13，见 `docs/rule-ai.md §SHOOT 定位`）。
-  // 目标 = 一个**格**（基地带内、长射界、对枪安全、真能打中一枪），站住不动由执行器 SHOOT
-  // 分支扫四向开火；**没有特定打击目标**，谁进火线打谁，**命中/击杀都不结束它**。
-  // 结束只有四种变化：① 基地威胁（外层 `!defend && baseThreatTank===null` 门）
-  // ② 被炮口覆盖 ③ 高价值道具 ④ 长时间没有开火机会（承诺期不续约 ⇒ 换位）。
-  // ③：高价值道具（freeze/bomb/fence）在安全前提下可达 ⇒ 这一段先让 PICKUP 走。
-  // 切出契约③：只有首抢高价值道具（freeze/bomb/fence）才打断 SHOOT 切 PICKUP；
-  // 普通 priority=1 的低价值/下半区道具不打断（无火线时由 safeShootPickup 顺路捡并保留 SHOOT 位）。
+): { pickupFirstSafe: boolean } {
+  const { shootPickCutMode, shootPickCutRadius } = o
   let pickupCutNear = false
   if (shootPickCutMode === 1 && pickup && pickup.cell !== undefined) {
     const pcCol = pickup.cell % 25
@@ -1848,106 +1759,20 @@ function planShootStand(
       }
     }
   }
-  // **退出一段 SHOOT 的任何路径都进冷却**：此前 `cooldownUntil` 只在「被炮口压着 / 离开位」时写，
-  // 预期低 / 时间门 stale / 基地安静等退出不写 ⇒ 下一拍 `prev` 里没有冷却，reentry 立刻重开同一段。
-  // 整局实测：g61 退出后 30–60 拍又钉回同一格，退化成功率被这个抖动吃掉。
-  const exitShoot = (): void => {
-    if (shootPrev?.some((g) => g.type === GOAL_SHOOT) && shootCooldown > 0) {
-      const until = world.frame + shootCooldown
-      if ((hunt.untilFrame ?? 0) < until) hunt.untilFrame = until
-      if (spotCell >= 0) hunt.coolCell = spotCell
-    }
-  }
-  const nearBlock = shootNearGuard > 0 && nearestEnemyDist(world, player) <= shootNearGuard
-  const shieldCamp =
-    shootShieldCampExit && player !== null && isShielded(player) && !anyInLine(world, player, tanks)
-  const tc = tankCell(player)
-  const pcIdx = tc.col + 25 * tc.row
-  const prevShootTok = shootPrev?.find((g) => g.type === GOAL_SHOOT)
-  const nearCool = (cell: number, cool: number): boolean => {
-    if (cell < 0 || cool < 0) return false
-    return (
-      Math.max(
-        Math.abs((cell % 25) - (cool % 25)),
-        Math.abs(((cell / 25) | 0) - ((cool / 25) | 0)),
-      ) <= shootCooldownRadius
-    )
-  }
-  const tokMuzzleSince: number | undefined = spotMuzzled
-    ? (prevShootTok?.muzzleSince ?? world.frame)
-    : undefined
-  let tokLowSince: number | undefined
-  const makeShootTok = (cellIdx: number, exact: boolean): GoalTokenLike => {
-    const sameCell = prevShootTok?.cell === cellIdx
-    const priorSince = sameCell ? prevShootTok?.stanceSince : undefined
-    const since =
-      priorSince ??
-      (atStanceCell(cellIdx, tc.col, tc.row, exact, player.x, player.y) ? world.frame : undefined)
-    const tok: GoalTokenLike = {
-      type: GOAL_SHOOT,
-      targetKind: 1,
-      slot: 0,
-      cell: cellIdx,
-      untilFrame:
-        prevShootTok?.untilFrame ??
-        world.frame + (shootMaxTicks > 0 ? shootMaxTicks : shootHoldHorizon),
-    }
-    if (since !== undefined) tok.stanceSince = since
-    if (exact) tok.exactCell = true
-    if (shootPosHoldAlign > 0) tok.posHoldAlign = 1
-    if (shootPosHoldTransitFire > 0) tok.posHoldTransitFire = 1
-    if (alignV3) tok.alignV3 = true
-    if (sameCell && prevShootTok.coolCell !== undefined) tok.coolCell = prevShootTok.coolCell
-    if (tokMuzzleSince !== undefined) tok.muzzleSince = tokMuzzleSince
-    if (tokLowSince !== undefined) tok.lowSince = tokLowSince
-    return tok
-  }
-  // v3 SHOOT 人类对齐（`shootAlignV3`）：未覆盖目标位（±3px）只发 `NAVIGATE`+`stanceHop`+`exactCell`
-  // 在途小挪（执行器走精确落位像素对齐），到位后才发位置 `GOAL_SHOOT` ——
-  // 位置 SHOOT 的每一拍 = 站定拍（对齐人类 up%/move%/段长结构）。
-  const shootOrHopTok = (cellIdx: number, exact: boolean): GoalTokenLike => {
-    // V3 到位判据用 ±4px（比「站定 ±3px」宽 1px）：站定转向在引擎里会带 ~1px 位移，
-    // 执行器像素回正受转向冷却限制（~12 拍）——若按 ±3 判会把刚站定的位每 12 拍掐成
-    // 在途小挪（SHOOT↔NAVIGATE 互踢）。执行器侧仍按 `alignV3` 做像素回正。
-    if (
-      alignV3 &&
-      !(
-        cellIdx >= 0 &&
-        Math.abs(player.x - (cellIdx % 25) * CELL) <= 4 &&
-        Math.abs(player.y - ((cellIdx / 25) | 0) * CELL) <= 4
-      )
-    ) {
-      return {
-        type: GOAL_NAVIGATE,
-        targetKind: 1,
-        slot: 0,
-        cell: cellIdx,
-        stanceHop: true,
-        exactCell: true,
-        alignV3: true,
-      }
-    }
-    return makeShootTok(cellIdx, exact)
-  }
-  // 冷却邻域格集合（仅 cooldownUntil 生效时非空）：供选位器排除，防挪一格绕过冷却重开死位。
-  const coolExcludeCells: number[] = []
-  if (cooldownUntil > world.frame && cooldownCell >= 0) {
-    const cc = cooldownCell % 25
-    const cr = (cooldownCell / 25) | 0
-    for (
-      let r = Math.max(0, cr - shootCooldownRadius);
-      r <= Math.min(24, cr + shootCooldownRadius);
-      r++
-    ) {
-      for (
-        let c = Math.max(0, cc - shootCooldownRadius);
-        c <= Math.min(24, cc + shootCooldownRadius);
-        c++
-      ) {
-        coolExcludeCells.push(c + 25 * r)
-      }
-    }
-  }
+  return { pickupFirstSafe }
+}
+
+function standPickupCutGoals(
+  goals: GoalTokenLike[],
+  pickupFirstSafe: boolean,
+  pickup: GoalTokenLike | null,
+  freezeOverride: PickupTarget | null,
+  shootPickCut: boolean,
+  spotCell: number,
+  pcIdx: number,
+  spotExact: boolean,
+  shootOrHopTok: (cellIdx: number, exact: boolean) => GoalTokenLike,
+): boolean {
   if ((pickupFirstSafe && pickup) || freezeOverride !== null) {
     // 切出契约③修复（2026-12-24）：高价值安全道具（freeze/bomb/fence 或强制 freeze 门）切去 PICKUP，
     // 不推纯 HUNT 把道具放跑；原 SHOOT 位放 SHOOT 副槽（捡完弹槽/在途锁存直接回原位）并记在 PICKUP.coolCell；
@@ -1985,8 +1810,22 @@ function planShootStand(
     ) {
       goals.push(shootOrHopTok(homeCell, spotExact))
     }
-    return goals
+    return true
   }
+  return false
+}
+
+function standEarlyExit(
+  world: World,
+  o: ResolvedPlanOptions,
+  player: Tank,
+  tanks: Tank[],
+  spotMuzzled: boolean,
+  prevShootTok: GoalTokenLike | undefined,
+  nearBlock: boolean,
+  shieldCamp: boolean,
+): boolean {
+  const { shootMuzzleExitTicks } = o
   // 炮口连续确认（shootMuzzleExitTicks）：0 = 旧单拍即退；>0 时连续被炮口覆盖满阈值才退，未满保持据守回枪。
   const muzzleExitNow =
     spotMuzzled &&
@@ -2018,18 +1857,10 @@ function planShootStand(
     nearestEnemyDist(world, player) >= 18 &&
     sinceLastShotMs >= 900
   const shieldDwellExit = shieldDwellBase || farVacDwell
-  if (nearBlock || muzzleExitNow || shieldCamp || shieldDwellExit) {
-    // 贴身敌车 / 被敌人火线持续覆盖（确认超时）/ 护盾空站（可配关闭）⇒ 撤出狙击位（coolCell 只冷却该格）
-    exitShoot()
-    goals.push(hunt)
-    for (const g of extraHunts) goals.push(g)
-    return goals
-  }
-  // SHOOT = 狙击位（用户口径 2026-12-13）：站住，由执行器 SHOOT 分支扫四向开火。
-  //   · 继续据守的条件 = **这一格未来还有敌车会走进火线**（`expectAtCell`），不是「站了多少拍」；
-  //     掉到 `shootHoldMin` 以下立刻转场（变化 ④）。
-  //   · **基地安静**门：有任何敌车进到基地 `shootQuietBase` 格内 ⇒ 不站定（去 HUNT/DEFEND）。
-  //     整局面板实测：没有这条门时 SHOOT 占 25%、基地被拆 99（无 shoot 46）——站定会放敌人过去。
+  return Boolean(nearBlock || muzzleExitNow || shieldCamp || shieldDwellExit)
+}
+
+function standBaseQuiet(world: World, tanks: Tank[], shootQuietBase: number): boolean {
   let baseQuiet = true
   for (let i = 0; i < tanks.length; i++) {
     const t = tanks[i]!
@@ -2052,26 +1883,19 @@ function planShootStand(
       break
     }
   }
-  // 基地受压（敌车进入基地 `shootQuietBase` 格内）⇒ 立即退出 SHOOT 段并交回 DEFEND/HUNT；
-  // 外层的 `!defend` / `baseThreatTank` 门同样在 DEFEND 段一出现就拦住 SHOOT，不设豁免。
-  if (!baseQuiet) {
-    exitShoot()
-    goals.push(hunt)
-    for (const g of extraHunts) goals.push(g)
-    return goals
-  }
-  const covered =
-    spotCell >= 0 && atStanceCell(spotCell, tc.col, tc.row, spotExact, player.x, player.y)
-  let staleExit = false
-  // **两档判据**（用户口径「低于一定值就转场」；阈值由人类录像标定）：
-  //   · 据守中（covered）= 这个位**接下来 4 秒**还有没有车会进火线（`shootHoldHorizon` / `shootHoldMin`）；
-  //   · 新开一段 = 短窗口 `shootHorizon` 内真的够热闹（`shootExpectMin`）+ 现在就能打到一辆 + 在基地带内。
-  // 只用一个窗口会让「短暂的 2 秒低谷」被误判成转场（接管首段 p50 36 vs 人类 300）。
-  // 当前火线上有可命中敌车：交火中不因 max/stale 计时误伤本段（用户口径 2026-12-15）。
-  const hasLine = anyInLine(world, player, tanks)
-  const holdCol = spotCell >= 0 ? spotCell % 25 : tc.col
-  const holdRow = spotCell >= 0 ? (spotCell / 25) | 0 : tc.row
-  const onLine = hasLine
+  return baseQuiet
+}
+
+function standPreExit(
+  world: World,
+  o: ResolvedPlanOptions,
+  player: Tank,
+  tanks: Tank[],
+  holdCol: number,
+  holdRow: number,
+  onLine: boolean,
+): boolean {
+  const { shootExitPreBase, shootExitDrainHorizon, shootExitDrainMin } = o
   // 非防御主动出场①：基地前置预警（dBase≤N + 有进攻几何）⇒ 提前交回 HUNT，不等 defendThreats。
   if (shootExitPreBase > 0) {
     let preThreat = false
@@ -2093,12 +1917,7 @@ function planShootStand(
         break
       }
     }
-    if (preThreat) {
-      exitShoot()
-      goals.push(hunt)
-      for (const g of extraHunts) goals.push(g)
-      return goals
-    }
+    if (preThreat) return true
   }
   // 非防御主动出场②：短窗预期枯竭且当前无火线 ⇒ 主动退 SHOOT 去 HUNT（不等 expect240 枯竭）。
   if (
@@ -2106,200 +1925,378 @@ function planShootStand(
     !onLine &&
     expectAtCell(world, player, tanks, holdCol, holdRow, shootExitDrainHorizon) < shootExitDrainMin
   ) {
-    exitShoot()
-    goals.push(hunt)
-    for (const g of extraHunts) goals.push(g)
-    return goals
+    return true
   }
-  const capHit =
-    !onLine &&
-    shootMaxTicks > 0 &&
-    prevShootTok !== undefined &&
-    (prevShootTok.untilFrame ?? Infinity) <= world.frame
-  const recentDefend =
-    shootEntryDefendHold > 0 && lastDef >= 0 && world.frame - lastDef <= shootEntryDefendHold
-  const endgameEntryBlocked =
-    shootEntryEndgameOff > 0 && world.enemiesRemaining <= shootEntryEndgameOff
-  const lowHpEntryBlocked = shootEntryMinHp > 0 && player !== null && player.hp < shootEntryMinHp
-  const emitShootHold = (cellIdx: number, exact: boolean): void => {
-    if (shootPickCut) {
-      // 低价值（及非安全切出的上游）PICKUP 一律不压 SHOOT 主槽：位置 SHOOT 保持/在途时执行器就跑 SHOOT
-      for (let i = goals.length - 1; i >= 0; i--) {
-        if (goals[i]!.type === GOAL_PICKUP) goals.splice(i, 1)
-      }
-      goals.push(shootOrHopTok(cellIdx, exact))
-      return
-    }
-    // 非当前火线且附近有 ≤4 格安全道具 ⇒ 先顺路捡（priority=1），SHOOT 位保留在副槽，捡完自动回原位。
-    // 注意：上游 `priority=1` 的中价值道具（star/tank 等）也允许切出 SHOOT 去捡（用户口径 2026-12-24），
-    // 不在此剥除上游 PICKUP；高价值道具相对 DEFEND 的优先关系由上游 `baseSafe` 口径决定。
-    const shootPickup = !hasLine ? safeShootPickup(world, player, 4, 4) : null
-    if (shootPickup) {
-      goals.push({
-        type: GOAL_PICKUP,
-        targetKind: 1,
-        slot: 0,
-        cell: shootPickup.cell,
-        priority: 1,
-      })
+  return false
+}
+
+function standEmitShootHold(
+  world: World,
+  player: Tank,
+  goals: GoalTokenLike[],
+  o: ResolvedPlanOptions,
+  hasLine: boolean,
+  cellIdx: number,
+  exact: boolean,
+  shootOrHopTok: (cellIdx: number, exact: boolean) => GoalTokenLike,
+): void {
+  const { shootPickCut } = o
+  if (shootPickCut) {
+    // 低价值（及非安全切出的上游）PICKUP 一律不压 SHOOT 主槽：位置 SHOOT 保持/在途时执行器就跑 SHOOT
+    for (let i = goals.length - 1; i >= 0; i--) {
+      if (goals[i]!.type === GOAL_PICKUP) goals.splice(i, 1)
     }
     goals.push(shootOrHopTok(cellIdx, exact))
+    return
   }
-  const findRelocateSpot = (
+  // 非当前火线且附近有 ≤4 格安全道具 ⇒ 先顺路捡（priority=1），SHOOT 位保留在副槽，捡完自动回原位。
+  // 注意：上游 `priority=1` 的中价值道具（star/tank 等）也允许切出 SHOOT 去捡（用户口径 2026-12-24），
+  // 不在此剥除上游 PICKUP；高价值道具相对 DEFEND 的优先关系由上游 `baseSafe` 口径决定。
+  const shootPickup = !hasLine ? safeShootPickup(world, player, 4, 4) : null
+  if (shootPickup) {
+    goals.push({
+      type: GOAL_PICKUP,
+      targetKind: 1,
+      slot: 0,
+      cell: shootPickup.cell,
+      priority: 1,
+    })
+  }
+  goals.push(shootOrHopTok(cellIdx, exact))
+}
+
+function findStandRelocateSpot(
+  world: World,
+  player: Tank,
+  tanks: Tank[],
+  o: ResolvedPlanOptions,
+  spotCell: number,
+  prevShootTok: GoalTokenLike | undefined,
+  coolExcludeCells: number[],
+  cooldownCell: number,
+  curExpect: number,
+  minExpect: number,
+): { cell: number; expect: number } | null {
+  const {
+    shootCooldown,
+    shootLosPick,
+    shootRelocateWalk,
+    shootStandMaxBase,
+    shootEntryMinBase,
+    shootLosMinCross,
+    shootLosLeadTicks,
+    shootLosLeadW,
+    shootSnipeStepW,
+    shootSnipeNorthW,
+    shootSnipeCorridorW,
+    shootNoSouthPull,
+    losPickDirExtra,
+    shootLosShortlistN,
+    shootHoldHorizon,
+    shootPickMinScore,
+    shootBrickNorthVal,
+    shootRelocateMargin,
+  } = o
+  const sinceHere =
+    prevShootTok?.cell === spotCell ? (prevShootTok.stanceSince ?? world.frame) : world.frame
+  const prevDead =
+    prevShootTok?.coolCell !== undefined &&
+    prevShootTok.coolCell >= 0 &&
+    world.frame - sinceHere < shootCooldown
+      ? prevShootTok.coolCell
+      : -1
+  const alt = shootLosPick
+    ? pickLosStance(world, player, tanks, {
+        maxWalk: shootRelocateWalk,
+        maxBase: shootStandMaxBase,
+        minBase: shootEntryMinBase,
+        minValue: minExpect,
+        minCross: shootLosMinCross,
+        leadTicks: shootLosLeadTicks,
+        leadW: shootLosLeadW,
+        stepW: shootSnipeStepW,
+        northW: shootSnipeNorthW,
+        corridorW: shootSnipeCorridorW,
+        noSouthPull: shootNoSouthPull,
+        ...losPickDirExtra,
+        shortlistN: shootLosShortlistN,
+        preferCell: -1,
+        excludeCell: cooldownCell >= 0 ? cooldownCell : spotCell >= 0 ? spotCell : undefined,
+        excludeCells: [
+          ...coolExcludeCells,
+          ...(prevDead >= 0 && prevDead !== spotCell ? [prevDead] : []),
+        ],
+        excludeCoveredByPlayer: true,
+      })
+    : pickSnipeStance(world, player, tanks, {
+        maxWalk: shootRelocateWalk,
+        maxBase: shootStandMaxBase,
+        minBase: shootEntryMinBase,
+        horizon: shootHoldHorizon,
+        minExpect,
+        minScore: shootPickMinScore,
+        stepW: shootSnipeStepW,
+        northW: shootSnipeNorthW,
+        corridorW: shootSnipeCorridorW,
+        brickNorthVal: shootBrickNorthVal,
+        preferCell: -1,
+        excludeCell: cooldownCell >= 0 ? cooldownCell : spotCell >= 0 ? spotCell : undefined,
+        excludeCells: [
+          ...coolExcludeCells,
+          ...(prevDead >= 0 && prevDead !== spotCell ? [prevDead] : []),
+        ],
+        excludeCoveredByPlayer: true,
+      })
+  if (!alt) return null
+  if (curExpect > 0 && alt.expect < curExpect + shootRelocateMargin) return null
+  return { cell: alt.cell, expect: alt.expect }
+}
+
+interface StandCoveredArgs {
+  world: World
+  o: ResolvedPlanOptions
+  opts: AutoGoalOptions
+  ro: ResolvedPlanOptions['ro']
+  player: Tank
+  tanks: Tank[]
+  goals: GoalTokenLike[]
+  hunt: GoalTokenLike
+  extraHunts: GoalTokenLike[]
+  spotCell: number
+  spotExact: boolean
+  prevShootTok: GoalTokenLike | undefined
+  prevHopGoal: GoalTokenLike | undefined
+  cooldownUntil: number
+  holdCol: number
+  holdRow: number
+  onLine: boolean
+  capHit: boolean
+  tokLow: { since: number | undefined }
+  findRelocateSpot: (
     curExpect: number,
     minExpect: number,
-  ): { cell: number; expect: number } | null => {
-    const sinceHere =
+  ) => { cell: number; expect: number } | null
+  emitShootHold: (cellIdx: number, exact: boolean) => void
+  exitShoot: () => void
+}
+
+function standCoveredBranch(a: StandCoveredArgs): GoalTokenLike[] | null {
+  const {
+    world,
+    o,
+    opts,
+    ro,
+    player,
+    tanks,
+    goals,
+    hunt,
+    extraHunts,
+    spotCell,
+    spotExact,
+    prevShootTok,
+    prevHopGoal,
+    cooldownUntil,
+    holdCol,
+    holdRow,
+    onLine,
+    capHit,
+    tokLow,
+    findRelocateSpot,
+    emitShootHold,
+    exitShoot,
+  } = a
+  const {
+    shootLosPick,
+    shootLosLeadTicks,
+    shootLosLeadW,
+    shootHoldHorizon,
+    shootHoldExpectMode,
+    alignV3,
+    shootHoldMin,
+    shootLowConfirmTicks,
+    shootGraceTicks,
+    shootStaleTicks,
+    shootEntryPick,
+    shootRelocateWalk,
+    shootExpectMin,
+    shootPickMinExpect,
+  } = o
+  let staleExit = false
+  const losHere = shootLosPick
+    ? evalStanceLosAt(world, player, tanks, player.x, player.y, shootLosLeadTicks, shootLosLeadW)
+        .value
+    : expectAtCell(world, player, tanks, holdCol, holdRow, shootHoldHorizon)
+  const expectHere = alignV3
+    ? Math.max(losHere, expectAtCell(world, player, tanks, holdCol, holdRow, shootHoldHorizon))
+    : shootHoldExpectMode > 0
+      ? shootHoldExpectMode === 1
+        ? expectAtCell(world, player, tanks, holdCol, holdRow, shootHoldHorizon)
+        : Math.max(losHere, expectAtCell(world, player, tanks, holdCol, holdRow, shootHoldHorizon))
+      : losHere
+  const expectOk = expectHere >= shootHoldMin
+  tokLow.since = !expectOk
+    ? ((prevShootTok?.cell === spotCell ? prevShootTok.lowSince : undefined) ?? world.frame)
+    : undefined
+  const lowConfirmed =
+    !expectOk &&
+    (shootLowConfirmTicks <= 0 ||
+      world.frame - (tokLow.since ?? world.frame) >= shootLowConfirmTicks)
+  const fromStanceHop =
+    prevShootTok !== undefined || (prevHopGoal !== undefined && prevHopGoal.cell === spotCell)
+  // 纯到位宽限期（shootGraceTicks）：从到位拍起算，独立于无开火 stale 阈值（不再一身二职）。
+  const sinceStance0 =
+    prevShootTok?.cell === spotCell && prevShootTok.stanceSince !== undefined
+      ? prevShootTok.stanceSince
+      : world.frame
+  const inGrace =
+    shootGraceTicks > 0 && !prevHopGoal && world.frame - sinceStance0 <= shootGraceTicks
+  // 未确认的短暂预期低谷（!lowConfirmed）与 inGrace 同样不触发换位/退出。
+  const keepWhy = onLine || (fromStanceHop && (expectOk || inGrace || !lowConfirmed))
+  const keep = !capHit && (prevShootTok !== undefined || cooldownUntil <= world.frame) && keepWhy
+  if (keep) {
+    const stale = shootStaleTicks
+    // 本位局部「上次命中/开火」基准：max(全局帧号, 本位开始据守帧 stanceSince)。
+    // 既继承真实命中/开火记录，又数学保证新位前 stale 拍内不会因全局旧账「到位即超时」。
+    const sinceStance =
       prevShootTok?.cell === spotCell ? (prevShootTok.stanceSince ?? world.frame) : world.frame
-    const prevDead =
-      prevShootTok?.coolCell !== undefined &&
-      prevShootTok.coolCell >= 0 &&
-      world.frame - sinceHere < shootCooldown
-        ? prevShootTok.coolCell
-        : -1
-    const alt = shootLosPick
-      ? pickLosStance(world, player, tanks, {
-          maxWalk: shootRelocateWalk,
-          maxBase: shootStandMaxBase,
-          minBase: shootEntryMinBase,
-          minValue: minExpect,
-          minCross: shootLosMinCross,
-          leadTicks: shootLosLeadTicks,
-          leadW: shootLosLeadW,
-          stepW: shootSnipeStepW,
-          northW: shootSnipeNorthW,
-          corridorW: shootSnipeCorridorW,
-          noSouthPull: shootNoSouthPull,
-          ...losPickDirExtra,
-          shortlistN: shootLosShortlistN,
-          preferCell: -1,
-          excludeCell: cooldownCell >= 0 ? cooldownCell : spotCell >= 0 ? spotCell : undefined,
-          excludeCells: [
-            ...coolExcludeCells,
-            ...(prevDead >= 0 && prevDead !== spotCell ? [prevDead] : []),
-          ],
-          excludeCoveredByPlayer: true,
-        })
-      : pickSnipeStance(world, player, tanks, {
-          maxWalk: shootRelocateWalk,
-          maxBase: shootStandMaxBase,
-          minBase: shootEntryMinBase,
-          horizon: shootHoldHorizon,
-          minExpect,
-          minScore: shootPickMinScore,
-          stepW: shootSnipeStepW,
-          northW: shootSnipeNorthW,
-          corridorW: shootSnipeCorridorW,
-          brickNorthVal: shootBrickNorthVal,
-          preferCell: -1,
-          excludeCell: cooldownCell >= 0 ? cooldownCell : spotCell >= 0 ? spotCell : undefined,
-          excludeCells: [
-            ...coolExcludeCells,
-            ...(prevDead >= 0 && prevDead !== spotCell ? [prevDead] : []),
-          ],
-          excludeCoveredByPlayer: true,
-        })
-    if (!alt) return null
-    if (curExpect > 0 && alt.expect < curExpect + shootRelocateMargin) return null
-    return { cell: alt.cell, expect: alt.expect }
+    const lastShotBase = ro.shootStaleByHit ? ro.lastHitFrame : ro.lastShotFrame
+    const localTracked =
+      (prevShootTok?.cell === spotCell && prevShootTok.stanceSince !== undefined) ||
+      opts.shootPrev !== undefined
+    const posLastHit = localTracked ? Math.max(lastShotBase, sinceStance) : lastShotBase
+    const staleActive = world.enemiesRemaining <= ro.shootStaleMaxEnemies
+    // inGrace 内同样豁免无开火 stale（此前 inGrace 只放松 expect、没放松 stale ⇒ 到点必被踢的假宽限）。
+    const staleFired =
+      inGrace || onLine || !staleActive || stale <= 0 || world.frame - posLastHit <= stale
+    const fired = staleFired
+    if (fired) {
+      emitShootHold(spotCell, spotExact)
+      return goals
+    }
+    staleExit = true
   }
-  if (covered) {
-    const losHere = shootLosPick
-      ? evalStanceLosAt(world, player, tanks, player.x, player.y, shootLosLeadTicks, shootLosLeadW)
-          .value
-      : expectAtCell(world, player, tanks, holdCol, holdRow, shootHoldHorizon)
-    const expectHere = alignV3
-      ? Math.max(losHere, expectAtCell(world, player, tanks, holdCol, holdRow, shootHoldHorizon))
-      : shootHoldExpectMode > 0
-        ? shootHoldExpectMode === 1
-          ? expectAtCell(world, player, tanks, holdCol, holdRow, shootHoldHorizon)
-          : Math.max(
-              losHere,
-              expectAtCell(world, player, tanks, holdCol, holdRow, shootHoldHorizon),
-            )
-        : losHere
-    const expectOk = expectHere >= shootHoldMin
-    tokLowSince = !expectOk
-      ? ((prevShootTok?.cell === spotCell ? prevShootTok.lowSince : undefined) ?? world.frame)
-      : undefined
-    const lowConfirmed =
-      !expectOk &&
-      (shootLowConfirmTicks <= 0 ||
-        world.frame - (tokLowSince ?? world.frame) >= shootLowConfirmTicks)
-    const fromStanceHop =
-      prevShootTok !== undefined || (prevHopGoal !== undefined && prevHopGoal.cell === spotCell)
-    // 纯到位宽限期（shootGraceTicks）：从到位拍起算，独立于无开火 stale 阈值（不再一身二职）。
-    const sinceStance0 =
-      prevShootTok?.cell === spotCell && prevShootTok.stanceSince !== undefined
-        ? prevShootTok.stanceSince
-        : world.frame
-    const inGrace =
-      shootGraceTicks > 0 && !prevHopGoal && world.frame - sinceStance0 <= shootGraceTicks
-    // 未确认的短暂预期低谷（!lowConfirmed）与 inGrace 同样不触发换位/退出。
-    const keepWhy = onLine || (fromStanceHop && (expectOk || inGrace || !lowConfirmed))
-    const keep = !capHit && (prevShootTok !== undefined || cooldownUntil <= world.frame) && keepWhy
-    if (keep) {
-      const stale = shootStaleTicks
-      // 本位局部「上次命中/开火」基准：max(全局帧号, 本位开始据守帧 stanceSince)。
-      // 既继承真实命中/开火记录，又数学保证新位前 stale 拍内不会因全局旧账「到位即超时」。
-      const sinceStance =
-        prevShootTok?.cell === spotCell ? (prevShootTok.stanceSince ?? world.frame) : world.frame
-      const lastShotBase = ro.shootStaleByHit ? ro.lastHitFrame : ro.lastShotFrame
-      const localTracked =
-        (prevShootTok?.cell === spotCell && prevShootTok.stanceSince !== undefined) ||
-        opts.shootPrev !== undefined
-      const posLastHit = localTracked ? Math.max(lastShotBase, sinceStance) : lastShotBase
-      const staleActive = world.enemiesRemaining <= ro.shootStaleMaxEnemies
-      // inGrace 内同样豁免无开火 stale（此前 inGrace 只放松 expect、没放松 stale ⇒ 到点必被踢的假宽限）。
-      const staleFired =
-        inGrace || onLine || !staleActive || stale <= 0 || world.frame - posLastHit <= stale
-      const fired = staleFired
-      if (fired) {
-        emitShootHold(spotCell, spotExact)
-        return goals
+  // 问题③（敌重心移走 / 原位无预期 / 空站超时）：先尝试换位到附近更有仗打的 SHOOT 位继续据守，
+  // 只有附近也找不到合格位才退 HUNT。显式 `shootMaxTicks` 到期（capHit）仍尊重原时间上限语义。
+  if (shootEntryPick && shootRelocateWalk > 0 && !capHit && (!keep || staleExit)) {
+    const minExp = Math.max(
+      shootExpectMin,
+      shootHoldMin,
+      shootPickMinExpect > 0 ? shootPickMinExpect : 0,
+    )
+    const alt = findRelocateSpot(staleExit ? -1 : expectHere, minExp)
+    if (alt && alt.cell !== spotCell) {
+      tokLow.since = undefined // 旧位低谷计时不得跨格带给新位
+      emitShootHold(alt.cell, true)
+      // 把刚放弃的dead位记入新 SHOOT token 的 coolCell（冷却 shootCooldown 拍内不再选它）。
+      const pushed = goals[goals.length - 1]!
+      if (
+        (pushed.type === GOAL_SHOOT ||
+          (pushed.type === GOAL_NAVIGATE && pushed.stanceHop === true)) &&
+        spotCell >= 0
+      ) {
+        pushed.coolCell = spotCell
       }
-      staleExit = true
+      return goals
     }
-    // 问题③（敌重心移走 / 原位无预期 / 空站超时）：先尝试换位到附近更有仗打的 SHOOT 位继续据守，
-    // 只有附近也找不到合格位才退 HUNT。显式 `shootMaxTicks` 到期（capHit）仍尊重原时间上限语义。
-    if (shootEntryPick && shootRelocateWalk > 0 && !capHit && (!keep || staleExit)) {
-      const minExp = Math.max(
-        shootExpectMin,
-        shootHoldMin,
-        shootPickMinExpect > 0 ? shootPickMinExpect : 0,
-      )
-      const alt = findRelocateSpot(staleExit ? -1 : expectHere, minExp)
-      if (alt && alt.cell !== spotCell) {
-        tokLowSince = undefined // 旧位低谷计时不得跨格带给新位
-        emitShootHold(alt.cell, true)
-        // 把刚放弃的dead位记入新 SHOOT token 的 coolCell（冷却 shootCooldown 拍内不再选它）。
-        const pushed = goals[goals.length - 1]!
-        if (
-          (pushed.type === GOAL_SHOOT ||
-            (pushed.type === GOAL_NAVIGATE && pushed.stanceHop === true)) &&
-          spotCell >= 0
-        ) {
-          pushed.coolCell = spotCell
-        }
-        return goals
-      }
-      // 真无新位可换且无火线：交回 HUNT，并给当前死位写 coolCell 冷却（不马上弹回同格）。
-      if (!onLine && (staleExit || !expectOk)) {
-        exitShoot()
-        goals.push(hunt)
-        for (const g of extraHunts) goals.push(g)
-        return goals
-      }
-    }
-    // 不内部换位模式（`shootRelocateWalk:0`）或换位条件不满足：「什么时候撤」交给 HUNT 追敌重新落位，
-    // 不在 SHOOT 内自行远征/微跳（`docs/rule-ai.md` §SHOOT 定位「站位由 HUNT 决定」原则）。
-    if (!capHit && (!keep || staleExit)) {
+    // 真无新位可换且无火线：交回 HUNT，并给当前死位写 coolCell 冷却（不马上弹回同格）。
+    if (!onLine && (staleExit || !expectOk)) {
       exitShoot()
       goals.push(hunt)
       for (const g of extraHunts) goals.push(g)
       return goals
     }
-  } else if (prevHopGoal && (prevHopGoal.cell ?? -1) >= 0) {
+  }
+  // 不内部换位模式（`shootRelocateWalk:0`）或换位条件不满足：「什么时候撤」交给 HUNT 追敌重新落位，
+  // 不在 SHOOT 内自行远征/微跳（`docs/rule-ai.md` §SHOOT 定位「站位由 HUNT 决定」原则）。
+  if (!capHit && (!keep || staleExit)) {
+    exitShoot()
+    goals.push(hunt)
+    for (const g of extraHunts) goals.push(g)
+    return goals
+  }
+  return null
+}
+
+interface StandNonCoveredArgs {
+  world: World
+  o: ResolvedPlanOptions
+  player: Tank
+  tanks: Tank[]
+  goals: GoalTokenLike[]
+  prevHopGoal: GoalTokenLike | undefined
+  spotCell: number
+  spotExact: boolean
+  prevShoot: GoalTokenLike | undefined
+  cooldownUntil: number
+  cooldownCell: number
+  holdCol: number
+  holdRow: number
+  nearBlock: boolean
+  shieldCamp: boolean
+  prevHomeCell: number
+  tc: ReturnType<typeof tankCell>
+  pcIdx: number
+  recentDefend: boolean
+  endgameEntryBlocked: boolean
+  lowHpEntryBlocked: boolean
+  coolExcludeCells: number[]
+  nearCool: (cell: number, cool: number) => boolean
+  emitShootHold: (cellIdx: number, exact: boolean) => void
+}
+
+function standNonCoveredBranches(a: StandNonCoveredArgs): GoalTokenLike[] | null {
+  const {
+    world,
+    o,
+    player,
+    tanks,
+    goals,
+    prevHopGoal,
+    spotCell,
+    spotExact,
+    prevShoot,
+    cooldownUntil,
+    cooldownCell,
+    holdCol,
+    holdRow,
+    nearBlock,
+    shieldCamp,
+    prevHomeCell,
+    tc,
+    pcIdx,
+    recentDefend,
+    endgameEntryBlocked,
+    lowHpEntryBlocked,
+    coolExcludeCells,
+    nearCool,
+    emitShootHold,
+  } = a
+  const {
+    shootTransitMinValue,
+    shootLosPick,
+    shootEntryWalk,
+    shootStandMaxBase,
+    shootEntryMinBase,
+    shootPickMinExpect,
+    shootExpectMin,
+    shootLosMinCross,
+    shootLosLeadTicks,
+    shootLosLeadW,
+    shootSnipeStepW,
+    shootSnipeNorthW,
+    shootSnipeCorridorW,
+    shootNoSouthPull,
+    losPickDirExtra,
+    shootLosShortlistN,
+    shootEntryPick,
+    shootPickNeedLine,
+    shootEntryMaxRow,
+    shootHoldHorizon,
+    shootPickMinScore,
+    shootBrickNorthVal,
+    shootStancePreferW,
+  } = o
+  if (prevHopGoal && (prevHopGoal.cell ?? -1) >= 0) {
     // 外部注入/旧 NAVIGATE 小挪在途：锁存原目标位，不重挑（避免 12 拍换格永远走不到）。
     const tok: GoalTokenLike = {
       type: GOAL_NAVIGATE,
@@ -2419,6 +2416,209 @@ function planShootStand(
     }
     // 选位器暂无合格位 ⇒ 落到下面的 shootReentry / HUNT 兜底（不在此处写冷却）。
   }
+  return null
+}
+
+interface StandTools {
+  exitShoot: () => void
+  nearBlock: boolean
+  shieldCamp: boolean
+  tc: ReturnType<typeof tankCell>
+  pcIdx: number
+  prevShootTok: GoalTokenLike | undefined
+  nearCool: (cell: number, cool: number) => boolean
+  tokLow: { since: number | undefined }
+  shootOrHopTok: (cellIdx: number, exact: boolean) => GoalTokenLike
+  coolExcludeCells: number[]
+}
+
+function createStandTools(
+  world: World,
+  o: ResolvedPlanOptions,
+  player: Tank,
+  tanks: Tank[],
+  hunt: GoalTokenLike,
+  spotCell: number,
+  shootPrev: readonly GoalTokenLike[] | undefined,
+  spotMuzzled: boolean,
+  cooldownUntil: number,
+  cooldownCell: number,
+): StandTools {
+  const {
+    shootCooldown,
+    shootNearGuard,
+    shootShieldCampExit,
+    shootCooldownRadius,
+    shootMaxTicks,
+    shootHoldHorizon,
+    shootPosHoldAlign,
+    shootPosHoldTransitFire,
+    alignV3,
+  } = o
+  const exitShoot = (): void => {
+    if (shootPrev?.some((g) => g.type === GOAL_SHOOT) && shootCooldown > 0) {
+      const until = world.frame + shootCooldown
+      if ((hunt.untilFrame ?? 0) < until) hunt.untilFrame = until
+      if (spotCell >= 0) hunt.coolCell = spotCell
+    }
+  }
+  const nearBlock = shootNearGuard > 0 && nearestEnemyDist(world, player) <= shootNearGuard
+  const shieldCamp =
+    shootShieldCampExit && player !== null && isShielded(player) && !anyInLine(world, player, tanks)
+  const tc = tankCell(player)
+  const pcIdx = tc.col + 25 * tc.row
+  const prevShootTok = shootPrev?.find((g) => g.type === GOAL_SHOOT)
+  const nearCool = (cell: number, cool: number): boolean => {
+    if (cell < 0 || cool < 0) return false
+    return (
+      Math.max(
+        Math.abs((cell % 25) - (cool % 25)),
+        Math.abs(((cell / 25) | 0) - ((cool / 25) | 0)),
+      ) <= shootCooldownRadius
+    )
+  }
+  const tokMuzzleSince: number | undefined = spotMuzzled
+    ? (prevShootTok?.muzzleSince ?? world.frame)
+    : undefined
+  const tokLow: { since: number | undefined } = { since: undefined }
+  const makeShootTok = (cellIdx: number, exact: boolean): GoalTokenLike => {
+    const sameCell = prevShootTok?.cell === cellIdx
+    const priorSince = sameCell ? prevShootTok?.stanceSince : undefined
+    const since =
+      priorSince ??
+      (atStanceCell(cellIdx, tc.col, tc.row, exact, player.x, player.y) ? world.frame : undefined)
+    const tok: GoalTokenLike = {
+      type: GOAL_SHOOT,
+      targetKind: 1,
+      slot: 0,
+      cell: cellIdx,
+      untilFrame:
+        prevShootTok?.untilFrame ??
+        world.frame + (shootMaxTicks > 0 ? shootMaxTicks : shootHoldHorizon),
+    }
+    if (since !== undefined) tok.stanceSince = since
+    if (exact) tok.exactCell = true
+    if (shootPosHoldAlign > 0) tok.posHoldAlign = 1
+    if (shootPosHoldTransitFire > 0) tok.posHoldTransitFire = 1
+    if (alignV3) tok.alignV3 = true
+    if (sameCell && prevShootTok.coolCell !== undefined) tok.coolCell = prevShootTok.coolCell
+    if (tokMuzzleSince !== undefined) tok.muzzleSince = tokMuzzleSince
+    if (tokLow.since !== undefined) tok.lowSince = tokLow.since
+    return tok
+  }
+  // v3 SHOOT 人类对齐（`shootAlignV3`）：未覆盖目标位（±3px）只发 `NAVIGATE`+`stanceHop`+`exactCell`
+  // 在途小挪（执行器走精确落位像素对齐），到位后才发位置 `GOAL_SHOOT` ——
+  // 位置 SHOOT 的每一拍 = 站定拍（对齐人类 up%/move%/段长结构）。
+  const shootOrHopTok = (cellIdx: number, exact: boolean): GoalTokenLike => {
+    // V3 到位判据用 ±4px（比「站定 ±3px」宽 1px）：站定转向在引擎里会带 ~1px 位移，
+    // 执行器像素回正受转向冷却限制（~12 拍）——若按 ±3 判会把刚站定的位每 12 拍掐成
+    // 在途小挪（SHOOT↔NAVIGATE 互踢）。执行器侧仍按 `alignV3` 做像素回正。
+    if (
+      alignV3 &&
+      !(
+        cellIdx >= 0 &&
+        Math.abs(player.x - (cellIdx % 25) * CELL) <= 4 &&
+        Math.abs(player.y - ((cellIdx / 25) | 0) * CELL) <= 4
+      )
+    ) {
+      return {
+        type: GOAL_NAVIGATE,
+        targetKind: 1,
+        slot: 0,
+        cell: cellIdx,
+        stanceHop: true,
+        exactCell: true,
+        alignV3: true,
+      }
+    }
+    return makeShootTok(cellIdx, exact)
+  }
+  // 冷却邻域格集合（仅 cooldownUntil 生效时非空）：供选位器排除，防挪一格绕过冷却重开死位。
+  const coolExcludeCells: number[] = []
+  if (cooldownUntil > world.frame && cooldownCell >= 0) {
+    const cc = cooldownCell % 25
+    const cr = (cooldownCell / 25) | 0
+    for (
+      let r = Math.max(0, cr - shootCooldownRadius);
+      r <= Math.min(24, cr + shootCooldownRadius);
+      r++
+    ) {
+      for (
+        let c = Math.max(0, cc - shootCooldownRadius);
+        c <= Math.min(24, cc + shootCooldownRadius);
+        c++
+      ) {
+        coolExcludeCells.push(c + 25 * r)
+      }
+    }
+  }
+  return {
+    exitShoot,
+    nearBlock,
+    shieldCamp,
+    tc,
+    pcIdx,
+    prevShootTok,
+    nearCool,
+    tokLow,
+    shootOrHopTok,
+    coolExcludeCells,
+  }
+}
+
+interface StandFinishArgs {
+  world: World
+  o: ResolvedPlanOptions
+  ro: ResolvedPlanOptions['ro']
+  player: Tank
+  tanks: Tank[]
+  goals: GoalTokenLike[]
+  hunt: GoalTokenLike
+  extraHunts: GoalTokenLike[]
+  covered: boolean
+  spotCell: number
+  tc: ReturnType<typeof tankCell>
+  pcIdx: number
+  cooldownUntil: number
+  cooldownCell: number
+  nearCool: (cell: number, cool: number) => boolean
+  shootOrHopTok: (cellIdx: number, exact: boolean) => GoalTokenLike
+  exitShoot: () => void
+  capHit: boolean
+  recentDefend: boolean
+  endgameEntryBlocked: boolean
+  lowHpEntryBlocked: boolean
+}
+
+function standFinish(a: StandFinishArgs): GoalTokenLike[] {
+  const { world, o, ro, player, tanks, goals, hunt, extraHunts } = a
+  const {
+    shootReentry,
+    shootEntryHorizon,
+    shootExpectMin,
+    shootEntryNoLine,
+    shootEntryNearMax,
+    shootStandMaxBase,
+    shootHop,
+    shootHopTicks,
+    shootHopMargin,
+    shootHopMinShootTicks,
+  } = o
+  const {
+    covered,
+    spotCell,
+    tc,
+    pcIdx,
+    cooldownUntil,
+    cooldownCell,
+    nearCool,
+    shootOrHopTok,
+    exitShoot,
+    capHit,
+    recentDefend,
+    endgameEntryBlocked,
+    lowHpEntryBlocked,
+  } = a
   if (!covered && shootReentry && !recentDefend && !endgameEntryBlocked && !lowHpEntryBlocked) {
     const expectHere = expectAtCell(world, player, tanks, tc.col, tc.row, shootEntryHorizon)
     const coolHere =
@@ -2464,10 +2664,240 @@ function planShootStand(
   // 预期不够 ⇒ **转场交给 HUNT**：它朝「最逼近基地的那辆」走，天然就是往敌人聚集处去；
   // 到了新位置只要有人进火线（`anyInLine`）就自动开新的一段 SHOOT。
   // （不要在这里自己挑「远处狙击位」：整局面板实测站到自选位 = 击杀 p50 掉到 10、基地被拆翻倍。）
-  if (staleExit || capHit) exitShoot()
+  if (capHit) exitShoot()
   goals.push(hunt)
   for (const g of extraHunts) goals.push(g)
   return goals
+}
+
+function planShootStand(
+  world: World,
+  opts: AutoGoalOptions,
+  o: ResolvedPlanOptions,
+  player: Tank,
+  tanks: Tank[],
+  goals: GoalTokenLike[],
+  hunt: GoalTokenLike,
+  extraHunts: GoalTokenLike[],
+  pickup: GoalTokenLike | null,
+  freezeOverride: PickupTarget | null,
+  prevHopGoal: GoalTokenLike | undefined,
+  spotCellIn: number,
+  prevShootIn: GoalTokenLike | undefined,
+  spotExactIn: boolean,
+  spotMuzzledIn: boolean,
+  cooldownUntilIn: number,
+  cooldownCellIn: number,
+  prevHomeCellIn: number,
+): GoalTokenLike[] {
+  const {
+    ro,
+    shootPickCut,
+    shootQuietBase,
+    shootEntryDefendHold,
+    shootEntryEndgameOff,
+    shootEntryMinHp,
+    shootMaxTicks,
+  } = o
+  const lastDef = ro.lastDefendFrame
+  const spotCell = spotCellIn
+  const prevShoot = prevShootIn
+  const spotExact = spotExactIn
+  const spotMuzzled = spotMuzzledIn
+  const cooldownUntil = cooldownUntilIn
+  const cooldownCell = cooldownCellIn
+  const prevHomeCell = prevHomeCellIn
+  const shootPrev = opts.shootPrev ?? opts.prev
+  // SHOOT = 狙击位置（用户口径 2026-12-13，见 `docs/rule-ai.md §SHOOT 定位`）。
+  // 目标 = 一个**格**（基地带内、长射界、对枪安全、真能打中一枪），站住不动由执行器 SHOOT
+  // 分支扫四向开火；**没有特定打击目标**，谁进火线打谁，**命中/击杀都不结束它**。
+  // 结束只有四种变化：① 基地威胁（外层 `!defend && baseThreatTank===null` 门）
+  // ② 被炮口覆盖 ③ 高价值道具 ④ 长时间没有开火机会（承诺期不续约 ⇒ 换位）。
+  // ③：高价值道具（freeze/bomb/fence）在安全前提下可达 ⇒ 这一段先让 PICKUP 走。
+  // 切出契约③：只有首抢高价值道具（freeze/bomb/fence）才打断 SHOOT 切 PICKUP；
+  // 普通 priority=1 的低价值/下半区道具不打断（无火线时由 safeShootPickup 顺路捡并保留 SHOOT 位）。
+  const { pickupFirstSafe } = standPickupCut(world, o, player, tanks, pickup)
+  // **退出一段 SHOOT 的任何路径都进冷却**：此前 `cooldownUntil` 只在「被炮口压着 / 离开位」时写，
+  // 预期低 / 时间门 stale / 基地安静等退出不写 ⇒ 下一拍 `prev` 里没有冷却，reentry 立刻重开同一段。
+  // 整局实测：g61 退出后 30–60 拍又钉回同一格，退化成功率被这个抖动吃掉。
+  const {
+    exitShoot,
+    nearBlock,
+    shieldCamp,
+    tc,
+    pcIdx,
+    prevShootTok,
+    nearCool,
+    tokLow,
+    shootOrHopTok,
+    coolExcludeCells,
+  } = createStandTools(
+    world,
+    o,
+    player,
+    tanks,
+    hunt,
+    spotCell,
+    shootPrev,
+    spotMuzzled,
+    cooldownUntil,
+    cooldownCell,
+  )
+  if (
+    standPickupCutGoals(
+      goals,
+      pickupFirstSafe,
+      pickup,
+      freezeOverride,
+      shootPickCut,
+      spotCell,
+      pcIdx,
+      spotExact,
+      shootOrHopTok,
+    )
+  )
+    return goals
+  if (standEarlyExit(world, o, player, tanks, spotMuzzled, prevShootTok, nearBlock, shieldCamp)) {
+    // 贴身敌车 / 被敌人火线持续覆盖（确认超时）/ 护盾空站（可配关闭）⇒ 撤出狙击位（coolCell 只冷却该格）
+    exitShoot()
+    goals.push(hunt)
+    for (const g of extraHunts) goals.push(g)
+    return goals
+  }
+  // SHOOT = 狙击位（用户口径 2026-12-13）：站住，由执行器 SHOOT 分支扫四向开火。
+  //   · 继续据守的条件 = **这一格未来还有敌车会走进火线**（`expectAtCell`），不是「站了多少拍」；
+  //     掉到 `shootHoldMin` 以下立刻转场（变化 ④）。
+  //   · **基地安静**门：有任何敌车进到基地 `shootQuietBase` 格内 ⇒ 不站定（去 HUNT/DEFEND）。
+  //     整局面板实测：没有这条门时 SHOOT 占 25%、基地被拆 99（无 shoot 46）——站定会放敌人过去。
+  const baseQuiet = standBaseQuiet(world, tanks, shootQuietBase)
+  // 基地受压（敌车进入基地 `shootQuietBase` 格内）⇒ 立即退出 SHOOT 段并交回 DEFEND/HUNT；
+  // 外层的 `!defend` / `baseThreatTank` 门同样在 DEFEND 段一出现就拦住 SHOOT，不设豁免。
+  if (!baseQuiet) {
+    exitShoot()
+    goals.push(hunt)
+    for (const g of extraHunts) goals.push(g)
+    return goals
+  }
+  const covered =
+    spotCell >= 0 && atStanceCell(spotCell, tc.col, tc.row, spotExact, player.x, player.y)
+  // **两档判据**（用户口径「低于一定值就转场」；阈值由人类录像标定）：
+  //   · 据守中（covered）= 这个位**接下来 4 秒**还有没有车会进火线（`shootHoldHorizon` / `shootHoldMin`）；
+  //   · 新开一段 = 短窗口 `shootHorizon` 内真的够热闹（`shootExpectMin`）+ 现在就能打到一辆 + 在基地带内。
+  // 只用一个窗口会让「短暂的 2 秒低谷」被误判成转场（接管首段 p50 36 vs 人类 300）。
+  // 当前火线上有可命中敌车：交火中不因 max/stale 计时误伤本段（用户口径 2026-12-15）。
+  const hasLine = anyInLine(world, player, tanks)
+  const holdCol = spotCell >= 0 ? spotCell % 25 : tc.col
+  const holdRow = spotCell >= 0 ? (spotCell / 25) | 0 : tc.row
+  const onLine = hasLine
+  if (standPreExit(world, o, player, tanks, holdCol, holdRow, onLine)) {
+    exitShoot()
+    goals.push(hunt)
+    for (const g of extraHunts) goals.push(g)
+    return goals
+  }
+  const capHit =
+    !onLine &&
+    shootMaxTicks > 0 &&
+    prevShootTok !== undefined &&
+    (prevShootTok.untilFrame ?? Infinity) <= world.frame
+  const recentDefend =
+    shootEntryDefendHold > 0 && lastDef >= 0 && world.frame - lastDef <= shootEntryDefendHold
+  const endgameEntryBlocked =
+    shootEntryEndgameOff > 0 && world.enemiesRemaining <= shootEntryEndgameOff
+  const lowHpEntryBlocked = shootEntryMinHp > 0 && player !== null && player.hp < shootEntryMinHp
+  const emitShootHold = (cellIdx: number, exact: boolean): void =>
+    standEmitShootHold(world, player, goals, o, hasLine, cellIdx, exact, shootOrHopTok)
+  const findRelocateSpot = (curExpect: number, minExpect: number) =>
+    findStandRelocateSpot(
+      world,
+      player,
+      tanks,
+      o,
+      spotCell,
+      prevShootTok,
+      coolExcludeCells,
+      cooldownCell,
+      curExpect,
+      minExpect,
+    )
+  if (covered) {
+    const out = standCoveredBranch({
+      world,
+      o,
+      opts,
+      ro,
+      player,
+      tanks,
+      goals,
+      hunt,
+      extraHunts,
+      spotCell,
+      spotExact,
+      prevShootTok,
+      prevHopGoal,
+      cooldownUntil,
+      holdCol,
+      holdRow,
+      onLine,
+      capHit,
+      tokLow,
+      findRelocateSpot,
+      emitShootHold,
+      exitShoot,
+    })
+    if (out) return out
+  } else {
+    const out = standNonCoveredBranches({
+      world,
+      o,
+      player,
+      tanks,
+      goals,
+      prevHopGoal,
+      spotCell,
+      spotExact,
+      prevShoot,
+      cooldownUntil,
+      cooldownCell,
+      holdCol,
+      holdRow,
+      nearBlock,
+      shieldCamp,
+      prevHomeCell,
+      tc,
+      pcIdx,
+      recentDefend,
+      endgameEntryBlocked,
+      lowHpEntryBlocked,
+      coolExcludeCells,
+      nearCool,
+      emitShootHold,
+    })
+    if (out) return out
+  }
+  return standFinish({
+    world,
+    o,
+    ro,
+    player,
+    tanks,
+    goals,
+    hunt,
+    extraHunts,
+    covered,
+    spotCell,
+    tc,
+    pcIdx,
+    cooldownUntil,
+    cooldownCell,
+    nearCool,
+    shootOrHopTok,
+    exitShoot,
+    capHit,
+    recentDefend,
+    endgameEntryBlocked,
+    lowHpEntryBlocked,
+  })
 }
 
 function planShootModeGoals(
@@ -2610,17 +3040,7 @@ function planShootModeGoals(
   return goals
 }
 
-function resolvePlanOptions(opts: AutoGoalOptions = {}) {
-  const ro = resolveGoalOptions(opts)
-  const huntRadius = ro.huntRadius
-  const nearBaseDist = ro.nearBaseDist
-  const closeRadius = ro.closeRadius
-  const closeBonus = ro.closeBonus
-  const lowHpRetreat = ro.lowHpRetreat
-  const stick = ro.stick
-  const multiHunt = Math.max(0, ro.multiHunt)
-  const multiHuntBand = ro.multiHuntBand
-  const baseLeashOn = ro.baseLeash
+function resolvePickupOptions(ro: ReturnType<typeof resolveGoalOptions>) {
   const pickupRadius = ro.pickupRadius
   // `pickupRadius: 0` = 拾取全关（含顺路）；否则宽半径缺省 16。
   const pickupWide = pickupRadius <= 0 ? 0 : ro.pickupWide
@@ -2628,6 +3048,17 @@ function resolvePlanOptions(opts: AutoGoalOptions = {}) {
   const pickupFirstRadius = ro.pickupFirstRadius
   const pickupQuietBase = ro.pickupQuietBase
   const pickupValueBonus = Math.max(0, ro.pickupValueBonus)
+  return {
+    pickupRadius,
+    pickupWide,
+    pickupDetour,
+    pickupFirstRadius,
+    pickupQuietBase,
+    pickupValueBonus,
+  }
+}
+
+function resolvePlanShootOptions(ro: ReturnType<typeof resolveGoalOptions>, opts: AutoGoalOptions) {
   const shoot = ro.shoot
   // 对齐臂参数仅在接管上下文（t0 注入人类目标集，runner 置 `takeover:true`）生效；
   // 非接管（从开局自跑）整体回落旧面板默认口径（pressure 0.2 / after 600 / stand 16 / picker 关等）。
@@ -2728,22 +3159,6 @@ function resolvePlanOptions(opts: AutoGoalOptions = {}) {
   const shootStancePreferW = Math.max(0, ro.shootStancePreferW)
   const shootEntryMinBase = Math.max(0, Math.floor(ro.shootEntryMinBase))
   return {
-    ro,
-    huntRadius,
-    nearBaseDist,
-    closeRadius,
-    closeBonus,
-    lowHpRetreat,
-    stick,
-    multiHunt,
-    multiHuntBand,
-    baseLeashOn,
-    pickupRadius,
-    pickupWide,
-    pickupDetour,
-    pickupFirstRadius,
-    pickupQuietBase,
-    pickupValueBonus,
     shoot,
     alignFallback,
     pressureMax,
@@ -2825,6 +3240,25 @@ function resolvePlanOptions(opts: AutoGoalOptions = {}) {
     shootEntryMinBase,
   }
 }
+
+function resolvePlanOptions(opts: AutoGoalOptions = {}) {
+  const ro = resolveGoalOptions(opts)
+  return {
+    ro,
+    huntRadius: ro.huntRadius,
+    nearBaseDist: ro.nearBaseDist,
+    closeRadius: ro.closeRadius,
+    closeBonus: ro.closeBonus,
+    lowHpRetreat: ro.lowHpRetreat,
+    stick: ro.stick,
+    multiHunt: Math.max(0, ro.multiHunt),
+    multiHuntBand: ro.multiHuntBand,
+    baseLeashOn: ro.baseLeash,
+    ...resolvePickupOptions(ro),
+    ...resolvePlanShootOptions(ro, opts),
+  }
+}
+
 type ResolvedPlanOptions = ReturnType<typeof resolvePlanOptions>
 
 function inferGoalsInner(

@@ -1804,3 +1804,10 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 - `planPickupGoal`（390 行）拆成 4 段：`planPickupGoal` 95 行编排器 + `choosePickupTarget` 183 行 + `buildPickupToken` 153 行 + `latchedPickupTarget` 36 行；新增 `PickupChoice` / `PickupRaceContext` 两个局部接口传值（无行为变化）。
 - 验收：2100 局 `tmp/rule-simplify-p8b2.jsonl` 与基线 **2100 行全字段 0 差异**；3 条 trace 逐拍一致；`bun run check` 4048 pass / 9 skip / 0 fail；`bun run build` exit 0；`freeze:check` OK。
 - 剩余：`planShootStand`（748 行）、`resolvePlanOptions`（215 行）、`exec/drive.ts::driveImpl`（1397 行）。
+
+## 2026-12-31 Rule AI 简化计划 P8b 续做（拆 planShootStand + 收拢 resolvePlanOptions，行为 0 差异）
+
+- **planShootStand（748 → 230 行编排器）**：拆出同文件私有函数 `standPickupCut`（40）/ `standPickupCutGoals`（53）/ `standEarlyExit`（45）/ `standBaseQuiet`（26）/ `standPreExit`（44）/ `standEmitShootHold`（35）/ `findStandRelocateSpot`（87）/ `standCoveredBranch`（137）/ `standNonCoveredBranches`（175）/ `createStandTools`（134）/ `standFinish`（约 70）；新增局部参数接口 `StandCoveredArgs` / `StandNonCoveredArgs` / `StandTools` / `StandFinishArgs`。原 `tokLowSince` 改为 `tokLow` 盒对象传值（跨子函数共享低位计时）；`staleExit` 仅在 covered 分支使用且为真时必返回，尾部改为 `if (capHit) exitShoot()`，语义等价。
+- **resolvePlanOptions（215 → 19 行）**：拆成 `resolvePickupOptions(ro)`（18 行）与 `resolvePlanShootOptions(ro, opts)`（183 行，字段映射/夹取原样搬移），主函数只做基础字段 + 两次展开合并；返回对象键集合与类型保持不变。
+- **验收**：3 条 trace 逐拍 `moveDir/firing/goals` 一致（5328 / 4659 / 6818）；满池 AOT `tmp/rule-simplify-p8b3.jsonl` 与基线 `tmp/rule-hard-s24-t56-final.jsonl` **2100 行全字段 0 差异**（1983/2100）；`bun run check` **4048 pass / 9 skip / 0 fail**；`bun run build` exit 0；`freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)`。未 push。
+- **剩余**：`exec/drive.ts::driveImpl`（1397 行）尚未拆；P7 全量消融待算力预算。
