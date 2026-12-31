@@ -103,6 +103,7 @@ function steppedXY(player: Tank, dir: Direction, dist: number, out2: Float64Arra
   out2[1] = sy + v.dy * dist
 }
 
+/** P8a 登记 scratch：横移落点坐标（2 元素），每次调用即用即弃。 */
 const _stepScratch = new Float64Array(2)
 const _candDirs: Direction[] = ['left', 'right', 'up', 'down']
 
@@ -327,6 +328,7 @@ export function stepEntersHotMuzzle(
 /** 模拟单次同时追踪的在飞/预测弹丸数上限（超出只取离玩家最近的 N 颗）。 */
 const DUEL_SIM_MAX_BULLETS = 16
 
+/** P8a 登记 scratch：对枪模拟的实弹/预测弹缓冲与工作体，每次模拟开头重写、不跨调用读取。 */
 const _rbX = new Float64Array(DUEL_SIM_MAX_BULLETS)
 const _rbY = new Float64Array(DUEL_SIM_MAX_BULLETS)
 const _rbVX = new Float64Array(DUEL_SIM_MAX_BULLETS)
@@ -622,6 +624,7 @@ function simLaneDuelShot(
   return true
 }
 
+/** P8a 登记 scratch：规划成功时复用返回对象（调用方只读 `.dir`）。 */
 const _laneAlignPlan = { dir: 'up' as Direction }
 
 /**

@@ -47,6 +47,7 @@ interface PhysBody {
   lastTurnMs: number
 }
 
+/** P8a 登记 scratch：候选模拟工作体，每次 evalPlan 开头完整覆写。 */
 const _work: PhysBody = {
   x: 0,
   y: 0,

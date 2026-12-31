@@ -10,6 +10,7 @@ import { DIR_DX, DIR_VECTORS, dirIdx } from '../../../utils/direction'
 import { isBaseRingCell } from '../../../utils/base-ring'
 import type { TileMap } from '../../../game/TileMap'
 import type { Tank } from '../../../types'
+import { SlotMemo } from '../core/memo'
 
 /**
  * c5（用户口径 2026-12-14）：底行、炮口朝东/西、与基地/环墙之间没有**钢**。
@@ -25,32 +26,15 @@ export const BOTTOM_ROW_RECENT_TICKS = 100
  * 不是「下一发就能打到家」，不该把它当 DEFEND 威胁把玩家从南下拦截位拉走）。
  */
 const LRB_CACHE_SIZE = 128
-const _lrbTm: Array<TileMap | null> = Array.from({ length: LRB_CACHE_SIZE }, () => null)
-const _lrbRev = new Int32Array(LRB_CACHE_SIZE)
-const _lrbCol = new Int16Array(LRB_CACHE_SIZE)
-const _lrbRow = new Int16Array(LRB_CACHE_SIZE)
-const _lrbStep = new Int8Array(LRB_CACHE_SIZE)
-const _lrbRes = new Uint8Array(LRB_CACHE_SIZE)
+const _lrbMemo = new SlotMemo<boolean>(LRB_CACHE_SIZE, 3)
 
 function laneReachesBase(tm: TileMap, col: number, row: number, step: number): boolean {
   if (row < 0 || row >= GRID) return false
   const i = (col * 29 + row * 13 + step) & (LRB_CACHE_SIZE - 1)
-  if (
-    _lrbTm[i] === tm &&
-    _lrbRev[i] === tm.revision &&
-    _lrbCol[i] === col &&
-    _lrbRow[i] === row &&
-    _lrbStep[i] === step
-  ) {
-    return _lrbRes[i] === 1
-  }
+  const hit = _lrbMemo.get(tm, i, null, col, row, step)
+  if (hit !== undefined) return hit
   const res = computeLaneReachesBase(tm, col, row, step)
-  _lrbTm[i] = tm
-  _lrbRev[i] = tm.revision
-  _lrbCol[i] = col
-  _lrbRow[i] = row
-  _lrbStep[i] = step
-  _lrbRes[i] = res ? 1 : 0
+  _lrbMemo.set(tm, i, res, null, col, row, step)
   return res
 }
 
@@ -104,11 +88,7 @@ export function bottomRowLaneThreat(tm: TileMap, t: Tank, frame?: number): boole
  * 单一来源：目标层优先级（auto-goal）与站位层截击位（controller）共用。
  */
 const DLF_CACHE_SIZE = 128
-const _dlfTm: Array<TileMap | null> = Array.from({ length: DLF_CACHE_SIZE }, () => null)
-const _dlfRev = new Int32Array(DLF_CACHE_SIZE)
-const _dlfCol = new Int16Array(DLF_CACHE_SIZE)
-const _dlfRow = new Int16Array(DLF_CACHE_SIZE)
-const _dlfRes = new Uint8Array(DLF_CACHE_SIZE)
+const _dlfMemo = new SlotMemo<boolean>(DLF_CACHE_SIZE, 2)
 
 export function downLaneFiringThreat(world: { tileMap: TileMap }, t: Tank): boolean {
   // 只有朝下的车可能成立（v.dy > 0）；其余方向直接 false（原实现同判）。
@@ -117,15 +97,10 @@ export function downLaneFiringThreat(world: { tileMap: TileMap }, t: Tank): bool
   const col = Math.floor(t.x / CELL)
   const row = Math.floor(t.y / CELL)
   const i = (col * 37 + row * 11 + 5) & (DLF_CACHE_SIZE - 1)
-  if (_dlfTm[i] === tm && _dlfRev[i] === tm.revision && _dlfCol[i] === col && _dlfRow[i] === row) {
-    return _dlfRes[i] === 1
-  }
+  const hit = _dlfMemo.get(tm, i, null, col, row)
+  if (hit !== undefined) return hit
   const res = computeDownLaneFiringThreat(world, t)
-  _dlfTm[i] = tm
-  _dlfRev[i] = tm.revision
-  _dlfCol[i] = col
-  _dlfRow[i] = row
-  _dlfRes[i] = res ? 1 : 0
+  _dlfMemo.set(tm, i, res, null, col, row)
   return res
 }
 

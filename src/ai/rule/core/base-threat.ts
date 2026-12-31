@@ -11,6 +11,7 @@
 import { DIR_DX, DIR_DY, type Direction } from '../../../constants'
 import { GRID } from '../../../constants'
 import type { World } from '../../../game/World'
+import { TileBufferMemo } from './memo'
 
 const DIRS: readonly Direction[] = ['up', 'down', 'left', 'right']
 
@@ -18,24 +19,17 @@ const DIRS: readonly Direction[] = ['up', 'down', 'left', 'right']
  * 每地图 revision 的按格 memo（纯函数，地形 revision 变化即清空）。
  * 语义/结果与逐次扫描逐位一致；值 0=未知 1=false 2=true。
  */
-let _cbTm: World['tileMap'] | null = null
-let _cbRev = -1
-const _cbMemo = new Uint8Array(GRID * GRID)
+const _cbMemo = new TileBufferMemo(new Uint8Array(GRID * GRID))
 
 export function cellShootsBase(world: World, col: number, row: number): boolean {
   if (col < 0 || col >= GRID || row < 0 || row >= GRID)
     return computeCellShootsBase(world, col, row)
-  const tm = world.tileMap
-  if (_cbTm !== tm || _cbRev !== tm.revision) {
-    _cbTm = tm
-    _cbRev = tm.revision
-    _cbMemo.fill(0)
-  }
+  const memo = _cbMemo.ensure(world.tileMap, 0)
   const idx = row * GRID + col
-  const v = _cbMemo[idx]!
+  const v = memo[idx]!
   if (v !== 0) return v === 2
   const res = computeCellShootsBase(world, col, row)
-  _cbMemo[idx] = res ? 2 : 1
+  memo[idx] = res ? 2 : 1
   return res
 }
 

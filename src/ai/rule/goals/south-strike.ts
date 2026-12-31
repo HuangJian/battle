@@ -13,6 +13,7 @@ import type { World } from '../../../game/World'
 import type { TileMap } from '../../../game/TileMap'
 import type { Tank } from '../../../types'
 import { centerCol, tankGridCol, tankGridRow } from '../core/grid'
+import { TileValueMemo } from '../core/memo'
 import { shotSpawnAtY } from '../core/shot-model'
 import {
   bottomRowLaneThreat,
@@ -215,15 +216,13 @@ function downwardStrikeColumn(world: World, t: Tank): boolean {
 // 直击位 = 站在该格并朝某方向可直射基地或环墙（与 defend-threat 的 firing positions 同源）。
 // 转弯数 = 沿可通行 2×2 足迹变向的次数；0-1 BFS 只展开 0..2 次转弯，超过即拒绝。
 const TURN_DIRS: readonly Direction[] = ['up', 'down', 'left', 'right']
-let turnMaskTiles: TileMap | null = null
-let turnMaskRev = -1
-const turnMask = new Uint8Array(GRID * GRID)
+const _turnMaskMemo = new TileValueMemo<Uint8Array>()
+/** P8a 登记 scratch：reachFiringWithinTwoTurns 的 0-1 BFS 距离/双端队列，每次调用整块覆写。 */
 const turnDist = new Uint8Array(GRID * GRID * 4)
 const turnDeque = new Int32Array(GRID * GRID * 4 * 8)
 
-function baseRingFiringMask(tm: TileMap): Uint8Array {
-  if (turnMaskTiles === tm && turnMaskRev === tm.revision) return turnMask
-  turnMask.fill(0)
+function buildTurnMask(tm: TileMap): Uint8Array {
+  const mask = new Uint8Array(GRID * GRID)
   const targets: Array<{ col: number; row: number }> = [
     { col: BASE_POS.col, row: BASE_POS.row },
     { col: BASE_POS.col + 1, row: BASE_POS.row },
@@ -245,15 +244,17 @@ function baseRingFiringMask(tm: TileMap): Uint8Array {
       while (col >= 0 && col < GRID && row >= 0 && row < GRID) {
         const tile = tm.get(col, row)
         if (tile === 'brick' || tile === 'steel' || tile === 'base') break
-        turnMask[row * GRID + col]! |= faceBit
+        mask[row * GRID + col]! |= faceBit
         col += v.dx
         row += v.dy
       }
     }
   }
-  turnMaskTiles = tm
-  turnMaskRev = tm.revision
-  return turnMask
+  return mask
+}
+
+function baseRingFiringMask(tm: TileMap): Uint8Array {
+  return _turnMaskMemo.get(tm, buildTurnMask)
 }
 
 /** 敌车在 2 次转弯内能否进入并朝向可直击基地/环墙的位置。 */

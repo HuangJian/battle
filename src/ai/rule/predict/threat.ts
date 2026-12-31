@@ -32,6 +32,7 @@ import { LANE_BULLET_TICKS, LANE_CROSS_TICKS } from '../contracts/tuning'
 import type { World } from '../../../game/World'
 import { laneAhead } from '../core/seal'
 import { isBaseBoundBullet } from '../core/base-intercept'
+import { SlotMemo } from '../core/memo'
 import {
   nextShotSpeed,
   predictHitTickAt,
@@ -83,7 +84,7 @@ function bulletOverlapsTank(
 }
 
 /**
- * 冰面轨迹预测 scratch（AGENTS §14.1 热路径不分配）：按引擎 `SimulationCombat` 的
+ * P8a 登记 scratch：冰面轨迹预测缓冲（AGENTS §14.1 热路径不分配）：按引擎 `SimulationCombat` 的
  * 速度积分（加速 0.35 / 减速 0.05）、轴锁、垂直轴 snap、地形阻挡逐拍外推玩家位置。
  * 纯预测缓冲、不承载玩法状态；调用完立即消费，不跨拍保存。
  */
@@ -834,38 +835,7 @@ export function enemyLaneCovers(
  * `enemyLaneCovers` 漏判「半个车身压在弹道上」（g24 1:00：中心格不在线、左边缘被击毙）。
  */
 const ELB_CACHE_SIZE = 256
-interface EnemyLaneBoxEntry {
-  e: object | null
-  ex: number
-  ey: number
-  ew: number
-  eh: number
-  edir: string
-  x: number
-  y: number
-  w: number
-  h: number
-  maxCells: number
-  tm: World['tileMap'] | null
-  rev: number
-  res: boolean
-}
-const _elbCache: EnemyLaneBoxEntry[] = Array.from({ length: ELB_CACHE_SIZE }, () => ({
-  e: null,
-  ex: NaN,
-  ey: NaN,
-  ew: NaN,
-  eh: NaN,
-  edir: '',
-  x: NaN,
-  y: NaN,
-  w: NaN,
-  h: NaN,
-  maxCells: -1,
-  tm: null,
-  rev: -1,
-  res: false,
-}))
+const _elbMemo = new SlotMemo<boolean>(ELB_CACHE_SIZE, 10)
 
 export function enemyLaneCoversBox(
   world: World,
@@ -884,53 +854,16 @@ export function enemyLaneCoversBox(
       ((y / CELL) | 0) * 13 +
       maxCells) &
     (ELB_CACHE_SIZE - 1)
-  const slot = _elbCache[idx]!
-  if (
-    slot.e === e &&
-    slot.ex === e.x &&
-    slot.ey === e.y &&
-    slot.ew === e.w &&
-    slot.eh === e.h &&
-    slot.edir === e.dir &&
-    slot.x === x &&
-    slot.y === y &&
-    slot.w === w &&
-    slot.h === h &&
-    slot.maxCells === maxCells &&
-    slot.tm === tm &&
-    slot.rev === tm.revision
-  ) {
-    return slot.res
-  }
+  const ed = dirIdx(e.dir)
+  const hit = _elbMemo.get(tm, idx, e, e.x, e.y, e.w, e.h, ed, x, y, w, h, maxCells)
+  if (hit !== undefined) return hit
   const res = computeEnemyLaneCoversBox(world, e, x, y, w, h, maxCells)
-  slot.e = e
-  slot.ex = e.x
-  slot.ey = e.y
-  slot.ew = e.w
-  slot.eh = e.h
-  slot.edir = e.dir
-  slot.x = x
-  slot.y = y
-  slot.w = w
-  slot.h = h
-  slot.maxCells = maxCells
-  slot.tm = tm
-  slot.rev = tm.revision
-  slot.res = res
+  _elbMemo.set(tm, idx, res, e, e.x, e.y, e.w, e.h, ed, x, y, w, h, maxCells)
   return res
 }
 
 const ELR_CACHE_SIZE = 128
-const _elrE: Array<object | null> = Array.from({ length: ELR_CACHE_SIZE }, () => null)
-const _elrX = new Float64Array(ELR_CACHE_SIZE)
-const _elrY = new Float64Array(ELR_CACHE_SIZE)
-const _elrW = new Float64Array(ELR_CACHE_SIZE)
-const _elrH = new Float64Array(ELR_CACHE_SIZE)
-const _elrDir: string[] = Array.from({ length: ELR_CACHE_SIZE }, () => '')
-const _elrTm: Array<World['tileMap'] | null> = Array.from({ length: ELR_CACHE_SIZE }, () => null)
-const _elrRev = new Int32Array(ELR_CACHE_SIZE)
-const _elrMax = new Int16Array(ELR_CACHE_SIZE)
-const _elrRes = new Int16Array(ELR_CACHE_SIZE)
+const _elrMemo = new SlotMemo<number>(ELR_CACHE_SIZE, 6)
 
 /**
  * 炮口射线未被地形挡住的最大步数（≤ maxCells；-1 = 第 0 步即越界/被挡）。
@@ -944,22 +877,11 @@ function enemyLaneReach(
   const tm = world.tileMap
   const eid = (e as { id?: number }).id
   const i = ((eid !== undefined ? eid * 29 : 7) + maxCells) & (ELR_CACHE_SIZE - 1)
-  if (
-    _elrE[i] === e &&
-    _elrX[i] === e.x &&
-    _elrY[i] === e.y &&
-    _elrW[i] === e.w &&
-    _elrH[i] === e.h &&
-    _elrDir[i] === e.dir &&
-    _elrTm[i] === tm &&
-    _elrRev[i] === tm.revision &&
-    _elrMax[i] === maxCells
-  ) {
-    return _elrRes[i]!
-  }
-  const di = dirIdx(e.dir)
-  const dx = DIR_DX[di]!
-  const dy = DIR_DY[di]!
+  const ed = dirIdx(e.dir)
+  const hit = _elrMemo.get(tm, i, e, e.x, e.y, e.w, e.h, ed, maxCells)
+  if (hit !== undefined) return hit
+  const dx = DIR_DX[ed]!
+  const dy = DIR_DY[ed]!
   const mx = shotSpawnXAtDir(e.x, e.w, dx) + BULLET / 2
   const my = shotSpawnYAtDir(e.y, e.h, dy) + BULLET / 2
   const grid = tm.grid
@@ -995,16 +917,7 @@ function enemyLaneReach(
     if (blocked) break
     res = step
   }
-  _elrE[i] = e
-  _elrX[i] = e.x
-  _elrY[i] = e.y
-  _elrW[i] = e.w
-  _elrH[i] = e.h
-  _elrDir[i] = e.dir
-  _elrTm[i] = tm
-  _elrRev[i] = tm.revision
-  _elrMax[i] = maxCells
-  _elrRes[i] = res
+  _elrMemo.set(tm, i, res, e, e.x, e.y, e.w, e.h, ed, maxCells)
   return res
 }
 

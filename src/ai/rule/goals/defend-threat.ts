@@ -31,6 +31,7 @@ import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 
 import { bottomRowLaneThreat, downLaneFiringThreat } from '../predict/south-strike'
+import { SlotMemo, TileValueMemo } from '../core/memo'
 
 /** 底层南下/底行直击判据的唯一实现已迁至 `predict/south-strike.ts`（此处保留兼容重导出）。 */
 export {
@@ -68,10 +69,11 @@ function cellOfTank(t: Tank): CellXY {
 
 // ------------------------------------------------------------------ 地形缓存
 
-let cacheTiles: TileMap | null = null
-let cacheRev = -1
-let cacheFiring: Map<number, CellXY> = new Map()
-let cacheField: Int16Array = new Int16Array(N).fill(-1)
+interface DefendTerrainCache {
+  firing: Map<number, CellXY>
+  field: Int16Array
+}
+const _terrainMemo = new TileValueMemo<DefendTerrainCache>()
 
 /** 当前仍是砖/钢、可作为射击目标的环墙格。 */
 function liveRingTargets(tm: TileMap): CellXY[] {
@@ -154,21 +156,13 @@ function buildDefendField(tm: TileMap): Int16Array {
   return field
 }
 
-function ensureCache(tm: TileMap): void {
-  if (cacheTiles === tm && cacheRev === tm.revision) return
-  cacheFiring = computeFiringPositions(tm)
-  cacheField = buildDefendField(tm)
-  cacheTiles = tm
-  cacheRev = tm.revision
+function buildDefendTerrain(tm: TileMap): DefendTerrainCache {
+  return { firing: computeFiringPositions(tm), field: buildDefendField(tm) }
 }
 
-/** 地形相关的缓存（测试/工具可显式预热；不预热就按 `revision` 惰性建）。 */
-function defendTerrainCache(tm: TileMap): {
-  firing: Map<number, CellXY>
-  field: Int16Array
-} {
-  ensureCache(tm)
-  return { firing: cacheFiring, field: cacheField }
+/** 地形相关的缓存（按 tileMap 身份 + revision 惰性建）。 */
+function defendTerrainCache(tm: TileMap): DefendTerrainCache {
+  return _terrainMemo.get(tm, buildDefendTerrain)
 }
 
 // ------------------------------------------------------------------ 四条判据
@@ -191,33 +185,17 @@ function onFiringPosition(enemy: CellXY, firing: Map<number, CellXY>): boolean {
  *   0 = 已经是直射位（射线直接撞到基地/环墙）；2 = 再打两块砖才通；99 = 钢/出界/不通。
  */
 const BA_CACHE_SIZE = 256
-const _baTm: Array<TileMap | null> = Array.from({ length: BA_CACHE_SIZE }, () => null)
-const _baRev = new Int32Array(BA_CACHE_SIZE)
-const _baCol = new Int32Array(BA_CACHE_SIZE)
-const _baRow = new Int32Array(BA_CACHE_SIZE)
-const _baDi = new Int8Array(BA_CACHE_SIZE).fill(-1)
-const _baRes = new Int16Array(BA_CACHE_SIZE)
+const _baMemo = new SlotMemo<number>(BA_CACHE_SIZE, 3)
 
 export function bricksAhead(tm: TileMap, t: Tank): number {
   const di = dirIdx(t.dir)
   const c0 = (t.x / CELL) | 0
   const r0 = (t.y / CELL) | 0
   const i = (c0 * 31 + r0 * 17 + di * 7) & (BA_CACHE_SIZE - 1)
-  if (
-    _baTm[i] === tm &&
-    _baRev[i] === tm.revision &&
-    _baCol[i] === c0 &&
-    _baRow[i] === r0 &&
-    _baDi[i] === di
-  )
-    return _baRes[i]!
+  const hit = _baMemo.get(tm, i, null, c0, r0, di)
+  if (hit !== undefined) return hit
   const res = computeBricksAhead(tm, c0, r0, di)
-  _baTm[i] = tm
-  _baRev[i] = tm.revision
-  _baCol[i] = c0
-  _baRow[i] = r0
-  _baDi[i] = di
-  _baRes[i] = res
+  _baMemo.set(tm, i, res, null, c0, r0, di)
   return res
 }
 
@@ -386,9 +364,9 @@ export function isDefendThreat(
 ): boolean {
   if (!t.alive || t.allegiance !== 'enemy') return false
   const tm = world.tileMap
-  if (!firing || !field) ensureCache(tm)
-  const f = firing ?? cacheFiring
-  const p = field ?? cacheField
+  const cached = firing && field ? null : defendTerrainCache(tm)
+  const f = firing ?? cached!.firing
+  const p = field ?? cached!.field
   const c = cellOfTank(t)
   if (onFiringPosition(c, f)) return true
   const d = p[c.row * GRID + c.col] ?? -1
@@ -445,9 +423,9 @@ export function isHorizontalBaseColumnPasser(
   if (Math.abs(cc - BASE_POS.col) + Math.abs(cr - BASE_POS.row) <= DEFEND_ASTAR_RADIUS) {
     return false
   }
-  if (!firing || !field) ensureCache(tm)
-  const f = firing ?? cacheFiring
-  const p = field ?? cacheField
+  const cached = firing && field ? null : defendTerrainCache(tm)
+  const f = firing ?? cached!.firing
+  const p = field ?? cached!.field
   if (!isDefendThreat(world, t, f, p)) return false
   // 2×2 足迹（中心列 = 左上列 + 1）从下一列扫到基地列窗口边缘：有砖/钢/水/基地 = 会被卡住。
   const step = v.dx > 0 ? 1 : -1

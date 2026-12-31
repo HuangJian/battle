@@ -1411,6 +1411,27 @@ interface GoalOptions {
   baseLeash?: boolean
 }
 
+/** 已解析默认值的目标层选项（缺省字段全部填为 DEFAULT_GOAL_OPTIONS 的值）。 */
+type DefaultedGoalKey = keyof typeof DEFAULT_GOAL_OPTIONS
+export type ResolvedGoalOptions = GoalOptions & {
+  [K in DefaultedGoalKey]-?: NonNullable<GoalOptions[K]>
+}
+
+/**
+ * 统一解析目标层选项默认值（纯函数，只复制字段；显式 `undefined` 等同缺省）。
+ * 未列入 DEFAULT_GOAL_OPTIONS 的字段（prev / shootPrev / takeover 等）原样保留。
+ */
+export function resolveGoalOptions(opts: AutoGoalOptions = {}): ResolvedGoalOptions {
+  const out = { ...DEFAULT_GOAL_OPTIONS } as ResolvedGoalOptions
+  for (const key in opts) {
+    const value = opts[key as keyof GoalOptions]
+    if (value !== undefined) {
+      ;(out as unknown as Record<string, unknown>)[key] = value
+    }
+  }
+  return out
+}
+
 /** 兼容聚合：工具/测试仍 import AutoGoalOptions。 */
 export type AutoGoalOptions = GoalOptions
 

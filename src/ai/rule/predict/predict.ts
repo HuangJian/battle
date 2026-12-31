@@ -16,6 +16,7 @@ import { BULLET } from '../../../constants'
 import { walkDistField } from '../core/distance-field'
 import { tankBlockedTileMask } from '../../../utils/grid-search'
 import { shotSpawnAtX, shotSpawnAtY } from '../core/shot-model'
+import { SlotMemo } from '../core/memo'
 import { inEnemyLane } from './threat'
 import type { Cell } from '../../../utils/pathfind'
 import type { World } from '../../../game/World'
@@ -66,78 +67,56 @@ interface PathPoint {
  * 敌人未来 `ticks` 拍的位置序列（第 0 项 = 当前）。撞墙后停在原地（后续项重复上一个可站位置）。
  */
 const PEP_CACHE_SIZE = 64
-interface PepEntry {
-  e: Tank | null
-  x: number
-  y: number
-  vx: number
-  vy: number
-  speed: number
-  dir: string
-  w: number
-  h: number
-  allegiance: string
-  tm: World['tileMap'] | null
-  rev: number
-  freezeTimer: number
-  ticks: number
-  out: PathPoint[] | null
+const _pepMemo = new SlotMemo<PathPoint[]>(PEP_CACHE_SIZE, 11)
+
+function dirIndex(dir: string): number {
+  return dir === 'up' ? 0 : dir === 'down' ? 1 : dir === 'left' ? 2 : 3
 }
-const _pepCache: PepEntry[] = Array.from({ length: PEP_CACHE_SIZE }, () => ({
-  e: null,
-  x: NaN,
-  y: NaN,
-  vx: NaN,
-  vy: NaN,
-  speed: NaN,
-  dir: '',
-  w: NaN,
-  h: NaN,
-  allegiance: '',
-  tm: null,
-  rev: -1,
-  freezeTimer: 0,
-  ticks: -1,
-  out: null,
-}))
+
+function allegianceIndex(a: string): number {
+  return a === 'enemy' ? 0 : a === 'player' ? 1 : 2
+}
 
 export function predictEnemyPath(enemy: Tank, ticks: number, world: World): PathPoint[] {
   const tm = world.tileMap
-  const slot = _pepCache[((enemy.id ?? 0) * 13 + ticks) & (PEP_CACHE_SIZE - 1)]!
-  if (
-    slot.e === enemy &&
-    slot.x === enemy.x &&
-    slot.y === enemy.y &&
-    slot.vx === enemy.vx &&
-    slot.vy === enemy.vy &&
-    slot.speed === enemy.speed &&
-    slot.dir === enemy.dir &&
-    slot.w === enemy.w &&
-    slot.h === enemy.h &&
-    slot.allegiance === enemy.allegiance &&
-    slot.tm === tm &&
-    slot.rev === tm.revision &&
-    slot.freezeTimer === world.freezeTimer &&
-    slot.ticks === ticks
-  ) {
-    return slot.out!
-  }
+  const slot = ((enemy.id ?? 0) * 13 + ticks) & (PEP_CACHE_SIZE - 1)
+  const dir = dirIndex(enemy.dir)
+  const allegiance = allegianceIndex(enemy.allegiance)
+  const hit = _pepMemo.get(
+    tm,
+    slot,
+    enemy,
+    enemy.x,
+    enemy.y,
+    enemy.vx,
+    enemy.vy,
+    enemy.speed,
+    dir,
+    enemy.w,
+    enemy.h,
+    allegiance,
+    world.freezeTimer,
+    ticks,
+  )
+  if (hit !== undefined) return hit
   const res = computePredictEnemyPath(enemy, ticks, world)
-  slot.e = enemy
-  slot.x = enemy.x
-  slot.y = enemy.y
-  slot.vx = enemy.vx
-  slot.vy = enemy.vy
-  slot.speed = enemy.speed
-  slot.dir = enemy.dir
-  slot.w = enemy.w
-  slot.h = enemy.h
-  slot.allegiance = enemy.allegiance
-  slot.tm = tm
-  slot.rev = tm.revision
-  slot.freezeTimer = world.freezeTimer
-  slot.ticks = ticks
-  slot.out = res
+  _pepMemo.set(
+    tm,
+    slot,
+    res,
+    enemy,
+    enemy.x,
+    enemy.y,
+    enemy.vx,
+    enemy.vy,
+    enemy.speed,
+    dir,
+    enemy.w,
+    enemy.h,
+    allegiance,
+    world.freezeTimer,
+    ticks,
+  )
   return res
 }
 

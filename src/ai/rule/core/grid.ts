@@ -17,6 +17,7 @@ import {
   isProtectedBrickCell,
   isProtectedSteelCell,
 } from './breakable'
+import { SlotMemo } from './memo'
 
 /** 玩家是否处于护盾期（`shieldTimer` 毫秒；>0 时敌方子弹被弹开、不掉血）。 */
 export function isShielded(t: Tank | null | undefined): boolean {
@@ -501,17 +502,11 @@ export function ownBaseBlocked(
  * 用途：拾取路线的时间预测安全门、DEFEND 原地守位的“敌火被地形挡住”判据。
  */
 const TLC_CACHE_SIZE = 512
-const _tlcTm: Array<World['tileMap'] | null> = Array.from({ length: TLC_CACHE_SIZE }, () => null)
-const _tlcRev = new Int32Array(TLC_CACHE_SIZE)
-const _tlcX = new Float64Array(TLC_CACHE_SIZE)
-const _tlcY = new Float64Array(TLC_CACHE_SIZE)
-const _tlcW = new Float64Array(TLC_CACHE_SIZE)
-const _tlcH = new Float64Array(TLC_CACHE_SIZE)
-const _tlcDir: string[] = Array.from({ length: TLC_CACHE_SIZE }, () => '')
-const _tlcCol = new Int16Array(TLC_CACHE_SIZE)
-const _tlcRow = new Int16Array(TLC_CACHE_SIZE)
-const _tlcMax = new Int16Array(TLC_CACHE_SIZE)
-const _tlcRes = new Uint8Array(TLC_CACHE_SIZE)
+const _tlcMemo = new SlotMemo<boolean>(TLC_CACHE_SIZE, 8)
+
+function dirCode(dir: 'up' | 'down' | 'left' | 'right'): number {
+  return dir === 'up' ? 0 : dir === 'down' ? 1 : dir === 'left' ? 2 : 3
+}
 
 export function tankLaneCoversCellAt(
   world: World,
@@ -527,32 +522,11 @@ export function tankLaneCoversCellAt(
   const tm = world.tileMap
   const i =
     (((x * 4) | 0) * 31 + ((y * 4) | 0) * 17 + col * 7 + row * 3 + maxCells) & (TLC_CACHE_SIZE - 1)
-  if (
-    _tlcTm[i] === tm &&
-    _tlcRev[i] === tm.revision &&
-    _tlcX[i] === x &&
-    _tlcY[i] === y &&
-    _tlcW[i] === w &&
-    _tlcH[i] === h &&
-    _tlcDir[i] === dir &&
-    _tlcCol[i] === col &&
-    _tlcRow[i] === row &&
-    _tlcMax[i] === maxCells
-  ) {
-    return _tlcRes[i] === 1
-  }
+  const dc = dirCode(dir)
+  const hit = _tlcMemo.get(tm, i, null, x, y, w, h, dc, col, row, maxCells)
+  if (hit !== undefined) return hit
   const res = computeTankLaneCoversCell(world, x, y, w, h, dir, col, row, maxCells)
-  _tlcTm[i] = tm
-  _tlcRev[i] = tm.revision
-  _tlcX[i] = x
-  _tlcY[i] = y
-  _tlcW[i] = w
-  _tlcH[i] = h
-  _tlcDir[i] = dir
-  _tlcCol[i] = col
-  _tlcRow[i] = row
-  _tlcMax[i] = maxCells
-  _tlcRes[i] = res ? 1 : 0
+  _tlcMemo.set(tm, i, res, null, x, y, w, h, dc, col, row, maxCells)
   return res
 }
 

@@ -35,6 +35,7 @@ import { tankCell } from '../core/grid'
 import { appendProtectedBreakCells, canBreakSteel, isCarveableCell } from '../core/breakable'
 import { GOAL_ATTACK, GOAL_HUNT, GOAL_PICKUP } from '../contracts/types'
 import { DEFAULT_GOAL_CONTROLLER_OPTIONS } from '../contracts/options'
+import { TileKeyMemo } from '../core/memo'
 
 /** 路线长度「不可达」哨兵（与 goals/freeze-goals 既有口径一致）。 */
 export const ROUTE_UNREACHABLE = 999
@@ -398,10 +399,8 @@ export function routeLen(
  * 冰期目标层每 12 拍重算一次，路径大多在重复。路径结果只读（调用方只读 length / 逐方向走格）。
  * 仅当场上无 allies（守卫/诱饵会改变硬阻断格）时启用；有 allies 直接走 planPath 保真。
  */
-const _fpc = new Map<number, Direction[] | null>()
-const _fpcGuard = new Map<string, Direction[] | null>()
-let _fpcTm: unknown = null
-let _fpcRev = -1
+const _fpcMemo = new TileKeyMemo<number, Direction[] | null>(2048)
+const _fpcGuardMemo = new TileKeyMemo<string, Direction[] | null>(512)
 
 export function freezePath(
   world: World,
@@ -415,12 +414,6 @@ export function freezePath(
   const b = clampVertex(to)
   if (a.col === b.col && a.row === b.row) return []
   const tm = world.tileMap
-  if (_fpcTm !== tm || _fpcRev !== tm.revision) {
-    _fpc.clear()
-    _fpcGuard.clear()
-    _fpcTm = tm
-    _fpcRev = tm.revision
-  }
   const flagSteel = canBreakSteel(self) ? 1 : 0
   const flagBoat = (self?.boatTimer ?? 0) > 0 ? 1 : 0
   // 守卫/诱饵会改变硬阻断格：有存活非诱饵 ally 时把其坐标纳入字符串键（精确，无碰撞）。
@@ -435,18 +428,18 @@ export function freezePath(
   let key: number
   if (guardSig === '') {
     key = (((a.col * 25 + a.row) * 25 + b.col) * 25 + b.row) * 4 + flagSteel * 2 + flagBoat
-    if (_fpc.has(key)) return _fpc.get(key)!
+    if (_fpcMemo.has(tm, key)) return _fpcMemo.get(tm, key)!
   } else {
     const gk = `${a.col},${a.row}>${b.col},${b.row}:${flagSteel}${flagBoat}:${guardSig}`
-    if (_fpcGuard.has(gk)) return _fpcGuard.get(gk)!
+    if (_fpcGuardMemo.has(tm, gk)) return _fpcGuardMemo.get(tm, gk)!
     const r = planPath(world, { from, to, mode: 'freeze' }, {}, player)
     const path = r.cost === Infinity ? null : r.path
-    _fpcGuard.set(gk, path)
+    _fpcGuardMemo.set(tm, gk, path)
     return path
   }
   const r = planPath(world, { from, to, mode: 'freeze' }, {}, player)
   const path = r.cost === Infinity ? null : r.path
-  _fpc.set(key, path)
+  _fpcMemo.set(tm, key, path)
   return path
 }
 

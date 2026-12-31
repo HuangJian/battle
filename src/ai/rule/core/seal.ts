@@ -23,6 +23,7 @@ import type { World } from '../../../game/World'
 import type { Bullet, Tank } from '../../../types'
 import type { Cell } from '../../../utils/grid-search'
 import { isPassable } from '../../../utils/grid-search'
+import { SlotMemo } from './memo'
 
 /**
  * 环墙格（`BASE_POS` 2×2 的上/左/右三边，共 8 格；底边出界）。
@@ -91,11 +92,7 @@ const hitRank = (h: LaneHit): number => (h === 'base' ? 3 : h === 'ring' ? 2 : h
  * 用格键（而非像素坐标）⇒ 移动中的敌车只要还在同一格内即可跨拍命中（像素浮点不入键）。
  */
 const LA_CACHE_SIZE = 256
-const _laDi = new Int8Array(LA_CACHE_SIZE).fill(-1)
-const _laBand = new Int32Array(LA_CACHE_SIZE)
-const _laTm: Array<World['tileMap'] | null> = Array.from({ length: LA_CACHE_SIZE }, () => null)
-const _laRev = new Int32Array(LA_CACHE_SIZE)
-const _laHit = new Int8Array(LA_CACHE_SIZE)
+const _laMemo = new SlotMemo<number>(LA_CACHE_SIZE, 2)
 const LA_HIT_NAMES: readonly LaneHit[] = ['none', 'base', 'ring', 'wall']
 const LA_HIT_CODE: Record<string, number> = { none: 0, base: 1, ring: 2, wall: 3 }
 
@@ -107,19 +104,14 @@ export function laneAhead(world: World, enemy: Tank): LaneHit {
   const band = shotBandKey(enemy.x, enemy.y, enemy.w, enemy.h, dx, dy)
   const tm = world.tileMap
   const i = (band * 13 + di * 17) & (LA_CACHE_SIZE - 1)
-  if (_laTm[i] === tm && _laRev[i] === tm.revision && _laDi[i] === di && _laBand[i] === band) {
-    return LA_HIT_NAMES[_laHit[i]!]!
-  }
+  const hit = _laMemo.get(tm, i, null, di, band)
+  if (hit !== undefined) return LA_HIT_NAMES[hit]!
   const sc0 = ((band >> 15) & 31) - 4
   const sc1 = ((band >> 10) & 31) - 4
   const sr0 = ((band >> 5) & 31) - 4
   const sr1 = (band & 31) - 4
   const res = computeLaneAheadCells(world, enemy, di, dx, dy, sc0, sc1, sr0, sr1)
-  _laTm[i] = tm
-  _laRev[i] = tm.revision
-  _laDi[i] = di
-  _laBand[i] = band
-  _laHit[i] = LA_HIT_CODE[res] ?? 0
+  _laMemo.set(tm, i, LA_HIT_CODE[res] ?? 0, null, di, band)
   return res
 }
 

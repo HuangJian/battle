@@ -10,8 +10,9 @@ import { tankPassableMask } from '../../../utils/grid-search'
 import { DIR_DX, DIR_DY } from '../../../utils/direction'
 import { GRID } from '../../../constants'
 import { AIM_DIRS } from '../contracts/tuning'
+import { SlotMemo } from './memo'
 
-/** BFS 队列的复用缓冲（25×25 顶点格）。walkDistField 同步、不可重入，故可跨调用复用。 */
+/** P8a 登记 scratch：BFS 队列复用缓冲（25×25 顶点格）。walkDistField 同步、不可重入。 */
 const WF_N = 25
 const _wfQueue = new Int32Array(WF_N * WF_N)
 
@@ -21,40 +22,18 @@ const _wfQueue = new Int32Array(WF_N * WF_N)
  * 测试/工具直接改写 grid 后须 bump revision 或调用 rebuildBaseCache（现会 bump）。
  */
 const WF_CACHE_SIZE = 12
-const _wfTm: Array<TileMap | null> = Array.from({ length: WF_CACHE_SIZE }, () => null)
-const _wfRev = new Int32Array(WF_CACHE_SIZE)
-const _wfCol = new Int32Array(WF_CACHE_SIZE)
-const _wfRow = new Int32Array(WF_CACHE_SIZE)
-const _wfLimit = new Int32Array(WF_CACHE_SIZE)
-const _wfOut: Array<Int16Array | null> = Array.from({ length: WF_CACHE_SIZE }, () => null)
-let _wfNext = 0
+const _wfMemo = new SlotMemo<Int16Array>(WF_CACHE_SIZE, 3)
 
 export function walkDistField(tileMap: TileMap, from: Cell, limit: number): Int16Array {
-  const rev = tileMap.revision
-  for (let ci = 0; ci < WF_CACHE_SIZE; ci++) {
-    if (
-      _wfTm[ci] === tileMap &&
-      _wfRev[ci] === rev &&
-      _wfCol[ci] === from.col &&
-      _wfRow[ci] === from.row &&
-      _wfLimit[ci] === limit
-    )
-      return _wfOut[ci]!
-  }
+  const slot = (from.col * 31 + from.row * 17 + limit) % WF_CACHE_SIZE
+  const hit = _wfMemo.get(tileMap, slot, null, from.col, from.row, limit)
+  if (hit !== undefined) return hit
   const n = WF_N
   const out = new Int16Array(n * n).fill(-1)
-  const store = (): Int16Array => {
-    const ci = _wfNext
-    _wfNext = (_wfNext + 1) % WF_CACHE_SIZE
-    _wfTm[ci] = tileMap
-    _wfRev[ci] = rev
-    _wfCol[ci] = from.col
-    _wfRow[ci] = from.row
-    _wfLimit[ci] = limit
-    _wfOut[ci] = out
+  if (from.col < 0 || from.col >= n || from.row < 0 || from.row >= n) {
+    _wfMemo.set(tileMap, slot, out, null, from.col, from.row, limit)
     return out
   }
-  if (from.col < 0 || from.col >= n || from.row < 0 || from.row >= n) return store()
   const q = _wfQueue
   const mask = tankPassableMask(tileMap)
   let head = 0
@@ -79,5 +58,6 @@ export function walkDistField(tileMap: TileMap, from: Cell, limit: number): Int1
       q[tail++] = ni
     }
   }
-  return store()
+  _wfMemo.set(tileMap, slot, out, null, from.col, from.row, limit)
+  return out
 }
