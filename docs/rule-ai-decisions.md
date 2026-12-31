@@ -1811,3 +1811,13 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 - **resolvePlanOptions（215 → 19 行）**：拆成 `resolvePickupOptions(ro)`（18 行）与 `resolvePlanShootOptions(ro, opts)`（183 行，字段映射/夹取原样搬移），主函数只做基础字段 + 两次展开合并；返回对象键集合与类型保持不变。
 - **验收**：3 条 trace 逐拍 `moveDir/firing/goals` 一致（5328 / 4659 / 6818）；满池 AOT `tmp/rule-simplify-p8b3.jsonl` 与基线 `tmp/rule-hard-s24-t56-final.jsonl` **2100 行全字段 0 差异**（1983/2100）；`bun run check` **4048 pass / 9 skip / 0 fail**；`bun run build` exit 0；`freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)`。未 push。
 - **剩余**：`exec/drive.ts::driveImpl`（1397 行）尚未拆；P7 全量消融待算力预算。
+
+## 2026-12-31 Rule AI 简化计划 P8b 续做（拆 exec/drive.ts::driveImpl，行为 0 差异）
+
+- **driveImpl（1397 → 188 行编排器）**：
+  - 完成/到达：新增 `completeGoalAndRedrive` 复用完成 + 递归弹槽逻辑；`driveArrivalAlign`（exactCell NAVIGATE 对齐 / alignV3 像素回正 / 到达完成）。
+  - 早期分支：`driveDeadEndDuel`、`resolveLandingDuel`（返回 `LandingDuelState`）、`driveDirectFireEarly`（hop 开火 / 在途开火 / 侧翼等待 / 同排火线）、`driveShootBranch`、`driveHuntPixelAlign`、`driveTurnFireAndCarve`。
+  - 路径与移动：`drivePathStep`、`driveIceLaneCommit`、`driveSnapAlign`、`driveSafeEntryAndLaneGuard`、`driveHoldGates`（fireStep/holdFire/laneWait/stopFire/threatHold/turnFire 触发，返回 `DriveMoveResult`）、`driveOpfireAndAlly`、`driveBlockedByTank`、`driveStepExecute`。
+  - 初始化：`resolveDriveIntent` 收拢 cell/goalType/curToken/posShoot*/south* 计算。
+  - 所有 `goalType` 形参按常量类型用 `number`；新增 import `World` 与 `GoalTokenLike`；体块按原缩进原样搬移，仅 bare `return` 改为返回布尔/结果对象，行为等价。
+- **验收**：3 条 trace 逐拍 `moveDir/firing/goals` 一致（5328 / 4659 / 6818）；满池 AOT `tmp/rule-simplify-p8b4.jsonl` 与基线 `tmp/rule-hard-s24-t56-final.jsonl` **2100 行全字段 0 差异**（1983/2100）；`bun run check` **4048 pass / 9 skip / 0 fail**；`bun run build` exit 0；`freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)`。未 push。
