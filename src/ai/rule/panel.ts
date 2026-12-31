@@ -111,7 +111,6 @@ export const PANEL_GOAL_OPTIONS: AutoGoalOptions = {
   shootEndgameOff: 0,
   shootStandMaxBase: 20,
   shootQuietBase: 16,
-  shootEntryClearBase: 0,
   shootCooldown: 90,
   shootCooldownRadius: 1,
   shootDuel: false,

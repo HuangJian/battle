@@ -206,10 +206,6 @@ describe('g62 replay fixes', () => {
       shootEntryWalk: 1,
       shootPickMinScore: 0.2,
       shootPickStepW: 2.5,
-      shootPickNorthW: 1.0,
-      shootPickNowW: 2.0,
-      shootPickLaneW: 0.8,
-      shootPickFutureW: 1,
       opening: false,
       openingWindow: 900,
       defendLos: true,
@@ -223,8 +219,6 @@ describe('g62 replay fixes', () => {
       ringDanger: 2,
       multiHunt: 2,
       multiHuntBand: 6,
-      baseShooterFirst: true,
-      defendCover: false,
       takeover: true,
     }
     const prev = [

@@ -25,14 +25,17 @@ God AI（`src/ai/god/`）走另一条路：生成候选动作 → 打分 → 选
 | `core/` | `grid.ts` `shot-model.ts` `seal.ts` `base-threat.ts` `goal-geom.ts` `distance-field.ts` | 纯几何/物理核心（`shot-model` 为开火命中预测唯一物理核心：真实炮口出生点、精确本拍弹速、逐拍离散、6px AABB、先地形后坦克） |
 | `predict/` | `threat.ts` `lead.ts` `predict.ts` `aim.ts` `fire-route.ts` `safe-entry.ts` `stance-eval.ts` | 敌人运动/命中解/威胁/安全切入/站位评估等纯预测 |
 | `nav/` | `navigation.ts` `pathing.ts` `motion.ts` | 唯一 `findPath` 调用点（`navigation.ts`）、路径成本/缓存/`chooseAim`/`replan`、微观动作 |
-| `survival/` | `survival.ts` `proposal.ts` `base-seal.ts` `evade.ts` `ice-commit.ts` `dodge-proposal.ts` `corner-unlock.ts` | 机动仲裁：独立 `MoveProposal` + 优先级投票、`cancelFire` OR、仲裁后物理安全门 |
-| `goals/` | `goal-planner.ts` `target-priority.ts` `freeze-goals.ts` `goal-shoot.ts` `shoot-stance.ts` `goal-pickup.ts` `goal-defend.ts` `defend-threat.ts` `goal-base-alert.ts` `goal-threat-score.ts` `goal-opening.ts` `goal-identity.ts` `goal-normalize.ts` | 上层目标编排（`planGoals` 唯一入口；`rankTargets` 单一 tier 总排序；选位器 `shoot-stance`） |
-| `exec/` | `controller.ts` `controller-state.ts` `controller-delegates.ts` `goal-runtime.ts` `stance-selector.ts` `fire-control.ts` `drive.ts` `step-guards.ts` `super-items.ts` `dispatch.ts` `tracking.ts` | 执行器 tick 管线/状态提交/兼容访问器 + 运行期策略（`exec/controller.ts ≤ 1000` 行） |
+| `survival/` | `survival.ts` `proposal.ts` `base-seal.ts` `base-intercept.ts` `evade.ts` `ice-commit.ts` `dodge-proposal.ts` `corner-unlock.ts` | 机动仲裁：独立 `MoveProposal` + 优先级投票、`cancelFire` OR、仲裁后物理安全门 |
+| `goals/` | `goal-planner.ts` `target-priority.ts` `freeze-goals.ts` `goal-shoot.ts` `shoot-stance.ts` `goal-pickup.ts` `goal-defend.ts` `defend-threat.ts` `goal-base-alert.ts` `goal-threat-score.ts` `goal-opening.ts` `goal-identity.ts` `goal-normalize.ts` `mid-lane.ts` `pickup-policy.ts` `south-lane.ts` | 上层目标编排（`planGoals` 唯一入口；`rankTargets` 单一 tier 总排序；选位器 `shoot-stance`） |
+| `exec/` | `controller.ts` `controller-state.ts` `controller-delegates.ts` `goal-runtime.ts` `goal-feed.ts` `stance-selector.ts` `fire-control.ts` `drive.ts` `step-guards.ts` `super-items.ts` `dispatch.ts` `tracking.ts` | 执行器 tick 管线/状态提交/兼容访问器 + 运行期策略（`exec/controller.ts` 1381 行，2026-12-31 实测；`≤ 1000` 为历史目标，待 P8b 拆分） |
 | 根 | `dodge-l0.ts` | L0 保命层（弹道逼近时改判移动；缺省关，`--dodge` 打开） |
 
 选项：`contracts/options.ts` 按模块分组（`ExecutorOptions` / `CombatOptions` / `NavigationOptions` / `SurvivalOptions`
 聚合为 `GoalControllerOptions`，另有 `AutoGoalOptions` / `FreezePolicyOptions` 与各默认表）。
 D1 A/Q1 A 已物理删除 47 个退伍历史实验开关（清单与保留理由见 `DECISIONS.md` §2026-12-18-rule-ai-retired-options）；
+2026-12-31 再物理删除 7 个在 `src/ai/rule/` 内零读取的字段：`shootEntryFreshWindow`、`shootPickNorthW`、
+`shootPickForwardW`、`shootPickUpperWalk`、`shootPickFutureW`、`shootPickMuzzleAllow`、`baseShooterFirst`
+（下文历史段落中的旧名字仅作记录；见 `docs/rule-ai-decisions.md` 2026-12-31 节）。
 现役与有单测覆盖的开关保留。
 
 调用方 import 门面：`import { GoalController, inferGoals } from '../../ai/rule'`。

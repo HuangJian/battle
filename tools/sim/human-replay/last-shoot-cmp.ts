@@ -38,7 +38,6 @@ const over: Record<string, number | boolean> = {
   shootIdleFace: true,
 }
 if (argv.includes('--every')) every = argNum('--every', 12)
-if (argv.includes('--base-shooter-first')) over.baseShooterFirst = true
 if (argv.includes('--no-shoot')) over.shoot = false
 if (argv.includes('--no-shoot-with-hunt')) over.shootWithHunt = false
 if (argv.includes('--endgame-off')) over.shootEndgameOff = argNum('--endgame-off', 10)

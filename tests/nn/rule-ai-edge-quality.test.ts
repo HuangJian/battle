@@ -183,7 +183,6 @@ describe('§91 贴边南下车拦截（当前代码行为）', () => {
 
 describe('§107 SHOOT 质量门（当前代码行为）', () => {
   it('硬门现状 = nowW>0 时按预测覆盖 maxHitW<gateW 淘汰；缺省 gateW=0.5，未来-only 候选在 0.2 可过', () => {
-    expect(DEFAULT_GOAL_OPTIONS.shootPickNowW).toBe(2.0)
     expect(DEFAULT_GOAL_OPTIONS.shootPickGateW).toBe(0.5)
 
     const mk = (enemyCol: number, enemyRow: number): World => {

@@ -66,12 +66,8 @@ export interface GameTask {
   shootStandMaxBase: number
   /** 基地安静门（格）：有敌车进到基地 dBase ≤ 该值以内就不站定。 */
   shootQuietBase: number
-  /** 开段清场半径（0=关；见 `AutoGoalOptions.shootEntryClearBase`）。 */
-  shootEntryClearBase?: number
   /** 开段防守时态门（0=关；见 `AutoGoalOptions.shootEntryDefendHold`）。 */
   shootEntryDefendHold?: number
-  shootEntryFreshWindow?: number
-  shootPickMuzzleAllow?: number
   shootEntryEndgameOff?: number
   shootEntryMaxRemaining?: number
   shootEntryMinKills?: number
@@ -96,8 +92,6 @@ export interface GameTask {
   ringDanger: number
   multiHunt: number
   multiHuntBand: number
-  baseShooterFirst: boolean
-  defendCover: boolean
   /** HUNT 站位距离上限（0 = 执行器旧行为 5/4 格）；A/B 用。 */
   stanceMax: number
   /** G1 保命层（缺省关；`--dodge` 打开）。 */
@@ -132,28 +126,16 @@ export interface GameTask {
   shootPickMinScore?: number
   /** 几何选位器每步移动成本（缺省 0.9）。 */
   shootPickStepW?: number
-  /** 几何选位器朝北长射界权重（缺省 0.25）。 */
-  shootPickNorthW?: number
   /** 几何选位器离基地距离权重（缺省 0）。 */
   shootPickBaseW?: number
-  /** 几何选位器车头朝向邻格加分（缺省 0）。 */
-  shootPickForwardW?: number
   /** 几何选位器靠近最近敌车加分。 */
   shootPickNearW?: number
-  /** 几何选位器当前直射火线敌车数权重。 */
-  shootPickNowW?: number
-  /** 几何选位器四向可用车道数权重。 */
-  shootPickLaneW?: number
   /** 几何选位器北向弹带到顶加分权重（仅敌人多数在上半区时生效）。 */
   shootPickNorthLaneW?: number
   /** 几何选位器北向火线覆盖出生点/顶部横向走廊加分权重（仅敌人多数在上半区时生效）。 */
   shootPickSpawnCoverW?: number
-  /** 上半区北向狙击模式搜索步数（0=沿用 shootEntryWalk）。 */
-  shootPickUpperWalk?: number
   /** 预测火线硬门阈值（缺省 0.2；见 `AutoGoalOptions.shootPickGateW`）。 */
   shootPickGateW?: number
-  /** 预测命中在选位打分里的附加权重（缺省 1；0 = 只用 nowHits）。 */
-  shootPickFutureW?: number
   /** 选位器开段必须有当前火线（缺省 false；见 `AutoGoalOptions.shootPickNeedLine`）。 */
   shootPickNeedLine?: boolean
   /** 选位器开段的最小预期（缺省 0 = 关；见 `AutoGoalOptions.shootPickMinExpect`）。 */
@@ -441,17 +423,11 @@ export function defaultGameTask(game: number, line: string, id = 0): GameTask {
     shootExitPreBase: 20,
     shootPickMinScore: 0.2,
     shootPickStepW: 2.5,
-    shootPickNorthW: 1.0,
     shootPickBaseW: 0,
-    shootPickForwardW: 0,
     shootPickNearW: 0,
-    shootPickNowW: 2.0,
-    shootPickLaneW: 0.8,
     shootPickNorthLaneW: 2.5,
     shootPickSpawnCoverW: 3.0,
-    shootPickUpperWalk: 1,
     shootPickGateW: 0,
-    shootPickFutureW: 1,
     shootStaleTicks: 300,
     shootStaleByHit: true,
     shootHop: 0,
@@ -480,10 +456,6 @@ export function defaultGameTask(game: number, line: string, id = 0): GameTask {
     ringDanger: 2,
     multiHunt: 2,
     multiHuntBand: 6,
-    // 多车压家时先掐「当前已可直射基地」的那辆（2026-12-16 缺省开，只作用于 DEFEND 队列）：
-    // 原先写在 `defending` 覆盖之前 ⇒ 防御段永不生效；移入队列后尾2000 +2/−1（g188/g196）。
-    baseShooterFirst: true,
-    defendCover: false,
     stanceMax: 0,
     dodge: false,
     shootIdleClose: 0,
@@ -526,10 +498,7 @@ export function goalOptionsOf(task: GameTask): Parameters<typeof inferGoals>[1] 
     shootCooldown: task.shootCooldown,
     shootStandMaxBase: task.shootStandMaxBase ?? 40,
     shootQuietBase: task.shootQuietBase,
-    shootEntryClearBase: task.shootEntryClearBase ?? 0,
     shootEntryDefendHold: task.shootEntryDefendHold ?? 0,
-    shootEntryFreshWindow: task.shootEntryFreshWindow ?? 600,
-    shootPickMuzzleAllow: task.shootPickMuzzleAllow ?? 0,
     shootEntryEndgameOff: task.shootEntryEndgameOff ?? 0,
     shootEntryMaxRemaining: task.shootEntryMaxRemaining ?? 0,
     shootEntryMinKills: task.shootEntryMinKills ?? 0,
@@ -550,17 +519,11 @@ export function goalOptionsOf(task: GameTask): Parameters<typeof inferGoals>[1] 
     shootEntryPick: task.shootEntryPick !== false,
     shootPickMinScore: task.shootPickMinScore ?? 0.2,
     shootPickStepW: task.shootPickStepW ?? 2.5,
-    shootPickNorthW: task.shootPickNorthW ?? 1.0,
     shootPickBaseW: task.shootPickBaseW ?? 0,
-    shootPickForwardW: task.shootPickForwardW ?? 0,
     shootPickNearW: task.shootPickNearW ?? 0,
-    shootPickNowW: task.shootPickNowW ?? 2.0,
-    shootPickLaneW: task.shootPickLaneW ?? 0.8,
     shootPickNorthLaneW: task.shootPickNorthLaneW ?? 2.5,
     shootPickSpawnCoverW: task.shootPickSpawnCoverW ?? 3.0,
-    shootPickUpperWalk: task.shootPickUpperWalk ?? 1,
     shootPickGateW: task.shootPickGateW ?? 0,
-    shootPickFutureW: task.shootPickFutureW ?? 1,
     shootPickNeedLine: task.shootPickNeedLine === true,
     shootPickMinExpect: task.shootPickMinExpect ?? 0,
     shootAlignTakeoverOnly: task.shootAlignTakeoverOnly !== false,
@@ -589,8 +552,6 @@ export function goalOptionsOf(task: GameTask): Parameters<typeof inferGoals>[1] 
     ringDanger: task.ringDanger,
     multiHunt: task.multiHunt,
     multiHuntBand: task.multiHuntBand,
-    baseShooterFirst: task.baseShooterFirst,
-    defendCover: task.defendCover,
     baseLeash: process.env.RULE_LEASH !== '0',
   }
 }

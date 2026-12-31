@@ -1029,20 +1029,11 @@ export interface GoalOptions {
   shootQuietBase?: number
 
   /**
-   * **开段清场半径**（格，0 = 关，缺省 0）：开新 SHOOT 段要求场上没有敌车 `dBase ≤ N`
-   * （仅拦入口，不拦已据守段）。A/B：last1000 的对手常在 dBase 14–20 时进入 HUNT 追车，
-   * 对齐臂（picker）却因 `defendThreats` 尚空改去占狙位（g121 k277：dBase14 的车 826 后致拆家）。
-   */
-  shootEntryClearBase?: number
-
-  /**
    * **开段防守时态门**（拍，0 = 关，缺省 0）：刚有 DEFEND 段结束的 N 拍内，不允许 picker/reentry
    * **新开** SHOOT 段（已据守段不受影响）。针对 A3 g121 k277：DEFEND+HUNT 刚结束一拍就切
    * NAVIGATE/SHOOT，放走 dBase14 的 826 后拆家；用 `lastDefendFrame` 的时态而不是静态 dBase。
    */
   shootEntryDefendHold?: number
-
-  shootEntryFreshWindow?: number
 
   /** 上一次规则目标集含 SHOOT 的拍（由调用方回传）。 */
   lastShootFrame?: number
@@ -1188,28 +1179,11 @@ export interface GoalOptions {
   /** 几何选位器的每步移动成本（缺省 1.6；越大越不愿离开当前格）。 */
   shootPickStepW?: number
 
-  /** 几何选位器朝北长射界权重（缺省 1.0）。 */
-  shootPickNorthW?: number
-
   /** 几何选位器离基地距离权重（缺省 0.8；正=偏向离基地更远/更靠上）。 */
   shootPickBaseW?: number
 
-  /**
-   * 几何选位器车头朝向邻格加分（缺省 **0**；旧 1.5）。
-   * 2026-12-15 修复：车头邻格加分与 `nearW` 压过了火线指标（openLanes 0.15 /
-   * fireArea 0.045 / eCov 0.1），导致在差 1–2 格的段里选到火线更差的邻格；
-   * 现在不再给车头邻格无条件加分。
-   */
-  shootPickForwardW?: number
-
   /** 几何选位器靠近最近敌车加分（缺省 1.2；旧 1.8）。 */
   shootPickNearW?: number
-
-  /** 几何选位器“当前已有无遮挡直射火线的敌车数”权重（缺省 **2.0**）。 */
-  shootPickNowW?: number
-
-  /** 几何选位器四向可用车道数（`laneUse`，可凿 ≤4 格内一砖）权重（缺省 **0.8**）。 */
-  shootPickLaneW?: number
 
   /**
    * 北向弹带通到顶行的加分权重（缺省 **0** = B/A 关；`clear` 1 / 仅砖 0.45 / 钢 0）：
@@ -1224,20 +1198,8 @@ export interface GoalOptions {
    */
   shootPickSpawnCoverW?: number
 
-  /**
-   * 上半区北向狙击模式的搜索步数（缺省 **0** = 沿用 `shootEntryWalk`）：
-   * 仅当「基地无威胁 + 敌人多数在上半区」时允许走到更远的北向火线位。
-   */
-  shootPickUpperWalk?: number
-
   /** 选位器预测火线硬门（`maxHitW < gateW` 淘汰；缺省 **0.5** = 当前同线；0.2 允许 1 格前瞻但整局掉胜）。 */
   shootPickGateW?: number
-
-  /** 预测命中在选位打分里的附加权重（缺省 **1**；0 = 只用当前直射 nowHits，旧 134 胜口径）。 */
-  shootPickFutureW?: number
-
-  /** 选位器最多允许的敌方炮口覆盖数（0=旧严格；1=允许 1 个对枪/忽略 power 检查；99=忽略炮口过滤）。 */
-  shootPickMuzzleAllow?: number
 
   /** 选位器的搜索半径（格，缺省 5；人类段尾位移 p50 3 / p90 9）。 */
   shootEntryWalk?: number
@@ -1440,18 +1402,6 @@ export interface GoalOptions {
    * 同时过滤掉带外的车。用来避免中局把远处的车也塞进队列。
    */
   multiHuntBand?: number
-
-  /**
-   * 能直射基地的车优先（缺省 false）：任意一辆现在能打到基地 ⇒ 它当主目标，不管评分。
-   * 「多辆同时压家」时先掐掉已经架好炮的那一辆。整局面板实测 120 胜 ⇒ 缺省关。
-   */
-  baseShooterFirst?: boolean
-
-  /**
-   * 守位覆盖多威胁（缺省 false）：守位候选按「能打到多少辆压家车」优先，而不是只盯主威胁。
-   * 整局面板实测 109 胜 ⇒ 缺省关。
-   */
-  defendCover?: boolean
 
   /**
    * 底行横车/南下前驱 leash（缺省 **true**；`RULE_LEASH=0` 回旧臂）：基地受损（≤60% 上限）+
@@ -1708,10 +1658,8 @@ export const DEFAULT_GOAL_OPTIONS = {
   shootCooldown: 60,
   shootDuel: false,
   shootEndgameOff: 0,
-  shootEntryClearBase: 0,
   shootEntryDefendHold: 0,
   shootEntryEndgameOff: 0,
-  shootEntryFreshWindow: 600,
   shootEntryMaxRemaining: 0,
   shootEntryMaxRow: 24,
   shootEntryMinHp: 0,
@@ -1740,20 +1688,13 @@ export const DEFAULT_GOAL_OPTIONS = {
   shootNearGuard: 0,
   shootOpening: 1200,
   shootPickBaseW: 0.8,
-  shootPickForwardW: 0,
-  shootPickFutureW: 1,
   shootPickGateW: 0.5,
-  shootPickLaneW: 0.8,
   shootPickNorthLaneW: 0,
   shootPickSpawnCoverW: 0,
-  shootPickUpperWalk: 0,
   shootPickMinExpect: 0,
   shootPickMinScore: 0.2,
-  shootPickMuzzleAllow: 0,
   shootPickNearW: 1.2,
   shootPickNeedLine: false,
-  shootPickNorthW: 1.0,
-  shootPickNowW: 2.0,
   shootPickStepW: 1.6,
   shootPlayerMaxBase: 0,
   shootPostDefMinHp: 0,

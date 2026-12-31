@@ -59,7 +59,6 @@ interface Args {
   shootCooldown: number
   shootStandMaxBase: number
   shootQuietBase: number
-  shootEntryClearBase: number
   shootEntryDefendHold: number
   shootNearGuard: number
   shootDuel: boolean
@@ -70,7 +69,6 @@ interface Args {
   shootReentry: boolean
   shootEntryNoLine: boolean
   shootPickGateW: number
-  shootPickFutureW: number
   shootEntryPick: boolean
   shootEntryHorizon: number
   shootEntryNorthClear: boolean
@@ -102,8 +100,6 @@ interface Args {
   ringDanger: number
   multiHunt: number
   multiHuntBand: number
-  baseShooterFirst: boolean
-  defendCover: boolean
   stanceMax: number
   dodge: boolean
   shootIdleClose: number
@@ -157,7 +153,6 @@ function parseArgs(argv: string[]): Args {
     shootCooldown: Math.floor(argNum(argv, '--shoot-cooldown', 120)),
     shootStandMaxBase: Math.floor(argNum(argv, '--shoot-stand-max-base', 40)),
     shootQuietBase: Math.floor(argNum(argv, '--shoot-quiet-base', 12)),
-    shootEntryClearBase: Math.floor(argNum(argv, '--shoot-entry-clear-base', 0)),
     shootEntryDefendHold: Math.floor(argNum(argv, '--shoot-entry-defend-hold', 0)),
     shootNearGuard: Math.floor(argNum(argv, '--shoot-near-guard', 0)),
     shootDuel: argv.includes('--shoot-duel'),
@@ -165,7 +160,6 @@ function parseArgs(argv: string[]): Args {
     shootEntryNoLine: argv.includes('--shoot-entry-no-line'),
     shootEntryPick: !argv.includes('--no-shoot-entry-pick'),
     shootPickGateW: argNum(argv, '--shoot-pick-gate', 0),
-    shootPickFutureW: argNum(argv, '--shoot-pick-future', 1),
     shootEntryHorizon: Math.floor(argNum(argv, '--shoot-entry-horizon', 240)),
     shootEntryNorthClear: argv.includes('--shoot-entry-north-clear'),
     shootEntryNearMax: Math.floor(argNum(argv, '--shoot-entry-near-max', 0)),
@@ -199,8 +193,6 @@ function parseArgs(argv: string[]): Args {
     ringDanger: Math.floor(argNum(argv, '--ring-danger', 2)),
     multiHunt: Math.floor(argNum(argv, '--multi-hunt', 0)),
     multiHuntBand: Math.floor(argNum(argv, '--multi-hunt-band', 0)),
-    baseShooterFirst: !argv.includes('--no-base-shooter-first'),
-    defendCover: argv.includes('--defend-cover'),
     stanceMax: Math.floor(argNum(argv, '--stance-max', 0)),
     dodge: argv.includes('--dodge'),
     shootIdleClose: Math.floor(argNum(argv, '--shoot-idle-close', 0)),
@@ -256,7 +248,6 @@ const tasks: GameTask[] = picked
     shootCooldown: args.shootCooldown,
     shootStandMaxBase: args.shootStandMaxBase,
     shootQuietBase: args.shootQuietBase,
-    shootEntryClearBase: args.shootEntryClearBase,
     shootEntryDefendHold: args.shootEntryDefendHold,
     shootNearGuard: args.shootNearGuard,
     shootDuel: args.shootDuel,
@@ -264,7 +255,6 @@ const tasks: GameTask[] = picked
     shootEntryNoLine: args.shootEntryNoLine,
     shootEntryPick: args.shootEntryPick,
     shootPickGateW: args.shootPickGateW,
-    shootPickFutureW: args.shootPickFutureW,
     shootEntryHorizon: args.shootEntryHorizon,
     shootEntryNorthClear: args.shootEntryNorthClear,
     shootEntryNearMax: args.shootEntryNearMax,
@@ -299,8 +289,6 @@ const tasks: GameTask[] = picked
     ringDanger: args.ringDanger,
     multiHunt: args.multiHunt,
     multiHuntBand: args.multiHuntBand,
-    baseShooterFirst: args.baseShooterFirst,
-    defendCover: args.defendCover,
     stanceMax: args.stanceMax,
     dodge: args.dodge,
     shootIdleClose: args.shootIdleClose,

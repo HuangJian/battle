@@ -541,9 +541,7 @@ describe('auto-goal 纯规则目标识别', () => {
       shootEntryNoLine: true,
       shootEntryWalk: 1,
       shootPickStepW: 1.4,
-      shootPickNorthW: 0.7,
       shootPickBaseW: 1.5,
-      shootPickForwardW: 1.5,
       shootPickNearW: 2.5,
       prev: [{ type: GOAL_SHOOT, targetKind: 1, cell: 3 + 25 * 20, untilFrame: 9999 }],
     })
@@ -1161,10 +1159,6 @@ describe('auto-goal 纯规则目标识别', () => {
       shootPickBaseW: 0,
       shootPickNearW: 0,
       shootPickStepW: 2.5,
-      shootPickNowW: 2.0,
-      shootPickLaneW: 0.8,
-      shootPickForwardW: 0,
-      shootPickNorthW: 1.0,
       shootPickMinScore: 0.2,
       shootExpectMin: 0.5,
     }

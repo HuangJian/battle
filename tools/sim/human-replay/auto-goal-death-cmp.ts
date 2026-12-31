@@ -268,8 +268,6 @@ for (const game of deadGames) {
         ringDanger: task.ringDanger,
         multiHunt: task.multiHunt,
         multiHuntBand: task.multiHuntBand,
-        baseShooterFirst: task.baseShooterFirst,
-        defendCover: task.defendCover,
         prev: prevGoals,
       })
       const sig = goals

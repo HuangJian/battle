@@ -125,7 +125,7 @@
 | `shootEntryMinHp` / `shootPostDefMinHp` | 入口血量门是 last1000 197 的承重门；<200 回退到 191–194（低血 SHOOT 站桩被拆家），尾 2000 准入臂又把它改 0 | §111、§117 |
 | `shootPickGateW` | 当前同线才开段；回 0.2 掉到 123–129 | §109 |
 | `huntBlockBase` | 全局 12/4 均负；DEFEND 内按方向门控也负 | §117 |
-| `baseShooterFirst` | 必须放在 `defending` 覆盖之后，否则防守段永不生效 | §117 |
+| `baseShooterFirst`（2026-12-31 字段已物理删除：规则内零读取点，规则层退役） | 必须放在 `defending` 覆盖之后，否则防守段永不生效（历史约束） | §117 |
 | `pickupValueBonus` | 炸弹/EMP/冻结按 `d-bonus` 计分；4 优于 8（137 vs 136） | §68 |
 | `lowHpRetreat` | 残血回撤对保局面有价值；收太紧掉胜率 | §76 |
 | `multiHunt` / `multiHuntBand` | 无界多槽负收益（弹槽 +28%）；只给「真正要拆家」车（dBase≤6）才有 +5 | §46、§47 |
@@ -1738,3 +1738,34 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
   - 门 A：闭环复现由 `gameover@3359` 转 **`stage_clear@5328 kills=20 lives=2 baseAlive=true dmg=328 score=0.907367`**。
   - 门 B/C：满池 **`tmp/rule-hard-s24-t56-final.jsonl` = 1983/2100（+5）**；`flips` = 0 负 / 5 胜（含目标 id=1458），官方 `rerun`（cache `tmp/rule-flips-s24-t56-v1.jsonl`）`fixed=0 still_lost=0 held_gain=5 regressed=0 net_vs_ref=+5`、`VERDICT: NET WIN`；`gameover` 121→116、`kills` 40890→40937、`meanScore` 0.912267→0.913811。
   - 测试 `tests/nn/rule-ai-s24-t56-fixes.test.ts` **6 条**（干净 HEAD worktree 实测 **3 机制红 / 3 正例对照绿** → 主仓 6/6 绿；② 相关用例随 ② 一并移除）。门禁：`bun run check` **4042 pass / 9 skip / 0 fail**、`build` exit 0、`freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)` 不变。
+
+## 2026-12-31 Rule AI 简化计划 P0/P1：基线冻结与 7 个零消费选项字段物理删除
+
+- **P0 基线（HEAD `0ab97d16`，`--policy rule --games 2100 --seed0 43895720 --jobs 8`）**：
+  - 满池 AOT 实测 `tmp/rule-simplify-p0.jsonl` = **1983/2100**，与 `tmp/rule-hard-s24-t56-final.jsonl` **2100 行逐字节一致**（`tmp/rule-simplify-diff.ts`: rows 2100 identical, keys=100；单次墙钟 **185s**）。
+  - 门禁：`bun run check` **4035 pass / 16 skip / 0 fail**（106s；与提交时 4042/9 的差异为环境 skip 变化）、`freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)`。
+  - 3 条逐拍基线 trace 落盘 `tmp/rule-simplify-trace/`（`rule-pool-debug.ts trace`）：`s24-base-l1-t56`（stage 23 seed 43895761，5296→5328 ticks）、`s08`（stage 7 seed 43895720，4659 ticks）、`s03-t77`（stage 2 seed 43895772，6818 ticks）；sha256：`193b5524…` / `11ad4999…` / `0aa144a9…`。
+  - 对账工具（tmp，不入库）：`tmp/rule-simplify-diff.ts`（逐局 100 字段全量比较）、`tmp/rule-trace-diff.ts`（逐拍 moveDir/firing/goals 比较）。
+- **P1：物理删除 7 个在 `src/ai/rule/` 内零读取的选项字段**：`shootEntryFreshWindow`、`shootPickNorthW`、`shootPickForwardW`、`shootPickUpperWalk`、`shootPickFutureW`、`shootPickMuzzleAllow`、`baseShooterFirst`。
+  - 清理范围：`src/ai/rule/contracts/options.ts`（接口注释/字段 + `DEFAULT_GOAL_OPTIONS` 表项）；`tools/sim/human-replay/auto-goal-game-run.ts`（GameTask 字段/缺省/goalOptionsOf）、`auto-goal-game.ts`（Args/parseArgs/透传，含 `--shoot-pick-future`、`--no-base-shooter-first`）、`last-shoot-cmp.ts`（`--base-shooter-first`）、`human-goal-game.ts`、`auto-goal-death-cmp.ts`；`tests/nn/auto-goal.test.ts`、`rule-ai-g23-north-shoot.test.ts`、`rule-ai-g62-fixes.test.ts`。`grep src tools tests` 残留引用 = 0。
+  - 等价验收：满池 AOT `tmp/rule-simplify-p1.jsonl` = **1983/2100**（179s），与基线 **2100 行全字段 0 差异**；3 条 trace 逐拍 `moveDir/firing/goals` 全一致；`bun run typecheck` 绿；相关 3 个测试文件 801 pass / 0 fail；`bun run check` **4035 pass / 16 skip / 0 fail**（80.87s）、`bun run build` exit 0、`freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)`。
+  - 静态复核（P7 清单 `tmp/rule-options-classify.py` → `tmp/rule-options-c1c2.tsv`）：去掉 7 个后剩余 278 字段 = B 33 + C 245（C1 56 / C2 189）；另发现 4 个 C 字段在规则源码中**只出现在注释或 panel 预设**、无真实读取点：`shootEntryClearBase`、`shootPickNowW`、`shootPickLaneW`、`defendCover`（C0，交 P7 处理）。
+- 未 commit / 未 push（按约定等工作树审阅）。
+
+## 2026-12-31 Rule AI 简化计划 P2：等价工具与 CPU profile（P3–P6 因收益不足跳过）
+
+- **工具（tmp 不入库）**：`tmp/rule-simplify-diff.ts`（逐局全字段对账）、`tmp/rule-trace-diff.ts`（逐拍 moveDir/firing/goals 对账）、`tmp/rule-simplify-profile.ts`（4 局 CPU profile 驱动）、`tmp/rule-simplify-prof-summary.ts`（profile 汇总）。
+- **profile 口径**：`bun --cpu-prof --cpu-prof-interval=200 tmp/rule-simplify-profile.ts`（4 局：s24-base-l1-t56 / s08 / s03-t77 / Outpost；11928 samples；文件 `tmp/rule-simplify-prof/CPU.*.cpuprofile`，汇总 `tmp/rule-simplify-prof-summary.txt`）。
+  - 自身时间分布：`ai/rule` **69.18%**、`other`（Bun runtime/JIT/GC）21.77%、`game/sim` 5.80%、`utils` 3.24%。
+  - 热点函数：`inferGoalsInner` **7.83%**（占 rule 自时 11.3%）、`driveImpl` 3.69%、`predictHitCore` 2.96%、`tryDirectFire` 2.44%、`rankTargets` 1.81%、`refresh` 1.43%。
+  - `southStrikeThreat` 全链自时上界：`southStrikeThreat` 0.48% + `downLaneFiringThreat` 0.43% + `southLanePriorityThreat` 0.15% + `southBrickBreachStrike` 0.10% + `southClearDescentStrike` 0.28% + `bottomRowLaneThreat` 0.10% = **总时间 1.54%（占 rule 自时 2.23%）**；另 `baseThreatTank` 0.26%、`cellShootsBase` 0.17%、`laneAhead` 0.99%、`walkDistField` 0.34%、`enemyLaneCoversBox` 0.79%。
+  - **P3–P6 判定**：未达计划启动门槛「占 rule tick ≥ 5%」（实际 2.23%）⇒ 按 D1=A 跳过缓存快照改造，保留原判据实现；结论后若需要可拿 profile 证据重审。
+- 下一步：P7 静态清单已产出（见上一节末），等算力预算审批；P8 按用户决定推进。
+
+## 2026-12-31 Rule AI 简化计划 P7 批次 0：零真实读取的 4 个 C 字段物理删除
+
+- **静态复核**（`tmp/rule-options-inventory.py` → `tmp/rule-options-inventory.tsv`）：P1 后 278 字段中另查出 4 个在 `src/ai/rule/` 只有注释/panel 预设、无任何真实读取点的字段：`shootEntryClearBase`（默认 0，panel 也 0）、`shootPickNowW`（默认 2.0）、`shootPickLaneW`（默认 0.8）、`defendCover`（无默认项）。按与 P1 相同的「零消费字段物理删除」处理，作为 P7 批次 0。
+- **删除范围**：`contracts/options.ts` 接口字段+注释与 3 个默认项；`panel.ts` 的 `shootEntryClearBase`；`tools/sim/human-replay/{auto-goal-game-run,auto-goal-game,human-goal-game,auto-goal-death-cmp}.ts` 透传与默认值及 `--shoot-entry-clear-base` / `--defend-cover` 参数；4 个测试文件的对应键/断言；`goal-defend.ts` / `stance-eval.ts` 注释标注退役。`grep src tools tests` 只剩退役注释（不含字段读取）。
+- **验收**：满池 AOT `tmp/rule-simplify-p7b0.jsonl` = **1983/2100**（162s），与基线 **2100 行全字段 0 差异**；3 条 trace 逐拍一致；`bun run check` **4035 pass / 16 skip / 0 fail**（77.69s）、`bun run build` exit 0、`freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)`。
+- 消融前剩余 C 类 = **241 字段**（C1 56 / C2 185，具体分布以 `tmp/rule-options-inventory.tsv` 为准；全部 C 字段均有真实规则读取点）。
+- **P7 算力预算（待用户确认，未开跑）**：单次 2100 局实测 162–185s（8 jobs 已占满约 8 核，机器 16 核可双路并行）。两个不重叠池：筛选池 `seed0=43895720`（已用 60 seeds），确认池 `seed0=43895780`（新 60 seeds，不重叠）。C1 56 字段 × 2 池 × ~175s ≈ **5.4h 串行 / 2.7h 双路**；C2 185 字段按工具/测试非默认调用值做定向对照 + 确认池 ≈ **18.0h 串行 / 9.0h 双路**；合计约 **23.4h 串行 / 11.7h 双路**。达到 AGENTS §5.16 超 10 分钟转云条件，需用户决定：转云/分批/缩减范围。

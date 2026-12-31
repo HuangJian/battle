@@ -187,8 +187,6 @@ async function main(): Promise<void> {
     ringDanger: 2,
     multiHunt: 0,
     multiHuntBand: 0,
-    baseShooterFirst: false,
-    defendCover: false,
     stanceMax: 0,
     dodge: false,
     shootIdleClose: 0,
