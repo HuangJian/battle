@@ -22,20 +22,25 @@ God AI（`src/ai/god/`）走另一条路：生成候选动作 → 打分 → 选
 | 根门面 | `index.ts` | 对外门面：目标枚举、`GoalController`、冰期编排、调度层 |
 | | `auto-goal.ts` `freeze.ts` `controller.ts` `pathing.ts` `types.ts` `goal-set.ts` `goal-shoot.ts` `tuning.ts` `goal-*.ts` `aim.ts` `threat.ts` `predict.ts` `lead.ts` `grid.ts` `seal.ts` `shot-model.ts` `fire-route.ts` `motion.ts` `base-threat.ts` `defend-threat.ts` `dispatch.ts` `tracking.ts` | 兼容重导出（实现已归位到下列子目录） |
 | `contracts/` | `types.ts` `options.ts` `tuning.ts` `goal.ts` `goal-set.ts` | 目标枚举/契约、分组选项与默认值（`resolveRuleEnv()` 是唯一 `process.env` 读取点）、全部魔法数、canonical 序 |
-| `core/` | `grid.ts` `shot-model.ts` `seal.ts` `base-threat.ts` `goal-geom.ts` `distance-field.ts` | 纯几何/物理核心（`shot-model` 为开火命中预测唯一物理核心：真实炮口出生点、精确本拍弹速、逐拍离散、6px AABB、先地形后坦克） |
-| `predict/` | `threat.ts` `lead.ts` `predict.ts` `aim.ts` `fire-route.ts` `safe-entry.ts` `stance-eval.ts` `south-strike.ts` | 敌人运动/命中解/威胁/安全切入/站位评估等纯预测；`south-strike.ts` 汇聚南下/底行直击底层几何判据（`bottomRowLaneThreat` / `downLaneFiringThreat` / `southLanePriorityThreat`） |
-| `nav/` | `navigation.ts` `pathing.ts` `motion.ts` | 唯一 `findPath` 调用点（`navigation.ts`）、路径成本/缓存/`chooseAim`/`replan`、微观动作 |
+| `core/` | `grid.ts` `shot-model.ts` `seal.ts` `base-threat.ts` `goal-geom.ts` `distance-field.ts` `memo.ts` `breakable.ts` `base-intercept.ts` `bullet-intercept.ts` | 纯几何/物理核心（`shot-model` 为开火命中预测唯一物理核心：真实炮口出生点、精确本拍弹速、逐拍离散、6px AABB、先地形后坦克；`memo.ts` 为模块级派生缓存统一工具（P8a：键 = tileMap 身份 + revision + 附加键，定长有界、零分配 get/set）；`breakable.ts` 可拆地形统一口径；`base-intercept.ts` / `bullet-intercept.ts` 在飞敌弹对消几何） |
+| `predict/` | `threat.ts` `lead.ts` `predict.ts` `aim.ts` `fire-route.ts` `safe-entry.ts` `stance-eval.ts` `south-strike.ts` `duel-timing.ts` | 敌人运动/命中解/威胁/安全切入/站位评估等纯预测；`south-strike.ts` 汇聚南下/底行直击底层几何判据（`bottomRowLaneThreat` / `downLaneFiringThreat` / `southLanePriorityThreat`）；`duel-timing.ts` 枪口弹带逃逸 / 热弹带回踩几何原语 |
+| `nav/` | `navigation.ts` `pathing.ts` `motion.ts` `ice-corridor.ts` | 唯一 `findPath` 调用点（`navigation.ts`）、路径成本/缓存/`chooseAim`/`replan`、微观动作；`ice-corridor.ts` 冰面横向走廊换轴规划 |
 | `survival/` | `survival.ts` `proposal.ts` `base-seal.ts` `base-intercept.ts` `evade.ts` `ice-commit.ts` `dodge-proposal.ts` `corner-unlock.ts` | 机动仲裁：独立 `MoveProposal` + 优先级投票、`cancelFire` OR、仲裁后物理安全门 |
 | `goals/` | `goal-planner.ts` `target-priority.ts` `freeze-goals.ts` `goal-shoot.ts` `shoot-stance.ts` `goal-pickup.ts` `goal-defend.ts` `defend-threat.ts` `goal-base-alert.ts` `goal-threat-score.ts` `goal-opening.ts` `goal-identity.ts` `goal-normalize.ts` `mid-lane.ts` `pickup-policy.ts` `south-strike.ts` `south-lane.ts` | 上层目标编排（`planGoals` 唯一入口；`rankTargets` 单一 tier 总排序；选位器 `shoot-stance`）；`south-strike.ts` 是南下直击威胁规则家族唯一入口（判据/深南/回防查询），`south-lane.ts` 只保留响应战术并兼容重导出 |
-| `exec/` | `controller.ts` `controller-state.ts` `controller-delegates.ts` `goal-runtime.ts` `goal-feed.ts` `stance-selector.ts` `fire-control.ts` `drive.ts` `step-guards.ts` `super-items.ts` `dispatch.ts` `tracking.ts` | 执行器 tick 管线/状态提交/兼容访问器 + 运行期策略（`exec/controller.ts` 1381 行，2026-12-31 实测；`≤ 1000` 为历史目标，待 P8b 拆分） |
+| `exec/` | `controller.ts` `controller-state.ts` `controller-delegates.ts` `goal-runtime.ts` `goal-feed.ts` `stance-selector.ts` `fire-control.ts` `drive.ts` `step-guards.ts` `super-items.ts` `dispatch.ts` `tracking.ts` | 执行器 tick 管线/状态提交/兼容访问器 + 运行期策略（`exec/controller.ts` 1381 行，2026-12-31 实测；`≤ 1000` 仅为历史目标。P8b 已把 `goals/goal-planner.ts::inferGoalsInner`（原 2034 行）与 `exec/drive.ts::driveImpl`（原 1397 行）拆为同文件私有子函数 + 短编排器，行为 0 差异） |
 | 根 | `dodge-l0.ts` | L0 保命层（弹道逼近时改判移动；缺省关，`--dodge` 打开） |
 
 选项：`contracts/options.ts` 按模块分组（`ExecutorOptions` / `CombatOptions` / `NavigationOptions` / `SurvivalOptions`
 聚合为 `GoalControllerOptions`，另有 `AutoGoalOptions` / `FreezePolicyOptions` 与各默认表）。
 D1 A/Q1 A 已物理删除 47 个退伍历史实验开关（清单与保留理由见 `DECISIONS.md` §2026-12-18-rule-ai-retired-options）；
 2026-12-31 再物理删除 7 个在 `src/ai/rule/` 内零读取的字段：`shootEntryFreshWindow`、`shootPickNorthW`、
-`shootPickForwardW`、`shootPickUpperWalk`、`shootPickFutureW`、`shootPickMuzzleAllow`、`baseShooterFirst`
-（下文历史段落中的旧名字仅作记录；见 `docs/rule-ai-decisions.md` 2026-12-31 节）。
+`shootPickForwardW`、`shootPickUpperWalk`、`shootPickFutureW`、`shootPickMuzzleAllow`、`baseShooterFirst`；
+P7 批次 0 删除 4 个只有注释/panel 预设、无真实读取点的字段：`shootEntryClearBase`、`shootPickNowW`、
+`shootPickLaneW`、`defendCover`；P7 批次 1 按「无 tools/tests 调用方 + 缺省/panel 值结构等价」退役 16 个字段并把值内联为常量：
+`shootRelocateMargin`、`shootBrickNorthVal`、`huntRadius`、`pickupQuietBase`、`shootOpening`、`shootLosNorthDirect`、
+`shootPosHoldAlign`、`shootPosHoldTransitFire`、`shootSideLosW`、`shootLosSteelVal`、`shootLosShortlistN`、`turnFireMinProb`、
+`baseThreatCells`、`densityRadiusCells`、`lateRem`、`earlyRem`
+（下文历史段落中的旧名字仅作记录；逐字段读数与结论见 `docs/rule-ai-decisions.md` 2026-12-31「P7：C 类 241 字段全量消融筛选 + 批次 1 退役」总表）。
 现役与有单测覆盖的开关保留。
 
 调用方 import 门面：`import { GoalController, inferGoals } from '../../ai/rule'`。
@@ -60,6 +65,10 @@ World ──► planGoals(world, opts)（inferGoals 适配器）──► GoalTo
 - 机动：`survival/survival.ts::arbitrateSurvival` 是唯一 `moveDir` 仲裁入口；`drive` 只出 `BaseMove` 草稿，
   `exec/controller.ts` 单点提交状态。
 - 上层与下层都不碰 `World` 以外的状态，随机只走 `world.rng`。
+- **目标层注入有两条路径（本轮不合并）**：① 玩家自跑 / 满池评估 / 游戏内代驾走 `exec/goal-feed.ts`（`GoalFeed` 状态契约，
+  `PANEL_GOAL_OPTIONS`；SHOOT 状态经独立 `shootPrev` 回传，其余分支 `prev` 语义与满池基线一致）；② 守卫等非玩家坦克走
+  `src/ai/RuleAIInput.ts::plan()` + `PANEL_GUARD_GOAL_OPTIONS`（2026-12-24 位置 SHOOT 前的旧快照）。② 的 33 个字段绑定
+  `bun run freeze:check` golden `e963eb04…`，P7 将其列为 B 类冻结不可动；统一两条路径需按新纪元三件套更新 golden，另开任务。
 
 ## 怎么跑
 

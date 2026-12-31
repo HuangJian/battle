@@ -1828,8 +1828,14 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 - **范围**：P7 批次 0 之后剩余 C 类 = 241 字段（静态清单 `tmp/rule-options-inventory.tsv` / `tmp/rule-options-c1c2.tsv`：C1 56 个 panel 生效覆盖 + C2 185 个 panel 未生效/仅调用方使用；P7 批次 0 已删 4 个 C0 字段，每个字段的结论见文末总表）。
 - **C1 消融口径（70 局筛选哨兵）**：逐字段单因子注入 `--rule-goal-json`（目标层：`{...PANEL_GOAL_OPTIONS, [field]: off}`）或 `--rule-exec-json`（执行器：`{[field]: off}`），`off` 取值 = boolean→`false`、number→`0`；同池 `--seed0 43895720` 前 70 局（2 seeds × 35 关，`tmp/p7/base70.jsonl` 基线 wins 66 / gameover 4 / meanScore 0.909081 / kills 1355）。
   - 56 字段全部跑完：**32 FAIL（任一指标劣化，保留）**、**11 PASS-METRIC 但 diffRows>0（轨迹已变，违反交付逐字节等价，保留）**、**13 PASS-IDENTICAL**（其中 11 个仍有 tools/tests 调用点，删字段需迁移，保留；2 个无调用点且为结构等价，进批次 1 退役：`shootRelocateMargin`、`shootBrickNorthVal`）。
-  - **说明**：本会话以 70 局哨兵做全字段第一轮筛选（并据此保守保留所有负/差分字段）；未对 56 字段逐个跑 2100 两池确认。由于没有任何 C1 字段以「两池通过」为依据进入删除候选，本轮 C1 退役仅来自无调用方的结构等价字段（panel 值=缺省/常量），删除后已用 2100 局全字段对账 0 差异复核。
+  - **说明**：上一轮以 70 局哨兵做全字段第一轮筛选（并据此保守保留所有负/差分字段）；未对 56 字段逐个跑 2100 两池确认。由于没有任何 C1 字段以「两池通过」为依据进入删除候选，本轮 C1 退役仅来自无调用方的结构等价字段（panel 值=缺省/常量），删除后已用 2100 局全字段对账 0 差异复核。P9 收尾时对「哨兵等价但保留调用方」的 11 个字段补跑 2100 筛选池复核（见下条），结果不改变任何删除决策（11 字段全部保留）。
   - 哨兵等价但保留调用方的 11 字段：`huntRelaxMatch`、`shootMinScore`、`threatLanePenalty`、`threatLaneCells`、`huntIceCommit`、`muzzleGateTicks`、`shootExpectMin`、`shootEntryNoLine`、`shootPickMinExpect`、`shootPickMinScore`、`shootGraceTicks`。
+  - **P9 补测：11 个哨兵等价字段 2100 局筛选池复核**（`tmp/p7/full2100/results.tsv`；`--games 2100 --seed0 43895720 --jobs 8`，同筛选池，新跑基线 `_baseline_2100_43895720.jsonl` 与 `tmp/rule-hard-s24-t56-final.jsonl` 2100 行 100 字段 0 差异）：
+    - **7 字段仍全字段 0 差异（PASS-IDENTICAL）**：`threatLanePenalty`（panel 0→0，关闭注入与缺省同值，等价平凡）、`threatLaneCells`（14→0）、`muzzleGateTicks`（12→0）、`shootExpectMin`（1→0）、`shootEntryNoLine`（true→false）、`shootPickMinExpect`（1→0）、`shootPickMinScore`（0.2→0）——交付缺省下 2100 局全池确为 no-op；因 tools/tests 仍显式传值未迁移，保留字段。
+    - **1 字段轨迹变但指标持平（PASS-METRIC）**：`huntRelaxMatch`（true→false，diffRows=1，wins 1983 / kills 40937 不变，meanScore +0.000018）——非逐字节等价，保留。
+    - **2 字段指标劣化（FAIL）**：`shootMinScore`（0.02→0，diffRows=29，kills 40936 −1）、`huntIceCommit`（true→false，diffRows=14，wins 1982 −1 / gameover 117 +1 / kills 40933 −4）——保留。
+    - **1 字段关闭后反而 +2 胜（按 Δwins=0 判据记 FAIL）**：`shootGraceTicks`（60→0，diffRows=50，wins 1985 +2 / gameover 114 −2 / kills 40960 +23）——本 plan 禁把消融读数当调参（§2.3 / 风险表），只记录为后续独立调参线索，不改缺省、保留字段。
+    - **小结**：70 局哨兵对等价判定覆盖不足（11 字段中 4 个在 2100 局出现差异，含 2 个指标劣化、1 个 +2 胜）；因 11 字段均有 tools/tests 调用点、本轮未迁移，全部保留，删除决策不变。
 - **C2 结论（185 字段）**：不做关默认值空消融，按静态调用点 + 结构等价逐字段判别：
   - **14 字段退役（批次 1）**：无 tools/tests 调用点、缺省值为唯一生效值，删除选项字段并把缺省常量内联：`huntRadius`、`pickupQuietBase`、`shootOpening`、`shootLosNorthDirect`、`shootPosHoldAlign`、`shootPosHoldTransitFire`、`shootSideLosW`、`shootLosSteelVal`、`shootLosShortlistN`、`turnFireMinProb`、`baseThreatCells`、`densityRadiusCells`、`lateRem`、`earlyRem`。
   - **4 个 RuleEnv 字段保留**（`unlock` / `defHoldNow` / `pickupTierGate` / `pickupCritBase`：`process.env.RULE_*` 运行时契约）；**`skipEnemyIds` 保留**（dispatch 动态传入的运行时参数）；其余 **166 字段保留**（tools/tests 调用点仍显式使用、未迁移，逐字段计数见总表）。
@@ -2082,3 +2088,11 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
 | `itemUrgencyTicks` | C2 | FreezePolicyOptions | tools=3/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
 | `onRoutePickupCells` | C2 | FreezePolicyOptions | tools=4/tests=4 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
 | `skipEnemyIds` | C2 | FreezePolicyOptions | dispatch 动态传入 skip 集合；非静态死字段 | 保留（运行时内部参数） |
+
+## 2026-12-31 Rule AI 简化计划 P9：收尾（文档对齐 + P7 收尾口径）
+
+- **P7 收尾口径**：P7 批次 0/1 已落盘（见上节）。C1 未对全部 56 字段逐个跑 §3.3 的 2100 筛选池 + 确认池两池：上一轮以 70 局哨兵做全字段第一轮筛选，结论全部取保守方向（32 劣化 / 11 轨迹变 / 13 等价全部保留，无字段以「两池通过」为由进入删除候选）；批次 1 退役的 16 字段均来自「无 tools/tests 调用方 + 缺省/panel 值结构等价」，删除后已用 2100 局全字段对账 0 差异复核（行为等价证明强于消融）。两池复验的用途是防止误删，本轮无 C1 删除候选 ⇒ 该门槛无适用对象，P7 DoD（241 字段逐字段结论 + 删除批次 2100 全字段 0 差异 + freeze 不变）满足。
+- **P9 补测**：对 13 个哨兵 PASS-IDENTICAL 中仍保留的 11 个字段补跑 2100 局筛选池（`tmp/p7/full2100/`，29.5 分钟）：7 个仍 0 差异、1 个轨迹变（`huntRelaxMatch`）、2 个劣化（`shootMinScore` / `huntIceCommit`）、1 个关闭后 +2 胜（`shootGraceTicks`，仅记为调参线索，不改缺省）。70 局哨兵等价判定覆盖不足被实证；11 字段均有 tools/tests 调用点，全部保留，删除决策不变。未跑确认池（无删除候选，不适用）。明细见上节「P9 补测」条。
+- **文档对齐（S8/S9）**：`docs/rule-ai.md` 目录表补齐 `core/`（`memo.ts` `breakable.ts` `base-intercept.ts` `bullet-intercept.ts`）、`predict/duel-timing.ts`、`nav/ice-corridor.ts`；`exec/` 行更新 P8b 结果（`inferGoalsInner` 2034 行 / `driveImpl` 1397 行已拆为同文件私有子函数 + 短编排器，`controller.ts` 1381 行仅作实测记录，`≤ 1000` 为历史目标）；选项段补 P7 批次 0（4 字段）与批次 1（16 字段）退役清单；数据流补「两条目标层注入路径（`exec/goal-feed.ts` vs `RuleAIInput.plan()` + `PANEL_GUARD_GOAL_OPTIONS`，后者 33 字段绑 golden，本轮不合并）」。
+- **验收（2026-12-31 收尾复核）**：`tmp/rule-simplify-p7-batch1.jsonl` vs 基线 `tmp/rule-hard-s24-t56-final.jsonl` = 2100 行 100 字段全字段 0 差异（1983/2100）；`bun run check` 4047 pass / 10 skip / 0 fail（WSL 探测用例在安全策略下自动 skip）；`bun run build` exit 0；`freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)`。
+- **工作树状态**：仅 `docs/rule-ai.md` 与本节（`docs/rule-ai-decisions.md`）未提交（P9 文档对齐）；等用户审查后按消息文件提交（不擅自 commit）。
