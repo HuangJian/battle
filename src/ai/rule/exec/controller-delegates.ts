@@ -47,8 +47,8 @@ import {
   fireStepDir as fireStepDirFn,
   holdFireUnsafe as holdFireUnsafeFn,
   fireCooldownLeftTicks as fireCooldownLeftTicksFn,
-  pickSafeEntryDir as pickSafeEntryDirFn,
-  safeStep as safeStepFn,
+  pickSafeEntryDirCtl as pickSafeEntryDirFn,
+  safeStepCtl as safeStepFn,
   sidestepAround as sidestepAroundFn,
 } from './step-guards.ts'
 import {

@@ -19,11 +19,11 @@ import { shotSpawnAtX, shotSpawnAtY } from './shot-model'
 import { turnWillCommit } from '../../../utils/turn-gate'
 
 /** 命中框半宽（player 半宽 + 弹半宽）：两盒中心距低于它就会重叠。 */
-export const PLAYER_HIT_HALF = 16 + BULLET / 2
+const PLAYER_HIT_HALF = 16 + BULLET / 2
 /** 只处理这么近（拍）的在飞弹：更远的弹由 evade/走位提前处理。 */
-export const PLAYER_INTERCEPT_MAX_TICK = 30
+const PLAYER_INTERCEPT_MAX_TICK = 30
 
-export interface PlayerInterceptPlan {
+interface PlayerInterceptPlan {
   /** 本次要拦截的在飞敌弹。 */
   bullet: Bullet
   /** 玩家应朝向（来袭弹方向的反向），与弹对向飞行才能对撞。 */
@@ -154,7 +154,7 @@ export function planPlayerBulletIntercept(world: World, player: Tank): PlayerInt
 }
 
 /** 对枪对消计划：留在当前弹带位置等 `fireInTicks` 拍后朝 `faceDir` 开火，可在敌弹命中前与其相撞。 */
-export interface DuelShotCancelPlan {
+interface DuelShotCancelPlan {
   bullet: Bullet
   faceDir: Direction
   /** 从本拍起算还需等几拍才能开火（0 = 本拍冷却已就绪，立即开火）。 */
@@ -166,9 +166,9 @@ export interface DuelShotCancelPlan {
 }
 
 /** 对消安全余量（拍）：吸收双方炮弹速度 ±5% 抖动与数组结算顺序。 */
-export const DUEL_CANCEL_MARGIN_TICKS = 4
+const DUEL_CANCEL_MARGIN_TICKS = 4
 /** 最多等待冷却的拍数上限（防止为等一发对消在原地站太久）。 */
-export const DUEL_CANCEL_MAX_WAIT_TICKS = 40
+const DUEL_CANCEL_MAX_WAIT_TICKS = 40
 
 /**
  * 「对齐弹道以对枪抵消伤害」的切入时机规划（hard-s28-l1 t2938 用户口径）：

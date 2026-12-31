@@ -50,7 +50,7 @@ export function pickupAllowedForTank(player: Tank, type: string): boolean {
  * 遇到钢墙按一层计并终止（沿用旧的保守口径，不假设敌车能穿钢）。
  * 纯只读、零分配；`dir` 显式传入，不修改 `enemy.dir`。
  */
-export function laneWallShots(world: World, enemy: Tank, dir: Direction): number {
+function laneWallShots(world: World, enemy: Tank, dir: Direction): number {
   const sx = shotSpawnAtX(enemy.x, enemy.w, dir)
   const sy = shotSpawnAtY(enemy.y, enemy.h, dir)
   const c0 = Math.floor(sx / CELL)
@@ -104,7 +104,7 @@ export function laneWallShots(world: World, enemy: Tank, dir: Direction): number
 }
 
 /** 清场 bonus time 拾取档位（越小越优先；others = 6）。 */
-export const BONUS_PICKUP_RANK: Readonly<Record<string, number>> = {
+const BONUS_PICKUP_RANK: Readonly<Record<string, number>> = {
   tank: 0,
   star: 1,
   guard: 2,

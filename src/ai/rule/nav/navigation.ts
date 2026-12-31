@@ -259,7 +259,7 @@ export function chooseAim(
 
 // ------------------------------------------------------------------ planPath / routeLen
 
-export interface PathRequest {
+interface PathRequest {
   from: Cell
   to: Cell
   /**
@@ -271,7 +271,7 @@ export interface PathRequest {
   avoidTankBody?: boolean
 }
 
-export interface PathResult {
+interface PathResult {
   path: Direction[]
   /** 步数；不可达 = `Infinity`（同格可达 = 0）。 */
   cost: number
@@ -279,7 +279,7 @@ export interface PathResult {
   usedFallback: boolean
 }
 
-export interface NavContext {
+interface NavContext {
   threatCosts?: Float64Array | null
   bonusCosts?: Float64Array | null
   coverCosts?: Float64Array | null
@@ -452,7 +452,7 @@ export function freezePath(
 
 // ------------------------------------------------------------------ Navigation（成本组装 + 缓存 + replan）
 
-export interface NavigationOptions {
+interface NavigationRuntimeOptions {
   threatAvoid?: boolean
   threatLanePenalty?: number
   threatLaneCells?: number
@@ -463,7 +463,7 @@ export interface NavigationOptions {
   avoidTankBody?: boolean
 }
 
-export interface ReplanRequest {
+interface ReplanRequest {
   from: Cell
   to: Cell
   detour?: boolean
@@ -485,7 +485,7 @@ const LOWER_HALF_PATH_ROW = Math.ceil(GRID / 2) - 1
 /** 上半区单格惩罚：远大于一条普通路线的砖块成本，保证「最少上半区步数」优先。 */
 const LOWER_HALF_ROUTE_PENALTY = 4096
 
-export interface ReplanOutcome {
+interface ReplanOutcome {
   isBrick: boolean
   path: Direction[] | null
   usedFallback: boolean
@@ -525,7 +525,7 @@ export class Navigation {
    */
   private readonly self: (() => Tank | null) | null
 
-  constructor(opts: NavigationOptions = {}, self: (() => Tank | null) | null = null) {
+  constructor(opts: NavigationRuntimeOptions = {}, self: (() => Tank | null) | null = null) {
     this.self = self
     this.threatAvoid = opts.threatAvoid ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.threatAvoid
     this.threatLanePenalty = Math.max(0, opts.threatLanePenalty ?? THREAT_LANE_PENALTY)

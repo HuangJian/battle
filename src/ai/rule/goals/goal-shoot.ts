@@ -65,7 +65,7 @@ export function pcCell(player: Tank): number {
 }
 
 /** SHOOT 目标价值（用户口径，越小越优先）：0 最可能威胁基地 · 1 能掉落道具 · 2 残血 · 3 其它。 */
-export function shootValue(world: World, t: Tank): number {
+function shootValue(world: World, t: Tank): number {
   const c = centerCell(t)
   if (cellShootsBase(world, c.col, c.row) || laneAhead(world, t) === 'base' || dBaseOf(t) <= 8)
     return 0

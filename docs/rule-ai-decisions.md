@@ -1781,3 +1781,13 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
   - `core/grid.ts` 新增标量 `tankGridCol` / `tankGridRow`，删除两个模块内重复行/列 helper。
 - **验收**：43 个相关测试文件（含依赖 292 文件）**2658 pass / 0 fail**；满池 AOT `tmp/rule-simplify-p8d.jsonl` = **1983/2100**、与基线 **2100 行全字段 0 差异**（161s）；3 条 trace 逐拍 `moveDir/firing/goals` 全一致；`bun run check` **4035 pass / 16 skip / 0 fail**（100.81s）、`bun run build` exit 0、`freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)`。
 - 未 commit / 未 push。
+
+## 2026-12-31 Rule AI 简化计划 P8c（S5 同名去重 + S6 无用 export 收口，行为 0 差异）
+
+- **S5 同名异义收口（改名为薄包装/私有名，不改行为）**：
+  - `goals/target-priority.ts::baseShooterNow` → `baseShooterNowForTank`（与 `predict/stance-eval.ts::baseShooterNow(world)` 区分，文件内唯一调用点同步）；
+  - `core/breakable.ts::midLaneNoSteel` → `midLaneTopClearForBreak`（与 `goals/mid-lane.ts::midLaneNoSteel` 区分，文件内调用点同步）；
+  - `exec/step-guards.ts::pickSafeEntryDir`/`safeStep` → `pickSafeEntryDirCtl`/`safeStepCtl`（`controller-delegates.ts` 导入别名改为新名，`GoalController` 委托方法名不变）；
+  - `nav/navigation.ts::NavigationOptions` → `NavigationRuntimeOptions`（与 `contracts/options.ts::NavigationOptions` 区分，构造参数类型同步）。
+- **S6 无用 export 收口**：仓库级 token 扫描（`src` + `tools` + `tests`，排除根门面）找出只在本文件使用的导出符号；32 个文件去掉 100 个 `export` 前缀，不动根门面、不改实现。18 个「文件内也未使用」的导出保留（避免 typecheck `noUnusedLocals` 报错与破坏兼容导出面，记作 dead-code 候选后续另议）。
+- **验收**：满池 AOT `tmp/rule-simplify-p8c.jsonl` = **1983/2100**（153s），与基线 **2100 行全字段 0 差异**；3 条 trace 逐拍 `moveDir/firing/goals` 全一致（5328 / 4659 / 6818 ticks）；`bun run typecheck` 0；`bun run check` **4035 pass / 16 skip / 0 fail**、`bun run build` exit 0、`freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)`。未 commit / 未 push。

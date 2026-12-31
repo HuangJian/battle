@@ -32,14 +32,14 @@ import {
 } from '../core/shot-model'
 
 /** HUNT 站位「被敌方枪口射线覆盖」的罚分（A/B，见 `huntSafeStance`）。 */
-export const STANCE_THREAT_PENALTY = 30
+const STANCE_THREAT_PENALTY = 30
 
 /**
  * 封路站位的基础加分（`baseSeal`，2026-12-11）：基地裸奔时，「站到敌车→基地的弹道上」
  * 应该压过「绕到敌人背后打」（face=3 只有 +300），因为基地被打穿是终局。
  * 候选格本身的距离惩罚照常参与评分，所以近的封路格优先。
  */
-export const SEAL_STANCE_BONUS = 420
+const SEAL_STANCE_BONUS = 420
 
 /** 命中面：背击 3 > 侧击 2 > 正面错开半格 1 > 正面对齐 0。 */
 export function hitFaceScore(player: Tank, enemy: Tank, dir: Direction): number {
@@ -146,7 +146,7 @@ export function enemyFacing(enemy: Tank): Direction {
 }
 
 /** 位移向量 → 主轴方向（零向量返回 'up'，与旧行为一致）。 */
-export function vecToDir(dx: number, dy: number): Direction {
+function vecToDir(dx: number, dy: number): Direction {
   if (dx > 0) return 'right'
   if (dx < 0) return 'left'
   if (dy > 0) return 'down'

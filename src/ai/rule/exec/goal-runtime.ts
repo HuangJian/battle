@@ -46,7 +46,7 @@ export interface GoalRuntimeIO extends TrackingIO {
   stallFrame: number
 }
 
-export interface GoalRuntimeOptions {
+interface GoalRuntimeOptions {
   defendTargetHold?: boolean
 }
 

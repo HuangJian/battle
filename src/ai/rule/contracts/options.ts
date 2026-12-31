@@ -18,7 +18,7 @@ import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 
 /** 规则环境变量快照（保留变量名与默认值语义，见 plan P1）。 */
-export interface RuleEnv {
+interface RuleEnv {
   /** 'RULE_UNLOCK !== '0''（缺省开）。 */
   unlock: boolean
   /** 'Number(RULE_DEF_HOLDNOW ?? 0) > 0'（缺省 0 = 关）。 */
@@ -38,7 +38,7 @@ export function resolveRuleEnv(env: Record<string, string | undefined> = process
   }
 }
 
-export interface ExecutorOptions {
+interface ExecutorOptions {
   /** 寻路预射的最大飞行拍（缺省 `tuning.ROUTE_MAX_FLIGHT_TICKS` = 12）。 */
   routeMaxFlight?: number
 
@@ -298,7 +298,7 @@ export interface ExecutorOptions {
   baseFlatFace?: number
 }
 
-export interface CombatOptions {
+interface CombatOptions {
   /** SHOOT 空放枪门（缺省 `tuning.BLIND_MIN_PROB`；0 = 关）：无精确解时得分低于它就不开火。 */
   shootMinScore?: number
 
@@ -495,7 +495,7 @@ export interface CombatOptions {
   crossWaitMax?: number
 }
 
-export interface NavigationOptions {
+interface NavigationOptions {
   /** 重规划周期（拍）。缺省 30（引擎实测约 23 拍/格，10 拍重算太浪费）。 */
   replanEvery?: number
 
@@ -649,7 +649,7 @@ export interface NavigationOptions {
   stanceHoldRange?: number
 }
 
-export interface SurvivalOptions {
+interface SurvivalOptions {
   /**
    * 在飞直击基地弹拦截（缺省 **true**，2026-12-19 g89 录像）：地形上会直击基地的敌弹
    * 不得躲闪/提前规避；应提前移到弹道前方对齐开枪对消，来不及就用车身硬扛。
@@ -807,7 +807,7 @@ export interface GoalControllerOptions
 }
 
 /** 目标层选项（原 AutoGoalOptions 104 字段，归入 GoalOptions）。 */
-export interface GoalOptions {
+interface GoalOptions {
   /**
    * 基地危急门：环墙剩余砖 ≤ 该值就给 DEFEND 守位（缺省 **2**；整局面板：0–2 同平台 115–117 胜，
    * 6 = 107、8 = 13）。环墙门是「急救」，不是「常态守家」。

@@ -78,7 +78,7 @@ export interface GoalTokenLike {
 export type FreezePhase = 'early' | 'mid' | 'late'
 export type FreezeReason = 'base' | 'engage' | 'pickup' | 'reposition' | 'none'
 
-export type GoalMode = 'normal' | 'freeze' | 'endgame'
+type GoalMode = 'normal' | 'freeze' | 'endgame'
 
 /** `planGoals` 的输出（P2 落地；P1 先固化契约）。 */
 export interface GoalPlan {

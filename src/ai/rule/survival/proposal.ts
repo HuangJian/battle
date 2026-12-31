@@ -4,11 +4,11 @@
 import type { Direction } from '../../../constants'
 import type { Cell } from '../../../utils/grid-search'
 
-export type SurvivalSource =
+type SurvivalSource =
   'base-seal' | 'evade' | 'ice-commit' | 'dodge' | 'base-intercept' | 'corner-overlap'
 export type MoveSrc = '' | 'step' | 'align' | 'dodge' | 'force' | 'super' | 'drive'
 
-export const SURVIVAL_PRIORITY: Readonly<Record<SurvivalSource, number>> = {
+const SURVIVAL_PRIORITY: Readonly<Record<SurvivalSource, number>> = {
   'base-seal': 10,
   evade: 20,
   'ice-commit': 30,

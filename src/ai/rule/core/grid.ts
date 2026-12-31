@@ -293,7 +293,7 @@ export function frontIsBrick(
  * 两行 ⇒ 一发就能打掉 (5,17)，旧版却判「中线（row 18）没有砖」去横移。横移 1px 又翻格坐标
  * ⇒ A* 换出反向首步 ⇒ 路径与凿墙互拉 200+ 拍 0 发。
  */
-export interface FireFront {
+interface FireFront {
   /** 竖走（上/下）时子弹沿列飞。 */
   vertical: boolean
   /** 前缘那一行/列（子弹进入的第一格）。 */
@@ -763,7 +763,7 @@ export function tankBlocksStep(
  * 给定矩形 (x,y,w,h) 与场上存活坦克的 AABB 相交检查。排除自身、尸体与诱饵；
  * 口径与引擎 `SimulationCombat.tankHitsTank` 一致（生成中坦克也阻挡）。
  */
-export function tankOverlapAt(
+function tankOverlapAt(
   world: World,
   self: Tank | null,
   x: number,

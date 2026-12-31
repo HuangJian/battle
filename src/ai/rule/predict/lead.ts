@@ -43,7 +43,7 @@ const DIRS: readonly Direction[] = ['up', 'down', 'left', 'right']
  *
  * 不读 `thinkTimer`：读倒计时 = 知道未来（用户 2026-12-10 口径）。
  */
-export function rerollWindowTicks(enemy: Tank): { mean: number } {
+function rerollWindowTicks(enemy: Tank): { mean: number } {
   const level = enemy.aiState?.level
   const cycleMs =
     level === undefined || level === 'none'
@@ -214,7 +214,7 @@ function firstFireBandBlock(
  * 射线从炮口沿 dir 出发，到「敌人所在带」之前是否没有砖/钢/基地（6px 弹丸带口径）。
  * 用于「差半格也先打一枪」的判据（人类站定对枪时会朝大致方向连打，不要求精确拦截解）。
  */
-export function laneClearTo(world: World, player: Tank, enemy: Tank, dir: Direction): boolean {
+function laneClearTo(world: World, player: Tank, enemy: Tank, dir: Direction): boolean {
   const bv = player.bulletSpeed
   if (!(bv > 0)) return false
   return firstFireBandBlock(world, player, enemy, dir) === null
@@ -366,7 +366,7 @@ export function rayBrickFreeToEdge(world: World, player: Tank, dir: Direction): 
  * 性能（2026-12-13，x202 profile：本函数 self ~9.4%）：沿轴解析求「最早命中步」，
  * 每行/列只查弹丸带覆盖的 1–2 格；不重建 `world.allTanks`。
  */
-export type ShotClass = 'shoot' | 'carve' | 'blocked'
+type ShotClass = 'shoot' | 'carve' | 'blocked'
 
 export function shootClassAt(
   world: World,

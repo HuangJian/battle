@@ -36,7 +36,7 @@ import { fireRateNotSlower, soloDuelAdvantage } from './stance-eval'
 import { muzzleOf, shootClassAt } from './lead'
 
 /** 离敌车下一次冷却就绪还有几拍（与 threat.ts 内 fireReadyInTicks 同口径）。 */
-export function enemyFireReadyLeft(world: World, e: Tank): number {
+function enemyFireReadyLeft(world: World, e: Tank): number {
   const iv = e.nextFireInterval ?? 0
   if (!(iv > 0)) return 0
   const since = world.frame * TICK_MS - (e.lastFire ?? -9999)

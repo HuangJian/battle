@@ -57,7 +57,7 @@ function footprintBlocked(world: World, x: number, y: number, w: number, h: numb
   return false
 }
 
-export interface PathPoint {
+interface PathPoint {
   x: number
   y: number
 }
@@ -184,7 +184,7 @@ function computePredictEnemyPath(enemy: Tank, ticks: number, world: World): Path
  * 与 `shot-model` 的区别：子弹位置按「每拍 bv px」推进，敌人位置读预测轨迹（含撞墙停住），
  * 而不是匀速外推；中途按子弹矩形判定 brick/steel/base 阻挡（水不挡弹）。
  */
-export function earliestHitAlongPath(
+function earliestHitAlongPath(
   world: World,
   px: number,
   py: number,
@@ -253,7 +253,7 @@ export function earliestHitAlongPath(
 }
 
 /** 引擎口径的炮口位置（左上角；与 `shot-model.shotSpawnAt*` 同一公式）。 */
-export function muzzlePoint(
+function muzzlePoint(
   x: number,
   y: number,
   w: number,

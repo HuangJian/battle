@@ -427,7 +427,7 @@ export function spawnTopReachCols(world: World): Uint8Array {
   return reach
 }
 
-export interface StanceContext {
+interface StanceContext {
   enemyRefs: Tank[]
   ex: Int16Array
   ey: Int16Array
@@ -1103,7 +1103,7 @@ export function endgameFlankActive(
 }
 
 /** 冰期炮口几何：给定坦克左上角位置，返回能命中冻住敌人的朝向与命中拍（含 6px 弹带地形）。 */
-export function freezeShotFrom(
+function freezeShotFrom(
   world: World,
   x: number,
   y: number,
@@ -1135,7 +1135,7 @@ export function freezeShotFrom(
 }
 
 /** 冰期当前位置（含转向 snap）能打到目标敌人的朝向。 */
-export interface FreezeCarveShot {
+interface FreezeCarveShot {
   dir: Direction
   tick: number
   bricks: number

@@ -31,12 +31,12 @@ import { OPPOSITE } from '../contracts/tuning'
 import { pixelMoveBlocked } from './grid'
 
 /** 拦截候选格的搜索半径（曼哈顿格数，围绕玩家当前左上角格）。 */
-export const BASE_INTERCEPT_MAX_CELLS = 8
+const BASE_INTERCEPT_MAX_CELLS = 8
 
 /** 玩家子弹出生点相对坦克左上角的轴偏移：`w/2 - BULLET/2` = 16 - 3 = 13。 */
 const SHOT_SPAWN_OFFSET = CELL - BULLET / 2
 
-export interface BaseInterceptPlan {
+interface BaseInterceptPlan {
   /** 本次要拦截的来袭敌弹（world.bullets 里的原对象）。 */
   bullet: Bullet
   /** 不受阻时命中基地的拍数（>=1）。 */

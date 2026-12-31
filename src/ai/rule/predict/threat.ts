@@ -44,7 +44,7 @@ import { baseInLine } from '../core/grid'
 import { OPPOSITE } from '../contracts/tuning'
 
 /** 已飞敌弹的时间对齐窗口（拍）—— A* 每格成本用。 */
-export const THREAT_WINDOW_TICKS = 8
+const THREAT_WINDOW_TICKS = 8
 /**
  * 「这一步要不要迈出去」的动态门窗口（拍）：比 A* 那个更紧，因为这里是**换一步走**，
  * 太松会把大量「擦身而过」的弹也当成拦路虎 ⇒ 频繁偏离、烧完成率。
@@ -53,7 +53,7 @@ export const THREAT_STEP_WINDOW_TICKS = 5
 /** 已飞敌弹的格罚（A* 步代价单位：空地=1）。 */
 export const THREAT_BULLET_PENALTY = 3
 /** 弹道投影长度（格）。 */
-export const THREAT_BULLET_MAX_CELLS = 24
+const THREAT_BULLET_MAX_CELLS = 24
 
 /**
  * 炮弹方向/速度的安全切入检查（2026-12-18，g35 录像）：
@@ -318,7 +318,7 @@ export function stepWouldBeHit(world: World, player: Tank, dir: Direction, horiz
 }
 
 /** 玩家 2×2 位置在垂直于敌车炮口轴的方向上与敌车对齐（2px 内，可对枪对消）。 */
-export function laneAlignedAt(e: Tank, x: number, y: number): boolean {
+function laneAlignedAt(e: Tank, x: number, y: number): boolean {
   const v = DIR_VECTORS[e.dir]
   return v.dx === 0 ? Math.abs(x - e.x) <= 2 : Math.abs(y - e.y) <= 2
 }
@@ -464,7 +464,7 @@ export function cellWouldBeHit(
  * 保留旋钮供其它语料/关卡复用；`--lane-penalty N` 可重新打开。
  */
 export const THREAT_LANE_PENALTY = 0
-export const THREAT_LANE_FALLOFF = 0.12
+const THREAT_LANE_FALLOFF = 0.12
 /** 敌方射线投影长度（格）。 */
 export const THREAT_LANE_MAX_CELLS = 14
 /**
@@ -487,7 +487,7 @@ export const EVADE_CLEARANCE_PX = 32
 /** 至少还剩这么多拍才值得横移（更近就来不及；玩家 ~1.7px/拍）。 */
 export const EVADE_MIN_TICKS = 8
 /** 只理会这么远以内的来袭弹（格）——更远的先撞墙/自己会散。 */
-export const EVADE_MAX_CELLS = 12
+const EVADE_MAX_CELLS = 12
 /**
  * 枪口预判（`readyMuzzleDir`）的距离上限（格）：再远的枪口，敌人开火后我方还有足够时间反应；
  * 近处（≤8 格）开火后 15–30 拍就到，等子弹出来再挪已经晚了。
@@ -739,7 +739,7 @@ export function enemySeesCell(world: World, e: Tank, cell: Cell): boolean {
  * 冷却中折扣更重：这时「站在墙后」真的能省下一次挨打，而枪已就绪时站在墙后反而挡自己。
  */
 export const COVER_ROUTE_BONUS_COOLING = 0.45
-export const COVER_ROUTE_BONUS_READY = 0.2
+const COVER_ROUTE_BONUS_READY = 0.2
 
 /**
  * 每格掩体收益（`row*GRID+col`，与 `pathfind` 同约定）：**没有任何敌车看得见**的格记正收益，
@@ -1154,7 +1154,7 @@ export function facingSingleLaneCover(
 }
 
 /** 本拍沿 dir 移动后（引擎垂直轴 snap）的落点足迹被多少辆敌车炮口覆盖。 */
-export function stepLaneCoverCount(
+function stepLaneCoverCount(
   world: World,
   player: Tank,
   dir: Direction,
@@ -1210,7 +1210,7 @@ function laneCoverCountOnBoxHot(
 }
 
 /** 本拍沿 dir 移动后的落点（snap 后）被多少辆即将开火的敌车炮口覆盖。 */
-export function stepLaneCoverCountHot(
+function stepLaneCoverCountHot(
   world: World,
   player: Tank,
   dir: Direction,

@@ -28,7 +28,7 @@ export const GOAL_TARGET_KIND = {
   ENTITY: 2,
 } as const
 
-export type GoalTargetKind = (typeof GOAL_TARGET_KIND)[keyof typeof GOAL_TARGET_KIND]
+type GoalTargetKind = (typeof GOAL_TARGET_KIND)[keyof typeof GOAL_TARGET_KIND]
 
 /** 一个并发目标；priority/horizon 在 P1 不学，P3 若要学需先给可观测代理。 */
 export interface GoalToken {
@@ -102,7 +102,7 @@ export function legalVertexCell(index: number): { col: number; row: number } {
 }
 
 /** 敌人 tier 的 3bit 编码（与 `tools/nn/export-goal-labels.ts` 的 TIER 表同源）。 */
-export const ENEMY_TIER: Record<string, number> = {
+const ENEMY_TIER: Record<string, number> = {
   none: 0,
   rookie: 1,
   soldier: 2,

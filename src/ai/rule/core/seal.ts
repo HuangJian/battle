@@ -36,7 +36,7 @@ export function isRingCell(col: number, row: number): boolean {
   return col === bc + 2 && (row === br || row === br + 1)
 }
 
-export type LaneHit = 'base' | 'ring' | 'wall' | 'none'
+type LaneHit = 'base' | 'ring' | 'wall' | 'none'
 
 /**
  * 这发在飞敌弹（不改变方向）若继续飞下去，是否会命中基地或环墙砖。

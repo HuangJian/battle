@@ -27,10 +27,10 @@ import { spawnBulletSpeedPxPerTick } from '../../../config/speed'
 import { AIM_HORIZON_TICKS } from '../contracts/tuning'
 import { shotTerrainMask } from '../../../utils/grid-search'
 
-export type ShotBlockKind = 'none' | 'oob' | 'steel' | 'base' | 'brick'
+type ShotBlockKind = 'none' | 'oob' | 'steel' | 'base' | 'brick'
 
 /** 单条弹道（frozen 或 live）的追踪结果。调用方预分配，核心覆写。 */
-export interface ShotTrace {
+interface ShotTrace {
   /** 首次命中拍（整数 >= 1）；-1 = 未命中。 */
   hitTick: number
   /** 首次被地形/越界挡住的类型；'none' = 没被挡住（命中或飞完视界）。 */
@@ -41,7 +41,7 @@ export interface ShotTrace {
 }
 
 /** 冻结解 + 匀速解的结构化结果（不含开火/站位策略阈值）。 */
-export interface ShotEvaluation {
+interface ShotEvaluation {
   frozenTick: number
   liveTick: number
   outcome: 'miss' | 'blocked' | 'frozenHit' | 'liveHit'

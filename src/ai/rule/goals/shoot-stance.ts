@@ -234,7 +234,7 @@ export function pickStanceCell(
  *   · 分 = Σ (1 + (16 − 距离)/16) × (1 通 / 0.6 隔砖)；**至少要有一辆**，否则不算拦截位。
  * 返回 `{ cell, hits }`；`hits` = 覆盖到的外侧来车数（供出段判据用）。
  */
-export interface InterceptSpot {
+interface InterceptSpot {
   cell: number
   hits: number
 }
@@ -515,7 +515,7 @@ export function uncoveredMuzzles(
   return n
 }
 
-export interface SnipeStancePickOptions {
+interface SnipeStancePickOptions {
   maxWalk: number
   maxBase: number
   minBase?: number
@@ -662,7 +662,7 @@ export function pickSnipeStance(
   return best ? { cell: best.cell, expect: best.expect, score: best.score } : null
 }
 
-export interface LosStancePickOptions {
+interface LosStancePickOptions {
   maxWalk: number
   maxBase: number
   minBase?: number

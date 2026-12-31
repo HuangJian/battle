@@ -24,10 +24,10 @@ import { resolveRuleEnv } from '../contracts/options'
  * 基地带（用户口径 2026-12-16）：底行横车/南下前驱出现时，HUNT/PICKUP 不得把玩家拉出这条带。
  * 坐标是**坦克足迹左上角**（中心格口径 col6–18 / row18–25）。
  */
-export const LEASH_COL_MIN = 5
-export const LEASH_COL_MAX = 17
-export const LEASH_ROW_MIN = 17
-export const LEASH_ROW_MAX = 24
+const LEASH_COL_MIN = 5
+const LEASH_COL_MAX = 17
+const LEASH_ROW_MIN = 17
+const LEASH_ROW_MAX = 24
 
 function footprintTouchesRing(col: number, row: number): boolean {
   for (let dr = 0; dr <= 1; dr++) {

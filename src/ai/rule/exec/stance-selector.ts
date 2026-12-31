@@ -162,7 +162,7 @@ function enemyApproachingSideLine(world: World, player: Tank, enemy: Tank): bool
   return shootClassAt(world, m.x, m.y, dir, player) === 'shoot'
 }
 
-export interface StanceState {
+interface StanceState {
   stanceTick: number
   stanceCell: Cell | null
   stanceFace: number
@@ -232,7 +232,7 @@ export function emptyStanceState(): StanceState {
   }
 }
 
-export interface StanceDecision {
+interface StanceDecision {
   cell: Cell | null
   face: number
 }

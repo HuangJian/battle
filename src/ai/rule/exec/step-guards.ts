@@ -260,7 +260,7 @@ export function fireCooldownLeftTicks(ctl: GoalController, player: Tank): number
  * 安全切入的替代方向（2026-12-18 g35 录像）：优先侧移，其次后撤；要求本拍可转向、
  * 新格可走、且沿该方向迈一步不被炮弹击中。无安全方向返回 null（由调用方短暂停住）。
  */
-export function pickSafeEntryDir(
+export function pickSafeEntryDirCtl(
   ctl: GoalController,
   player: Tank,
   pref: Direction,
@@ -270,7 +270,7 @@ export function pickSafeEntryDir(
   return pickSafeEntryDirOf(ctl.world, player, pref, goal, extraUnsafe)
 }
 
-export function safeStep(ctl: GoalController, player: Tank, pref: Direction): Direction {
+export function safeStepCtl(ctl: GoalController, player: Tank, pref: Direction): Direction {
   return safeStepOf(ctl.world, player, pref, {
     goalCell: ctl.goalCell,
     threatStepWindow: ctl.threatStepWindow,

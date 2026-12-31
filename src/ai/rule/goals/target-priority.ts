@@ -38,7 +38,7 @@ function weakMidPriority(world: World, player: Tank | null, t: Tank): boolean {
  *  还在顶部的车不抢主目标；#688 的 row9 走廊边车会把主 HUNT 从基地旁拉走）。 */
 export const SOUTH_STRIKE_MIN_ROW = 9
 
-export type ThreatTier =
+type ThreatTier =
   'base_now' | 'defend' | 'base_ahead' | 'south_lane' | 'passer' | 'close' | 'general'
 
 /** tier 从高到低（唯一顺序）。 */
@@ -52,7 +52,7 @@ export const THREAT_TIER_ORDER: readonly ThreatTier[] = [
   'general',
 ]
 
-export const THREAT_TIER_RANK: Readonly<Record<ThreatTier, number>> = {
+const THREAT_TIER_RANK: Readonly<Record<ThreatTier, number>> = {
   base_now: 6,
   defend: 5,
   base_ahead: 4,
@@ -113,7 +113,7 @@ export interface TargetContext {
 }
 
 /** 当前即可直射基地 / 沿基地列裸奔。 */
-export function baseShooterNow(world: World, t: Tank): boolean {
+function baseShooterNowForTank(world: World, t: Tank): boolean {
   return laneAhead(world, t) === 'base' || cellShootsBase(world, centerCol(t), centerRow(t))
 }
 
@@ -124,7 +124,7 @@ export function baseShooterNow(world: World, t: Tank): boolean {
  *     （`cellShootsBase`，即使此刻朝向未对正，一步转向即可开火）。
  * 不把远处仅「站在可直射格上但背向/远离基地」的底行横车算作同时直击（否则会过早抽走守位）。
  */
-export function directBaseStriker(world: World, t: Tank): boolean {
+function directBaseStriker(world: World, t: Tank): boolean {
   return (
     laneAhead(world, t) === 'base' ||
     (centerRow(t) >= GRID - 2 &&
@@ -134,7 +134,7 @@ export function directBaseStriker(world: World, t: Tank): boolean {
 }
 
 /** 旧 `bestThreatensBase` 口径。 */
-export function threatensBaseTank(world: World, t: Tank): boolean {
+function threatensBaseTank(world: World, t: Tank): boolean {
   const lane = laneAhead(world, t)
   return (
     lane === 'base' ||
@@ -148,7 +148,7 @@ export function threatensBaseTank(world: World, t: Tank): boolean {
 /**
  * `base_ahead` 前瞻：敌车按当前速度走 `ticks` 拍，任一时刻站上直射基地的格且离基地 ≤ `cells`。
  */
-export function isBaseAheadThreat(world: World, t: Tank, ticks = 30, cells = 12): boolean {
+function isBaseAheadThreat(world: World, t: Tank, ticks = 30, cells = 12): boolean {
   if ((t.spawnTimer ?? 0) > 0) return false
   const bp = world.tileMap.getBasePos()
   const bc = bp ? (bp.x / CELL) | 0 : BASE_POS.col
@@ -218,7 +218,7 @@ export function rankTargets(
     let tier: ThreatTier
     if (passer) {
       tier = 'passer'
-    } else if (ctx.baseNow !== false && baseShooterNow(world, t)) {
+    } else if (ctx.baseNow !== false && baseShooterNowForTank(world, t)) {
       tier = 'base_now'
     } else if (isDef) {
       tier = 'defend'

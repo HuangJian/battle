@@ -30,7 +30,7 @@ import {
 } from './south-strike'
 
 /** 环墙侧墙缺失砖/钢格数（west: col BASE_POS.col-1，east: col BASE_POS.col+2，rows BASE_POS.row-1..GRID-1）。 */
-export function ringSideMissingForDual(world: World, side: 'west' | 'east'): number {
+function ringSideMissingForDual(world: World, side: 'west' | 'east'): number {
   const col = side === 'west' ? BASE_POS.col - 1 : BASE_POS.col + 2
   let missing = 0
   for (let r = BASE_POS.row - 1; r <= GRID - 1; r++) {
@@ -40,7 +40,7 @@ export function ringSideMissingForDual(world: World, side: 'west' | 'east'): num
   return missing
 }
 
-export interface DualSouthSideInfo {
+interface DualSouthSideInfo {
   target: Tank
   brokenSide: 'west' | 'east'
   side: 'west' | 'east'
@@ -132,7 +132,7 @@ export function southColumnChaseCell(
   return { col: ec, row: Math.max(pr, Math.min(GRID - 2, er - 2)) }
 }
 
-export interface SouthBackstabPlan {
+interface SouthBackstabPlan {
   col: number
   row: number
   ticks: number
@@ -528,7 +528,7 @@ export function southReturnBlockCell(
 }
 
 /** 下半区起始行（中心行口径）：与 goal-pickup LOWER_HALF_ROW 同口径，本地定义避免 goals 依赖环。 */
-export const SOUTH_WAVE_LOWER_HALF_ROW = Math.ceil(GRID / 2)
+const SOUTH_WAVE_LOWER_HALF_ROW = Math.ceil(GRID / 2)
 /** 2×2 足迹左上格位于下半区的最低行（row12 ⇒ 中心行 13）。 */
 const SOUTH_WAVE_LOWER_HALF_TOP_ROW = SOUTH_WAVE_LOWER_HALF_ROW - 1
 /** 触发提前下半区据守的南下可入下半区敌车数下限。 */
@@ -556,7 +556,7 @@ function southWaveMaxDescentRow(world: World, t: Tank): number {
 }
 
 /** 该敌车是否属于「南下可顺畅进入下半区」的南下波成员（朝下、未到下半区、当前列通路到 row12）。 */
-export function isSouthboundLowerHalfEnemy(world: World, t: Tank): boolean {
+function isSouthboundLowerHalfEnemy(world: World, t: Tank): boolean {
   if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) return false
   if (t.dir !== 'down') return false
   if (centerRowOf(t) >= SOUTH_WAVE_LOWER_HALF_ROW) return false

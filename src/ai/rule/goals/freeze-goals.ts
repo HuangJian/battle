@@ -115,8 +115,8 @@ const cellDist = (a: { col: number; row: number }, b: { col: number; row: number
  * freeze 快结束时才去捡中价值 pickup」⇒ 撤销 s36 的「非冰末 10 格内 tank/star 立即必捡」，
  * tank/star 等中价值由下方 FREEZE_LAST3_TYPES 在最后 3 秒统一必捡。
  */
-export const FREEZE_LAST3_MS = 3000
-export const FREEZE_LAST3_TYPES: ReadonlySet<string> = new Set([
+const FREEZE_LAST3_MS = 3000
+const FREEZE_LAST3_TYPES: ReadonlySet<string> = new Set([
   'bomb',
   'fence',
   'emp',

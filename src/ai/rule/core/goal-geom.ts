@@ -27,7 +27,7 @@ export function dBaseOf(t: Tank): number {
  * 注意必须检查 col 与 col+1 两列：旧 `northLaneClear` 只看 col 单列，会把
  * 「弹带 3px 压在相邻列钢墙上」的假射界当成通路（g23 龟缩格 (13,13) 的根因）。
  */
-export type NorthLaneKind = 'clear' | 'brick' | 'steel'
+type NorthLaneKind = 'clear' | 'brick' | 'steel'
 
 export function northLaneKind(world: World, col: number, row: number): NorthLaneKind {
   const grid = world.tileMap.grid

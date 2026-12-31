@@ -26,7 +26,7 @@ const LANES: readonly (readonly [number, number])[] = [
   [GRID - SIDE_LANE_W, GRID - 1],
 ]
 /** 中路（基地两列）下半区起始格行（0..25 的下半区 = rows 13..25）。 */
-export const LOWER_HALF_TILE_ROW = Math.ceil(GRID / 2)
+const LOWER_HALF_TILE_ROW = Math.ceil(GRID / 2)
 
 /** 玩家当前是否能击碎钢铁（与引擎 `bullet.power >= 2` 同口径）。 */
 export function canBreakSteel(player: Tank | null | undefined): boolean {
@@ -69,7 +69,7 @@ export function isProtectedSteelCell(world: World, col: number, row: number): bo
 }
 
 /** 中路无钢：基地两列（12/13）从顶到基地行之前完全没有钢（与 `goals/mid-lane.ts` 同口径）。 */
-export function midLaneNoSteel(world: World): boolean {
+function midLaneTopClearForBreak(world: World): boolean {
   const grid = world.tileMap.grid
   const c0 = BASE_POS.col
   const c1 = BASE_POS.col + 1
@@ -96,7 +96,7 @@ export function isProtectedBrickCell(
   if (row < LOWER_HALF_TILE_ROW || row >= GRID) return false
   if (col < BASE_POS.col || col > BASE_POS.col + 1) return false
   if (world.tileMap.grid[row]![col] !== 'brick') return false
-  return midLaneNoSteel(world)
+  return midLaneTopClearForBreak(world)
 }
 
 /** 该格是否是受保护（不可拆）的钢/砖。 */
@@ -151,7 +151,7 @@ export function appendProtectedBreakCells(
     }
   }
   // 规则 3：中路无钢图的中路下半区砖墙。
-  if (midLaneNoSteel(world)) {
+  if (midLaneTopClearForBreak(world)) {
     for (let r = LOWER_HALF_TILE_ROW; r < GRID; r++) {
       const row = grid[r]!
       for (let c = BASE_POS.col; c <= BASE_POS.col + 1; c++) {

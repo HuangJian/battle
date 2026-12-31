@@ -120,7 +120,7 @@ export function midLaneWeakThreat(world: World, t: Tank): boolean {
  * 的差别：本函数按**每列层数**判定，覆盖「只剩一层砖」的临凿穿形态（问题 1），
  * 也覆盖全打通形态（问题 3）。纯查询、只读 World、零 RNG、热路径不构造数组/对象。
  */
-export function midLaneNarrowBreach(world: World): boolean {
+function midLaneNarrowBreach(world: World): boolean {
   if (!midLaneNoSteel(world)) return false
   const grid = world.tileMap.grid
   for (let c = BASE_POS.col; c <= BASE_POS.col + 1; c++) {
@@ -202,7 +202,7 @@ export function midLaneBreachThreat(world: World): Tank | null {
 }
 
 /** 玩家 2×2 足迹（左上格 col,row）是否位于中路（col = 基地左列，覆盖两列 12/13）。 */
-export const MID_LANE_COL = BASE_POS.col
+const MID_LANE_COL = BASE_POS.col
 
 /**
  * 2026-12-25（hard-s08 问题3）：「直击位敌车」位置口径——不随朝向闪烁。
@@ -374,9 +374,9 @@ function sideFireLineBricks(
 }
 
 /** 守位分支：`below` = 敌车与基地之间的纵带格；`same-row` = 敌车同一行横向火线；`above` = 敌车上方兜底。 */
-export type BaseColumnGuardTier = 'below' | 'same-row' | 'above'
+type BaseColumnGuardTier = 'below' | 'same-row' | 'above'
 
-export interface BaseColumnGuardPick {
+interface BaseColumnGuardPick {
   cell: Cell | null
   tier: BaseColumnGuardTier | null
 }
@@ -498,8 +498,8 @@ function baseColumnGuardCell(world: World, player: Tank, threat: Tank): Cell | n
 export const LOWER_HALF_HUNT_ROW = Math.ceil(GRID / 2)
 
 /** 中路驻守候选足迹的左右肩：top-left col ∈ [BASE_POS.col-1, BASE_POS.col+1]。 */
-export const MID_LANE_POST_COL_MIN = BASE_POS.col - 1
-export const MID_LANE_POST_COL_MAX = BASE_POS.col + 1
+const MID_LANE_POST_COL_MIN = BASE_POS.col - 1
+const MID_LANE_POST_COL_MAX = BASE_POS.col + 1
 
 /** 视作「已进入/逼近中路」的敌车中心列区间（中路 12/13 加左右各 1 格肩）。 */
 const MID_LANE_ENEMY_COL_MIN = BASE_POS.col - 1
@@ -547,7 +547,7 @@ function bulletBlocker(t: string): boolean {
  * 取中心行最大者；同 row 取 id 小者保持确定性。不要求已朝下/已打穿环墙——
  * 这是「守住中路」的前置预警，不是 g14 那种已经直击基地的救火。
  */
-export function midLaneApproachThreat(world: World): Tank | null {
+function midLaneApproachThreat(world: World): Tank | null {
   if (!midLaneNoSteel(world)) return null
   let best: Tank | null = null
   let bestRow = -1
@@ -674,7 +674,7 @@ export function midLanePostCell(world: World, player: Tank): Cell | null {
 }
 
 /** 敌车是否位于下半区（中心行 ≥ LOWER_HALF_HUNT_ROW）。 */
-export function inLowerHalf(t: Tank): boolean {
+function inLowerHalf(t: Tank): boolean {
   return centerCell(t).row >= LOWER_HALF_HUNT_ROW
 }
 

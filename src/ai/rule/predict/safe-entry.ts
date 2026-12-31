@@ -58,7 +58,7 @@ export function pickSafeEntryDir(
   return best
 }
 
-export interface SafeStepContext {
+interface SafeStepContext {
   goalCell: Cell | null
   threatStepWindow: number
   muzzleGate: boolean

@@ -165,7 +165,7 @@ export const DEFEND_VALUE_PICKUPS: ReadonlySet<string> = new Set(['freeze', 'bom
  * 底行截击竞速拾取允许的「直接火力增益」道具（`frenzy` 狂暴射速 / `star` 升星火力）：
  * 满池消融显示 `tank` / `guard` 等非火力增益离开截击位只带来守位节奏扰动负翻转（1430/1482/1549），0 正翻转。
  */
-export const BOTTOM_RACE_PICKUPS: ReadonlySet<string> = new Set(['frenzy', 'star'])
+const BOTTOM_RACE_PICKUPS: ReadonlySet<string> = new Set(['frenzy', 'star'])
 
 /** 空集合（“不捡低价值”分支用，避免每拍 new Set）。 */
 export const NO_PICKUPS: ReadonlySet<string> = new Set()
@@ -178,7 +178,7 @@ export const HIGH_VALUE_PICKUPS_ALERT: ReadonlySet<string> = new Set([
 ])
 
 /** 价值优先拾取的参数（`bestPickup`）。 */
-export interface PickupChoice {
+interface PickupChoice {
   /** 近半径：任何道具 ≤ 它都可选。 */
   near: number
   /** 顺路宽半径：只有「去目标路上」且绕路 ≤ `maxDetour` 才可选。 */
@@ -863,7 +863,7 @@ export function mandatoryFreezePickup(
   return best
 }
 
-export interface DefendHighRaceSelection {
+interface DefendHighRaceSelection {
   target: PickupTarget
   untilFrame: number
 }

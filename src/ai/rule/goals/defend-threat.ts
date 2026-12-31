@@ -49,7 +49,7 @@ export interface CellXY {
 }
 
 /** c3 的 A* 半径（格，走格数）。 */
-export const DEFEND_ASTAR_RADIUS = 6
+const DEFEND_ASTAR_RADIUS = 6
 
 const N = GRID * GRID
 
@@ -62,7 +62,7 @@ const DIRS: ReadonlyArray<{ dc: number; dr: number }> = [
 
 const PASSABLE = new Set(['empty', 'grass', 'ice'])
 
-export function cellOfTank(t: Tank): CellXY {
+function cellOfTank(t: Tank): CellXY {
   return { col: Math.floor(t.x / CELL), row: Math.floor(t.y / CELL) }
 }
 
@@ -120,7 +120,7 @@ export function computeFiringPositions(tm: TileMap): Map<number, CellXY> {
  * 从环墙格出发的多源 BFS（dist 0 = 环墙），只走坦克能站的格。
  * 只展开到 `DEFEND_ASTAR_RADIUS + 1`，更远的一律记 99（判据用不到）。
  */
-export function buildDefendField(tm: TileMap): Int16Array {
+function buildDefendField(tm: TileMap): Int16Array {
   const field = new Int16Array(N).fill(-1)
   const queue = new Int32Array(N)
   let head = 0
@@ -163,7 +163,7 @@ function ensureCache(tm: TileMap): void {
 }
 
 /** 地形相关的缓存（测试/工具可显式预热；不预热就按 `revision` 惰性建）。 */
-export function defendTerrainCache(tm: TileMap): {
+function defendTerrainCache(tm: TileMap): {
   firing: Map<number, CellXY>
   field: Int16Array
 } {
@@ -174,7 +174,7 @@ export function defendTerrainCache(tm: TileMap): {
 // ------------------------------------------------------------------ 四条判据
 
 /** 敌车是否「站/贴」在可直射基地的格位上（c1 + c2）。 */
-export function onFiringPosition(enemy: CellXY, firing: Map<number, CellXY>): boolean {
+function onFiringPosition(enemy: CellXY, firing: Map<number, CellXY>): boolean {
   if (firing.has(enemy.row * GRID + enemy.col)) return true
   for (let d = 0; d < DIRS.length; d++) {
     const { dc, dr } = DIRS[d]!
@@ -286,9 +286,9 @@ export function bottomLaneAlignPending(world: World, player: Tank, enemy: Tank):
 }
 
 /** 拦截几何：与玩家横向至少差这么多列（贴着走就不是「拦截」而是「追车」）。 */
-export const EDGE_INTERCEPT_COL_GAP = 5
+const EDGE_INTERCEPT_COL_GAP = 5
 /** 拦截几何：车已经压到基地行上方这么多行以内才值得提前转场（再远就白跑）。 */
-export const EDGE_INTERCEPT_ROW_GAP = 8
+const EDGE_INTERCEPT_ROW_GAP = 8
 
 /**
  * **拦截剂量门**（用户口径 2026-12-14，已采纳）：方向判据不缩窄（任何能南下到底的方向都要防），
