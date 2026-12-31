@@ -691,7 +691,7 @@ export class ControllerState {
     this.crossWait = opts.crossWait ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.crossWait
     // 缺省开（用户 2026-12-10 口径「pickup 路上顺手开火」）；`turnFire:false` 为配对旧臂。
     this.turnFire = opts.turnFire ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.turnFire
-    this.turnFireMinProb = Math.max(0, Math.min(1, opts.turnFireMinProb ?? TURNFIRE_MIN_PROB))
+    this.turnFireMinProb = Math.max(0, Math.min(1, TURNFIRE_MIN_PROB))
     // 缺省「保持侧/背朝向满转向冷却再转回」（用户口径原文）；`true` = 打完即收的 A/B 臂。
     this.turnFireRelease = opts.turnFireRelease ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.turnFireRelease
     // 寻路成本组装/缓存全部归 nav/navigation（P3）；选项归一化保持原口径。

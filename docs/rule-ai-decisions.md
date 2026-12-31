@@ -1821,3 +1821,264 @@ HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露�
   - 初始化：`resolveDriveIntent` 收拢 cell/goalType/curToken/posShoot*/south* 计算。
   - 所有 `goalType` 形参按常量类型用 `number`；新增 import `World` 与 `GoalTokenLike`；体块按原缩进原样搬移，仅 bare `return` 改为返回布尔/结果对象，行为等价。
 - **验收**：3 条 trace 逐拍 `moveDir/firing/goals` 一致（5328 / 4659 / 6818）；满池 AOT `tmp/rule-simplify-p8b4.jsonl` 与基线 `tmp/rule-hard-s24-t56-final.jsonl` **2100 行全字段 0 差异**（1983/2100）；`bun run check` **4048 pass / 9 skip / 0 fail**；`bun run build` exit 0；`freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)`。未 push。
+
+
+## 2026-12-31 Rule AI 简化计划 P7：C 类 241 字段全量消融筛选 + 批次 1 退役
+
+- **范围**：P7 批次 0 之后剩余 C 类 = 241 字段（静态清单 `tmp/rule-options-inventory.tsv` / `tmp/rule-options-c1c2.tsv`：C1 56 个 panel 生效覆盖 + C2 185 个 panel 未生效/仅调用方使用；P7 批次 0 已删 4 个 C0 字段，每个字段的结论见文末总表）。
+- **C1 消融口径（70 局筛选哨兵）**：逐字段单因子注入 `--rule-goal-json`（目标层：`{...PANEL_GOAL_OPTIONS, [field]: off}`）或 `--rule-exec-json`（执行器：`{[field]: off}`），`off` 取值 = boolean→`false`、number→`0`；同池 `--seed0 43895720` 前 70 局（2 seeds × 35 关，`tmp/p7/base70.jsonl` 基线 wins 66 / gameover 4 / meanScore 0.909081 / kills 1355）。
+  - 56 字段全部跑完：**32 FAIL（任一指标劣化，保留）**、**11 PASS-METRIC 但 diffRows>0（轨迹已变，违反交付逐字节等价，保留）**、**13 PASS-IDENTICAL**（其中 11 个仍有 tools/tests 调用点，删字段需迁移，保留；2 个无调用点且为结构等价，进批次 1 退役：`shootRelocateMargin`、`shootBrickNorthVal`）。
+  - **说明**：本会话以 70 局哨兵做全字段第一轮筛选（并据此保守保留所有负/差分字段）；未对 56 字段逐个跑 2100 两池确认。由于没有任何 C1 字段以「两池通过」为依据进入删除候选，本轮 C1 退役仅来自无调用方的结构等价字段（panel 值=缺省/常量），删除后已用 2100 局全字段对账 0 差异复核。
+  - 哨兵等价但保留调用方的 11 字段：`huntRelaxMatch`、`shootMinScore`、`threatLanePenalty`、`threatLaneCells`、`huntIceCommit`、`muzzleGateTicks`、`shootExpectMin`、`shootEntryNoLine`、`shootPickMinExpect`、`shootPickMinScore`、`shootGraceTicks`。
+- **C2 结论（185 字段）**：不做关默认值空消融，按静态调用点 + 结构等价逐字段判别：
+  - **14 字段退役（批次 1）**：无 tools/tests 调用点、缺省值为唯一生效值，删除选项字段并把缺省常量内联：`huntRadius`、`pickupQuietBase`、`shootOpening`、`shootLosNorthDirect`、`shootPosHoldAlign`、`shootPosHoldTransitFire`、`shootSideLosW`、`shootLosSteelVal`、`shootLosShortlistN`、`turnFireMinProb`、`baseThreatCells`、`densityRadiusCells`、`lateRem`、`earlyRem`。
+  - **4 个 RuleEnv 字段保留**（`unlock` / `defHoldNow` / `pickupTierGate` / `pickupCritBase`：`process.env.RULE_*` 运行时契约）；**`skipEnemyIds` 保留**（dispatch 动态传入的运行时参数）；其余 **166 字段保留**（tools/tests 调用点仍显式使用、未迁移，逐字段计数见总表）。
+- **批次 1 退役合计 16 字段**（2 C1 + 14 C2）：修改 `src/ai/rule/contracts/options.ts`（接口字段与默认表项）、`src/ai/rule/panel.ts`、`src/ai/rule/goals/goal-planner.ts`、`src/ai/rule/goals/freeze-goals.ts`、`src/ai/rule/exec/controller-state.ts`；选项接口/默认表/panel 已无这些字段，读取点改同值常量（规则内局部变量名保留），tools/tests 无可执行引用（仅 2 处测试注释提及旧名）。
+- **批次 1 验收**：
+  - 满池 AOT 2100 局（`--policy rule --games 2100 --seed0 43895720 --jobs 8`）`tmp/rule-simplify-p7-batch1.jsonl` = **1983/2100**，与基线 `tmp/rule-hard-s24-t56-final.jsonl` **2100 行 100 字段全字段 0 差异**（`tmp/rule-simplify-diff.ts`）。
+  - `bun run check` **4048 pass / 9 skip / 0 fail**；`bun run build` exit 0；`freeze:check` `FROZEN-SIGNATURE OK (e963eb04…)` 不变。
+- **逐字段结论总表（241 字段）**：
+
+| 字段 | 类 | 接口 | 读数（70 局哨兵）/ 调用点 | 结论 |
+|---|---|---|---|---|
+| `unlock` | C2 | RuleEnv | process.env RULE_* 运行时读取；tools=0/tests=1；外部 A/B 契约未迁移 | 保留（RuleEnv 环境契约） |
+| `defHoldNow` | C2 | RuleEnv | process.env RULE_* 运行时读取；tools=0/tests=0；外部 A/B 契约未迁移 | 保留（RuleEnv 环境契约） |
+| `pickupTierGate` | C2 | RuleEnv | process.env RULE_* 运行时读取；tools=0/tests=0；外部 A/B 契约未迁移 | 保留（RuleEnv 环境契约） |
+| `pickupCritBase` | C2 | RuleEnv | process.env RULE_* 运行时读取；tools=0/tests=0；外部 A/B 契约未迁移 | 保留（RuleEnv 环境契约） |
+| `routeMaxFlight` | C2 | ExecutorOptions | tools=2/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `fireStep` | C1 | ExecutorOptions | panel=true→false；Δwins=-1、Δgameover=1、ΔmeanScore=-0.006371、Δkills=-3、diffRows=22 | 保留（消融指标劣化） |
+| `fireStepToward` | C1 | ExecutorOptions | panel=true→false；Δwins=-1、Δgameover=1、ΔmeanScore=-0.014567、Δkills=-19、diffRows=53 | 保留（消融指标劣化） |
+| `coverStop` | C2 | ExecutorOptions | tools=15/tests=3 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `slackCombat` | C1 | ExecutorOptions | panel=true→false；Δwins=0、diffRows=1；tools=11/tests=0 | 保留（轨迹已变，违反逐字节等价） |
+| `huntRelaxMatch` | C1 | ExecutorOptions | panel=true→false；哨兵 diffRows=0；tools=4/tests=5，删字段需迁移调用点 | 保留（调用方未迁移） |
+| `baseAlert` | C2 | ExecutorOptions | tools=1/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `baseAlertStance` | C2 | ExecutorOptions | tools=1/tests=6 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `baseAlertTicks` | C2 | ExecutorOptions | tools=1/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `baseAlertDist` | C2 | ExecutorOptions | tools=1/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntFaceWeight` | C2 | ExecutorOptions | tools=5/tests=8 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntSoloTune` | C1 | ExecutorOptions | panel=true→false；Δwins=0、diffRows=68；tools=7/tests=10 | 保留（轨迹已变，违反逐字节等价） |
+| `baseRescue` | C2 | ExecutorOptions | tools=5/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntMultiCover` | C2 | ExecutorOptions | tools=4/tests=8 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntMultiCoverW` | C2 | ExecutorOptions | tools=2/tests=6 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntBaseAhead` | C2 | ExecutorOptions | tools=2/tests=11 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntBaseAheadTicks` | C2 | ExecutorOptions | tools=1/tests=6 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntBaseAheadCells` | C2 | ExecutorOptions | tools=1/tests=8 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntStanceStick` | C1 | ExecutorOptions | panel=true→false；Δwins=2、Δgameover=-2、ΔmeanScore=0.024640、Δkills=21、diffRows=70 | 保留（消融指标劣化） |
+| `huntBaseFallback` | C1 | ExecutorOptions | panel=true→false；Δwins=0、diffRows=5；tools=4/tests=9 | 保留（轨迹已变，违反逐字节等价） |
+| `huntBaseFallbackDist` | C2 | ExecutorOptions | tools=0/tests=2 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntBaseFallbackMaxGoals` | C2 | ExecutorOptions | tools=2/tests=8 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `baseFallbackPriority` | C2 | ExecutorOptions | tools=1/tests=13 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntBaseFallbackWideGoals` | C2 | ExecutorOptions | tools=2/tests=2 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntBaseFallbackStrict` | C2 | ExecutorOptions | tools=1/tests=1 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntBaseFallbackRing` | C2 | ExecutorOptions | tools=2/tests=2 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntBaseFallbackTrackedDist` | C2 | ExecutorOptions | tools=2/tests=1 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntBlockBase` | C2 | ExecutorOptions | tools=1/tests=6 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntStanceLock` | C2 | ExecutorOptions | tools=6/tests=8 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntStanceMax` | C2 | ExecutorOptions | tools=5/tests=6 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntStanceDist` | C2 | ExecutorOptions | tools=4/tests=6 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntFinishW` | C2 | ExecutorOptions | tools=1/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntWoundW` | C2 | ExecutorOptions | tools=1/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `defendTargetHold` | C2 | ExecutorOptions | tools=1/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntFocusBias` | C2 | ExecutorOptions | tools=1/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `defendStanceWalk` | C2 | ExecutorOptions | tools=1/tests=9 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `baseFlatFace` | C2 | ExecutorOptions | tools=10/tests=29 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootMinScore` | C1 | CombatOptions | panel=0.02→0；哨兵 diffRows=0；tools=8/tests=2，删字段需迁移调用点 | 保留（调用方未迁移） |
+| `shootIdleClose` | C2 | CombatOptions | tools=7/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootCarve` | C2 | CombatOptions | tools=7/tests=2 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootFireMaxCells` | C2 | CombatOptions | tools=5/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootFireStable` | C2 | CombatOptions | tools=5/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootFireGateCells` | C2 | CombatOptions | tools=2/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootFireGateTicks` | C2 | CombatOptions | tools=2/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootSprayLead` | C2 | CombatOptions | tools=2/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootIdleFace` | C2 | CombatOptions | tools=7/tests=2 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootSprayNear` | C2 | CombatOptions | tools=6/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootLoose` | C2 | CombatOptions | tools=3/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootLooseCells` | C2 | CombatOptions | tools=6/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `leadMinProb` | C1 | CombatOptions | panel=0.8→0；Δwins=0、Δgameover=0、ΔmeanScore=0.000274、Δkills=-4、diffRows=69 | 保留（消融指标劣化） |
+| `crossWait` | C1 | CombatOptions | panel=true→false；Δwins=1、Δgameover=-1、ΔmeanScore=0.014828、Δkills=26、diffRows=68 | 保留（消融指标劣化） |
+| `turnFire` | C1 | CombatOptions | panel=true→false；Δwins=1、Δgameover=-1、ΔmeanScore=0.008703、Δkills=8、diffRows=30 | 保留（消融指标劣化） |
+| `turnFireMinProb` | C2 | CombatOptions | 无 tools/tests 调用点；缺省值内联；2100 局全字段对账 0 差异 | 退役（批次 1） |
+| `turnFireRelease` | C2 | CombatOptions | tools=15/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `stopFire` | C2 | CombatOptions | tools=15/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `holdFire` | C1 | CombatOptions | panel=true→false；Δwins=0、diffRows=29；tools=22/tests=5 | 保留（轨迹已变，违反逐字节等价） |
+| `holdFireSafe` | C2 | CombatOptions | tools=15/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `holdFireSlackExit` | C2 | CombatOptions | tools=15/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `holdFireOpen` | C2 | CombatOptions | tools=15/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `opfireLateral` | C2 | CombatOptions | tools=13/tests=3 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `opfireMaxCells` | C2 | CombatOptions | tools=1/tests=1 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `breachFire` | C2 | CombatOptions | tools=11/tests=1 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntLoose` | C2 | CombatOptions | tools=7/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntAnyTarget` | C1 | CombatOptions | panel=true→false；Δwins=-3、Δgameover=3、ΔmeanScore=-0.032307、Δkills=-3、diffRows=69 | 保留（消融指标劣化） |
+| `blockAim` | C2 | CombatOptions | tools=7/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `faceWaitBreak` | C2 | CombatOptions | tools=7/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `opfireHunt` | C2 | CombatOptions | tools=7/tests=4 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntInterceptWait` | C2 | CombatOptions | tools=1/tests=6 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `leadReachCheck` | C2 | CombatOptions | tools=1/tests=5 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `crossWaitMax` | C2 | CombatOptions | tools=5/tests=4 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `replanEvery` | C1 | NavigationOptions | panel=30→0；Δwins=-1、Δgameover=1、ΔmeanScore=-0.011291、Δkills=-5、diffRows=66 | 保留（消融指标劣化） |
+| `horizonTicks` | C2 | NavigationOptions | tools=0/tests=1 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `a1` | C2 | NavigationOptions | tools=22/tests=3 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `threatAvoid` | C1 | NavigationOptions | panel=true→false；Δwins=1、Δgameover=-1、ΔmeanScore=0.010093、Δkills=4、diffRows=33 | 保留（消融指标劣化） |
+| `threatLanePenalty` | C1 | NavigationOptions | panel=0→0；哨兵 diffRows=0；tools=6/tests=0，删字段需迁移调用点 | 保留（调用方未迁移） |
+| `threatLaneCells` | C1 | NavigationOptions | panel=14→0；哨兵 diffRows=0；tools=6/tests=0，删字段需迁移调用点 | 保留（调用方未迁移） |
+| `threatHold` | C2 | NavigationOptions | tools=15/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `threatStep` | C1 | NavigationOptions | panel=true→false；Δwins=0、Δgameover=0、ΔmeanScore=-0.000495、Δkills=0、diffRows=19 | 保留（消融指标劣化） |
+| `threatStepWindow` | C2 | NavigationOptions | tools=6/tests=5 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `turnDefer` | C1 | NavigationOptions | panel=true→false；Δwins=-3、Δgameover=3、ΔmeanScore=-0.028276、Δkills=-26、diffRows=70 | 保留（消融指标劣化） |
+| `laneStep` | C2 | NavigationOptions | tools=15/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `laneWait` | C2 | NavigationOptions | tools=20/tests=4 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `laneTiming` | C2 | NavigationOptions | tools=15/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `routeClear` | C2 | NavigationOptions | tools=15/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `fireRoute` | C1 | NavigationOptions | panel=true→false；Δwins=1、Δgameover=-1、ΔmeanScore=0.014824、Δkills=20、diffRows=69 | 保留（消融指标劣化） |
+| `coverRoute` | C2 | NavigationOptions | tools=16/tests=4 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `coverRouteBonus` | C2 | NavigationOptions | tools=3/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `threatStepHunt` | C2 | NavigationOptions | tools=10/tests=4 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntEscort` | C2 | NavigationOptions | tools=4/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntNearStance` | C1 | NavigationOptions | panel=true→false；Δwins=-3、Δgameover=3、ΔmeanScore=-0.022568、Δkills=-1、diffRows=41 | 保留（消融指标劣化） |
+| `huntPixelAlign` | C2 | NavigationOptions | tools=1/tests=9 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntDangerRing` | C2 | NavigationOptions | tools=1/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntDangerDist` | C2 | NavigationOptions | tools=1/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntWalkCap` | C2 | NavigationOptions | tools=1/tests=6 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `stanceHold` | C2 | NavigationOptions | tools=11/tests=10 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `unblockStep` | C2 | NavigationOptions | tools=1/tests=4 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `avoidTankBody` | C2 | NavigationOptions | tools=1/tests=6 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `stallAbandonTicks` | C2 | NavigationOptions | tools=5/tests=3 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `stanceHoldRange` | C2 | NavigationOptions | tools=11/tests=7 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `baseIntercept` | C2 | SurvivalOptions | tools=1/tests=20 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `endgameFlank` | C2 | SurvivalOptions | tools=0/tests=7 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `safeEntry` | C2 | SurvivalOptions | tools=0/tests=21 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `dodge` | C2 | SurvivalOptions | tools=71/tests=139 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntEvadeMuzzleMinDist` | C2 | SurvivalOptions | tools=1/tests=16 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntEvadeMuzzleCells` | C2 | SurvivalOptions | tools=1/tests=16 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntEvadeMuzzleHold` | C2 | SurvivalOptions | tools=1/tests=17 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntIceCommit` | C1 | SurvivalOptions | panel=true→false；哨兵 diffRows=0；tools=4/tests=20，删字段需迁移调用点 | 保留（调用方未迁移） |
+| `huntSafeStance` | C2 | SurvivalOptions | tools=5/tests=6 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntEvade` | C1 | SurvivalOptions | panel=true→false；Δwins=2、Δgameover=-1、ΔmeanScore=0.007861、Δkills=33、diffRows=67 | 保留（消融指标劣化） |
+| `hopEvade` | C1 | SurvivalOptions | panel=true→false；Δwins=2、Δgameover=-2、ΔmeanScore=0.021634、Δkills=18、diffRows=33 | 保留（消融指标劣化） |
+| `huntEvadeClearance` | C2 | SurvivalOptions | tools=1/tests=16 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntEvadeMinTicks` | C2 | SurvivalOptions | tools=1/tests=16 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntEvadeMuzzle` | C2 | SurvivalOptions | tools=4/tests=20 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntEvadeMuzzleReady` | C2 | SurvivalOptions | tools=2/tests=16 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntEvadeMuzzleCd` | C2 | SurvivalOptions | tools=2/tests=17 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntEvadeMuzzleMode` | C2 | SurvivalOptions | tools=2/tests=18 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `baseSeal` | C2 | SurvivalOptions | tools=5/tests=23 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `baseSealCells` | C2 | SurvivalOptions | tools=4/tests=22 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `baseSealRing` | C2 | SurvivalOptions | tools=4/tests=16 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `muzzleGate` | C2 | SurvivalOptions | tools=17/tests=3 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `muzzleGateTicks` | C1 | SurvivalOptions | panel=12→0；哨兵 diffRows=0；tools=7/tests=3，删字段需迁移调用点 | 保留（调用方未迁移） |
+| `muzzleGateMinRing` | C2 | SurvivalOptions | tools=3/tests=3 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `baseSealNear` | C2 | SurvivalOptions | tools=4/tests=16 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `baseSealMaxRun` | C2 | SurvivalOptions | tools=4/tests=16 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `controlledTank` | C2 | GoalControllerOptions | tools=1/tests=19 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `superItems` | C2 | GoalControllerOptions | tools=0/tests=16 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `huntRadius` | C2 | GoalOptions | 无 tools/tests 调用点；缺省值内联；2100 局全字段对账 0 差异 | 退役（批次 1） |
+| `pickupQuietBase` | C2 | GoalOptions | 无 tools/tests 调用点；缺省值内联；2100 局全字段对账 0 差异 | 退役（批次 1） |
+| `pickupValueBonus` | C2 | GoalOptions | tools=1/tests=29 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `woundedTargetW` | C2 | GoalOptions | tools=1/tests=2 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootMaxDist` | C2 | GoalOptions | tools=7/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootEntryEndgameOff` | C2 | GoalOptions | tools=2/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootEntryMaxRemaining` | C2 | GoalOptions | tools=3/tests=3 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootEntryMinKills` | C2 | GoalOptions | tools=3/tests=3 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootPressureBand` | C1 | GoalOptions | panel=16→0；Δwins=0、diffRows=46；tools=8/tests=5 | 保留（轨迹已变，违反逐字节等价） |
+| `shootPlayerMaxBase` | C2 | GoalOptions | tools=7/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootHold` | C2 | GoalOptions | tools=11/tests=4 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootStand` | C1 | GoalOptions | panel=true→false；Δwins=-3、Δgameover=3、ΔmeanScore=-0.021613、Δkills=-14、diffRows=70 | 保留（消融指标劣化） |
+| `shootHorizon` | C1 | GoalOptions | panel=120→0；Δwins=0、diffRows=4；tools=9/tests=1 | 保留（轨迹已变，违反逐字节等价） |
+| `shootExpectMin` | C1 | GoalOptions | panel=1→0；哨兵 diffRows=0；tools=8/tests=5，删字段需迁移调用点 | 保留（调用方未迁移） |
+| `shootHoldMin` | C1 | GoalOptions | panel=0.8→0；Δwins=0、diffRows=1；tools=9/tests=8 | 保留（轨迹已变，违反逐字节等价） |
+| `shootHoldHorizon` | C1 | GoalOptions | panel=240→0；Δwins=-1、Δgameover=1、ΔmeanScore=-0.007236、Δkills=-4、diffRows=45 | 保留（消融指标劣化） |
+| `shootCooldown` | C1 | GoalOptions | panel=90→0；Δwins=1、Δgameover=-1、ΔmeanScore=0.010210、Δkills=5、diffRows=18 | 保留（消融指标劣化） |
+| `shootQuietBase` | C1 | GoalOptions | panel=16→0；Δwins=1、Δgameover=-1、ΔmeanScore=0.011463、Δkills=14、diffRows=25 | 保留（消融指标劣化） |
+| `shootEntryDefendHold` | C2 | GoalOptions | tools=5/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `lastShootFrame` | C2 | GoalOptions | tools=9/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootDuel` | C2 | GoalOptions | tools=9/tests=39 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `approachMinRow` | C2 | GoalOptions | tools=1/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootReentry` | C2 | GoalOptions | tools=7/tests=15 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootEntryNoLine` | C1 | GoalOptions | panel=true→false；哨兵 diffRows=0；tools=6/tests=5，删字段需迁移调用点 | 保留（调用方未迁移） |
+| `shootEntryHorizon` | C2 | GoalOptions | tools=6/tests=1 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootEntryNorthClear` | C2 | GoalOptions | tools=5/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootEntryNearMax` | C2 | GoalOptions | tools=5/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootMaxTicks` | C2 | GoalOptions | tools=6/tests=6 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootExitDrainHorizon` | C2 | GoalOptions | tools=6/tests=15 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootExitDrainMin` | C2 | GoalOptions | tools=6/tests=1 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootNearGuard` | C2 | GoalOptions | tools=7/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootPickNeedLine` | C2 | GoalOptions | tools=2/tests=3 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootPickMinExpect` | C1 | GoalOptions | panel=1→0；哨兵 diffRows=0；tools=2/tests=6，删字段需迁移调用点 | 保留（调用方未迁移） |
+| `takeover` | C2 | GoalOptions | tools=6/tests=6 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootPickMinScore` | C1 | GoalOptions | panel=0.2→0；哨兵 diffRows=0；tools=3/tests=4，删字段需迁移调用点 | 保留（调用方未迁移） |
+| `shootPickNorthLaneW` | C2 | GoalOptions | tools=3/tests=1 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootPickSpawnCoverW` | C2 | GoalOptions | tools=3/tests=1 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootEntryWalk` | C1 | GoalOptions | panel=4→0；Δwins=1、Δgameover=-1、ΔmeanScore=0.012251、Δkills=11、diffRows=61 | 保留（消融指标劣化） |
+| `shootHop` | C2 | GoalOptions | tools=6/tests=1 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootHopTicks` | C2 | GoalOptions | tools=2/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootHopMargin` | C2 | GoalOptions | tools=2/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootHopMinShootTicks` | C2 | GoalOptions | tools=2/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootOpening` | C2 | GoalOptions | 无 tools/tests 调用点；缺省值内联；2100 局全字段对账 0 差异 | 退役（批次 1） |
+| `openingWindow` | C2 | GoalOptions | tools=8/tests=1 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `prev` | C2 | GoalOptions | tools=77/tests=119 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootPrev` | C2 | GoalOptions | tools=0/tests=26 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `defendHighRace` | C1 | GoalOptions | panel=true→false；Δwins=0、diffRows=14；tools=0/tests=0 | 保留（轨迹已变，违反逐字节等价） |
+| `prevRacePickup` | C2 | GoalOptions | tools=0/tests=2 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `lastDefendFrame` | C2 | GoalOptions | tools=12/tests=4 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootStaleMaxEnemies` | C1 | GoalOptions | panel=999→0；Δwins=-4、Δgameover=4、ΔmeanScore=-0.039120、Δkills=-22、diffRows=31 | 保留（消融指标劣化） |
+| `lastShotFrame` | C2 | GoalOptions | tools=10/tests=9 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `lastHitFrame` | C2 | GoalOptions | tools=9/tests=16 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootSnipeStepW` | C1 | GoalOptions | panel=0.25→0；Δwins=0、Δgameover=0、ΔmeanScore=0.003231、Δkills=-3、diffRows=20 | 保留（消融指标劣化） |
+| `shootSnipeNorthW` | C1 | GoalOptions | panel=0.3→0；Δwins=1、Δgameover=-1、ΔmeanScore=0.008778、Δkills=3、diffRows=7 | 保留（消融指标劣化） |
+| `shootSnipeCorridorW` | C1 | GoalOptions | panel=0.4→0；Δwins=0、diffRows=1；tools=0/tests=0 | 保留（轨迹已变，违反逐字节等价） |
+| `shootRelocateWalk` | C1 | GoalOptions | panel=4→0；Δwins=2、Δgameover=-2、ΔmeanScore=0.020113、Δkills=15、diffRows=15 | 保留（消融指标劣化） |
+| `shootRelocateMargin` | C1 | GoalOptions | panel=0.6→0；哨兵 diffRows=0；tools=0/tests=0；结构等价（panel 值=缺省/常量，无调用方） | 退役（批次 1） |
+| `shootStancePreferW` | C1 | GoalOptions | panel=0.3→0；Δwins=0、Δgameover=0、ΔmeanScore=-0.000874、Δkills=0、diffRows=3 | 保留（消融指标劣化） |
+| `shootEntryMinBase` | C1 | GoalOptions | panel=5→0；Δwins=0、Δgameover=0、ΔmeanScore=-0.000583、Δkills=0、diffRows=2 | 保留（消融指标劣化） |
+| `shootGraceTicks` | C1 | GoalOptions | panel=60→0；哨兵 diffRows=0；tools=0/tests=24，删字段需迁移调用点 | 保留（调用方未迁移） |
+| `shootShieldCampExit` | C2 | GoalOptions | tools=0/tests=3 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootCooldownRadius` | C1 | GoalOptions | panel=1→0；Δwins=1、Δgameover=-1、ΔmeanScore=0.008741、Δkills=5、diffRows=17 | 保留（消融指标劣化） |
+| `shootBrickNorthVal` | C1 | GoalOptions | panel=0.45→0；哨兵 diffRows=0；tools=0/tests=0；结构等价（panel 值=缺省/常量，无调用方） | 退役（批次 1） |
+| `shootLosPick` | C1 | GoalOptions | panel=true→false；Δwins=3、Δgameover=-3、ΔmeanScore=0.034187、Δkills=37、diffRows=70 | 保留（消融指标劣化） |
+| `shootLosLeadTicks` | C1 | GoalOptions | panel=45→0；Δwins=0、diffRows=69；tools=0/tests=0 | 保留（轨迹已变，违反逐字节等价） |
+| `shootLosLeadW` | C1 | GoalOptions | panel=1→0；Δwins=1、Δgameover=-1、ΔmeanScore=0.015743、Δkills=30、diffRows=65 | 保留（消融指标劣化） |
+| `shootLosMinCross` | C2 | GoalOptions | tools=0/tests=3 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootPickCut` | C2 | GoalOptions | tools=0/tests=10 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootPickCutRadius` | C2 | GoalOptions | tools=0/tests=3 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootLosNorthDirect` | C2 | GoalOptions | 无 tools/tests 调用点；缺省值内联；2100 局全字段对账 0 差异 | 退役（批次 1） |
+| `shootHoldExpectMode` | C2 | GoalOptions | tools=0/tests=2 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootTransitMinValue` | C2 | GoalOptions | tools=0/tests=3 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootPosHoldAlign` | C2 | GoalOptions | 无 tools/tests 调用点；缺省值内联；2100 局全字段对账 0 差异 | 退役（批次 1） |
+| `shootPosHoldTransitFire` | C2 | GoalOptions | 无 tools/tests 调用点；缺省值内联；2100 局全字段对账 0 差异 | 退役（批次 1） |
+| `shootAlignV3` | C1 | GoalOptions | panel=1→0；Δwins=-4、Δgameover=4、ΔmeanScore=-0.036306、Δkills=-27、diffRows=69 | 保留（消融指标劣化） |
+| `shootUpLosW` | C2 | GoalOptions | tools=0/tests=1 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `shootSideLosW` | C2 | GoalOptions | 无 tools/tests 调用点；缺省值内联；2100 局全字段对账 0 差异 | 退役（批次 1） |
+| `shootLosSteelVal` | C2 | GoalOptions | 无 tools/tests 调用点；缺省值内联；2100 局全字段对账 0 差异 | 退役（批次 1） |
+| `shootLosShortlistN` | C2 | GoalOptions | 无 tools/tests 调用点；缺省值内联；2100 局全字段对账 0 差异 | 退役（批次 1） |
+| `shootMuzzleExitTicks` | C1 | GoalOptions | panel=24→0；Δwins=1、Δgameover=-1、ΔmeanScore=0.010922、Δkills=23、diffRows=46 | 保留（消融指标劣化） |
+| `shootLowConfirmTicks` | C1 | GoalOptions | panel=48→0；Δwins=0、diffRows=7；tools=0/tests=9 | 保留（轨迹已变，违反逐字节等价） |
+| `shootNoSouthPull` | C1 | GoalOptions | panel=true→false；Δwins=-1、Δgameover=1、ΔmeanScore=-0.009033、Δkills=-10、diffRows=40 | 保留（消融指标劣化） |
+| `closeBaseSlack` | C2 | GoalOptions | tools=8/tests=3 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `multiHunt` | C2 | GoalOptions | tools=9/tests=6 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `multiHuntBand` | C2 | GoalOptions | tools=8/tests=5 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `baseLeash` | C2 | GoalOptions | tools=1/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `baseThreatCells` | C2 | FreezePolicyOptions | 无 tools/tests 调用点；缺省值内联；2100 局全字段对账 0 差异 | 退役（批次 1） |
+| `engageCells` | C2 | FreezePolicyOptions | tools=1/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `lateEngageCells` | C2 | FreezePolicyOptions | tools=20/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `pickupCells` | C2 | FreezePolicyOptions | tools=20/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `mode` | C2 | FreezePolicyOptions | tools=171/tests=200 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `pickupNearCells` | C2 | FreezePolicyOptions | tools=11/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `midPickupNearCells` | C2 | FreezePolicyOptions | tools=4/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `densityToleranceCells` | C2 | FreezePolicyOptions | tools=3/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `densityRadiusCells` | C2 | FreezePolicyOptions | 无 tools/tests 调用点；缺省值内联；2100 局全字段对账 0 差异 | 退役（批次 1） |
+| `baseThreatBonusCells` | C2 | FreezePolicyOptions | tools=6/tests=1 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `specialItemBonusCells` | C2 | FreezePolicyOptions | tools=3/tests=2 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `lateItemBonusCells` | C2 | FreezePolicyOptions | tools=9/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `lineBonusCells` | C2 | FreezePolicyOptions | tools=9/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `enemyLenDiscountCells` | C2 | FreezePolicyOptions | tools=5/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `freezeItemBonusCells` | C2 | FreezePolicyOptions | tools=5/tests=2 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `lateEnemyMaxCells` | C2 | FreezePolicyOptions | tools=4/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `boomEliteMarginCells` | C2 | FreezePolicyOptions | tools=1/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `lateRem` | C2 | FreezePolicyOptions | 无 tools/tests 调用点；缺省值内联；2100 局全字段对账 0 差异 | 退役（批次 1） |
+| `earlyRem` | C2 | FreezePolicyOptions | 无 tools/tests 调用点；缺省值内联；2100 局全字段对账 0 差异 | 退役（批次 1） |
+| `secondaryPickupCells` | C2 | FreezePolicyOptions | tools=1/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `secondaryHuntCells` | C2 | FreezePolicyOptions | tools=1/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `freezeItemFirst` | C2 | FreezePolicyOptions | tools=19/tests=3 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `itemUrgencyTicks` | C2 | FreezePolicyOptions | tools=3/tests=0 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `onRoutePickupCells` | C2 | FreezePolicyOptions | tools=4/tests=4 调用点仍显式使用，未迁移 | 保留（调用方未迁移） |
+| `skipEnemyIds` | C2 | FreezePolicyOptions | dispatch 动态传入 skip 集合；非静态死字段 | 保留（运行时内部参数） |

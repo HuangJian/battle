@@ -381,9 +381,6 @@ interface CombatOptions {
    */
   turnFire?: boolean
 
-  /** 转向开火的最低命中概率门（缺省 `tuning.TURNFIRE_MIN_PROB`）。 */
-  turnFireMinProb?: number
-
   /**
    * 打完即收（A/B 臂，缺省 false）：侧/背一发出膛就请求回原路径方向，
    * 引擎在转向冷却内会把坦克 halt 到冷却结束 —— 漂移只有这一两拍的几像素。
@@ -817,9 +814,6 @@ interface GoalOptions {
   /** 「已贴家」门：主威胁离基地 ≤ 该值就给 DEFEND 守位（缺省 8；整局面板 10 / 6 都更差）。 */
   defendDist?: number
 
-  /** 主威胁的搜索半径（格）：更远的车不参与主目标（缺省 40 = 全场；g143 的 720 dBase=28）。 */
-  huntRadius?: number
-
   /**
    * 顺路拾取半径（格，缺省 8；**0 = 战斗期拾取全关**，含顺路与价值优先两条分支）：
    * 最近存活道具在半径内时给 PICKUP。清场后的 bonus 窗口（无活敌）不受它约束。
@@ -832,12 +826,6 @@ interface GoalOptions {
    * （10 格 = 90 胜）会离基地太远 ⇒ 用绕路上限而不是纯半径。
    */
   pickupWide?: number
-
-  /**
-   * 规则 4 的「基地撑得住」门（格，缺省 **12**）：有敌车进到基地该距离内就不算安全，
-   * 高价值道具只在 `pickupFirstRadius` 内优先。用户口径 2026-12-13（HUNT 切换规则 4）。
-   */
-  pickupQuietBase?: number
 
   /** 顺路拾取的绕路上限（格，缺省 **6**）：`d(Player,PU) + d(PU,目标) − d(Player,目标)`。
    *  整局面板：宽 16 / 绕 6 = 125 胜（基线 122）、命尽 9（基线 11）、阵亡 226（基线 238）；绕 8 反而 117。 */
@@ -1216,12 +1204,6 @@ interface GoalOptions {
   shootHopMinShootTicks?: number
 
   /**
-   * 开局窗口（拍，缺省 1200 ≈ 人类开局 SHOOT 段起始拍 p75 509 的两倍余量）：这段时间的狙击位必须
-   * 有一条「从站的位置往北打到地图最北端」的通路（敌人从北边下来时会在这条线上暴露）。
-   */
-  shootOpening?: number
-
-  /**
    * 开局目标（缺省 **false**，`--open` 为实验臂）：场上没有活敌时给一条 `NAVIGATE` 到「中场上方的
    * 哨位」，而不是空目标集（执行器原地 HOLD）。见 `goal-opening.ts`。实测中性/负 ⇒ 缺省关。
    */
@@ -1304,8 +1286,6 @@ interface GoalOptions {
   shootSnipeCorridorW?: number
   /** 敌重心移走 / 原位枯竭时换位找新 SHOOT 位的最大 BFS 步数（默认 8）。 */
   shootRelocateWalk?: number
-  /** 原位仍有预期时主动换位的最小预期差（默认 0.5）；原位低于 holdMin 时不受此差值限制。 */
-  shootRelocateMargin?: number
   /** 目标位滞回加分（默认 1.0）：在途目标位 / 捡道具前的原位加分，防止 12 拍周期邻格抖动换格。 */
   shootStancePreferW?: number
   /** 新选 SHOOT 位距基地的最小曼哈顿格距（默认 5，避免贴环墙/贴身）。 */
@@ -1320,8 +1300,6 @@ interface GoalOptions {
   shootShieldCampExit?: boolean
   /** SHOOT 退出冷却的 Chebyshev 作用半径（格，默认 0 = 只锁 `coolCell` 精确格；设 1 封住周边 3×3 防挪一格爬格重开）。 */
   shootCooldownRadius?: number
-  /** `pickSnipeStance` 北向为砖墙时的相对分（0..1，默认 0.45；人类 72% 开局站位北向隔砖先凿后守）。 */
-  shootBrickNorthVal?: number
   /** 位置 SHOOT 选位改用真实弹道视线（`pickLosStance`/`evalStanceLosAt`，替代 `expectAtCell` BFS 纸面预期）；默认 false 保留旧口径。 */
   shootLosPick?: boolean
   /** `shootLosPick` 匀速提前量解的最大飞行拍数窗口（默认 90）。 */
@@ -1334,16 +1312,10 @@ interface GoalOptions {
   shootPickCut?: number
   /** `shootPickCut=1` 时中价值切出的玩家中心格曼哈顿距离上限（默认 6 格；防止为 10–12 格外道具拉走站位）。 */
   shootPickCutRadius?: number
-  /** `pickLosStance` 排序 northW/corridorW 直接加权（去掉 0.4/0.3 二次折扣），brick 用 shootBrickNorthVal（默认 false 保旧公式）。 */
-  shootLosNorthDirect?: boolean
   /** 据守保持预期口径（自跑门控，默认 0 = 脚下当前 LOS）：1 = shootHoldHorizon 走廊预期 expectAtCell；2 = max(当前 LOS, 走廊预期)。 */
   shootHoldExpectMode?: number
   /** 在途位置 SHOOT 目标格最小预期值（自跑门控，默认 0 = 不查预期直接锁存；>0 时目标格低于它且玩家当前无火线则改选更优位）。 */
   shootTransitMinValue?: number
-  /** 传给位置 SHOOT token 的 `posHoldAlign`（自跑门控，默认 0 不写）。 */
-  shootPosHoldAlign?: number
-  /** 传给位置 SHOOT token 的 `posHoldTransitFire`（自跑门控，默认 0 不写）。 */
-  shootPosHoldTransitFire?: number
   /**
    * SHOOT 人类对齐 V3（自跑 `shootPrev` 门控，默认 0 关）：
    * 1 = 到位才起 SHOOT（在途只发 `NAVIGATE`+`stanceHop` 前往，SHOOT 拍=站定拍）、
@@ -1352,12 +1324,6 @@ interface GoalOptions {
   shootAlignV3?: number
   /** 选位正北方向可发射价值 `upValue` 独立权重（自跑门控，默认 0 不启用方向分解）。 */
   shootUpLosW?: number
-  /** 方向分解时非正北价值权重（默认 1）。 */
-  shootSideLosW?: number
-  /** 选位 northVal 中北向钢墙取值（默认 -1）。 */
-  shootLosSteelVal?: number
-  /** `pickLosStance` 预筛短名单长度（默认 24）。 */
-  shootLosShortlistN?: number
   /** 炮口覆盖退出的连续确认拍数（默认 0 = 旧单拍即退；>0 时未满确认窗保持据守并把起始帧记在 token `muzzleSince`）。 */
   shootMuzzleExitTicks?: number
   /** `expectHere < shootHoldMin` 预期低谷的连续确认拍数（默认 0 = 立即判 `!keep`；>0 时满 N 拍才确认枯竭）。 */
@@ -1437,9 +1403,6 @@ export type AutoGoalOptions = GoalOptions
 
 /** 冰期策略选项（5 模式 near/score/combat/underfoot/item + 阈值）。 */
 export interface FreezePolicyOptions {
-  /** 基地威胁半径（格）：`laneAhead ∈ {base, ring}` 且敌车离基地 ≤ 它 ⇒ P0。缺省 12（defend 族同口径）。 */
-  baseThreatCells?: number
-
   /** 交战半径：最近敌 ≤ 它 ⇒ 交战优先。缺省 10。 */
   engageCells?: number
 
@@ -1466,9 +1429,6 @@ export interface FreezePolicyOptions {
 
   /** `score` 模式：两个候选的路线长度差 ≤ 它时，改选「周围敌人+道具更多」的那个（格）。缺省 2。 */
   densityToleranceCells?: number
-
-  /** `score` 模式：密度统计半径（格）。缺省 3。 */
-  densityRadiusCells?: number
 
   /** `score` 模式：中/后期给基地威胁敌人的路线折扣（格）。缺省 6。 */
   baseThreatBonusCells?: number
@@ -1508,12 +1468,6 @@ export interface FreezePolicyOptions {
    * （boom 击杀不掉道具）。缺省 2。
    */
   boomEliteMarginCells?: number
-
-  /** 后期阈值（归一化剩余）。缺省 0.25（plan §4.2 用户先验）。 */
-  lateRem?: number
-
-  /** 早期阈值。缺省 0.66。 */
-  earlyRem?: number
 
   /** 副目标：主目标为 HUNT 时，脚边道具（≤ 该格数）挂第二槽。缺省 2，0 = 关。 */
   secondaryPickupCells?: number
@@ -1656,7 +1610,6 @@ export const DEFAULT_GOAL_OPTIONS = {
   closeBaseSlack: 0,
   closeBonus: 6,
   closeRadius: 5,
-  huntRadius: 40,
   lastDefendFrame: -1,
   lastHitFrame: -1,
   lastShootFrame: -1,
@@ -1669,7 +1622,6 @@ export const DEFAULT_GOAL_OPTIONS = {
   openingWindow: 900,
   pickupDetour: 6,
   pickupFirstRadius: 6,
-  pickupQuietBase: 12,
   pickupRadius: 8,
   pickupValueBonus: 0,
   pickupWide: 16,
@@ -1707,7 +1659,6 @@ export const DEFAULT_GOAL_OPTIONS = {
   shootMaxTicks: 0,
   shootMode: 'spot',
   shootNearGuard: 0,
-  shootOpening: 1200,
   shootPickBaseW: 0.8,
   shootPickGateW: 0.5,
   shootPickNorthLaneW: 0,
@@ -1728,29 +1679,21 @@ export const DEFAULT_GOAL_OPTIONS = {
   shootSnipeNorthW: 1.2,
   shootSnipeCorridorW: 1.5,
   shootRelocateWalk: 8,
-  shootRelocateMargin: 0.5,
   shootStancePreferW: 1.0,
   shootEntryMinBase: 5,
   shootGraceTicks: 0,
   shootShieldCampExit: true,
   shootCooldownRadius: 0,
-  shootBrickNorthVal: 0.45,
   shootLosPick: false,
   shootLosLeadTicks: 90,
   shootLosLeadW: 0.8,
   shootLosMinCross: 0,
   shootPickCut: 0,
   shootPickCutRadius: 6,
-  shootLosNorthDirect: false,
   shootHoldExpectMode: 0,
   shootTransitMinValue: 0,
-  shootPosHoldAlign: 0,
-  shootPosHoldTransitFire: 0,
   shootAlignV3: 0,
   shootUpLosW: 0,
-  shootSideLosW: 1,
-  shootLosSteelVal: -1,
-  shootLosShortlistN: 24,
   shootMuzzleExitTicks: 0,
   shootLowConfirmTicks: 0,
   shootNoSouthPull: false,
@@ -1764,22 +1707,18 @@ export const DEFAULT_GOAL_OPTIONS = {
 } as const
 
 export const DEFAULT_FREEZE_POLICY_OPTIONS = {
-  baseThreatCells: 12,
   engageCells: 10,
   lateEngageCells: 0,
   pickupCells: 14,
   pickupNearCells: 3,
   midPickupNearCells: 3,
   mode: 'near' as const,
-  lateRem: 0.25,
-  earlyRem: 0.66,
   secondaryPickupCells: 2,
   secondaryHuntCells: 6,
   freezeItemFirst: true,
   itemUrgencyTicks: 0,
   onRoutePickupCells: 0,
   densityToleranceCells: 2,
-  densityRadiusCells: 3,
   baseThreatBonusCells: 6,
   specialItemBonusCells: 3,
   freezeItemBonusCells: 2,

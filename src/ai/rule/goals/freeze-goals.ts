@@ -98,9 +98,9 @@ export function freezeRemaining(world: World): number {
   return Math.min(1, world.freezeTimer / POWERUP_DURATION_MS)
 }
 
-export function freezePhaseOf(rem: number, opts: FreezePolicyOptions = {}): FreezePhase {
-  const earlyRem = opts.earlyRem ?? DEFAULTS.earlyRem
-  const lateRem = opts.lateRem ?? DEFAULTS.lateRem
+export function freezePhaseOf(rem: number, _opts: FreezePolicyOptions = {}): FreezePhase {
+  const earlyRem = 0.66
+  const lateRem = 0.25
   if (rem > earlyRem) return 'early'
   if (rem > lateRem) return 'mid'
   return 'late'
@@ -388,8 +388,7 @@ function planScoreGoals(
     const e = enemies[i]!
     const ec = centerCell(e)
     const lane = laneAhead(world, e)
-    const baseThreat =
-      (lane === 'base' || lane === 'ring') && cellDist(ec, baseCell) <= o.baseThreatCells
+    const baseThreat = (lane === 'base' || lane === 'ring') && cellDist(ec, baseCell) <= 12
     // 后期硬闸（A/B）：远离玩家且不威胁基地的敌人不进候选 ⇒ 晚期专心扫道具（同缺省臂
     // `lateEngageCells=0` 的效果；基地威胁照旧优先）。
     if (
@@ -463,7 +462,7 @@ function planScoreGoals(
   for (let i = 0; i < cands.length; i++) {
     const c = cands[i]!
     const cell = c.kind === 'enemy' ? centerCell(c.enemy!) : c.item!.c
-    c.dense = densityAt(cell, enemies, items, o.densityRadiusCells)
+    c.dense = densityAt(cell, enemies, items, 3)
   }
   cands.sort((a, b) => a.score - b.score || b.dense - a.dense || a.id - b.id)
   // 密度只在「距离接近」的候选之间作裁决（用户：多个目标 A* 距离差不多时，朝更密集的方向走）。
@@ -636,7 +635,7 @@ export function planFreezeGoals(
     const lane = laneAhead(world, e)
     if (lane !== 'base' && lane !== 'ring') continue
     const db = cellDist(centerCell(e), baseCell)
-    if (db > o.baseThreatCells) continue
+    if (db > 12) continue
     if (db < threatD) {
       threat = e
       threatD = db

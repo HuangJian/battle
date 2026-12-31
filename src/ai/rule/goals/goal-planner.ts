@@ -3046,7 +3046,7 @@ function resolvePickupOptions(ro: ReturnType<typeof resolveGoalOptions>) {
   const pickupWide = pickupRadius <= 0 ? 0 : ro.pickupWide
   const pickupDetour = ro.pickupDetour
   const pickupFirstRadius = ro.pickupFirstRadius
-  const pickupQuietBase = ro.pickupQuietBase
+  const pickupQuietBase = 12
   const pickupValueBonus = Math.max(0, ro.pickupValueBonus)
   return {
     pickupRadius,
@@ -3070,7 +3070,7 @@ function resolvePlanShootOptions(ro: ReturnType<typeof resolveGoalOptions>, opts
   const shootGraceTicks = Math.max(0, Math.floor(ro.shootGraceTicks))
   const shootShieldCampExit = ro.shootShieldCampExit
   const shootCooldownRadius = Math.max(0, Math.floor(ro.shootCooldownRadius))
-  const shootBrickNorthVal = ro.shootBrickNorthVal
+  const shootBrickNorthVal = 0.45
   const shootLosPick = ro.shootLosPick
   const shootLosLeadTicks = ro.shootLosLeadTicks
   const shootLosLeadW = ro.shootLosLeadW
@@ -3080,19 +3080,19 @@ function resolvePlanShootOptions(ro: ReturnType<typeof resolveGoalOptions>, opts
   const shootPickCutMode = selfShootAlignV2 ? ro.shootPickCut : 0
   const shootPickCut = shootPickCutMode > 0
   const shootPickCutRadius = Math.max(0, ro.shootPickCutRadius)
-  const shootLosNorthDirect = selfShootAlignV2 && ro.shootLosNorthDirect
+  const shootLosNorthDirect = false
   const shootHoldExpectMode = selfShootAlignV2 ? ro.shootHoldExpectMode : 0
   const shootTransitMinValue = selfShootAlignV2 ? ro.shootTransitMinValue : 0
-  const shootPosHoldAlign = selfShootAlignV2 ? ro.shootPosHoldAlign : 0
-  const shootPosHoldTransitFire = selfShootAlignV2 ? ro.shootPosHoldTransitFire : 0
+  const shootPosHoldAlign = 0
+  const shootPosHoldTransitFire = 0
   // v3 SHOOT 人类对齐：在途只发 `NAVIGATE`+`stanceHop`+`exactCell`，到位（±3px）才发位置 SHOOT；
   // 据守预期 = max(当前 LOS, 走廊 expectAtCell(shootHoldHorizon))。同样要求自跑 `shootPrev`。
   const shootAlignV3 = selfShootAlignV2 ? ro.shootAlignV3 : 0
   const alignV3 = shootAlignV3 > 0
   const shootUpLosW = selfShootAlignV2 ? ro.shootUpLosW : 0
-  const shootSideLosW = ro.shootSideLosW
-  const shootLosSteelVal = ro.shootLosSteelVal
-  const shootLosShortlistN = Math.max(1, Math.floor(ro.shootLosShortlistN))
+  const shootSideLosW = 1
+  const shootLosSteelVal = -1
+  const shootLosShortlistN = 24
   const losPickDirExtra =
     shootUpLosW > 0
       ? {
@@ -3150,12 +3150,12 @@ function resolvePlanShootOptions(ro: ReturnType<typeof resolveGoalOptions>, opts
   const shootHopTicks = Math.max(60, Math.floor(ro.shootHopTicks))
   const shootHopMargin = Math.max(0, ro.shootHopMargin)
   const shootHopMinShootTicks = Math.max(0, Math.floor(ro.shootHopMinShootTicks))
-  const shootOpening = ro.shootOpening
+  const shootOpening = 1200
   const shootSnipeStepW = ro.shootSnipeStepW
   const shootSnipeNorthW = ro.shootSnipeNorthW
   const shootSnipeCorridorW = ro.shootSnipeCorridorW
   const shootRelocateWalk = Math.max(0, Math.floor(ro.shootRelocateWalk))
-  const shootRelocateMargin = Math.max(0, ro.shootRelocateMargin)
+  const shootRelocateMargin = 0.6
   const shootStancePreferW = Math.max(0, ro.shootStancePreferW)
   const shootEntryMinBase = Math.max(0, Math.floor(ro.shootEntryMinBase))
   return {
@@ -3245,7 +3245,7 @@ function resolvePlanOptions(opts: AutoGoalOptions = {}) {
   const ro = resolveGoalOptions(opts)
   return {
     ro,
-    huntRadius: ro.huntRadius,
+    huntRadius: 40,
     nearBaseDist: ro.nearBaseDist,
     closeRadius: ro.closeRadius,
     closeBonus: ro.closeBonus,
